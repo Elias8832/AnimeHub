@@ -6,6 +6,7 @@ local utils = require "mp.utils"
 
 -- Settings → Player → Who wins: "settings" binds forced, over input.conf.
 local priority = "config"
+local step = "10" -- Settings → Player → Skip length, in seconds
 local function bind(key, name, fn, opts)
     if priority == "settings" then
         mp.add_forced_key_binding(key, name, fn, opts)
@@ -22,10 +23,31 @@ local CLICKS = {
     fullscreen = function() mp.commandv("cycle", "fullscreen") end,
     off = function() end,
 }
-local BUTTONS = { { "MBTN_LEFT", "click", "own" }, { "MBTN_LEFT_DBL", "double", "own" },
+local BUTTONS = { { "MBTN_LEFT_DBL", "double", "own" },
     { "MBTN_RIGHT", "right", "menu" }, { "MBTN_RIGHT_DBL", "right_double", "own" } }
+local click_fs, click_win = "own", "own"
+local click_bound = { name = nil, action = nil, priority = nil }
+local sync_dragging -- defined below
+
+local function bind_click()
+    local fs = mp.get_property_bool("fullscreen")
+    local action = fs and click_fs or click_win
+    local fn = CLICKS[action]
+    local name = fn and (click_fs == click_win and "hub-click" or (fs and "hub-click-fs" or "hub-click-win")) or nil
+    if name == click_bound.name and action == click_bound.action and priority == click_bound.priority then
+        return
+    end
+    for _, old in ipairs({ "hub-click", "hub-click-fs", "hub-click-win" }) do
+        mp.remove_key_binding(old)
+    end
+    if name and fn then bind("MBTN_LEFT", name, fn) end
+    click_bound = { name = name, action = action, priority = priority }
+end
 
 local function bind_buttons(prefs)
+    click_fs = prefs.click or "own"
+    click_win = prefs.click_windowed or click_fs
+    bind_click()
     for _, b in ipairs(BUTTONS) do
         local name = "hub-" .. b[2]
         mp.remove_key_binding(name)
@@ -38,7 +60,9 @@ bind_buttons({})
 
 local function apply(prefs)
     priority = prefs.priority == "settings" and "settings" or "config"
+    step = tostring(tonumber(prefs.skip) or 10)
     bind_buttons(prefs)
+    if sync_dragging then sync_dragging() end
     for _, name in ipairs({ "hub-wheel-up", "hub-wheel-down" }) do
         mp.remove_key_binding(name)
     end
@@ -46,23 +70,25 @@ local function apply(prefs)
         bind("WHEEL_UP", "hub-wheel-up", function() mp.commandv("add", "volume", "5") end)
         bind("WHEEL_DOWN", "hub-wheel-down", function() mp.commandv("add", "volume", "-5") end)
     elseif prefs.wheel == "seek" then
-        local step = tostring(tonumber(prefs.skip) or 10)
         bind("WHEEL_UP", "hub-wheel-up", function() mp.commandv("seek", step, "relative+exact") end)
         bind("WHEEL_DOWN", "hub-wheel-down", function() mp.commandv("seek", "-" .. step, "relative+exact") end)
     end
 end
 
 -- Settings → mpv → Keys: only the keys the user moved, as plain bindings
--- (input.conf still wins). Each matches what mpv's own default key does.
+-- (input.conf still wins). Each matches what mpv's own default key does,
+-- except Back and Forward: they jump by the skip length, so their keys are
+-- bound even when not moved (a plain ← in mpv would still go 5 s).
 local ACTIONS = {
-    pause = { "cycle", "pause" }, back = { "seek", "-5" }, forward = { "seek", "5" },
+    pause = { "cycle", "pause" }, back = { "seek", "-" }, forward = { "seek", "" },
     vol_up = { "add", "volume", "2" }, vol_down = { "add", "volume", "-2" }, mute = { "cycle", "mute" },
     fullscreen = { "cycle", "fullscreen" }, subs = { "cycle", "sub" }, audio = { "cycle", "audio" },
     speed_up = { "multiply", "speed", "1.1" }, speed_down = { "multiply", "speed", "0.9090909" },
     screenshot = { "screenshot" }, menu = { "script-message", "anime-hub-menu" }, quit = { "quit" },
-    -- TODO 296: the rest of mpv's own keys, and 10 s jumps.
+    -- TODO 296: the rest of mpv's own keys, and fixed 5 s / 10 s jumps beside Skip.
     frame_next = { "frame-step" }, frame_back = { "frame-back-step" }, speed_reset = { "set", "speed", "1" },
     back_1 = { "seek", "-1", "relative+exact" }, forward_1 = { "seek", "1", "relative+exact" },
+    back_5 = { "seek", "-5" }, forward_5 = { "seek", "5" },
     back_10 = { "seek", "-10" }, forward_10 = { "seek", "10" },
     back_60 = { "seek", "-60" }, forward_60 = { "seek", "60" },
     chapter_prev = { "add", "chapter", "-1" }, chapter_next = { "add", "chapter", "1" },
@@ -88,7 +114,8 @@ end
 ACTIONS.next_ep = function() step_episode(1) end
 ACTIONS.prev_ep = function() step_episode(-1) end
 local REPEATS = { back = true, forward = true, vol_up = true, vol_down = true, speed_up = true, speed_down = true,
-    frame_next = true, frame_back = true, back_1 = true, forward_1 = true, back_10 = true, forward_10 = true,
+    frame_next = true, frame_back = true, back_1 = true, forward_1 = true, back_5 = true, forward_5 = true,
+    back_10 = true, forward_10 = true,
     back_60 = true, forward_60 = true }
 local key_names = {}
 local unpack_ = table.unpack or unpack
@@ -102,11 +129,22 @@ local function apply_keys(keys)
         bind(key, name, function() end)
         key_names[#key_names + 1] = name
     end
-    for slot, set in ipairs({ keys.bind or {}, keys.bind2 or {} }) do
-        for action, key in pairs(type(set) == "table" and set or {}) do
+    -- Skip back/forward follow the skip length (TODO 298), so their first
+    -- keys are bound even when not moved (a plain ← in mpv would go 5 s).
+    local first = {}
+    for action, key in pairs(type(keys.bind) == "table" and keys.bind or {}) do first[action] = key end
+    local all = type(keys.all) == "table" and keys.all or {}
+    for _, action in ipairs({ "back", "forward" }) do
+        if first[action] == nil then first[action] = all[action] end
+    end
+    for slot, set in ipairs({ first, type(keys.bind2) == "table" and keys.bind2 or {} }) do
+        for action, key in pairs(set) do
             local cmd = ACTIONS[action]
             if cmd and type(key) == "string" and key ~= "" then
                 local name = "hub-key" .. (slot == 2 and "2-" or "-") .. action
+                if action == "back" or action == "forward" then
+                    cmd = { "seek", cmd[2] .. step }
+                end
                 bind(key, name, type(cmd) == "function" and cmd or function() mp.commandv(unpack_(cmd)) end,
                     { repeatable = REPEATS[action] or false })
                 key_names[#key_names + 1] = name
@@ -214,12 +252,49 @@ local function update()
     if not timer then tick() end
 end
 
+-- mpv cancels MBTN_LEFT (and MBTN_LEFT_DBL) once the mouse moves past
+-- input-dragging-deadzone (default 3 px) to start window dragging — even in
+-- fullscreen (where dragging does nothing) and even when left click is bound
+-- to an action like Pause. Turn built-in dragging off in fullscreen and
+-- whenever the active left-click setting is an action; keep it when windowed
+-- with My config / Nothing (with a scaled deadzone), without overwriting
+-- values the user set in mpv.conf.
+local drag_user = mp.get_property_native("input-builtin-dragging")
+local drag_overridden = false
+local deadzone_user = mp.get_property_native("input-dragging-deadzone")
+
+sync_dragging = function()
+    if drag_user ~= nil then
+        local fs = mp.get_property_bool("fullscreen")
+        local action = fs and click_fs or click_win
+        local no_drag = fs or (action ~= "own" and action ~= "off")
+        if no_drag then
+            if not drag_overridden then
+                drag_user = mp.get_property_bool("input-builtin-dragging")
+                if drag_user then
+                    mp.set_property_bool("input-builtin-dragging", false)
+                    drag_overridden = true
+                end
+            end
+        elseif drag_overridden then
+            mp.set_property_bool("input-builtin-dragging", drag_user)
+            drag_overridden = false
+        end
+    end
+    if deadzone_user == 3 then
+        mp.set_property_number("input-dragging-deadzone", math.max(12, math.floor(12 * screen.scale + 0.5)))
+    end
+end
+
+sync_dragging()
+
 mp.observe_property("osd-dimensions", "native", function(_, d)
     if type(d) == "table" and d.h and d.h > 0 then
         screen.w, screen.scale = 720 * d.w / d.h, d.h / 720
         if screen.raw_x then
             screen.x, screen.y = screen.raw_x / screen.scale, screen.raw_y / screen.scale
         end
+        sync_dragging()
         update()
     end
 end)
@@ -230,4 +305,8 @@ mp.observe_property("mouse-pos", "native", function(_, m)
         update()
     end
 end)
-mp.observe_property("fullscreen", "bool", function() update() end)
+mp.observe_property("fullscreen", "bool", function()
+    bind_click()
+    sync_dragging()
+    update()
+end)

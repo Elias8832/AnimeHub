@@ -4765,7 +4765,7 @@ const mpvSeg = (m, k, label) => mpick(m, k, label, MPVMODES);
 /* TODO 296: mpv's other default keys, 10 s jumps, and a second key each. */
 const HK_GROUPS = [
   ["Playing", [["pause", "Play / pause"], ["frame_next", "Next frame"], ["frame_back", "Previous frame"], ["speed_up", "Faster"], ["speed_down", "Slower"], ["speed_reset", "Normal speed"]]],
-  ["Jumping", [["back_1", "Back 1 s"], ["forward_1", "Forward 1 s"], ["back", "Back 5 s"], ["forward", "Forward 5 s"], ["back_10", "Back 10 s"], ["forward_10", "Forward 10 s"],
+  ["Jumping", [["back", "Skip back"], ["forward", "Skip forward"], ["back_1", "Back 1 s"], ["forward_1", "Forward 1 s"], ["back_5", "Back 5 s"], ["forward_5", "Forward 5 s"], ["back_10", "Back 10 s"], ["forward_10", "Forward 10 s"],
     ["back_60", "Back 1 min"], ["forward_60", "Forward 1 min"], ["chapter_prev", "Previous chapter"], ["chapter_next", "Next chapter"]]],
   ["Jump to a point", [["start", "Back to the start"], ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`pct_${n}0`, `${n}0 %`])]],
   ["Episode", [["skip", "Skip opening or ending"], ["finish", "Finish episode"], ["prev_ep", "Previous episode"], ["next_ep", "Next episode"]]],
@@ -4774,7 +4774,7 @@ const HK_GROUPS = [
 ];
 const HK_ACTIONS = HK_GROUPS.flatMap(([, list]) => list);
 /* Enter (skip-credits.lua) does these whatever keys they get here. */
-const HK_HELP = { skip: "Enter does this too.", finish: "Enter too, outside an opening or ending. Marks it watched and plays the next one.", next_ep: "Switches without marking this one watched.", prev_ep: "" };
+const HK_HELP = { back: "As far as Skip length.", forward: "", skip: "Enter does this too.", finish: "Enter too, outside an opening or ending. Marks it watched and plays the next one.", next_ep: "Switches without marking this one watched.", prev_ep: "" };
 const HK_SHOWN = { MBTN_MID: "Middle click", MBTN_BACK: "Back button", MBTN_FORWARD: "Forward button", SPACE: "Space", ENTER: "Enter", TAB: "Tab", BS: "Backspace", DEL: "Delete", INS: "Insert", HOME: "Home", END: "End",
   PGUP: "Page up", PGDWN: "Page down", UP: "↑", DOWN: "↓", LEFT: "←", RIGHT: "→", ESC: "Esc", SHARP: "#" };
 function hkShow(k) {
@@ -4895,10 +4895,12 @@ function playerGroup(s) {
     ${hub && (m.looks || []).length ? srow("Player layout", PLAYER_LINES[m.look] || "", pick("Player layout", "spref", "mpv_look", m.looks.map((v) => [v, PLAYER_LOOKS[v] || v]), m.look), "prev", `<span class="choice pkprev" aria-hidden="true">${PL_LOOKS[m.look]?.() || ""}</span>`) : ""}
     ${srow("Smooth controls while playing", "Stops the controls lagging while a video plays.", mpvSeg(m, "smooth", "Smooth controls while playing"))}
     ${hub ? srow("Loaded part on the seek bar", "A lighter stretch shows how much mpv has loaded.", mpick(m, "loaded", "Loaded part on the seek bar", [["on", "On"], ["off", "Off"]])) : ""}
-    ${hub ? srow("Skip buttons jump", "How far back and forward go.", mpick(m, "skip_seconds", "Skip buttons jump", [["5", "5 s"], ["10", "10 s"], ["15", "15 s"], ["30", "30 s"]])) : ""}</div>
+    ${hub ? srow("Seek bar preview", "Show a thumbnail when hovering the seek bar. Online previews fetch a frame over the network.", mpick(m, "thumb", "Seek bar preview", [["all", "All episodes"], ["local", "On disk only"], ["off", "Off"]])) : ""}
+    ${hub ? srow("Skip length", "For the skip buttons, keys and scroll wheel.", mpick(m, "skip_seconds", "Skip length", [["5", "5 s"], ["10", "10 s"], ["15", "15 s"], ["30", "30 s"]])) : ""}</div>
     ${hub ? `<div class="group"><h3>Mouse on the picture</h3>
     ${srow("Who wins", "When your input.conf sets the same button or key as the mouse and Keys choices here.", mpick(m, "priority", "Who wins", [["config", "My input.conf"], ["settings", "These settings"]]))}
-    ${srow("Click", "", mpick(m, "click", "Click on the picture", CLICKS))}
+    ${srow("Click (fullscreen)", "", mpick(m, "click", "Click in fullscreen", CLICKS))}
+    ${srow("Click (windowed)", "My config or Nothing lets you drag the window by the picture.", mpick(m, "click_windowed", "Click when windowed", CLICKS))}
     ${srow("Double-click", "", mpick(m, "double", "Double-click on the picture", CLICKS))}
     ${srow("Right click", "Menu: subtitles, audio, episodes and more.", mpick(m, "right", "Right click on the picture", CLICKS))}
     ${srow("Right double-click", "", mpick(m, "right_double", "Right double-click on the picture", CLICKS))}
@@ -5360,7 +5362,8 @@ function streamGroup(s) {
   return `${off ? `<div class="group"><h3>ani-cli</h3>${getRow}</div>` : ""}<div class="group ${off ? "off" : ""}"><h3>Online episodes</h3><p class="sub">Downloads go into your library folder, one folder per show. Sub or dub is in Subtitles, the VPN warning in Privacy &amp; VPN.</p>${bad ? `<p class="note">${swarn("Update ani-cli.")} This version${st.version ? " (" + esc(st.version) + ")" : ""} is missing ${esc(st.check.missing.join(", "))} — online episodes and downloads won't work until it's updated.</p>` : ""}
     ${!off && !st.outdated && st.needs?.includes("curl-impersonate") ? srow('curl-impersonate <span style="margin-left:6px;color:var(--warn);font-weight:500">Missing</span>', "Without it, the streaming site blocks ani-cli. Install it, then restart Anime Hub.", pkdo(IMP_BTN)) : ""}
     ${srow("Quality", "For watching and downloading.", pick("Quality", "spref", "stream_quality", (st.qualities || []).map((q) => [q, QLABEL[q] || q + "p"]), st.quality, { off }))}
-    ${srow("Load the next episode early", "Gets the next online episode ready while you watch. Only with a VPN, unless you switched off asking in Privacy & VPN.", onoff("prepare_online", "Load the next episode early", s.prepare_online !== false, off))}${off ? "" : getRow}</div>`;
+    ${srow("Load the next episode early", "Gets the next online episode ready while you watch. Only with a VPN, unless you switched off asking in Privacy & VPN.", onoff("prepare_online", "Load the next episode early", s.prepare_online !== false, off))}
+    ${srow("Preload while watching", "Keeps more of the episode loaded in memory so skipping around and hover previews are instant. Cleared when you close the player.", mpick(s.mpv || {}, "cache", "Preload while watching", [["own", "My config"], ["low", "~5–10 min · up to 150 MB"], ["medium", "~20–30 min · up to 512 MB"], ["high", "~45–60 min · up to 1 GB"], ["max", "~1.5–2 hours · up to 2 GB"], ["unlimited", "Unlimited"]]))}${off ? "" : getRow}</div>`;
 }
 /* Library folder picker (Decision 32): one inline folder browser shared by
    Settings and the tour's first step (ctx). It renders from S.dir and paints
@@ -5571,10 +5574,10 @@ const srRank = (t, ql) => { const l = String(t || "").toLowerCase(), i = l.index
 const SETTINGS_INDEX = [
   ["Profile", "player", "mpv player profile preset default save anime hub youtube netflix prime video amazon vlc plain"], ["Fullscreen", "player", "mpv fullscreen window player config"], ["Starting volume", "player", "mpv volume start remember last"], ["Player design", "player", "mpv controls design skin osc interface anime hub controls"], ["Player layout", "player", "mpv look layout design style float dock skin"],
   ["Season reminder", "player", "recap recaps season before previous remind remember new season popup last episode", "recap_ask"], ["Remind me after", "player", "recap reminder season before months wait remember"],
-  ["Smooth controls while playing", "player", "mpv smooth lag laggy video sync display refresh"], ["Loaded part on the seek bar", "player", "mpv buffer cache loaded preload seek bar"], ["Skip buttons jump", "player", "mpv skip seconds forward back length"], ["Click", "player", "mpv mouse click pause picture"], ["Double-click", "player", "mpv mouse double click fullscreen"], ["Scroll wheel", "player", "mpv mouse scroll wheel volume seek"], ["Right click", "player", "mpv mouse right click menu context pause fullscreen"], ["Right double-click", "player", "mpv mouse right double click menu pause fullscreen"], ["Play / pause", "player", "mpv keys hotkeys shortcuts keyboard bind keybind input space mouse button middle side"], ["Back 10 s", "player", "mpv keys jump seek 10 seconds j l second key"], ["Forward 1 min", "player", "mpv keys jump seek minute up down"], ["Next chapter", "player", "mpv keys chapter page up down"], ["Next frame", "player", "mpv keys frame step period comma"], ["Normal speed", "player", "mpv keys speed reset backspace"], ["Subtitles on / off", "player", "mpv keys subtitles visibility hide show captions c v"], ["Back to the start", "player", "mpv keys jump percent number 1 2 3 4 5 6 7 8 9 point home 0 start"], ["Skip opening or ending", "player", "mpv keys skip intro opening ending credits s netflix"], ["Next episode", "player", "mpv keys next previous episode shift n p"], ["Finish episode", "player", "mpv keys finish episode watched enter"], ["Who wins", "player", "mpv input.conf priority config settings override clash conflict"],
+  ["Smooth controls while playing", "player", "mpv smooth lag laggy video sync display refresh"], ["Loaded part on the seek bar", "player", "mpv buffer cache loaded preload seek bar"], ["Seek bar preview", "player", "mpv thumbnail preview seek bar hover online stream thumbfast"], ["Skip length", "player", "mpv skip buttons jump seconds forward back length arrow keys"], ["Click (fullscreen)", "player", "mpv mouse click pause picture fullscreen"], ["Click (windowed)", "player", "mpv mouse click pause picture windowed non fullscreen"], ["Double-click", "player", "mpv mouse double click fullscreen"], ["Scroll wheel", "player", "mpv mouse scroll wheel volume seek"], ["Right click", "player", "mpv mouse right click menu context pause fullscreen"], ["Right double-click", "player", "mpv mouse right double click menu pause fullscreen"], ["Play / pause", "player", "mpv keys hotkeys shortcuts keyboard bind keybind input space mouse button middle side"], ["Back 10 s", "player", "mpv keys jump seek 10 seconds j l second key"], ["Forward 1 min", "player", "mpv keys jump seek minute up down"], ["Next chapter", "player", "mpv keys chapter page up down"], ["Next frame", "player", "mpv keys frame step period comma"], ["Normal speed", "player", "mpv keys speed reset backspace"], ["Subtitles on / off", "player", "mpv keys subtitles visibility hide show captions c v"], ["Back to the start", "player", "mpv keys jump percent number 1 2 3 4 5 6 7 8 9 point home 0 start"], ["Skip opening or ending", "player", "mpv keys skip intro opening ending credits s netflix"], ["Next episode", "player", "mpv keys next previous episode shift n p"], ["Finish episode", "player", "mpv keys finish episode watched enter"], ["Who wins", "player", "mpv input.conf priority config settings override clash conflict"],
   ["Sub or dub", "subs", "sub dub audio language online japanese english"], ["Remember audio and subtitles", "subs", "audio subtitle subs track language dual remember", "remember_tracks"], ["Preferred audio", "subs", "mpv audio language alang japanese english german default track"], ["Preferred subtitles", "subs", "mpv subtitle language slang english german japanese spanish french off default track"], ["Hide [SDH] cues", "subs", "mpv subtitle sdh closed caption music sighs hearing impaired filter strip"], ["Profile", "subs", "mpv subtitle profile preset default save anime hub yellow contrast boxed"], ["Styled subtitles", "subs", "mpv subtitle styled ass keep scale restyle replace override strip plain signs songs"], ["Font", "subs", "mpv subtitle font typeface family"], ["Size", "subs", "mpv subtitle size scale exact px slider bigger smaller extra"], ["Bold", "subs", "mpv subtitle bold weight thick"], ["Colour", "subs", "mpv subtitle colour color custom hex white warm yellow cyan green grey"], ["Outline", "subs", "mpv subtitle outline border thick thin none"], ["Outline colour", "subs", "mpv subtitle outline border colour color custom hex black charcoal blue white"], ["Edge softness", "subs", "mpv subtitle blur edge soft sharp gaussian"], ["Line spacing", "subs", "mpv subtitle line spacing gap tight relaxed wide"], ["Background", "subs", "mpv subtitle background box shadow drop dim solid"], ["Position", "subs", "mpv subtitle position height bottom raised high top margin"],
   ["Skip openings", "skipping", "skip opening op intro chapter mpv"], ["Skip endings", "skipping", "skip ending credits ed outro chapter mpv"], ["Mark them on the seek bar", "skipping", "mpv timeline chapters marks opening ending seek bar", "mpv_marks"], ["Skip times from AniSkip", "skipping", "aniskip skip times opening ending privacy", "aniskip"],
-  ["Quality", "online", "quality resolution 1080 720 stream download"], ["Load the next episode early", "online", "prepare next episode speed faster ready", "prepare_online"], ["ani-cli", "online", "ani-cli update version install streaming"],
+  ["Quality", "online", "quality resolution 1080 720 stream download"], ["Load the next episode early", "online", "prepare next episode speed faster ready", "prepare_online"], ["Preload while watching", "online", "mpv cache buffer preload ram memory unlimited online stream seek preview back"], ["ani-cli", "online", "ani-cli update version install streaming"],
   ["Accent colour", "appearance", "colour color accent theme follow"], ["Text font", "appearance", "font fonts typeface text letters serif"], ["Title font", "appearance", "font fonts typeface title heading"], ["Your fonts", "appearance", "font fonts import add installed system pc upload ttf otf woff own remove"], ["Zoom", "appearance", "zoom size scale bigger smaller"],
   ["Top bar", "appearance", "top bar nav search settings button style island capsule tabs"], ["Background art", "appearance", "background art blur wallpaper image"], ["Film grain", "appearance", "grain noise texture"], ["Motion", "appearance", "motion animation animations calm reduce always windows effects"],
   ["Library folder", "library", "folder path library directory browse rescan scan"], ["Extra folders", "library", "extra second another folder drive library add"], ["Rescan", "library", "rescan scan refresh metadata"], ["Show episode lengths", "library", "episode length duration minutes runtime ffprobe measure", "measure_lengths"],
@@ -7522,8 +7525,13 @@ function paintModal(focus) {
   const cur = el.querySelector(".overlay:not(.leave)");
   if (cur && cur.dataset.t === m.t) {
     const dlg = cur.querySelector(".dialog");
-    dlg.classList.remove("swap");
-    if (m.t === "tour" && !focus) morphHTML(dlg, body);
+    /* Nothing changed (a poll while ani-cli updates repainted every 0.7 s):
+       leave it, or it rebuilds and its rows rise in again (TODO 299). */
+    const same = dlg._html === body && m.t !== "entry"; // the editor fills itself in after this
+    dlg._html = body;
+    if (!same) dlg.classList.remove("swap");
+    if (same) { /* keep what shows */ }
+    else if ((m.t === "tour" || m.t === "aniup") && !focus) morphHTML(dlg, body); // Update → Updating… → Ready: the same page, its words change
     else {
       const w0 = dlg.offsetWidth, h0 = dlg.offsetHeight; // mid-ease on a quick click: start from what shows
       dlg._size?.cancel(); dlg._size = null; dlg.style.removeProperty("overflow");
@@ -7541,6 +7549,7 @@ function paintModal(focus) {
     }
   } else {
     el.innerHTML = `<div class="overlay" data-t="${m.t}" ${m.t === "tour" ? "" : 'data-a="scrim"'}><div class="dialog ${m.t === "rec" ? "recon dl2" : m.t === "recap" || m.t === "plfd" ? m.t + " dl2" : m.t === "entry" || m.t === "match" ? m.t : DL2.has(m.t) ? "dl2" : ""}" role="dialog" aria-modal="true" aria-labelledby="dt" tabindex="-1">${body}</div></div>`;
+    el.querySelector(".dialog")._html = body;
   }
   if (m.t === "entry" && S.entry?.mid && !entryLoadedFor()) loadEntry(S.entry.mid); // the editor's own pick (Decision 83)
   else if (m.t === "entry" && S.entry?.f) entryPaint(S.entry.f, !!(S.entry.res?.pending || S.entry.res?.queued));

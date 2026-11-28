@@ -554,23 +554,23 @@ class SettingsRouteTests(unittest.TestCase):
         m = body["mpv"]
         self.assertEqual((code, m["player_profile"], m["fullscreen"], m["look"]), (200, "youtube", "on", "deck"))
         k, k2 = m["keys"], m["keys2"]
-        self.assertEqual((k["pause"], k2["pause"], k["back"], k["back_10"], k["forward_10"], k["start"], k2["start"]),
-                         ("SPACE", "k", "LEFT", "j", "l", "HOME", "0"))
+        self.assertEqual((k["pause"], k2["pause"], k["back_5"], k["back"], k["forward"], k["back_10"], k["start"], k2["start"]),
+                         ("SPACE", "k", "LEFT", "j", "l", "", "HOME", "0"))  # j/l are Skip (10 s), ← → fixed 5 s
         self.assertEqual((k["vol_up"], k["forward_60"], k["subs_toggle"], k["subs"], k["speed_up"]), ("UP", "", "c", "", ">"))
         self.assertEqual([k[f"pct_{n}0"] for n in range(1, 10)], [str(n) for n in range(1, 10)])
         self.assertEqual((k["next_ep"], k["prev_ep"]), ("N", "P"))
         code, body = self.post({"op": "apply", "id": "netflix"}, url)
         k = body["mpv"]["keys"]
-        self.assertEqual((body["mpv"]["player_profile"], k["back_10"], k["forward_10"], k["back"]), ("netflix", "LEFT", "RIGHT", ""))
+        self.assertEqual((body["mpv"]["player_profile"], k["back"], k["forward"], body["mpv"]["skip_seconds"]), ("netflix", "LEFT", "RIGHT", "10"))
         self.assertEqual((k["skip"], k["screenshot"]), ("s", ""))  # Netflix's S skips the intro
         code, body = self.post({"op": "apply", "id": "prime"}, url)
         self.assertEqual((body["mpv"]["player_profile"], body["mpv"]["keys"]["audio"], body["mpv"]["keys"]["subs"]), ("prime", "a", "c"))
         code, body = self.post({"op": "apply", "id": "vlc"}, url)
         m = body["mpv"]
-        self.assertEqual((m["player_profile"], m["click"], m["keys"]["quit"], m["keys"]["back_60"], m["keys2"]["back"], m["keys2"]["pause"]),
-                         ("vlc", "off", "Ctrl+q", "Ctrl+LEFT", "LEFT", ""))
+        self.assertEqual((m["player_profile"], m["click"], m["click_windowed"], m["keys"]["quit"], m["keys"]["back_60"], m["keys"]["back"], m["keys2"]["back_5"], m["keys2"]["pause"]),
+                         ("vlc", "off", "off", "Ctrl+q", "Ctrl+LEFT", "Alt+LEFT", "LEFT", ""))
         prefs = settings.key_prefs()
-        self.assertEqual(prefs["bind2"]["back"], "LEFT")
+        self.assertEqual(prefs["bind2"]["back_5"], "LEFT")
         self.assertIn("0", prefs["free"])  # VLC moved volume to Ctrl+↑↓, so 0 stops
         self.assertNotIn("LEFT", prefs["free"])  # still Back 5 s, as the second key
 
@@ -607,13 +607,14 @@ class SettingsRouteTests(unittest.TestCase):
         self.assertEqual(settings.PLAYER_PROFILES.active(), "p_bad")
 
     def test_player_look_reads_skip_and_mouse(self):
-        self.addCleanup(self.post, {"mpv_skip_seconds": "10", "mpv_click": "pause", "mpv_double": "fullscreen", "mpv_wheel": "volume", "mpv_right": "menu", "mpv_right_double": "off", "mpv_priority": "settings"})
+        self.addCleanup(self.post, {"mpv_skip_seconds": "10", "mpv_click": "pause", "mpv_click_windowed": "pause", "mpv_double": "fullscreen", "mpv_wheel": "volume", "mpv_right": "menu", "mpv_right_double": "off", "mpv_priority": "settings", "mpv_thumb": "all"})
         # Defaults are the Anime Hub player profile (TODO 296).
-        self.assertEqual(settings.player_prefs(), {"skip": 10, "click": "pause", "double": "fullscreen", "wheel": "volume", "right": "menu", "right_double": "off", "priority": "settings", "loaded": "on", "keys": settings.player_prefs()["keys"]})
-        self.post({"mpv_skip_seconds": "30", "mpv_click": "pause", "mpv_wheel": "seek", "mpv_right": "fullscreen", "mpv_right_double": "pause", "mpv_priority": "settings"})
-        self.assertEqual(settings.player_prefs(), {"skip": 30, "click": "pause", "double": "fullscreen", "wheel": "seek", "right": "fullscreen", "right_double": "pause", "priority": "settings", "loaded": "on", "keys": settings.player_prefs()["keys"]})
+        self.assertEqual(settings.player_prefs(), {"skip": 10, "click": "pause", "click_windowed": "pause", "double": "fullscreen", "wheel": "volume", "right": "menu", "right_double": "off", "priority": "settings", "loaded": "on", "thumb": "all", "keys": settings.player_prefs()["keys"]})
+        self.post({"mpv_skip_seconds": "30", "mpv_click": "pause", "mpv_click_windowed": "off", "mpv_wheel": "seek", "mpv_right": "fullscreen", "mpv_right_double": "pause", "mpv_priority": "settings", "mpv_thumb": "local"})
+        self.assertEqual(settings.player_prefs(), {"skip": 30, "click": "pause", "click_windowed": "off", "double": "fullscreen", "wheel": "seek", "right": "fullscreen", "right_double": "pause", "priority": "settings", "loaded": "on", "thumb": "local", "keys": settings.player_prefs()["keys"]})
         self.assertEqual(self.post({"mpv_right": "nope"})[0], 400)
-        self.assertEqual(self.post({"mpv_click": "menu", "mpv_double": "pause"})[0], 200)  # one list for all four
+        self.assertEqual(self.post({"mpv_click_windowed": "nope"})[0], 400)
+        self.assertEqual(self.post({"mpv_click": "menu", "mpv_click_windowed": "pause", "mpv_double": "pause"})[0], 200)  # one list for all five
         self.addCleanup(self.post, {"mpv_double": "fullscreen"})
 
     def test_player_keys_move_and_free_the_old_key(self):
@@ -644,9 +645,37 @@ class SettingsRouteTests(unittest.TestCase):
         on, and a flag that can't be written without spaces stays out."""
         from animehub import player
         args = player.design_args()
-        self.assertEqual([a.split("=")[0] for a in args], ["--script", "--script", "--osd-fonts-dir"])
+        self.assertEqual([a.split("=")[0] for a in args],
+                         ["--script", "--script", "--script", "--osd-fonts-dir",
+                          "--script-opts-append", "--script-opts-append"])
         self.assertEqual(player.design_args(lambda path: None), [])
         self.assertIn("player-soft.lua", args[0])
+        self.assertIn("player-thumb.lua", args[2])
+        self.assertIn("--script-opts-append=animehub_thumb-mode=all", args)
+        self.assertIn("--script-opts-append=thumbfast-spawn_first=no", args)
+        self.assertEqual(self.post({"mpv_thumb": "local"})[0], 200)
+        self.assertIn("--script-opts-append=animehub_thumb-mode=local", player.design_args())
+        self.assertEqual(self.post({"mpv_thumb": "off"})[0], 200)
+        off_args = player.design_args()
+        self.assertEqual([a.split("=")[0] for a in off_args], ["--script", "--script", "--osd-fonts-dir"])
+        self.assertEqual(self.post({"mpv_thumb": "nope"})[0], 400)
+        self.post({"mpv_thumb": "all"})
+        # Preload in RAM: My config sends no cache flags; presets pass exact forward + back byte caps.
+        self.assertEqual(self.get("/api/settings")["mpv"]["cache"], "own")
+        self.assertFalse(any(f.startswith("--demuxer-max-bytes=") for f in settings.mpv_flags()))
+        self.assertEqual(self.post({"mpv_cache": "high"})[0], 200)
+        flags = settings.mpv_flags()
+        self.assertIn("--cache=yes", flags)
+        self.assertIn("--demuxer-readahead-secs=3600", flags)
+        self.assertIn("--demuxer-max-bytes=512MiB", flags)
+        self.assertIn("--demuxer-max-back-bytes=512MiB", flags)
+        self.assertEqual(self.post({"mpv_cache": "unlimited"})[0], 200)
+        uflags = settings.mpv_flags()
+        self.assertIn("--demuxer-readahead-secs=86400", uflags)
+        self.assertIn("--demuxer-max-bytes=100GiB", uflags)
+        self.assertIn("--demuxer-max-back-bytes=100GiB", uflags)
+        self.assertEqual(self.post({"mpv_cache": "nope"})[0], 400)
+        self.post({"mpv_cache": "own"})
         self.assertEqual(self.post({"mpv_look": "deck"})[0], 200)
         self.assertIn("player-deck.lua", player.design_args()[0])
         self.post({"mpv_look": "soft"})

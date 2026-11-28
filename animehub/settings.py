@@ -105,16 +105,19 @@ MPV_CHOICES = {"mpv_start_volume": ("last", ("own", "last", "25", "50", "75", "1
                "mpv_sub_styled": ("own", ("own", "keep", "scale", "style", "override", "strip")),
                # Read by the player look, not flags.
                "mpv_skip_seconds": ("10", ("5", "10", "15", "30")),
-               # The four clicks share one list (Decision 74). Defaults are the
-               # Anime Hub player profile (TODO 296, amends Decision 74).
+               # The click rows share one list (Decision 74); left click splits fullscreen vs
+               # windowed (TODO 295). Defaults are the Anime Hub player profile (TODO 296).
                "mpv_click": ("pause", CLICK_CHOICES),
+               "mpv_click_windowed": ("pause", CLICK_CHOICES),
                "mpv_double": ("fullscreen", CLICK_CHOICES),
                "mpv_wheel": ("volume", ("volume", "seek", "own")),
                "mpv_right": ("menu", CLICK_CHOICES),
                "mpv_right_double": ("off", CLICK_CHOICES),
                # Decision 74: who wins when input.conf binds the same button or key.
                "mpv_priority": ("settings", ("config", "settings")),
-               "mpv_loaded": ("on", ("on", "off"))}
+               "mpv_loaded": ("on", ("on", "off")),
+               "mpv_thumb": ("all", ("all", "local", "off")),
+               "mpv_cache": ("own", ("own", "low", "medium", "high", "max", "unlimited"))}
 _SUB_SCALE_FLAGS = {"xsmall": "--sub-scale=0.65", "small": "--sub-scale=0.8", "normal": "--sub-scale=1.0",
                     "large": "--sub-scale=1.3", "xlarge": "--sub-scale=1.6"}
 _CHOICE_FLAGS = {"mpv_alang": {"jpn": "--alang=jpn,ja,jp", "eng": "--alang=eng,en", "ger": "--alang=ger,deu,de",
@@ -149,7 +152,13 @@ _CHOICE_FLAGS = {"mpv_alang": {"jpn": "--alang=jpn,ja,jp", "eng": "--alang=eng,e
                                  "high": "--sub-pos=76", "top": "--sub-pos=10"},
                  "mpv_sub_styled": {"keep": "--sub-ass-override=no", "scale": "--sub-ass-override=scale",
                                     "style": "--sub-ass-override=yes", "override": "--sub-ass-override=force",
-                                    "strip": "--sub-ass-override=strip"}}
+                                    "strip": "--sub-ass-override=strip"},
+                 # Exact memory caps (forward + backward cache) for preloading while watching & instant previews.
+                 "mpv_cache": {"low": ("--cache=yes", "--demuxer-readahead-secs=300", "--demuxer-max-bytes=100MiB", "--demuxer-max-back-bytes=50MiB"),
+                               "medium": ("--cache=yes", "--demuxer-readahead-secs=1800", "--demuxer-max-bytes=384MiB", "--demuxer-max-back-bytes=128MiB"),
+                               "high": ("--cache=yes", "--demuxer-readahead-secs=3600", "--demuxer-max-bytes=512MiB", "--demuxer-max-back-bytes=512MiB"),
+                               "max": ("--cache=yes", "--demuxer-readahead-secs=12000", "--demuxer-max-bytes=1024MiB", "--demuxer-max-back-bytes=1024MiB"),
+                               "unlimited": ("--cache=yes", "--demuxer-readahead-secs=86400", "--demuxer-max-bytes=100GiB", "--demuxer-max-back-bytes=100GiB")}}
 _SUB_FONT_SIMPLE = {"sans": "--sub-font=sans-serif", "serif": "--sub-font=serif", "mono": "--sub-font=monospace"}
 
 
@@ -453,7 +462,8 @@ PLAYER_KEYS = {
     # Playing
     "pause": "SPACE", "frame_next": ".", "frame_back": ",", "speed_up": "]", "speed_down": "[", "speed_reset": "BS",
     # Jumping
-    "back_1": "Shift+LEFT", "forward_1": "Shift+RIGHT", "back": "LEFT", "forward": "RIGHT",
+    # Skip back/forward jump the Skip length (TODO 298); the rest are fixed.
+    "back": "LEFT", "forward": "RIGHT", "back_1": "Shift+LEFT", "forward_1": "Shift+RIGHT", "back_5": "", "forward_5": "",
     "back_10": "", "forward_10": "", "back_60": "DOWN", "forward_60": "UP",
     "chapter_prev": "PGDWN", "chapter_next": "PGUP",
     # Jump to a point: the start (mpv's Home), then 10 % to 90 % (no keys in mpv)
@@ -563,8 +573,10 @@ def key_prefs():
 def player_prefs():
     """What the player look reads itself: skip length and the mouse."""
     return {"skip": int(mpv_choice("mpv_skip_seconds")), "click": mpv_choice("mpv_click"),
+            "click_windowed": mpv_choice("mpv_click_windowed"),
             "double": mpv_choice("mpv_double"), "wheel": mpv_choice("mpv_wheel"),
-            "right": mpv_choice("mpv_right"), "right_double": mpv_choice("mpv_right_double"), "priority": mpv_choice("mpv_priority"), "loaded": mpv_choice("mpv_loaded"),
+            "right": mpv_choice("mpv_right"), "right_double": mpv_choice("mpv_right_double"), "priority": mpv_choice("mpv_priority"),
+            "loaded": mpv_choice("mpv_loaded"), "thumb": mpv_choice("mpv_thumb"),
             "keys": key_prefs()}
 
 
@@ -577,10 +589,8 @@ def player_look():
 # Player profiles (TODO 296): Settings → Player's start, controls, mouse and
 # Keys in one pick, like the subtitle look's.
 PLAYER_MODE_KEYS = ("fullscreen", "design", "smooth")
-PLAYER_CHOICE_KEYS = ("start_volume", "loaded", "skip_seconds", "priority", "click", "double",
-                      "right", "right_double", "wheel")
-PLAYER_PROFILE_KEYS = ("fullscreen", "start_volume", "design", "look", "smooth", "loaded", "skip_seconds",
-                       "priority", "click", "double", "right", "right_double", "wheel")
+PLAYER_CHOICE_KEYS = ("start_volume", "loaded", "thumb", "skip_seconds", "priority", "click", "click_windowed",
+                      "double", "right", "right_double", "wheel")
 
 
 def _player_defaults():
@@ -599,42 +609,41 @@ def _player_preset(pid, name, keys=None, keys2=None, **over):
 PLAYER_PRESETS = {p["id"]: p for p in (
     # Everything left to mpv.conf and input.conf.
     _player_preset("own", "My config", fullscreen="own", design="own", smooth="own", start_volume="own",
-                   priority="config", click="own", double="own", right="own", right_double="own", wheel="own"),
+                   priority="config", click="own", click_windowed="own", double="own", right="own",
+                   right_double="own", wheel="own"),
     # A fresh install (Elias's setup, 2026-11-28): fullscreen, last volume,
     # these settings win, click pauses, double-click fullscreen, wheel volume.
     _player_preset("animehub", "Anime Hub"),
     # Popular players' own shortcuts (TODO 296), from their help pages
     # (2026-11-28). Where a player has no key for an action, mpv's own stays;
     # where mpv's own key would clash, the action has none.
-    # YouTube: Space/k pause, ←→ 5 s, j/l 10 s, , . frames, > < speed, Home/0
+    # YouTube: Space/k pause, ←→ 5 s, j/l 10 s (Skip), , . frames, > < speed, Home/0
     # start, 1-9 to 10-90 %, Ctrl+←→ chapters, Shift+N/P next/previous video,
     # ↑↓ volume, m, f, c captions on/off; slim bar.
     _player_preset("youtube", "YouTube", look="deck",
-                   keys={"back_10": "j", "forward_10": "l", "speed_up": ">", "speed_down": "<",
+                   keys={"back": "j", "forward": "l", "back_5": "LEFT", "forward_5": "RIGHT", "speed_up": ">", "speed_down": "<",
                          "chapter_prev": "Ctrl+LEFT", "chapter_next": "Ctrl+RIGHT", "vol_up": "UP", "vol_down": "DOWN",
                          "back_60": "", "forward_60": "", "subs": "", "subs_toggle": "c",
                          **{f"pct_{n}0": str(n) for n in range(1, 10)}, "prev_ep": "P", "next_ep": "N"},
                    keys2={"pause": "k", "start": "0"}),
-    # Netflix: Space pause, ←→ 10 s, ↑↓ volume, m, f, s skips the intro.
+    # Netflix: Space pause, ←→ 10 s (Skip), ↑↓ volume, m, f, s skips the intro.
     _player_preset("netflix", "Netflix",
-                   keys={"back": "", "forward": "", "back_10": "LEFT", "forward_10": "RIGHT",
-                         "vol_up": "UP", "vol_down": "DOWN", "back_60": "", "forward_60": "",
+                   keys={"vol_up": "UP", "vol_down": "DOWN", "back_60": "", "forward_60": "",
                          "skip": "s", "screenshot": ""}),
     # Prime Video: Netflix's keys, plus c subtitles and a audio tracks.
     _player_preset("prime", "Prime Video",
-                   keys={"back": "", "forward": "", "back_10": "LEFT", "forward_10": "RIGHT",
-                         "vol_up": "UP", "vol_down": "DOWN", "back_60": "", "forward_60": "",
+                   keys={"vol_up": "UP", "vol_down": "DOWN", "back_60": "", "forward_60": "",
                          "subs": "c", "audio": "a"}),
-    # VLC: Space pause, Shift/Alt/Ctrl+←→ short/10 s/1 min jumps, + - = speed,
+    # VLC: Space pause, Shift/Alt/Ctrl+←→ short/10 s (Skip)/1 min jumps, + - = speed,
     # e next frame, Ctrl+↑↓ volume, m, f, v subtitles, b audio, Shift+S
     # snapshot, Ctrl+Q quit, n/p next/previous; a bottom bar, a click does nothing.
-    _player_preset("vlc", "VLC", look="deck", click="off",
-                   keys={"back": "Shift+LEFT", "forward": "Shift+RIGHT", "back_1": "", "forward_1": "",
-                         "back_10": "Alt+LEFT", "forward_10": "Alt+RIGHT", "back_60": "Ctrl+LEFT", "forward_60": "Ctrl+RIGHT",
+    _player_preset("vlc", "VLC", look="deck", click="off", click_windowed="off",
+                   keys={"back": "Alt+LEFT", "forward": "Alt+RIGHT", "back_5": "Shift+LEFT", "forward_5": "Shift+RIGHT",
+                         "back_1": "", "forward_1": "", "back_60": "Ctrl+LEFT", "forward_60": "Ctrl+RIGHT",
                          "speed_up": "+", "speed_down": "-", "speed_reset": "=", "frame_next": "e",
                          "vol_up": "Ctrl+UP", "vol_down": "Ctrl+DOWN", "subs": "v", "subs_toggle": "", "audio": "b",
                          "screenshot": "S", "quit": "Ctrl+q", "next_ep": "n", "prev_ep": "p"},
-                   keys2={"pause": "", "back": "LEFT", "forward": "RIGHT", "speed_up": "]", "speed_down": "["}),
+                   keys2={"pause": "", "back_5": "LEFT", "forward_5": "RIGHT", "speed_up": "]", "speed_down": "["}),
     # mpv's plain controls over the hub's.
     _player_preset("mpv", "Plain mpv", design="off"),
 )}
