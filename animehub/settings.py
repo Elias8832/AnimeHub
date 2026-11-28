@@ -90,7 +90,7 @@ CLICK_CHOICES = ("own", "menu", "pause", "fullscreen", "off")
 SUB_FONTS = ("own", "app", "sans", "serif", "mono")
 SUB_SIZE_MIN, SUB_SIZE_MAX = 16, 96
 _HEX_COLOR = re.compile(r"^#[0-9a-f]{6}\Z", re.I)
-MPV_CHOICES = {"mpv_start_volume": ("own", ("own", "last", "25", "50", "75", "100")),
+MPV_CHOICES = {"mpv_start_volume": ("last", ("own", "last", "25", "50", "75", "100")),
                "mpv_alang": ("own", ("own", "jpn", "eng", "ger", "jpn_eng", "eng_jpn", "ger_jpn")),
                "mpv_slang": ("own", ("own", "eng", "ger", "ger_eng", "eng_ger", "jpn", "spa", "fre", "por", "off")),
                "mpv_sub_size": ("own", ("own", "xsmall", "small", "normal", "large", "xlarge")),
@@ -105,15 +105,16 @@ MPV_CHOICES = {"mpv_start_volume": ("own", ("own", "last", "25", "50", "75", "10
                "mpv_sub_styled": ("own", ("own", "keep", "scale", "style", "override", "strip")),
                # Read by the player look, not flags.
                "mpv_skip_seconds": ("10", ("5", "10", "15", "30")),
-               # The click rows share one list (Decision 74); left click splits fullscreen vs windowed (TODO 295).
-               "mpv_click": ("own", CLICK_CHOICES),
-               "mpv_click_windowed": ("own", CLICK_CHOICES),
-               "mpv_double": ("own", CLICK_CHOICES),
-               "mpv_wheel": ("own", ("volume", "seek", "own")),
+               # The click rows share one list (Decision 74); left click splits fullscreen vs
+               # windowed (TODO 295). Defaults are the Anime Hub player profile (TODO 296).
+               "mpv_click": ("pause", CLICK_CHOICES),
+               "mpv_click_windowed": ("pause", CLICK_CHOICES),
+               "mpv_double": ("fullscreen", CLICK_CHOICES),
+               "mpv_wheel": ("volume", ("volume", "seek", "own")),
                "mpv_right": ("menu", CLICK_CHOICES),
-               "mpv_right_double": ("own", CLICK_CHOICES),
+               "mpv_right_double": ("off", CLICK_CHOICES),
                # Decision 74: who wins when input.conf binds the same button or key.
-               "mpv_priority": ("config", ("config", "settings")),
+               "mpv_priority": ("settings", ("config", "settings")),
                "mpv_loaded": ("on", ("on", "off")),
                "mpv_thumb": ("all", ("all", "local", "off")),
                "mpv_cache": ("own", ("own", "low", "medium", "high", "max", "unlimited"))}
@@ -233,7 +234,7 @@ def current_sub_look():
     return out
 
 
-def _clean_profile_values(raw):
+def _clean_sub_values(raw):
     if not isinstance(raw, dict):
         return {k: "own" for k in SUB_LOOK_KEYS}
     out = {}
@@ -251,102 +252,138 @@ def _clean_profile_values(raw):
     return out
 
 
-def sub_profiles():
-    """Saved user subtitle profiles: [{id, name, values}]."""
-    try:
-        raw = json.loads(get_setting("mpv_sub_profiles") or "[]")
-    except ValueError:
-        return []
-    if not isinstance(raw, list):
-        return []
-    out, seen = [], set()
-    for item in raw:
-        if not isinstance(item, dict):
-            continue
-        pid = item.get("id")
-        name = str(item.get("name") or "").strip()[:40]
-        if not isinstance(pid, str) or not pid.startswith("p_") or pid in seen or not name:
-            continue
-        seen.add(pid)
-        out.append({"id": pid, "name": name, "values": _clean_profile_values(item.get("values"))})
-    return out[:24]
-
-
-def _write_sub_profiles(items):
-    set_setting("mpv_sub_profiles", json.dumps(items))
-
-
-def _find_sub_profile(pid):
-    if pid in SUB_PRESETS:
-        return SUB_PRESETS[pid]
-    return next((p for p in sub_profiles() if p["id"] == pid), None)
-
-
-def sub_default_profile():
-    v = get_setting("mpv_sub_default_profile")
-    return v if v and _find_sub_profile(v) else "own"
-
-
-def active_sub_profile():
-    """Id of the built-in preset or saved profile matching the current look, else 'custom'."""
-    cur = current_sub_look()
-    for pid, p in SUB_PRESETS.items():
-        if p["values"] == cur:
-            return pid
-    for p in sub_profiles():
-        if p["values"] == cur:
-            return p["id"]
-    return "custom"
-
-
-def apply_sub_profile(pid):
-    prof = _find_sub_profile(pid)
-    if not prof:
-        raise ValueError(f"unknown subtitle profile '{pid}'")
-    vals = _clean_profile_values(prof["values"])
+def _write_sub_values(vals):
     for k, v in vals.items():
         set_setting("mpv_" + k, v)
-    return prof
 
 
-def save_sub_profile(name, make_default=False):
-    clean = re.sub(r"\s+", " ", str(name or "")).strip()[:40]
-    if not clean:
-        raise ValueError("enter a profile name")
-    if any(clean.casefold() == p["name"].casefold() for p in SUB_PRESETS.values()):
-        raise ValueError(f"'{clean}' is a built-in preset — pick another name")
-    items = sub_profiles()
-    vals = current_sub_look()
-    existing = next((p for p in items if p["name"].casefold() == clean.casefold()), None)
-    if existing:
-        existing["name"] = clean
-        existing["values"] = vals
-        saved = existing
-    else:
-        if len(items) >= 24:
-            raise ValueError("up to 24 saved profiles — delete one first")
-        saved = {"id": "p_" + uuid.uuid4().hex[:8], "name": clean, "values": vals}
-        items.append(saved)
-    _write_sub_profiles(items)
-    if make_default:
-        set_setting("mpv_sub_default_profile", saved["id"])
-    return saved
+class Profiles:
+    """Built-in presets plus up to 24 saved profiles for one group of
+    settings (subtitle look TODO 290, player TODO 296). `current` reads the
+    group's values, `clean` makes stored values safe, `write` applies them.
+    Saved ones live in `<store>_profiles`. "Reset to" always goes back to
+    the built-in `fallback` (Elias removed Set as default, 2026-11-28)."""
+
+    LIMIT = 24
+
+    def __init__(self, what, store, presets, fallback, current, clean, write):
+        self.what, self.store, self.presets, self.fallback = what, store, presets, fallback
+        self.current, self.clean, self.write = current, clean, write
+
+    def saved(self):
+        """Saved user profiles: [{id, name, values}]."""
+        try:
+            raw = json.loads(get_setting(self.store + "_profiles") or "[]")
+        except ValueError:
+            return []
+        if not isinstance(raw, list):
+            return []
+        out, seen = [], set()
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            pid = item.get("id")
+            name = str(item.get("name") or "").strip()[:40]
+            if not isinstance(pid, str) or not pid.startswith("p_") or pid in seen or not name:
+                continue
+            seen.add(pid)
+            out.append({"id": pid, "name": name, "values": self.clean(item.get("values"))})
+        return out[:self.LIMIT]
+
+    def find(self, pid):
+        if isinstance(pid, str) and pid in self.presets:
+            return self.presets[pid]
+        return next((p for p in self.saved() if p["id"] == pid), None)
+
+    def default(self):
+        return self.fallback
+
+    def active(self):
+        """Id of the built-in preset or saved profile matching the current values, else 'custom'."""
+        cur = self.current()
+        for p in [*self.presets.values(), *self.saved()]:
+            if self.matches(p, cur):
+                return p["id"]
+        return "custom"
+
+    def matches(self, prof, cur):
+        return all(cur.get(k) == v for k, v in self.clean(prof["values"]).items())
+
+    def apply(self, pid):
+        prof = self.find(pid)
+        if not prof:
+            raise ValueError(f"unknown {self.what} profile '{pid}'")
+        self.write(self.clean(prof["values"]))
+        return prof
+
+    def save(self, name, make_default=False):  # make_default: old clients; no default to set any more
+        clean = re.sub(r"\s+", " ", str(name or "")).strip()[:40]
+        if not clean:
+            raise ValueError("enter a profile name")
+        if any(clean.casefold() == p["name"].casefold() for p in self.presets.values()):
+            raise ValueError(f"'{clean}' is a built-in preset — pick another name")
+        items = self.saved()
+        vals = self.current()
+        existing = next((p for p in items if p["name"].casefold() == clean.casefold()), None)
+        if existing:
+            existing["name"] = clean
+            existing["values"] = vals
+            saved = existing
+        else:
+            if len(items) >= self.LIMIT:
+                raise ValueError(f"up to {self.LIMIT} saved profiles — delete one first")
+            saved = {"id": "p_" + uuid.uuid4().hex[:8], "name": clean, "values": vals}
+            items.append(saved)
+        set_setting(self.store + "_profiles", json.dumps(items))
+        return saved
+
+    def delete(self, pid):
+        items = self.saved()
+        kept = [p for p in items if p["id"] != pid]
+        if len(kept) == len(items):
+            raise ValueError(f"unknown saved profile '{pid}'")
+        set_setting(self.store + "_profiles", json.dumps(kept))
+
+    def set_default(self, pid):
+        """Kept for old clients (routes only grow): checks the id, stores nothing."""
+        if not self.find(pid):
+            raise ValueError(f"unknown {self.what} profile '{pid}'")
+
+    def payload(self, prefix):
+        """The additive settings payload keys: <prefix>_profiles, _profile, _default_profile."""
+        return {prefix + "_profiles": self.saved(), prefix + "_profile": self.active(),
+                prefix + "_default_profile": self.default()}
+
+    def run(self, body):
+        """POST /api/<group>/profile: apply, save, delete, default or reset."""
+        op = body.get("op")
+        if op == "apply":
+            self.apply(body.get("id"))
+        elif op == "save":
+            if "default" in body and not isinstance(body["default"], bool):
+                raise ValueError("'default' must be a boolean")
+            self.save(body.get("name"), make_default=bool(body.get("default")))
+        elif op == "delete":
+            self.delete(body.get("id"))
+        elif op == "default":
+            pid = body.get("id")
+            self.set_default(pid)
+            if body.get("apply") is True:
+                self.apply(pid)
+        elif op == "reset":
+            self.apply(self.default())
+        else:
+            raise ValueError("unknown profile op — use apply, save, delete, default or reset")
 
 
-def delete_sub_profile(pid):
-    items = sub_profiles()
-    kept = [p for p in items if p["id"] != pid]
-    if len(kept) == len(items):
-        raise ValueError(f"unknown saved profile '{pid}'")
-    _write_sub_profiles(kept)
-    if get_setting("mpv_sub_default_profile") == pid:
-        set_setting("mpv_sub_default_profile", "own")
-
-
-def set_default_sub_profile(pid):
-    if not _find_sub_profile(pid):
-        raise ValueError(f"unknown subtitle profile '{pid}'")
-    set_setting("mpv_sub_default_profile", pid)
+SUB_PROFILES = Profiles("subtitle", "mpv_sub", SUB_PRESETS, "own", current_sub_look, _clean_sub_values, _write_sub_values)
+sub_profiles = SUB_PROFILES.saved
+sub_default_profile = SUB_PROFILES.default
+active_sub_profile = SUB_PROFILES.active
+apply_sub_profile = SUB_PROFILES.apply
+save_sub_profile = SUB_PROFILES.save
+delete_sub_profile = SUB_PROFILES.delete
+set_default_sub_profile = SUB_PROFILES.set_default
 
 
 def sub_font():
@@ -421,9 +458,25 @@ def remember_volume(volume):
 # Settings → mpv → Keys. Action → mpv's own default key ("" = none), in the
 # order Settings lists them. Only keys the user moved are bound (by
 # player-mouse.lua), so an untouched action is still mpv's own.
-PLAYER_KEYS = {"pause": "SPACE", "back": "LEFT", "forward": "RIGHT", "vol_up": "0", "vol_down": "9",
-               "mute": "m", "fullscreen": "f", "subs": "j", "audio": "SHARP", "speed_up": "]",
-               "speed_down": "[", "screenshot": "s", "menu": "", "quit": "q"}
+PLAYER_KEYS = {
+    # Playing
+    "pause": "SPACE", "frame_next": ".", "frame_back": ",", "speed_up": "]", "speed_down": "[", "speed_reset": "BS",
+    # Jumping
+    # Skip back/forward jump the Skip length (TODO 298); the rest are fixed.
+    "back": "LEFT", "forward": "RIGHT", "back_1": "Shift+LEFT", "forward_1": "Shift+RIGHT", "back_5": "", "forward_5": "",
+    "back_10": "", "forward_10": "", "back_60": "DOWN", "forward_60": "UP",
+    "chapter_prev": "PGDWN", "chapter_next": "PGUP",
+    # Jump to a point: the start (mpv's Home), then 10 % to 90 % (no keys in mpv)
+    "start": "HOME", **{f"pct_{n}0": "" for n in range(1, 10)},
+    # Episode: skip an opening/ending, finish (Enter's other half), switch
+    # episodes without marking anything watched. Enter itself stays skip-credits.lua's.
+    "skip": "", "finish": "", "prev_ep": "", "next_ep": "",
+    # Sound and tracks
+    "vol_up": "0", "vol_down": "9", "mute": "m", "subs": "j", "subs_toggle": "v", "audio": "SHARP",
+    # Window
+    "fullscreen": "f", "screenshot": "s", "menu": "", "quit": "q"}
+# Each action's second key (TODO 296): mpv's own second ones (p pauses, * and / set the volume).
+PLAYER_KEYS2 = {**{a: "" for a in PLAYER_KEYS}, "pause": "p", "vol_up": "*", "vol_down": "/"}
 _KEY_NAMES = {"SPACE", "ENTER", "TAB", "BS", "DEL", "INS", "HOME", "END", "PGUP", "PGDWN",
               "UP", "DOWN", "LEFT", "RIGHT", "ESC", "SHARP", "MBTN_MID", "MBTN_BACK", "MBTN_FORWARD", *(f"F{n}" for n in range(1, 13))}
 _KEY = re.compile(r"((?:Ctrl|Alt|Shift|Meta)\+)*(.+)\Z")
@@ -439,44 +492,82 @@ def valid_key(key):
     return bool(base) and (base in _KEY_NAMES or (len(base) == 1 and base.isprintable() and not base.isspace() and base != "#"))
 
 
-def key_overrides():
-    """The keys the user moved: action → key."""
-    try:
-        raw = json.loads(get_setting("mpv_keys") or "{}")
-    except ValueError:
-        return {}
+def _moved(raw, defaults):
     if not isinstance(raw, dict):
         return {}
-    return {a: k for a, k in raw.items() if a in PLAYER_KEYS and valid_key(k) and k != PLAYER_KEYS[a]}
+    return {a: k for a, k in raw.items() if a in defaults and valid_key(k) and k != defaults[a]}
+
+
+def _stored(key):
+    try:
+        return json.loads(get_setting(key) or "{}")
+    except ValueError:
+        return {}
+
+
+def key_overrides():
+    """The first keys the user moved: action → key."""
+    return _moved(_stored("mpv_keys"), PLAYER_KEYS)
+
+
+def key2_overrides():
+    """The second keys the user moved: action → key ("" = taken away)."""
+    return _moved(_stored("mpv_keys2"), PLAYER_KEYS2)
 
 
 def player_keys():
-    """Every action's key, the moved ones over mpv's defaults."""
+    """Every action's first key, the moved ones over mpv's defaults."""
     return {**PLAYER_KEYS, **key_overrides()}
 
 
-def set_player_keys(overrides):
-    """Save a whole set of moved keys. Raises ValueError on a bad one."""
-    if not isinstance(overrides, dict):
-        raise ValueError("'mpv_keys' must be an object of action → key")
-    for a, k in overrides.items():
-        if a not in PLAYER_KEYS:
-            raise ValueError("unknown action '%s' — one of: %s" % (a, ", ".join(PLAYER_KEYS)))
-        if not valid_key(k):
-            raise ValueError("'%s' is not a key mpv knows" % k)
-    used = [k for k in {**PLAYER_KEYS, **overrides}.values() if k]
+def player_keys2():
+    """Every action's second key ("" = none)."""
+    return {**PLAYER_KEYS2, **key2_overrides()}
+
+
+def clean_keys(over, over2, take=False):
+    """Both sets of moved keys checked. With `take`, a first key another
+    action's (or its own) second key held takes it from there. Raises
+    ValueError on a bad action or key, or one key on two actions."""
+    for name, part, defaults in (("mpv_keys", over, PLAYER_KEYS), ("mpv_keys2", over2, PLAYER_KEYS2)):
+        if not isinstance(part, dict):
+            raise ValueError("'%s' must be an object of action → key" % name)
+        for a, k in part.items():
+            if a not in defaults:
+                raise ValueError("unknown action '%s' — one of: %s" % (a, ", ".join(defaults)))
+            if not valid_key(k):
+                raise ValueError("'%s' is not a key mpv knows" % k)
+    first = {**PLAYER_KEYS, **over}
+    second = {**PLAYER_KEYS2, **over2}
+    taken = {k for k in first.values() if k}
+    if take:
+        second = {a: ("" if k in taken else k) for a, k in second.items()}
+    used = [k for k in (*first.values(), *second.values()) if k]
     if len(used) != len(set(used)):
         raise ValueError("two actions can't share one key")
-    set_setting("mpv_keys", json.dumps({a: k for a, k in overrides.items() if k != PLAYER_KEYS[a]}))
+    return ({a: k for a, k in first.items() if k != PLAYER_KEYS[a]},
+            {a: k for a, k in second.items() if k != PLAYER_KEYS2[a]})
+
+
+def set_player_keys(overrides, overrides2=None):
+    """Save the whole set of moved first keys (and second keys; left out,
+    the saved ones stay). Raises ValueError on a bad one."""
+    over, over2 = clean_keys(overrides, key2_overrides() if overrides2 is None else overrides2,
+                             take=overrides2 is None)
+    set_setting("mpv_keys", json.dumps(over))
+    set_setting("mpv_keys2", json.dumps(over2))
 
 
 def key_prefs():
-    """What player-mouse.lua binds: the moved keys, and the default keys
-    nothing uses any more (bound to nothing, so the old key stops)."""
-    moved = key_overrides()
-    keys = player_keys()
-    free = sorted({PLAYER_KEYS[a] for a in moved if PLAYER_KEYS[a]} - set(keys.values()))
-    return {"bind": moved, "free": free, "all": keys}
+    """What player-mouse.lua binds: the moved keys (first and second), and
+    the default keys nothing uses any more (bound to nothing, so the old key stops)."""
+    moved, moved2 = key_overrides(), key2_overrides()
+    keys, keys2 = player_keys(), player_keys2()
+    old = {PLAYER_KEYS[a] for a in moved} | {PLAYER_KEYS2[a] for a in moved2}
+    free = sorted({k for k in old if k} - set(keys.values()) - set(keys2.values()))
+    return {"bind": moved, "free": free, "all": keys,
+            # additive (TODO 296): second keys
+            "bind2": {a: k for a, k in moved2.items() if k}, "all2": keys2}
 
 
 def player_prefs():
@@ -493,6 +584,108 @@ def player_look():
     """Which of the hub's player looks is picked (Decision 52)."""
     v = get_setting("mpv_look")
     return v if v in PLAYER_LOOKS else next(iter(PLAYER_LOOKS))
+
+
+# Player profiles (TODO 296): Settings → Player's start, controls, mouse and
+# Keys in one pick, like the subtitle look's.
+PLAYER_MODE_KEYS = ("fullscreen", "design", "smooth")
+PLAYER_CHOICE_KEYS = ("start_volume", "loaded", "thumb", "skip_seconds", "priority", "click", "click_windowed",
+                      "double", "right", "right_double", "wheel")
+
+
+def _player_defaults():
+    return {**{k: MPV_OPTIONS["mpv_" + k][0] for k in PLAYER_MODE_KEYS}, "look": next(iter(PLAYER_LOOKS)),
+            **{k: MPV_CHOICES["mpv_" + k][0] for k in PLAYER_CHOICE_KEYS}}
+
+
+def _player_preset(pid, name, keys=None, keys2=None, **over):
+    """A built-in preset: the defaults with `over` on top, and its Keys
+    (first and second; mpv's own unless given)."""
+    return {"id": pid, "name": name,
+            "values": {**{k: over.get(k, v) for k, v in _player_defaults().items()},
+                       "keys": dict(keys or {}), "keys2": dict(keys2 or {})}}
+
+
+PLAYER_PRESETS = {p["id"]: p for p in (
+    # Everything left to mpv.conf and input.conf.
+    _player_preset("own", "My config", fullscreen="own", design="own", smooth="own", start_volume="own",
+                   priority="config", click="own", click_windowed="own", double="own", right="own",
+                   right_double="own", wheel="own"),
+    # A fresh install (Elias's setup, 2026-11-28): fullscreen, last volume,
+    # these settings win, click pauses, double-click fullscreen, wheel volume.
+    _player_preset("animehub", "Anime Hub"),
+    # Popular players' own shortcuts (TODO 296), from their help pages
+    # (2026-11-28). Where a player has no key for an action, mpv's own stays;
+    # where mpv's own key would clash, the action has none.
+    # YouTube: Space/k pause, ←→ 5 s, j/l 10 s (Skip), , . frames, > < speed, Home/0
+    # start, 1-9 to 10-90 %, Ctrl+←→ chapters, Shift+N/P next/previous video,
+    # ↑↓ volume, m, f, c captions on/off; slim bar.
+    _player_preset("youtube", "YouTube", look="deck",
+                   keys={"back": "j", "forward": "l", "back_5": "LEFT", "forward_5": "RIGHT", "speed_up": ">", "speed_down": "<",
+                         "chapter_prev": "Ctrl+LEFT", "chapter_next": "Ctrl+RIGHT", "vol_up": "UP", "vol_down": "DOWN",
+                         "back_60": "", "forward_60": "", "subs": "", "subs_toggle": "c",
+                         **{f"pct_{n}0": str(n) for n in range(1, 10)}, "prev_ep": "P", "next_ep": "N"},
+                   keys2={"pause": "k", "start": "0"}),
+    # Netflix: Space pause, ←→ 10 s (Skip), ↑↓ volume, m, f, s skips the intro.
+    _player_preset("netflix", "Netflix",
+                   keys={"vol_up": "UP", "vol_down": "DOWN", "back_60": "", "forward_60": "",
+                         "skip": "s", "screenshot": ""}),
+    # Prime Video: Netflix's keys, plus c subtitles and a audio tracks.
+    _player_preset("prime", "Prime Video",
+                   keys={"vol_up": "UP", "vol_down": "DOWN", "back_60": "", "forward_60": "",
+                         "subs": "c", "audio": "a"}),
+    # VLC: Space pause, Shift/Alt/Ctrl+←→ short/10 s (Skip)/1 min jumps, + - = speed,
+    # e next frame, Ctrl+↑↓ volume, m, f, v subtitles, b audio, Shift+S
+    # snapshot, Ctrl+Q quit, n/p next/previous; a bottom bar, a click does nothing.
+    _player_preset("vlc", "VLC", look="deck", click="off", click_windowed="off",
+                   keys={"back": "Alt+LEFT", "forward": "Alt+RIGHT", "back_5": "Shift+LEFT", "forward_5": "Shift+RIGHT",
+                         "back_1": "", "forward_1": "", "back_60": "Ctrl+LEFT", "forward_60": "Ctrl+RIGHT",
+                         "speed_up": "+", "speed_down": "-", "speed_reset": "=", "frame_next": "e",
+                         "vol_up": "Ctrl+UP", "vol_down": "Ctrl+DOWN", "subs": "v", "subs_toggle": "", "audio": "b",
+                         "screenshot": "S", "quit": "Ctrl+q", "next_ep": "n", "prev_ep": "p"},
+                   keys2={"pause": "", "back_5": "LEFT", "forward_5": "RIGHT", "speed_up": "]", "speed_down": "["}),
+    # mpv's plain controls over the hub's.
+    _player_preset("mpv", "Plain mpv", design="off"),
+)}
+
+
+def current_player_setup():
+    """Settings → Player's profile values now, keys included."""
+    return {**{k: mpv_mode("mpv_" + k) for k in PLAYER_MODE_KEYS}, "look": player_look(),
+            **{k: mpv_choice("mpv_" + k) for k in PLAYER_CHOICE_KEYS}, "keys": key_overrides(),
+            "keys2": key2_overrides()}
+
+
+def _clean_player_values(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    out = {}
+    for k, d in _player_defaults().items():
+        v = raw.get(k, d)
+        ok = (v in MPV_MODES if k in PLAYER_MODE_KEYS else v in PLAYER_LOOKS if k == "look"
+              else v in MPV_CHOICES["mpv_" + k][1])
+        out[k] = v if ok else d
+    if "keys" in raw:
+        k1 = raw["keys"] if isinstance(raw["keys"], dict) else {}
+        k2 = raw.get("keys2") if isinstance(raw.get("keys2"), dict) else {}
+        try:
+            out["keys"], out["keys2"] = clean_keys(_moved(k1, PLAYER_KEYS), _moved(k2, PLAYER_KEYS2))
+        except ValueError:
+            out["keys"], out["keys2"] = {}, {}
+    return out
+
+
+def _write_player_values(vals):
+    for k, v in vals.items():
+        if k == "keys":
+            set_player_keys(v, vals.get("keys2", {}))
+        elif k == "keys2":
+            continue
+        else:
+            set_setting("mpv_" + k, v)
+
+
+PLAYER_PROFILES = Profiles("player", "mpv_player", PLAYER_PRESETS, "animehub", current_player_setup,
+                           _clean_player_values, _write_player_values)
 
 
 def mpv_flags():
@@ -654,9 +847,12 @@ def settings_payload():
                 **{key[4:]: mpv_choice(key) for key in MPV_CHOICES},
                 "sub_size": sub_size(), "sub_color": sub_color("mpv_sub_color"),
                 "sub_outline_color": sub_color("mpv_sub_outline_color"), "sub_font": sub_font(),
-                "sub_profiles": sub_profiles(), "sub_profile": active_sub_profile(),
-                "sub_default_profile": sub_default_profile(),
-                "keys": player_keys(), "key_defaults": PLAYER_KEYS},
+                **SUB_PROFILES.payload("sub"),
+                # additive (TODO 296): Settings → Player profiles
+                **PLAYER_PROFILES.payload("player"),
+                "keys": player_keys(), "key_defaults": PLAYER_KEYS,
+                # additive (TODO 296): each action's second key
+                "keys2": player_keys2(), "key2_defaults": PLAYER_KEYS2},
         # additive (Decision 51): the server without the window; only the desktop app can
         "background_ok": background.launcher() is not None,
         "keep_running": config.KEEP_RUNNING,

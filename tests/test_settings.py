@@ -417,7 +417,7 @@ class SettingsRouteTests(unittest.TestCase):
         self.assertEqual(settings.sub_font(), "own")
 
     def test_subtitle_profiles_presets_and_default(self):
-        """Built-in presets, saved user profiles, default selection, and reset."""
+        """Built-in presets, saved user profiles, and reset to the built-in default."""
         self.addCleanup(settings.set_setting, "mpv_sub_profiles", "[]")
         self.addCleanup(settings.set_setting, "mpv_sub_default_profile", "own")
         self.addCleanup(settings.apply_sub_profile, "own")
@@ -439,7 +439,7 @@ class SettingsRouteTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(body["mpv"]["sub_profile"], "custom")
 
-        # Save current custom look as a named default profile.
+        # Save the custom look; an old client's "default" flag is accepted but sets nothing.
         code, body = self.post({"op": "save", "name": "Late night", "default": True}, "/api/subtitles/profile")
         self.assertEqual(code, 200)
         saved = body["mpv"]["sub_profiles"]
@@ -447,18 +447,19 @@ class SettingsRouteTests(unittest.TestCase):
         pid = saved[0]["id"]
         self.assertEqual(saved[0]["name"], "Late night")
         self.assertEqual(body["mpv"]["sub_profile"], pid)
-        self.assertEqual(body["mpv"]["sub_default_profile"], pid)
+        self.assertEqual(body["mpv"]["sub_default_profile"], "own")
+        code, body = self.post({"op": "default", "id": pid}, "/api/subtitles/profile")
+        self.assertEqual((code, body["mpv"]["sub_default_profile"]), (200, "own"))
 
-        # Switch to another preset, then reset -> restores "Late night" default!
+        # Another preset, then the saved one comes back; reset goes to My config.
         code, body = self.post({"op": "apply", "id": "boxed"}, "/api/subtitles/profile")
         self.assertEqual((code, body["mpv"]["sub_profile"]), (200, "boxed"))
+        code, body = self.post({"op": "apply", "id": pid}, "/api/subtitles/profile")
+        self.assertEqual((body["mpv"]["sub_profile"], body["mpv"]["sub_color"], body["mpv"]["sub_size"]), (pid, "#ff99aa", "46"))
         code, body = self.post({"op": "reset"}, "/api/subtitles/profile")
-        self.assertEqual(code, 200)
-        self.assertEqual(body["mpv"]["sub_profile"], pid)
-        self.assertEqual(body["mpv"]["sub_color"], "#ff99aa")
-        self.assertEqual(body["mpv"]["sub_size"], "46")
+        self.assertEqual((code, body["mpv"]["sub_profile"]), (200, "own"))
 
-        # Deleting the default profile falls default back to "own".
+        # Deleting a saved profile.
         code, body = self.post({"op": "delete", "id": pid}, "/api/subtitles/profile")
         self.assertEqual(code, 200)
         self.assertEqual(body["mpv"]["sub_profiles"], [])
@@ -469,30 +470,170 @@ class SettingsRouteTests(unittest.TestCase):
                     {"op": "apply", "id": "nope"}, {"op": "delete", "id": "animehub"}, {"op": "weird"}):
             self.assertEqual(self.post(bad, "/api/subtitles/profile")[0], 400, bad)
 
+    def test_player_profiles_presets_keys_and_default(self):
+        """Settings -> Player profiles (TODO 296): presets and saved profiles both set the Keys."""
+        self.addCleanup(settings.set_setting, "mpv_player_profiles", "[]")
+        self.addCleanup(settings.set_setting, "mpv_player_default_profile", "animehub")
+        self.addCleanup(settings.set_setting, "mpv_keys", "{}")
+        self.addCleanup(settings.set_setting, "mpv_keys2", "{}")
+        self.addCleanup(settings.apply_sub_profile, "own")
+        url = "/api/player/profile"
+
+        # A fresh setup is the Anime Hub preset, which is also the default.
+        self.addCleanup(settings.PLAYER_PROFILES.apply, "animehub")
+        body = self.get("/api/settings")
+        self.assertEqual((body["mpv"]["player_profile"], body["mpv"]["player_default_profile"]), ("animehub", "animehub"))
+        self.assertEqual(body["mpv"]["player_profiles"], [])
+
+        # A moved key is "custom"; a preset puts every key back to mpv's own.
+        code, body = self.post({"mpv_keys": {"pause": "p"}})
+        self.assertEqual((code, body["mpv"]["player_profile"]), (200, "custom"))
+        code, body = self.post({"op": "apply", "id": "animehub"}, url)
+        self.assertEqual(code, 200)
+        m = body["mpv"]
+        self.assertEqual((m["player_profile"], m["fullscreen"], m["start_volume"], m["design"], m["look"], m["smooth"],
+                          m["loaded"], m["skip_seconds"], m["priority"], m["click"], m["double"], m["right"],
+                          m["right_double"], m["wheel"]),
+                         ("animehub", "on", "last", "on", "soft", "on", "on", "10", "settings", "pause", "fullscreen",
+                          "menu", "off", "volume"))
+        self.assertEqual(m["keys"], settings.PLAYER_KEYS)
+        self.post({"mpv_keys": {"pause": "p"}})
+        code, body = self.post({"op": "apply", "id": "own"}, url)
+        m = body["mpv"]
+        self.assertEqual({m[k] for k in ("fullscreen", "design", "smooth", "start_volume", "click", "double", "right",
+                                         "right_double", "wheel")}, {"own"})
+        self.assertEqual((m["player_profile"], m["priority"], m["keys"]["pause"]), ("own", "config", "SPACE"))
+        code, body = self.post({"op": "apply", "id": "animehub"}, url)
+        self.assertEqual(body["mpv"]["player_profile"], "animehub")
+
+        # Tweaking a choice and a key is "custom"; saving keeps the keys with it.
+        code, body = self.post({"mpv_skip_seconds": "30", "mpv_keys": {"pause": "p"}})
+        self.assertEqual(body["mpv"]["player_profile"], "custom")
+        code, body = self.post({"op": "save", "name": "Desk"}, url)
+        self.assertEqual(code, 200)
+        saved = body["mpv"]["player_profiles"]
+        self.assertEqual([p["name"] for p in saved], ["Desk"])
+        pid = saved[0]["id"]
+        self.assertEqual(saved[0]["values"]["keys"], {"pause": "p"})
+        self.assertEqual((body["mpv"]["player_profile"], body["mpv"]["player_default_profile"]), (pid, "animehub"))
+
+        # Plain mpv clears the keys; picking Desk brings its keys back.
+        code, body = self.post({"op": "apply", "id": "mpv"}, url)
+        self.assertEqual((body["mpv"]["player_profile"], body["mpv"]["design"], body["mpv"]["keys"]["pause"]), ("mpv", "off", "SPACE"))
+        code, body = self.post({"op": "apply", "id": pid}, url)
+        m = body["mpv"]
+        self.assertEqual((m["player_profile"], m["skip_seconds"], m["design"], m["keys"]["pause"]), (pid, "30", "on", "p"))
+        self.assertEqual(settings.mpv_choice("mpv_skip_seconds"), "30")
+
+        # Subtitle profiles are their own: applying one leaves the player alone.
+        self.post({"op": "apply", "id": "boxed"}, "/api/subtitles/profile")
+        self.assertEqual(settings.PLAYER_PROFILES.active(), pid)
+
+        # Reset always goes to Anime Hub; deleting a saved one; bad requests are refused.
+        code, body = self.post({"op": "reset"}, url)
+        self.assertEqual(body["mpv"]["player_profile"], "animehub")
+        self.post({"op": "apply", "id": pid}, url)
+        code, body = self.post({"op": "delete", "id": pid}, url)
+        self.assertEqual((body["mpv"]["player_profiles"], body["mpv"]["player_default_profile"]), ([], "animehub"))
+        for bad in ({"op": "save", "name": "Plain mpv"}, {"op": "save", "name": ""}, {"op": "apply", "id": "boxed"},
+                    {"op": "apply", "id": "window"}, {"op": "apply", "id": "hub"},
+                    {"op": "delete", "id": "animehub"}, {"op": "save", "name": "x", "default": "yes"}, {"op": "nope"}):
+            self.assertEqual(self.post(bad, url)[0], 400, bad)
+
+    def test_player_presets_after_popular_players(self):
+        """YouTube, Netflix, Prime Video and VLC presets (TODO 296): valid keys, distinct, and they apply."""
+        self.addCleanup(settings.set_setting, "mpv_keys", "{}")
+        self.addCleanup(settings.set_setting, "mpv_keys2", "{}")
+        self.addCleanup(settings.PLAYER_PROFILES.apply, "animehub")
+        cleaned = [settings._clean_player_values(p["values"]) for p in settings.PLAYER_PRESETS.values()]
+        for p, vals in zip(settings.PLAYER_PRESETS.values(), cleaned):
+            self.assertEqual(vals, p["values"], p["id"])  # nothing a preset sets is thrown away
+            self.assertEqual(cleaned.count(vals), 1, p["id"])
+        url = "/api/player/profile"
+        code, body = self.post({"op": "apply", "id": "youtube"}, url)
+        m = body["mpv"]
+        self.assertEqual((code, m["player_profile"], m["fullscreen"], m["look"]), (200, "youtube", "on", "deck"))
+        k, k2 = m["keys"], m["keys2"]
+        self.assertEqual((k["pause"], k2["pause"], k["back_5"], k["back"], k["forward"], k["back_10"], k["start"], k2["start"]),
+                         ("SPACE", "k", "LEFT", "j", "l", "", "HOME", "0"))  # j/l are Skip (10 s), ← → fixed 5 s
+        self.assertEqual((k["vol_up"], k["forward_60"], k["subs_toggle"], k["subs"], k["speed_up"]), ("UP", "", "c", "", ">"))
+        self.assertEqual([k[f"pct_{n}0"] for n in range(1, 10)], [str(n) for n in range(1, 10)])
+        self.assertEqual((k["next_ep"], k["prev_ep"]), ("N", "P"))
+        code, body = self.post({"op": "apply", "id": "netflix"}, url)
+        k = body["mpv"]["keys"]
+        self.assertEqual((body["mpv"]["player_profile"], k["back"], k["forward"], body["mpv"]["skip_seconds"]), ("netflix", "LEFT", "RIGHT", "10"))
+        self.assertEqual((k["skip"], k["screenshot"]), ("s", ""))  # Netflix's S skips the intro
+        code, body = self.post({"op": "apply", "id": "prime"}, url)
+        self.assertEqual((body["mpv"]["player_profile"], body["mpv"]["keys"]["audio"], body["mpv"]["keys"]["subs"]), ("prime", "a", "c"))
+        code, body = self.post({"op": "apply", "id": "vlc"}, url)
+        m = body["mpv"]
+        self.assertEqual((m["player_profile"], m["click"], m["click_windowed"], m["keys"]["quit"], m["keys"]["back_60"], m["keys"]["back"], m["keys2"]["back_5"], m["keys2"]["pause"]),
+                         ("vlc", "off", "off", "Ctrl+q", "Ctrl+LEFT", "Alt+LEFT", "LEFT", ""))
+        prefs = settings.key_prefs()
+        self.assertEqual(prefs["bind2"]["back_5"], "LEFT")
+        self.assertIn("0", prefs["free"])  # VLC moved volume to Ctrl+↑↓, so 0 stops
+        self.assertNotIn("LEFT", prefs["free"])  # still Back 5 s, as the second key
+
+    def test_second_keys(self):
+        """Each action has a second key (TODO 296): mpv's own (p, *, /) to start, movable, clashes refused."""
+        self.addCleanup(self.post, {"mpv_keys": {}, "mpv_keys2": {}})
+        body = self.get("/api/settings")["mpv"]
+        self.assertEqual((body["keys2"]["pause"], body["keys2"]["vol_up"], body["key2_defaults"]["back_10"]), ("p", "*", ""))
+        code, body = self.post({"mpv_keys2": {"pause": "k", "forward_10": "l"}})
+        self.assertEqual((code, body["mpv"]["keys2"]["pause"], body["mpv"]["keys2"]["forward_10"]), (200, "k", "l"))
+        self.assertEqual(settings.key_prefs()["bind2"], {"pause": "k", "forward_10": "l"})
+        self.assertIn("p", settings.key_prefs()["free"])
+        for bad in ({"pause": "m"}, {"pause": "SPACE"}, {"nope": "x"}, {"pause": 5}):
+            self.assertEqual(self.post({"mpv_keys2": bad})[0], 400, bad)
+        # Sending only first keys keeps the saved second ones.
+        code, body = self.post({"mpv_keys": {"mute": "Ctrl+m"}})
+        self.assertEqual((code, body["mpv"]["keys2"]["pause"]), (200, "k"))
+
+    def test_player_profile_values_are_cleaned(self):
+        """A stored profile with broken values applies safe ones, never two actions on one key."""
+        self.addCleanup(settings.set_setting, "mpv_player_profiles", "[]")
+        self.addCleanup(settings.set_setting, "mpv_keys", "{}")
+        self.addCleanup(settings.PLAYER_PROFILES.apply, "animehub")
+        settings.set_setting("mpv_player_profiles", json.dumps([
+            {"id": "p_bad", "name": "Broken", "values": {"fullscreen": "maybe", "look": "nope", "click": "menu",
+                                                          "keys": {"pause": "f", "quit": "x"}}},
+            {"id": "evil", "name": "No prefix", "values": {}}]))
+        saved = settings.PLAYER_PROFILES.saved()
+        self.assertEqual([p["id"] for p in saved], ["p_bad"])
+        vals = saved[0]["values"]
+        self.assertEqual((vals["fullscreen"], vals["look"], vals["click"], vals["keys"]), ("on", "soft", "menu", {}))
+        settings.PLAYER_PROFILES.apply("p_bad")
+        self.assertEqual(settings.key_overrides(), {})
+        self.assertEqual(settings.PLAYER_PROFILES.active(), "p_bad")
+
     def test_player_look_reads_skip_and_mouse(self):
-        self.addCleanup(self.post, {"mpv_skip_seconds": "10", "mpv_click": "own", "mpv_click_windowed": "own", "mpv_wheel": "own", "mpv_right": "menu", "mpv_right_double": "own", "mpv_priority": "config", "mpv_thumb": "all"})
-        self.assertEqual(settings.player_prefs(), {"skip": 10, "click": "own", "click_windowed": "own", "double": "own", "wheel": "own", "right": "menu", "right_double": "own", "priority": "config", "loaded": "on", "thumb": "all", "keys": settings.player_prefs()["keys"]})
+        self.addCleanup(self.post, {"mpv_skip_seconds": "10", "mpv_click": "pause", "mpv_click_windowed": "pause", "mpv_double": "fullscreen", "mpv_wheel": "volume", "mpv_right": "menu", "mpv_right_double": "off", "mpv_priority": "settings", "mpv_thumb": "all"})
+        # Defaults are the Anime Hub player profile (TODO 296).
+        self.assertEqual(settings.player_prefs(), {"skip": 10, "click": "pause", "click_windowed": "pause", "double": "fullscreen", "wheel": "volume", "right": "menu", "right_double": "off", "priority": "settings", "loaded": "on", "thumb": "all", "keys": settings.player_prefs()["keys"]})
         self.post({"mpv_skip_seconds": "30", "mpv_click": "pause", "mpv_click_windowed": "off", "mpv_wheel": "seek", "mpv_right": "fullscreen", "mpv_right_double": "pause", "mpv_priority": "settings", "mpv_thumb": "local"})
-        self.assertEqual(settings.player_prefs(), {"skip": 30, "click": "pause", "click_windowed": "off", "double": "own", "wheel": "seek", "right": "fullscreen", "right_double": "pause", "priority": "settings", "loaded": "on", "thumb": "local", "keys": settings.player_prefs()["keys"]})
+        self.assertEqual(settings.player_prefs(), {"skip": 30, "click": "pause", "click_windowed": "off", "double": "fullscreen", "wheel": "seek", "right": "fullscreen", "right_double": "pause", "priority": "settings", "loaded": "on", "thumb": "local", "keys": settings.player_prefs()["keys"]})
         self.assertEqual(self.post({"mpv_right": "nope"})[0], 400)
         self.assertEqual(self.post({"mpv_click_windowed": "nope"})[0], 400)
         self.assertEqual(self.post({"mpv_click": "menu", "mpv_click_windowed": "pause", "mpv_double": "pause"})[0], 200)  # one list for all five
-        self.addCleanup(self.post, {"mpv_double": "own"})
+        self.addCleanup(self.post, {"mpv_double": "fullscreen"})
 
     def test_player_keys_move_and_free_the_old_key(self):
         """Settings → mpv → Keys: only moved keys are kept and bound; a
         default key nothing uses any more is bound to nothing."""
         self.addCleanup(self.post, {"mpv_keys": {}})
-        self.assertEqual(settings.player_prefs()["keys"], {"bind": {}, "free": [], "all": settings.PLAYER_KEYS})
+        self.addCleanup(self.post, {"mpv_keys2": {}})
+        self.assertEqual(settings.player_prefs()["keys"], {"bind": {}, "free": [], "all": settings.PLAYER_KEYS,
+                                                           "bind2": {}, "all2": settings.PLAYER_KEYS2})
         self.assertEqual(self.post({"mpv_keys": {"pause": "p", "menu": "Ctrl+m", "fullscreen": "f"}})[0], 200)
         keys = settings.player_prefs()["keys"]
         self.assertEqual(keys["bind"], {"pause": "p", "menu": "Ctrl+m"})  # f is fullscreen's own: not stored
+        self.assertEqual(settings.player_keys2()["pause"], "")  # p was pause's second key: the first one took it
         self.assertEqual(keys["free"], ["SPACE"])
         self.assertEqual(keys["all"]["pause"], "p")
         status, body = self.post({"mpv_keys": {"fullscreen": "", "pause": "f"}})
         self.assertEqual(status, 200)
         self.assertEqual(body["mpv"]["keys"]["fullscreen"], "")
-        self.assertEqual(settings.player_prefs()["keys"]["free"], ["SPACE"])  # f is pause's now
+        self.assertEqual(settings.player_prefs()["keys"]["free"], ["SPACE", "p"])  # f is pause's now; p went with the move
         for bad in ({"pause": "m"}, {"nope": "x"}, {"pause": "two words"}, {"pause": "#"}, ["p"], {"pause": 5}):
             self.assertEqual(self.post({"mpv_keys": bad})[0], 400, bad)
         self.assertEqual(settings.player_keys()["pause"], "f")  # a refused set changes nothing

@@ -1093,13 +1093,14 @@ class Handler(BaseHTTPRequestHandler):
                 if key in body and body[key] not in allowed:
                     self._bad("'%s' must be one of: %s" % (key, ", ".join(allowed)))
                     return
-            if not any(key in body for key in (*keys, *choices, "mpv_keys", *custom_sub)):
-                self._bad("nothing to change — send one of: %s" % ", ".join((*keys, *choices, "mpv_keys", *custom_sub)))
+            if not any(key in body for key in (*keys, *choices, "mpv_keys", "mpv_keys2", *custom_sub)):
+                self._bad("nothing to change — send one of: %s" % ", ".join((*keys, *choices, "mpv_keys", "mpv_keys2", *custom_sub)))
                 return
-            if "mpv_keys" in body:
-                # Settings → mpv → Keys: the whole set of moved keys.
+            if "mpv_keys" in body or "mpv_keys2" in body:
+                # Settings → mpv → Keys: the whole set of moved keys (first, and second: TODO 296).
                 try:
-                    settings.set_player_keys(body["mpv_keys"])
+                    settings.set_player_keys(body["mpv_keys"] if "mpv_keys" in body else settings.key_overrides(),
+                                             body.get("mpv_keys2"))
                 except ValueError as e:
                     self._bad(str(e))
                     return
@@ -1151,27 +1152,11 @@ class Handler(BaseHTTPRequestHandler):
                         lengths.turned_on()
             self.send_json({"ok": True, **settings.settings_payload(), "phone": self.remote_device is not None or system.ANDROID,
                             "fonts": fonts.all_fonts()})
-        elif route == "/api/subtitles/profile":
-            # Built-in presets + user-saved subtitle look profiles (TODO 290).
-            op = body.get("op")
+        elif route in ("/api/subtitles/profile", "/api/player/profile"):
+            # Built-in presets + user-saved profiles: the subtitle look (TODO 290)
+            # and Settings → Player (TODO 296).
             try:
-                if op == "apply":
-                    settings.apply_sub_profile(body.get("id"))
-                elif op == "save":
-                    if "default" in body and not isinstance(body["default"], bool):
-                        raise ValueError("'default' must be a boolean")
-                    settings.save_sub_profile(body.get("name"), make_default=bool(body.get("default")))
-                elif op == "delete":
-                    settings.delete_sub_profile(body.get("id"))
-                elif op == "default":
-                    pid = body.get("id")
-                    settings.set_default_sub_profile(pid)
-                    if body.get("apply") is True:
-                        settings.apply_sub_profile(pid)
-                elif op == "reset":
-                    settings.apply_sub_profile(settings.sub_default_profile())
-                else:
-                    raise ValueError("unknown profile op — use apply, save, delete, default or reset")
+                (settings.SUB_PROFILES if route == "/api/subtitles/profile" else settings.PLAYER_PROFILES).run(body)
             except ValueError as e:
                 self._bad(str(e))
                 return

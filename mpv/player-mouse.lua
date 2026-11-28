@@ -85,8 +85,38 @@ local ACTIONS = {
     fullscreen = { "cycle", "fullscreen" }, subs = { "cycle", "sub" }, audio = { "cycle", "audio" },
     speed_up = { "multiply", "speed", "1.1" }, speed_down = { "multiply", "speed", "0.9090909" },
     screenshot = { "screenshot" }, menu = { "script-message", "anime-hub-menu" }, quit = { "quit" },
+    -- TODO 296: the rest of mpv's own keys, and fixed 5 s / 10 s jumps beside Skip.
+    frame_next = { "frame-step" }, frame_back = { "frame-back-step" }, speed_reset = { "set", "speed", "1" },
+    back_1 = { "seek", "-1", "relative+exact" }, forward_1 = { "seek", "1", "relative+exact" },
+    back_5 = { "seek", "-5" }, forward_5 = { "seek", "5" },
+    back_10 = { "seek", "-10" }, forward_10 = { "seek", "10" },
+    back_60 = { "seek", "-60" }, forward_60 = { "seek", "60" },
+    chapter_prev = { "add", "chapter", "-1" }, chapter_next = { "add", "chapter", "1" },
+    start = { "seek", "0", "absolute" }, subs_toggle = { "cycle", "sub-visibility" },
+    -- Opening/ending skip and finish go to skip-credits.lua, as its button and Enter do.
+    skip = { "script-message", "anime-hub-skip-click" }, finish = { "script-message", "anime-hub-finish" },
 }
-local REPEATS = { back = true, forward = true, vol_up = true, vol_down = true, speed_up = true, speed_down = true }
+for n = 1, 9 do ACTIONS["pct_" .. n .. "0"] = { "seek", tostring(n * 10), "absolute-percent" } end
+
+-- Previous/next episode: the season's list the hub sends (anime-hub-info),
+-- switched like a pick in the Episodes list, so nothing is marked watched.
+local season = { episodes = {}, current = nil }
+local function step_episode(d)
+    for i, e in ipairs(season.episodes) do
+        if e.id == season.current then
+            local to = season.episodes[i + d]
+            if to then mp.commandv("script-message", "anime-hub-go", tostring(to.id))
+            else mp.osd_message(d > 0 and "This is the season's last episode" or "This is the season's first episode") end
+            return
+        end
+    end
+end
+ACTIONS.next_ep = function() step_episode(1) end
+ACTIONS.prev_ep = function() step_episode(-1) end
+local REPEATS = { back = true, forward = true, vol_up = true, vol_down = true, speed_up = true, speed_down = true,
+    frame_next = true, frame_back = true, back_1 = true, forward_1 = true, back_5 = true, forward_5 = true,
+    back_10 = true, forward_10 = true,
+    back_60 = true, forward_60 = true }
 local key_names = {}
 local unpack_ = table.unpack or unpack
 
@@ -99,29 +129,35 @@ local function apply_keys(keys)
         bind(key, name, function() end)
         key_names[#key_names + 1] = name
     end
-    local moved = type(keys.bind) == "table" and keys.bind or {}
+    -- Skip back/forward follow the skip length (TODO 298), so their first
+    -- keys are bound even when not moved (a plain ← in mpv would go 5 s).
+    local first = {}
+    for action, key in pairs(type(keys.bind) == "table" and keys.bind or {}) do first[action] = key end
     local all = type(keys.all) == "table" and keys.all or {}
-    local wanted = {}
-    for action, key in pairs(moved) do wanted[action] = key end
     for _, action in ipairs({ "back", "forward" }) do
-        if wanted[action] == nil then wanted[action] = all[action] end
+        if first[action] == nil then first[action] = all[action] end
     end
-    for action, key in pairs(wanted) do
-        local cmd = ACTIONS[action]
-        if cmd and type(key) == "string" and key ~= "" then
-            local name = "hub-key-" .. action
-            if action == "back" or action == "forward" then
-                cmd = { "seek", cmd[2] .. step }
+    for slot, set in ipairs({ first, type(keys.bind2) == "table" and keys.bind2 or {} }) do
+        for action, key in pairs(set) do
+            local cmd = ACTIONS[action]
+            if cmd and type(key) == "string" and key ~= "" then
+                local name = "hub-key" .. (slot == 2 and "2-" or "-") .. action
+                if action == "back" or action == "forward" then
+                    cmd = { "seek", cmd[2] .. step }
+                end
+                bind(key, name, type(cmd) == "function" and cmd or function() mp.commandv(unpack_(cmd)) end,
+                    { repeatable = REPEATS[action] or false })
+                key_names[#key_names + 1] = name
             end
-            bind(key, name, function() mp.commandv(unpack_(cmd)) end,
-                { repeatable = REPEATS[action] or false })
-            key_names[#key_names + 1] = name
         end
     end
 end
 
 mp.register_script_message("anime-hub-info", function(raw)
     local data = utils.parse_json(raw or "")
+    if type(data) == "table" and type(data.episodes) == "table" then
+        season.episodes, season.current = data.episodes, data.current
+    end
     if type(data) == "table" and type(data.prefs) == "table" then
         apply(data.prefs)
         apply_keys(data.prefs.keys)
