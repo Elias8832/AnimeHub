@@ -376,7 +376,7 @@ class WeekSection(unittest.TestCase):
         # this page's keys come from the buttons really on screen, not a fixed list
         self.assertIn("const on = (sel) => { const b = $(`#app ${sel}`); return b && !b.disabled ? b : null; };", APP)
         # the player column shows your own mpv keys, as caps you press
-        self.assertIn("[l, mpvCaps(m.keys[a])]", APP)
+        self.assertIn("[m.keys[a], m.keys2?.[a]].filter(Boolean).map((k) => keyCaps(mpvCaps(k)))", APP)
         self.assertIn('data-a="setgo" data-t="player"', APP)
         self.assertIn('if (inInput || S.menu === "keys") return;', APP)  # no moving around behind the sheet
         self.assertNotIn("keysPop", APP)
@@ -1708,14 +1708,15 @@ class SubtitleSettingsUI(unittest.TestCase):
     def test_subtitle_look_rows_and_live_preview(self):
         fn = APP[APP.index("function subsGroup("):APP.index("function skipGroup(")]
         for row in ('"Preferred audio"', '"Preferred subtitles"', '"Hide [SDH] cues"',
-                    '"Profile"', '"Styled subtitles"', '"Font"', '"Size"', '"Bold"', '"Colour"',
+                    '"Styled subtitles"', '"Font"', '"Size"', '"Bold"', '"Colour"',
                     '"Outline"', '"Outline colour"', '"Edge softness"', '"Line spacing"',
                     '"Background"', '"Position"'):
             self.assertIn(f"srow({row},", fn)
         self.assertIn("${subPreview(m)}", fn)
-        self.assertIn('data-a="subreset"', fn)
+        self.assertIn("${pf.reset}", fn)
+        self.assertIn('profileRow("sub", m)', fn)
         self.assertIn('data-a="fontpick"', fn)
-        self.assertIn("function subProfileSavePop(", APP)
+        self.assertIn("function profileSavePop(", APP)
         self.assertIn('"__custom__", "Save current…"', APP)
         self.assertIn('"__custom__", "Custom colour…"', APP)
         self.assertIn('"__custom__", "Custom size…"', APP)
@@ -1731,6 +1732,87 @@ class SubtitleSettingsUI(unittest.TestCase):
         self.assertIn(".subprev .sp-bgs{", CSS)
         self.assertIn('data-a="subbg"', APP)
         self.assertIn('g.querySelectorAll(".sub,.pairbox,.dirpick,.subprev")', APP)
+
+
+class PlayerProfilesUI(unittest.TestCase):
+    """Settings -> Player gets the subtitle look's profile row (TODO 296)."""
+
+    def test_player_profile_row_shares_the_subtitle_parts(self):
+        fn = APP[APP.index("function playerGroup("):APP.index("const PLAYER_PRESET_LIST")]
+        self.assertIn('profileRow("player", m)', fn)
+        self.assertIn("${pf.row}", fn)
+        self.assertIn("${pf.reset}", fn)
+        self.assertIn('url: "/api/player/profile"', APP)
+        self.assertIn('pick(`${PROFILES[kind].what[0].toUpperCase()}', APP)
+        self.assertIn('sel.dataset.a === "pf" ? profileSavePop(sel.dataset.k, sel)', APP)
+        self.assertNotIn("Set as default", APP)  # removed (Elias, 2026-11-28): Reset always goes to the built-in default
+        for a in ("pf:", "pfsave:", "pfdel:", "pfreset:"):
+            self.assertIn(f"  {a} (", APP)
+        self.assertIn('["Profile", "player",', APP)
+        self.assertIn('["youtube", "YouTube"], ["netflix", "Netflix"], ["prime", "Prime Video"], ["vlc", "VLC"]', APP)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_profile_row_evaluates(self):
+        parts = APP[APP.index("const PROFILES = {"):APP.index("function profileSavePop(")]
+        r = run_js(f"""S.settings = {{ mpv: {{}} }};
+const esc = (x) => String(x);
+const srow = (t, h, c) => `[${{t}}|${{h}}|${{c}}]`;
+const pick = (label, act, k, opts, cur) => `${{label}}:${{act}}:${{k}}:${{cur}}:${{opts.map((o) => o[0]).join(",")}}`;
+const SUB_PRESET_LIST = [["own", "My config"], ["animehub", "Anime Hub"]];
+const PLAYER_PRESET_LIST = [["own", "My config"], ["animehub", "Anime Hub"], ["mpv", "Plain mpv"]];
+{parts}
+return {{ fresh: profileRow("player", {{}}),
+  tweaked: profileRow("player", {{ player_profile: "custom", player_default_profile: "animehub", player_profiles: [] }}),
+  saved: profileRow("player", {{ player_profile: "p_1", player_default_profile: "animehub", player_profiles: [{{ id: "p_1", name: "Desk" }}] }}) }};""")
+        self.assertIn("Player profile:pf:player:animehub:own,animehub,mpv,__custom__", r["fresh"]["row"])
+        self.assertEqual(r["fresh"]["reset"], "")
+        self.assertIn(":custom:own,animehub,mpv,custom,__custom__", r["tweaked"]["row"])
+        self.assertIn('data-a="pfsave" data-v="player"', r["tweaked"]["row"])
+        self.assertIn("Reset to Anime Hub", r["tweaked"]["reset"])
+        self.assertIn('data-a="pfdel" data-v="player"', r["saved"]["row"])
+        self.assertNotIn("pfdef", r["saved"]["row"])
+        self.assertIn("Reset to Anime Hub", r["saved"]["reset"])
+
+
+class PlayerKeysTwoSlotsUI(unittest.TestCase):
+    """Settings -> Player -> Keys (TODO 296): 27 actions in 4 groups, a second key each."""
+
+    def actions(self):
+        groups = APP[APP.index("const HK_GROUPS = ["):APP.index("const HK_SHOWN = {")]
+        if shutil.which("node"):
+            return run_js(groups + "\nreturn HK_ACTIONS.map(([a]) => a);")
+        ids = re.findall(r'\["([a-z_0-9]+)", "[^"]+"\]', groups)
+        return ids + [f"pct_{n}0" for n in range(1, 10)]
+
+    def test_groups_cover_every_server_action(self):
+        from animehub import settings
+        self.assertEqual(sorted(self.actions()), sorted(settings.PLAYER_KEYS))
+        self.assertEqual(set(settings.PLAYER_KEYS2), set(settings.PLAYER_KEYS))
+        self.assertIn('data-a="hkclear"', APP)
+        self.assertNotIn('data-a="hkreset', APP)  # no per-key undo or Reset all keys: the profile resets
+        self.assertIn("api(\"/api/settings\", { mpv_keys: over[0], mpv_keys2: over[1] })", APP)
+        self.assertIn(".hkx{position:absolute;", CSS)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_taking_and_clearing_slots(self):
+        from animehub import settings
+        consts = APP[APP.index("const HK_GROUPS = ["):APP.index("function hkGroup(")]
+        logic = APP[APP.index("function hkMoved() {"):APP.index("/* A mouse button while waiting:")]
+        r = run_js(f"""S.settings = {{ mpv: {{ keys: {json.dumps(settings.PLAYER_KEYS)}, keys2: {json.dumps(settings.PLAYER_KEYS2)},
+  key_defaults: {json.dumps(settings.PLAYER_KEYS)}, key2_defaults: {json.dumps(settings.PLAYER_KEYS2)} }} }};
+{consts}
+{logic}
+const a = hkMoved(); const noteA = hkPut(a, "forward_10", 2, "l");
+const b = hkMoved(); const noteB = hkPut(b, "back_10", 1, "m");
+const c = hkMoved(); hkPut(c, "pause", 1, "p");
+const d = hkMoved(); hkPut(d, "pause", 2, "");
+return {{ a, noteA, b, noteB, c, d }};""")
+        self.assertEqual(r["a"], [{}, {"forward_10": "l"}])
+        self.assertEqual(r["noteA"], "")
+        self.assertEqual(r["b"], [{"back_10": "m", "mute": ""}, {}])  # m was Mute's
+        self.assertEqual(r["noteB"], "m was Mute — that has no key now")
+        self.assertEqual(r["c"], [{"pause": "p"}, {"pause": ""}])  # its own second key gives p up
+        self.assertEqual(r["d"], [{}, {"pause": ""}])
 
 
 class AniCliUpgradeNoticeUI(unittest.TestCase):

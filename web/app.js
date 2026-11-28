@@ -4762,9 +4762,19 @@ const MPVMODES = [["on", "On"], ["off", "Off"], ["own", "My config"]];
 const mpvSeg = (m, k, label) => mpick(m, k, label, MPVMODES);
 /* Player keys: click a key, press a new one. Only moved keys
    are saved; the player binds them, input.conf still wins. */
-const HK_ACTIONS = [["pause", "Play / pause"], ["back", "Back 5 s"], ["forward", "Forward 5 s"], ["vol_up", "Volume up"], ["vol_down", "Volume down"],
-  ["mute", "Mute"], ["fullscreen", "Fullscreen"], ["subs", "Next subtitles"], ["audio", "Next audio"], ["speed_up", "Faster"], ["speed_down", "Slower"],
-  ["screenshot", "Screenshot"], ["menu", "Open the menu"], ["quit", "Close the player"]];
+/* TODO 296: mpv's other default keys, 10 s jumps, and a second key each. */
+const HK_GROUPS = [
+  ["Playing", [["pause", "Play / pause"], ["frame_next", "Next frame"], ["frame_back", "Previous frame"], ["speed_up", "Faster"], ["speed_down", "Slower"], ["speed_reset", "Normal speed"]]],
+  ["Jumping", [["back_1", "Back 1 s"], ["forward_1", "Forward 1 s"], ["back", "Back 5 s"], ["forward", "Forward 5 s"], ["back_10", "Back 10 s"], ["forward_10", "Forward 10 s"],
+    ["back_60", "Back 1 min"], ["forward_60", "Forward 1 min"], ["chapter_prev", "Previous chapter"], ["chapter_next", "Next chapter"]]],
+  ["Jump to a point", [["start", "Back to the start"], ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`pct_${n}0`, `${n}0 %`])]],
+  ["Episode", [["skip", "Skip opening or ending"], ["finish", "Finish episode"], ["prev_ep", "Previous episode"], ["next_ep", "Next episode"]]],
+  ["Sound and tracks", [["vol_up", "Volume up"], ["vol_down", "Volume down"], ["mute", "Mute"], ["subs", "Next subtitles"], ["subs_toggle", "Subtitles on / off"], ["audio", "Next audio"]]],
+  ["Window", [["fullscreen", "Fullscreen"], ["screenshot", "Screenshot"], ["menu", "Open the menu"], ["quit", "Close the player"]]],
+];
+const HK_ACTIONS = HK_GROUPS.flatMap(([, list]) => list);
+/* Enter (skip-credits.lua) does these whatever keys they get here. */
+const HK_HELP = { skip: "Enter does this too.", finish: "Enter too, outside an opening or ending. Marks it watched and plays the next one.", next_ep: "Switches without marking this one watched.", prev_ep: "" };
 const HK_SHOWN = { MBTN_MID: "Middle click", MBTN_BACK: "Back button", MBTN_FORWARD: "Forward button", SPACE: "Space", ENTER: "Enter", TAB: "Tab", BS: "Backspace", DEL: "Delete", INS: "Insert", HOME: "Home", END: "End",
   PGUP: "Page up", PGDWN: "Page down", UP: "↑", DOWN: "↓", LEFT: "←", RIGHT: "→", ESC: "Esc", SHARP: "#" };
 function hkShow(k) {
@@ -4783,28 +4793,61 @@ function hkName(e) {
   if (!base) return null;
   return (e.ctrlKey ? "Ctrl+" : "") + (e.altKey ? "Alt+" : "") + (e.metaKey ? "Meta+" : "") + (e.shiftKey && named ? "Shift+" : "") + base;
 }
+/* One key slot: "pause" is the first key, "pause:2" the second. */
+const hkSlot = (v) => { const [a, n] = String(v).split(":"); return [a, n === "2" ? 2 : 1]; };
+const hkLabel = (a) => HK_ACTIONS.find(([x]) => x === a)?.[1] || a;
 function hkGroup(m) {
-  const d = m.key_defaults || {}, moved = HK_ACTIONS.some(([a]) => (m.keys[a] || "") !== (d[a] || ""));
-  const row = ([a, label]) => {
-    const k = m.keys[a] || "", wait = S.hkWait === a, own = k !== (d[a] || "");
-    const ctl = `<span class="hk">${own ? `<button class="hkr" data-a="hkreset" data-v="${a}" aria-label="${esc(label)}: back to ${esc(hkShow(d[a]) || "no key")}" title="Back to ${esc(hkShow(d[a]) || "no key")}">${ico("undo")}</button>` : ""}<button class="hkb${wait ? " wait" : ""}${k ? "" : " none"}" data-a="hkset" data-v="${a}" aria-label="${esc(label)}: ${esc(hkShow(k) || "no key")}. Change">${wait ? "Press a key…" : k ? `<kbd>${esc(hkShow(k))}</kbd>` : "No key"}</button></span>`;
-    return srow(esc(label), "", ctl);
+  const k2s = m.keys2 || {};
+  const slot = (a, n, label) => {
+    const v = n === 2 ? `${a}:2` : a, k = (n === 2 ? k2s[a] : m.keys[a]) || "", wait = S.hkWait === v;
+    const name = n === 2 ? `${label}, second key` : label;
+    return `<span class="hks"><button class="hkb${wait ? " wait" : ""}${k ? "" : " none"}" data-a="hkset" data-v="${v}" aria-label="${esc(name)}: ${esc(hkShow(k) || "no key")}. Change">${wait ? "Press a key…" : k ? `<kbd>${esc(hkShow(k))}</kbd>` : n === 2 ? ico("plus") : "No key"}</button>${k && !wait ? `<button class="hkx" data-a="hkclear" data-v="${v}" aria-label="${esc(name)}: remove ${esc(hkShow(k))}" title="Remove">${ico("close")}</button>` : ""}</span>`;
   };
-  return `<div class="group"><h3>Keys</h3><p class="sub">Click a key, then press the new one: a key, middle click or a mouse side button. Esc cancels. ${m.priority === "settings" ? "These win over your input.conf." : "A key in your input.conf still wins."}${moved ? ` <button class="lnk" data-a="hkresetall">Reset all keys</button>` : ""}</p>
-    ${HK_ACTIONS.map(row).join("")}</div>`;
+  const row = ([a, label]) => {
+    /* No per-key undo (Elias, 2026-11-28): × removes a key, the Player profile's Reset brings a whole set back. */
+    const ctl = `<span class="hk hk2">${slot(a, 1, label)}${slot(a, 2, label)}</span>`;
+    return srow(esc(label), HK_HELP[a] || "", ctl);
+  };
+  const note = `Click a key, then press the new one: a key, middle click or a mouse side button. Esc cancels. ${m.priority === "settings" ? "These win over your input.conf." : "A key in your input.conf still wins."}`;
+  return HK_GROUPS.map(([h, list], i) => `<div class="group"><h3>Keys · ${h}</h3>${i ? "" : `<p class="sub">${note}</p>`}
+    ${list.map(row).join("")}</div>`).join("");
 }
 function hkSave(over, note) {
-  api("/api/settings", { mpv_keys: over }).then((r) => {
+  api("/api/settings", { mpv_keys: over[0], mpv_keys2: over[1] }).then((r) => {
     if (!r || r.error) return toast(r?.error || "Could not save — is the hub running?");
     S.settings = r; if (S.view === "settings") render(true);
     if (note) toast(note);
   }).catch(() => toast("Could not save — is the hub running?"));
 }
-/* The moved keys now, as the server keeps them. */
+/* The moved keys now, as the server keeps them: [first, second]. */
 function hkMoved() {
-  const m = S.settings?.mpv || {}, d = m.key_defaults || {}, over = {};
-  for (const [a] of HK_ACTIONS) if ((m.keys?.[a] || "") !== (d[a] || "")) over[a] = m.keys[a] || "";
-  return over;
+  const m = S.settings?.mpv || {}, d = m.key_defaults || {}, d2 = m.key2_defaults || {}, over = {}, over2 = {};
+  for (const [a] of HK_ACTIONS) {
+    if ((m.keys?.[a] || "") !== (d[a] || "")) over[a] = m.keys[a] || "";
+    if ((m.keys2?.[a] || "") !== (d2[a] || "")) over2[a] = m.keys2[a] || "";
+  }
+  return [over, over2];
+}
+/* Every slot's key now, moved ones over the defaults. */
+function hkAll(over) {
+  const m = S.settings.mpv, out = [];
+  for (const [a] of HK_ACTIONS) {
+    out.push([a, 1, a in over[0] ? over[0][a] : m.key_defaults[a] || ""]);
+    out.push([a, 2, a in over[1] ? over[1][a] : (m.key2_defaults || {})[a] || ""]);
+  }
+  return out;
+}
+/* Put key k on one slot (or "" to empty it); any other slot holding k gives it up. */
+function hkPut(over, a, n, k) {
+  const m = S.settings.mpv, d = (n === 2 ? m.key2_defaults || {} : m.key_defaults)[a] || "", set = over[n - 1];
+  let note = "";
+  if (k) for (const [b, bn, bk] of hkAll(over)) if (bk === k && (b !== a || bn !== n)) {
+    const bd = (bn === 2 ? m.key2_defaults || {} : m.key_defaults)[b] || "";
+    if (bd === "") delete over[bn - 1][b]; else over[bn - 1][b] = "";
+    if (b !== a) note = `${hkShow(k)} was ${hkLabel(b)} — that has no key now`;
+  }
+  if (k === d) delete set[a]; else set[a] = k;
+  return note;
 }
 /* A mouse button while waiting: middle and the side buttons are taken; the
    left button only cancels (it is the Click setting), the right one too. */
@@ -4819,13 +4862,9 @@ window.addEventListener("mousedown", (e) => {
 }, true);
 /* The side buttons would also go back/forward in the window. */
 for (const t of ["mouseup", "auxclick"]) window.addEventListener(t, (e) => { if (e.button === 3 || e.button === 4) { if (S.view === "settings" && $(".hk")) e.preventDefault(); } }, true);
-function hkTake(a, k) {
-  const over = hkMoved(), keys = S.settings.mpv.keys, d = S.settings.mpv.key_defaults;
-  let note = "";
-  for (const [b, label] of HK_ACTIONS) if (b !== a && keys[b] === k) { over[b] = ""; note = `${hkShow(k)} was ${label} — that has no key now`; }
-  over[a] = k;
-  if (k === d[a]) delete over[a];
-  hkSave(over, note);
+function hkTake(v, k) {
+  const [a, n] = hkSlot(v), over = hkMoved();
+  hkSave(over, hkPut(over, a, n, k));
 }
 window.addEventListener("keydown", (e) => {
   if (!S.hkWait) return;
@@ -4845,7 +4884,10 @@ function playerGroup(s) {
     ${srow("Season reminder", "When you start a new season, see how the last one ended: its last episode, recaps and characters.", onoff("recap_ask", "Season reminder", s.recap_ask !== false))}
     ${srow("Remind me after", "Only if you finished the last season at least this long ago.", pick("Remind me after", "spref", "recap_after", [["1", "1 month"], ["2", "2 months"], ["3", "3 months"], ["6", "6 months"], ["12", "1 year"]], s.recap_after || "2", { off: s.recap_ask === false }))}</div>`;
   if (s.android) return here + rc; // the Android app has no mpv (Decision 88); paired, Play may start on the PC (TODO 263)
-  return `${here}<div class="group"><h3>When an episode starts</h3><p class="sub">Your mpv.conf always loads. A choice here wins over it; My config leaves it to your file.</p>
+  const pf = profileRow("player", m);
+  return `${here}<div class="group"><h3>Player profile</h3><p class="sub">Switches everything below but the season reminder.${pf.reset}</p>
+    ${pf.row}</div>
+    <div class="group"><h3>When an episode starts</h3><p class="sub">Your mpv.conf always loads. A choice here wins over it; My config leaves it to your file.</p>
     ${srow("Fullscreen", "Start every episode in fullscreen.", mpvSeg(m, "fullscreen", "Fullscreen"))}
     ${srow("Starting volume", "Where I left it: the volume the last episode ended on.", mpick(m, "start_volume", "Starting volume", [["own", "My config"], ["last", "Where I left it"], ["25", "25"], ["50", "50"], ["75", "75"], ["100", "100"]]))}</div>
     <div class="group"><h3>Controls</h3><p class="sub">From the next episode on.</p>
@@ -4863,6 +4905,7 @@ function playerGroup(s) {
     ${srow("Scroll wheel", "", mpick(m, "wheel", "Scroll wheel", [["own", "My config"], ["volume", "Volume"], ["seek", "Skip"]]))}
     ${rc}${m.keys && !pickTouch ? hkGroup(m) : ""}` : rc}`;
 }
+const PLAYER_PRESET_LIST = [["own", "My config"], ["animehub", "Anime Hub"], ["youtube", "YouTube"], ["netflix", "Netflix"], ["prime", "Prime Video"], ["vlc", "VLC"], ["mpv", "Plain mpv"]];
 const SUB_LOOK_KEYS = ["sub_styled", "sub_font", "sub_size", "sub_bold", "sub_color", "sub_outline", "sub_outline_color", "sub_blur", "sub_spacing", "sub_back", "sub_pos"];
 const SUB_PRESET_LIST = [["own", "My config"], ["animehub", "Anime Hub"], ["yellow", "Classic yellow"], ["contrast", "High contrast"], ["boxed", "Boxed"]];
 const SUB_ALANGS = [["own", "My config"], ["jpn", "Japanese"], ["eng", "English"], ["ger", "German"], ["jpn_eng", "Japanese, then English"], ["eng_jpn", "English, then Japanese"], ["ger_jpn", "German, then Japanese"]];
@@ -5098,31 +5141,60 @@ function subSizePick(sel) {
     document.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopImmediatePropagation(); subPopClose(false); } else if (e.key === "Enter") { e.preventDefault(); subPopClose(true); } }, { ...sig, capture: true });
   }, 0);
 }
-function subProfileRun(body, msg) {
-  api("/api/subtitles/profile", body).then((r) => {
+/* Profiles (TODO 290 subtitle look, TODO 296 player): built-in presets,
+   saved ones, a default to reset to. One row, one save popover, for both. */
+const PROFILES = {
+  sub: { url: "/api/subtitles/profile", what: "subtitle", list: () => SUB_PRESET_LIST, reset: "Subtitle look reset to" },
+  player: { url: "/api/player/profile", what: "player", list: () => PLAYER_PRESET_LIST, reset: "Player settings reset to" },
+};
+function profileRun(kind, body, msg) {
+  api(PROFILES[kind].url, body).then((r) => {
     if (!r || r.error) return toast(r?.error || "Could not save — is the hub running?");
     S.settings = r; if (S.view === "settings") render(true);
     if (msg) toast(msg);
   }).catch(() => toast("Could not save — is the hub running?"));
 }
-function subProfileSavePop(sel) {
+/* The profile state of one kind: saved list, current, default, and the names. */
+function profileState(kind, m = S.settings?.mpv || {}) {
+  const saved = m[kind + "_profiles"] || [], fb = kind === "sub" ? "own" : "animehub";
+  const cur = m[kind + "_profile"] || fb, def = m[kind + "_default_profile"] || fb;
+  const all = [...PROFILES[kind].list(), ...saved.map((p) => [p.id, p.name])];
+  const name = (id) => (all.find(([x]) => x === id) || all.find(([x]) => x === fb))[1];
+  return { saved, cur, def, name, isSaved: saved.some((p) => p.id === cur) };
+}
+/* The Profile row and the "Reset to …" link for a group's note. */
+function profileRow(kind, m) {
+  const P = profileState(kind, m), lk = (a, t) => `<button class="lnk" data-a="${a}" data-v="${kind}">${t}</button>`;
+  const opts = [
+    ...PROFILES[kind].list().map(([id, l]) => [id, l, "", "", id === P.def ? "Default" : ""]),
+    ...P.saved.map((p) => [p.id, p.name, "", "", p.id === P.def ? "Default" : "Saved"]),
+    ...(P.cur === "custom" ? [["custom", "Custom"]] : []),
+    ["__custom__", "Save current…", "", "", "", 1],
+  ];
+  const del = P.isSaved ? lk("pfdel", "Delete") : "";
+  const help = P.cur === "custom" ? `Tweaked from presets. ${lk("pfsave", "Save as profile")}` : del;
+  return {
+    row: srow("Profile", help, pick(`${PROFILES[kind].what[0].toUpperCase()}${PROFILES[kind].what.slice(1)} profile`, "pf", kind, opts, P.cur)),
+    reset: P.cur !== P.def ? ` ${lk("pfreset", `Reset to ${esc(P.name(P.def))}`)}` : "",
+  };
+}
+function profileSavePop(kind, sel) {
   ddClose(false, true);
   if (subPopState) subPopClose(false);
   if (S.view === "settings") render(true);
-  const anchor = $('select[data-a="subpf"]')?.closest(".pk") || sel;
+  const anchor = $(`select[data-a="pf"][data-k="${kind}"]`)?.closest(".pk") || sel;
   if (!anchor) return;
-  const pop = subPopMount(anchor, "pf", `<div class="cp-szh"><span>Save subtitle profile</span></div>
+  const pop = subPopMount(anchor, "pf", `<div class="cp-szh"><span>Save ${PROFILES[kind].what} profile</span></div>
     <input class="cp-name" type="text" maxlength="40" placeholder="Profile name…" autocomplete="off" spellcheck="false" aria-label="Profile name">
-    <div class="cp-foot"><label class="cp-def"><input type="checkbox"><span>Set as default</span></label><button type="button" class="cp-ok">Save</button></div>`);
+    <div class="cp-foot"><button type="button" class="cp-ok">Save</button></div>`);
   const ac = new AbortController(), sig = { signal: ac.signal };
   const st = subPopState = { key: "", orig: "", val: "", anchor, ac };
-  const inp = pop.querySelector(".cp-name"), def = pop.querySelector(".cp-def input"), ok = pop.querySelector(".cp-ok");
+  const inp = pop.querySelector(".cp-name"), ok = pop.querySelector(".cp-ok");
   const commit = () => {
     const name = inp.value.trim();
     if (!name) { inp.focus(); return; }
-    const makeDef = !!def.checked;
     subPopClose(false);
-    subProfileRun({ op: "save", name, default: makeDef }, makeDef ? `Saved “${name}” as default` : `Saved profile “${name}”`);
+    profileRun(kind, { op: "save", name }, `Saved profile “${name}”`);
   };
   ok.addEventListener("click", commit, sig);
   inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } }, sig);
@@ -5141,19 +5213,7 @@ function subsGroup(s) {
     ...mine.filter((f) => /\.(ttf|otf)$/i.test(f.id)).map((f) => ["u:" + f.id, f.name, `"${userFam(f.id)}", sans-serif`])];
   const curSize = m.sub_size || "own", customSz = /^\d+$/.test(curSize);
   const sizeOpts = [...SUB_SIZES, customSz ? [curSize, `${curSize} px`, "", "", "Custom", 1] : ["__custom__", "Custom size…", "", "", "", 1]];
-  const savedPfs = m.sub_profiles || [], curPf = m.sub_profile || "own", defPf = m.sub_default_profile || "own";
-  const allPfs = [...SUB_PRESET_LIST, ...savedPfs.map((p) => [p.id, p.name])];
-  const defName = allPfs.find(([id]) => id === defPf)?.[1] || "My config";
-  const isSavedPf = savedPfs.some((p) => p.id === curPf);
-  const pfOpts = [
-    ...SUB_PRESET_LIST.map(([id, l]) => [id, l, "", "", id === defPf ? "Default" : ""]),
-    ...savedPfs.map((p) => [p.id, p.name, "", "", p.id === defPf ? "Default" : "Saved"]),
-    ...(curPf === "custom" ? [["custom", "Custom"]] : []),
-    ["__custom__", "Save current…", "", "", "", 1],
-  ];
-  const pfHelp = curPf === "custom" ? 'Tweaked from presets. <button class="lnk" data-a="subpfsave">Save as profile</button>'
-    : curPf === defPf ? `Default profile.${isSavedPf ? ' <button class="lnk" data-a="subpfdel">Delete</button>' : ""}`
-    : `<button class="lnk" data-a="subpfdef">Set as default</button>${isSavedPf ? ' · <button class="lnk" data-a="subpfdel">Delete</button>' : ""}`;
+  const pf = profileRow("sub", m);
   const fontHelp = s.phone ? "Add fonts on your PC." : 'Any font you added shows up here. <button class="lnk" data-a="fontpick">Add a font</button>';
   return `<div class="group"><h3>Audio and subtitle tracks</h3>
     ${srow("Sub or dub", "For online episodes. Each episode's menu can play the other one.", pick("Sub or dub", "spref", "stream_mode", SLMODES, st.mode, { off: !s.tools?.["ani-cli"] }))}
@@ -5161,9 +5221,9 @@ function subsGroup(s) {
     ${s.android ? "" : srow("Preferred audio", "Default audio language for multi-track files before track memory takes over.", mpick(m, "alang", "Preferred audio", SUB_ALANGS))
       + srow("Preferred subtitles", "Default subtitle language for multi-track files.", mpick(m, "slang", "Preferred subtitles", SUB_SLANGS))
       + srow("Hide [SDH] cues", "Strips [music], (sighs) and sound effects from closed-caption tracks.", onoff("mpv_sub_sdh", "Hide [SDH] cues", m.sub_sdh === true))}</div>
-    ${s.android ? "" : `<div class="group"><h3>Subtitle look</h3><p class="sub">From the next episode on. My config leaves an option to your mpv.conf.${curPf !== defPf ? ` <button class="lnk" data-a="subreset">Reset to ${esc(defName)}</button>` : ""}</p>
+    ${s.android ? "" : `<div class="group"><h3>Subtitle look</h3><p class="sub">From the next episode on. My config leaves an option to your mpv.conf.${pf.reset}</p>
     ${subPreview(m)}
-    ${srow("Profile", pfHelp, pick("Subtitle profile", "subpf", null, pfOpts, curPf))}
+    ${pf.row}
     ${srow("Styled subtitles", styledDesc, mpick(m, "sub_styled", "Styled subtitles", SUB_STYLED.map(([v, l]) => [v, l])))}
     ${srow("Font", fontHelp, pick("Subtitle font", "spref", "mpv_sub_font", fontOpts, m.sub_font || "own", { cls: "pkfont" }))}
     ${srow("Size", styled === "scale" ? "Scales styled and plain subtitles alike." : "", pick("Subtitle size", "spref", "mpv_sub_size", sizeOpts, curSize))}
@@ -5509,9 +5569,9 @@ const srRank = (t, ql) => { const l = String(t || "").toLowerCase(), i = l.index
    every setting (switches flip right here) and commands — grouped, with a
    preview of the picked row and its keys. */
 const SETTINGS_INDEX = [
-  ["Fullscreen", "player", "mpv fullscreen window player config"], ["Starting volume", "player", "mpv volume start remember last"], ["Player design", "player", "mpv controls design skin osc interface anime hub controls"], ["Player layout", "player", "mpv look layout design style float dock skin"],
+  ["Profile", "player", "mpv player profile preset default save anime hub youtube netflix prime video amazon vlc plain"], ["Fullscreen", "player", "mpv fullscreen window player config"], ["Starting volume", "player", "mpv volume start remember last"], ["Player design", "player", "mpv controls design skin osc interface anime hub controls"], ["Player layout", "player", "mpv look layout design style float dock skin"],
   ["Season reminder", "player", "recap recaps season before previous remind remember new season popup last episode", "recap_ask"], ["Remind me after", "player", "recap reminder season before months wait remember"],
-  ["Smooth controls while playing", "player", "mpv smooth lag laggy video sync display refresh"], ["Loaded part on the seek bar", "player", "mpv buffer cache loaded preload seek bar"], ["Skip buttons jump", "player", "mpv skip seconds forward back length"], ["Click", "player", "mpv mouse click pause picture"], ["Double-click", "player", "mpv mouse double click fullscreen"], ["Scroll wheel", "player", "mpv mouse scroll wheel volume seek"], ["Right click", "player", "mpv mouse right click menu context pause fullscreen"], ["Right double-click", "player", "mpv mouse right double click menu pause fullscreen"], ["Play / pause", "player", "mpv keys hotkeys shortcuts keyboard bind keybind input space mouse button middle side"], ["Who wins", "player", "mpv input.conf priority config settings override clash conflict"],
+  ["Smooth controls while playing", "player", "mpv smooth lag laggy video sync display refresh"], ["Loaded part on the seek bar", "player", "mpv buffer cache loaded preload seek bar"], ["Skip buttons jump", "player", "mpv skip seconds forward back length"], ["Click", "player", "mpv mouse click pause picture"], ["Double-click", "player", "mpv mouse double click fullscreen"], ["Scroll wheel", "player", "mpv mouse scroll wheel volume seek"], ["Right click", "player", "mpv mouse right click menu context pause fullscreen"], ["Right double-click", "player", "mpv mouse right double click menu pause fullscreen"], ["Play / pause", "player", "mpv keys hotkeys shortcuts keyboard bind keybind input space mouse button middle side"], ["Back 10 s", "player", "mpv keys jump seek 10 seconds j l second key"], ["Forward 1 min", "player", "mpv keys jump seek minute up down"], ["Next chapter", "player", "mpv keys chapter page up down"], ["Next frame", "player", "mpv keys frame step period comma"], ["Normal speed", "player", "mpv keys speed reset backspace"], ["Subtitles on / off", "player", "mpv keys subtitles visibility hide show captions c v"], ["Back to the start", "player", "mpv keys jump percent number 1 2 3 4 5 6 7 8 9 point home 0 start"], ["Skip opening or ending", "player", "mpv keys skip intro opening ending credits s netflix"], ["Next episode", "player", "mpv keys next previous episode shift n p"], ["Finish episode", "player", "mpv keys finish episode watched enter"], ["Who wins", "player", "mpv input.conf priority config settings override clash conflict"],
   ["Sub or dub", "subs", "sub dub audio language online japanese english"], ["Remember audio and subtitles", "subs", "audio subtitle subs track language dual remember", "remember_tracks"], ["Preferred audio", "subs", "mpv audio language alang japanese english german default track"], ["Preferred subtitles", "subs", "mpv subtitle language slang english german japanese spanish french off default track"], ["Hide [SDH] cues", "subs", "mpv subtitle sdh closed caption music sighs hearing impaired filter strip"], ["Profile", "subs", "mpv subtitle profile preset default save anime hub yellow contrast boxed"], ["Styled subtitles", "subs", "mpv subtitle styled ass keep scale restyle replace override strip plain signs songs"], ["Font", "subs", "mpv subtitle font typeface family"], ["Size", "subs", "mpv subtitle size scale exact px slider bigger smaller extra"], ["Bold", "subs", "mpv subtitle bold weight thick"], ["Colour", "subs", "mpv subtitle colour color custom hex white warm yellow cyan green grey"], ["Outline", "subs", "mpv subtitle outline border thick thin none"], ["Outline colour", "subs", "mpv subtitle outline border colour color custom hex black charcoal blue white"], ["Edge softness", "subs", "mpv subtitle blur edge soft sharp gaussian"], ["Line spacing", "subs", "mpv subtitle line spacing gap tight relaxed wide"], ["Background", "subs", "mpv subtitle background box shadow drop dim solid"], ["Position", "subs", "mpv subtitle position height bottom raised high top margin"],
   ["Skip openings", "skipping", "skip opening op intro chapter mpv"], ["Skip endings", "skipping", "skip ending credits ed outro chapter mpv"], ["Mark them on the seek bar", "skipping", "mpv timeline chapters marks opening ending seek bar", "mpv_marks"], ["Skip times from AniSkip", "skipping", "aniskip skip times opening ending privacy", "aniskip"],
   ["Quality", "online", "quality resolution 1080 720 stream download"], ["Load the next episode early", "online", "prepare next episode speed faster ready", "prepare_online"], ["ani-cli", "online", "ani-cli update version install streaming"],
@@ -6124,8 +6184,8 @@ function keysPlayer() {
   const m = S.settings?.mpv;
   if (!m) return `<section class="kg"><h3>in the player</h3><p class="kn">Loading your player keys…</p></section>`;
   if (m.design !== "on" || !m.keys) return `<section class="kg"><h3>in the player</h3><p class="kn">Your own mpv setup decides the player's keys.</p></section>`;
-  const list = HK_ACTIONS.filter(([a]) => m.keys[a]).map(([a, l]) => [l, mpvCaps(m.keys[a])]);
-  return `<section class="kg"><h3>in the player</h3>${keyRows(list)}<button class="kn lnk" data-a="setgo" data-t="player" data-v="Play / pause">${m.priority === "settings" ? "These win over your input.conf." : "A key in your input.conf still wins."} Change them in Settings → Player ›</button></section>`;
+  const rows = HK_ACTIONS.filter(([a]) => m.keys[a] || m.keys2?.[a]).map(([a, l]) => `<div class="kr"><span>${esc(l)}</span><span class="kalt">${[m.keys[a], m.keys2?.[a]].filter(Boolean).map((k) => keyCaps(mpvCaps(k))).join('<i class="kor">or</i>')}</span></div>`).join("");
+  return `<section class="kg"><h3>in the player</h3>${rows}<button class="kn lnk" data-a="setgo" data-t="player" data-v="Play / pause">${m.priority === "settings" ? "These win over your input.conf." : "A key in your input.conf still wins."} Change them in Settings → Player ›</button></section>`;
 }
 function keysSheet() {
   const onShow = S.view === "show" || S.view === "fr", here = keysHere(), where = (onShow && $("#app h1")?.textContent) || VIEW_NAME[S.view] || "this page";
@@ -9311,37 +9371,25 @@ const A = {
   dlclear: () => { api("/api/download/clear", {}).then(() => { S.dl = S.dl.filter((j) => j.status === "running" || j.status === "queued"); paintNav(); }).catch(() => {}); },
   tipgo: () => { const go = S.modal?.go; S.settings.play_tip_done = true; api("/api/settings", { play_tip_done: true }).catch(() => {}); closeModal(); go?.(); },
   hkset: (v) => { S.hkWait = S.hkWait === v ? null : v; render(true); },
-  hkreset: (v) => {
-    const over = hkMoved(), d = S.settings.mpv.key_defaults[v], keys = S.settings.mpv.keys;
-    delete over[v];
-    let note = "";
-    /* Its old key went to another action meanwhile: that one gives it back. */
-    for (const [b, label] of HK_ACTIONS) if (b !== v && d && keys[b] === d) { over[b] = ""; note = `${hkShow(d)} was ${label} — that has no key now`; }
-    hkSave(over, note);
-  },
-  hkresetall: () => hkSave({}, "Keys are back to mpv's own"),
+  hkclear: (v) => { const [a, n] = hkSlot(v), over = hkMoved(); hkPut(over, a, n, ""); hkSave(over); },
   subbg: (v) => {
     lsSet("sub_pv_bg", v);
     const cur = $(".subprev");
     if (cur && S.settings?.mpv) cur.outerHTML = subPreview(S.settings.mpv);
   },
-  subpf: (v, t) => {
-    if (v === "__custom__") return subProfileSavePop(t);
-    if (v && v !== "custom") subProfileRun({ op: "apply", id: v });
+  pf: (v, t) => {
+    const kind = t.dataset.k;
+    if (v === "__custom__") return profileSavePop(kind, t);
+    if (v && v !== "custom") profileRun(kind, { op: "apply", id: v });
   },
-  subpfsave: (v, t) => subProfileSavePop(t),
-  subpfdef: () => {
-    const id = S.settings?.mpv?.sub_profile;
-    if (id && id !== "custom") subProfileRun({ op: "default", id }, "Set as default profile");
+  pfsave: (kind, t) => profileSavePop(kind, t),
+  pfdel: (kind) => {
+    const P = profileState(kind), p = P.saved.find((x) => x.id === P.cur);
+    if (p) profileRun(kind, { op: "delete", id: p.id }, `Deleted profile “${p.name}”`);
   },
-  subpfdel: () => {
-    const m = S.settings?.mpv, p = (m?.sub_profiles || []).find((x) => x.id === m.sub_profile);
-    if (p) subProfileRun({ op: "delete", id: p.id }, `Deleted profile “${p.name}”`);
-  },
-  subreset: () => {
-    const m = S.settings?.mpv, def = m?.sub_default_profile || "own";
-    const name = [...SUB_PRESET_LIST, ...(m?.sub_profiles || []).map((p) => [p.id, p.name])].find(([id]) => id === def)?.[1] || "My config";
-    subProfileRun({ op: "reset" }, `Subtitle look reset to ${name}`);
+  pfreset: (kind) => {
+    const P = profileState(kind);
+    profileRun(kind, { op: "reset" }, `${PROFILES[kind].reset} ${P.name(P.def)}`);
   },
   spref: (v, t) => {
     if (v === "__custom__") return t.dataset.k === "mpv_sub_size" ? subSizePick(t) : subColorPick(t.dataset.k, t);
@@ -10548,7 +10596,7 @@ function ddPick(i, btnEl) {
   if (!sel || ddBusy) return;
   const idx = +i, opt = sel.options[idx];
   if (opt?.dataset.custom) {
-    return sel.dataset.a === "subpf" ? subProfileSavePop(sel) : sel.dataset.k === "mpv_sub_size" ? subSizePick(sel) : subColorPick(sel.dataset.k, sel);
+    return sel.dataset.a === "pf" ? profileSavePop(sel.dataset.k, sel) : sel.dataset.k === "mpv_sub_size" ? subSizePick(sel) : subColorPick(sel.dataset.k, sel);
   }
   const changed = sel.selectedIndex !== idx, sheet = m?.classList.contains("sheet");
   const wasKb = ddKb, act = sel.dataset.a, dk = sel.dataset.k;
