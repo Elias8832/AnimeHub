@@ -388,7 +388,7 @@ def start_online(ep_id, mode=None, from_start=False, at=None, switch=False, rema
     try:
         link = streaming.stream_autolink(mid)
     except anicli.AniCliError as e:
-        return anicli.error_dict(e)
+        return anicli.error_dict(e, streaming.reach_error(str(e)))
     want = mode if mode in anicli.STREAM_MODES else None
     if want and want != link["mode"] and not switch:
         streaming.stream_set_mode(mid, want)
@@ -413,7 +413,7 @@ def start_online(ep_id, mode=None, from_start=False, at=None, switch=False, rema
         try:
             streaming.stream_autolink(mid, rematch=True)
         except anicli.AniCliError as e:
-            return anicli.error_dict(e)
+            return anicli.error_dict(e, streaming.reach_error(str(e)))
         return start_online(ep_id, mode, from_start, at, switch, rematched=True)
     note = None
     nodub = not got and play_mode == "dub" and "no sources found for dub" in msg_text.lower()

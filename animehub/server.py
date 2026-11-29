@@ -1918,7 +1918,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.send_error(404)
         except anicli.AniCliError as e:
-            self.send_json(anicli.error_dict(e), 502)
+            self.send_json(anicli.error_dict(e, streaming.reach_error(str(e))), 502)
 
     def _bad(self, msg):
         self.send_json({"error": msg}, 400)
