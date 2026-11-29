@@ -315,6 +315,29 @@ def stream_match(m):
     return None
 
 
+VPN_BLOCKED = "The streaming site is blocking this VPN server — try switching VPN servers or try again later."
+_UNREACHABLE = ("connection error", "request failed", "did not answer", "could not resolve",
+                "could not fetch", "no http response", "timed out")
+
+
+def reach_error(msg):
+    """The site turning ani-cli away or not answering, in the app's words;
+    None for any other failure. Through a VPN both mostly mean the site
+    drops that VPN server (a silent drop is curl's exit 28, a timeout), so
+    both name the same fix."""
+    m = (msg or "").lower()
+    if "curl-impersonate" in m:
+        return "The streaming site turns plain curl away — install curl-impersonate (Settings → Online episodes)."
+    blocked = "cloudflare" in m
+    if not blocked and not any(k in m for k in _UNREACHABLE):
+        return None
+    if settings.vpn_status().get("active"):
+        return VPN_BLOCKED
+    if blocked:
+        return "The streaming site is blocking requests right now — try again later."
+    return "Couldn't reach the streaming site — check your connection."
+
+
 def friendly_stream_error(msg, code="this episode"):
     """ani-cli's (and the site's) failures in the app's words."""
     m = (msg or "").lower()
@@ -322,14 +345,9 @@ def friendly_stream_error(msg, code="this episode"):
         return msg  # anicli_check / Android's Termux setup: the user has to act, keep the details
     if "not released" in m:
         return f"{code} isn't out yet."
-    if "curl-impersonate" in m:
-        return "The streaming site turns plain curl away — install curl-impersonate (Settings → Online episodes)."
-    if "cloudflare" in m:
-        if settings.vpn_status().get("active"):
-            return "The streaming site is blocking this VPN server — try switching VPN servers or try again later."
-        return "The streaming site is blocking requests right now — try again later."
-    if any(k in m for k in ("connection error", "request failed", "did not answer", "could not resolve")):
-        return "Couldn't reach the streaming site — check your connection."
+    reach = reach_error(msg)
+    if reach:
+        return reach
     if "no sources found" in m or "no valid sources" in m:
         return f"{code} can't be loaded right now — try again in a bit."
     if "invalid anime selection" in m or m == STREAM_UNAVAILABLE.lower():
@@ -839,7 +857,7 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
     try:
         link = stream_autolink(mid)
     except anicli.AniCliError as e:
-        return anicli.error_dict(e)
+        return anicli.error_dict(e, reach_error(str(e)))
     if mode in anicli.STREAM_MODES and mode != link["mode"]:
         stream_set_mode(mid, mode)
         link["mode"] = mode

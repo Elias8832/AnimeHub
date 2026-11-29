@@ -119,6 +119,35 @@ class TooOldOrBlocked(unittest.TestCase):
             self.assertIn("blocking requests right now", plain_msg)
             self.assertNotIn("VPN", plain_msg)
 
+    def test_a_timeout_through_a_vpn_names_the_vpn_fix(self):
+        """ani-cli's curl giving up (exit 28) through a VPN is the site
+        dropping that VPN server: same words as its Cloudflare block."""
+        from animehub import streaming
+        raw = "ani-cli: Connection error: could not fetch https://miruro.cx/search (no HTTP response; curl exit 28)"
+        with mock.patch.object(settings, "vpn_status", return_value={"active": True, "iface": "proton0", "known": True}):
+            self.assertEqual(streaming.friendly_stream_error(raw), streaming.VPN_BLOCKED)
+            self.assertEqual(streaming.reach_error(raw), streaming.VPN_BLOCKED)
+            self.assertIsNone(streaming.reach_error("ani-cli: No results found!"))
+        with mock.patch.object(settings, "vpn_status", return_value={"active": False, "iface": None, "known": True}):
+            self.assertEqual(streaming.reach_error(raw), "Couldn't reach the streaming site — check your connection.")
+
+    def test_stream_routes_never_show_curls_words(self):
+        """The source search and episode refresh routes send ani-cli's
+        failures as a 502: the reach failures in the app's words, the
+        rest (already readable) as they are."""
+        from animehub import server, streaming
+        raw = "ani-cli: Connection error: could not fetch https://miruro.cx/search (no HTTP response; curl exit 28)"
+        handler = mock.Mock()
+        handler._fields.return_value = True
+        with mock.patch.object(settings, "vpn_status", return_value={"active": True, "iface": "proton0", "known": True}), \
+                mock.patch.object(anicli, "anicli_search", side_effect=anicli.AniCliError(raw)):
+            server.Handler._stream_route(handler, "/api/stream/search", {"query": "frieren"})
+        handler.send_json.assert_called_once_with({"error": streaming.VPN_BLOCKED}, 502)
+        handler.reset_mock()
+        with mock.patch.object(anicli, "anicli_search", side_effect=anicli.AniCliError("ani-cli: No results found!")):
+            server.Handler._stream_route(handler, "/api/stream/search", {"query": "frieren"})
+        handler.send_json.assert_called_once_with({"error": "ani-cli: No results found!"}, 502)
+
     @unittest.skipIf(system.WINDOWS, "uses a POSIX shell script")
     def test_in_place_upgrade_refreshes_cached_version(self):
         """Upgrading /usr/bin/ani-cli while the hub runs must invalidate
