@@ -109,15 +109,35 @@ class TooOldOrBlocked(unittest.TestCase):
 
     def test_the_cloudflare_block_names_the_fix(self):
         from animehub import streaming
-        with mock.patch.object(settings, "vpn_status", return_value={"active": True, "iface": "proton0", "known": True}):
-            msg = streaming.friendly_stream_error("ani-cli: Blocked by cloudflare. Try installing curl-impersonate")
-            self.assertIn("install curl-impersonate", msg)
-            vpn_msg = streaming.friendly_stream_error("ani-cli: Blocked by cloudflare.")
-            self.assertIn("switching VPN servers", vpn_msg)
-        with mock.patch.object(settings, "vpn_status", return_value={"active": False, "iface": None, "known": True}):
-            plain_msg = streaming.friendly_stream_error("ani-cli: Blocked by cloudflare.")
-            self.assertIn("blocking requests right now", plain_msg)
-            self.assertNotIn("VPN", plain_msg)
+        with mock.patch.object(system, "ANDROID", False), mock.patch.object(system, "WINDOWS", False):
+            with mock.patch.object(settings, "vpn_status", return_value={"active": True, "iface": "proton0", "known": True}):
+                msg = streaming.friendly_stream_error("ani-cli: Blocked by cloudflare. Try installing curl-impersonate")
+                self.assertIn("install curl-impersonate", msg)
+                vpn_msg = streaming.friendly_stream_error("ani-cli: Blocked by cloudflare.")
+                self.assertIn("switching VPN servers", vpn_msg)
+            with mock.patch.object(settings, "vpn_status", return_value={"active": False, "iface": None, "known": True}):
+                plain_msg = streaming.friendly_stream_error("ani-cli: Blocked by cloudflare.")
+                self.assertIn("blocking requests right now", plain_msg)
+                self.assertNotIn("VPN", plain_msg)
+
+    def test_android_and_windows_never_suggest_pc_curl_impersonate_setting(self):
+        """Termux (Android) and Windows have no curl-impersonate option in
+        Settings, so ani-cli's plain-curl hint must still report a VPN block
+        when a VPN is active and a generic Cloudflare block otherwise."""
+        from animehub import streaming
+        raw = "ani-cli: Blocked by cloudflare. Try installing curl-impersonate"
+        for flag in ("ANDROID", "WINDOWS"):
+            with mock.patch.object(system, "ANDROID", flag == "ANDROID"), \
+                 mock.patch.object(system, "WINDOWS", flag == "WINDOWS"):
+                with mock.patch.object(settings, "vpn_status", return_value={"active": True, "iface": "tun0", "known": True}):
+                    self.assertEqual(streaming.friendly_stream_error(raw), streaming.VPN_BLOCKED)
+                    self.assertEqual(streaming.reach_error(raw), streaming.VPN_BLOCKED)
+                with mock.patch.object(settings, "vpn_status", return_value={"active": False, "iface": None, "known": True}):
+                    msg = streaming.friendly_stream_error(raw)
+                    self.assertIn("blocking requests right now", msg)
+                    self.assertNotIn("curl-impersonate", msg)
+                    self.assertNotIn("Settings", msg)
+                    self.assertNotIn("VPN", msg)
 
     def test_a_timeout_through_a_vpn_names_the_vpn_fix(self):
         """ani-cli's curl giving up (exit 28) through a VPN is the site

@@ -238,6 +238,34 @@ class AndroidVpn(Base):
         with mock.patch.object(android, "vpn_probe", side_effect=RuntimeError("no context")):
             self.assertFalse(settings.vpn_status()["known"])
 
+    def test_cloudflare_plain_curl_in_termux_reports_vpn_block_not_settings(self):
+        """Termux runs ani-cli with plain curl, so Cloudflare blocks always
+        print 'Try installing curl-impersonate'. Android must check the phone's
+        VPN status and never send the user to a nonexistent Settings option."""
+        p = self.termux.bin / "ani-cli"
+        p.write_text(
+            '#!/bin/sh\n'
+            '# ANI_CLI_MENU ANI_CLI_PLAYER_FLAGS ANI_CLI_PLAYER ANI_CLI_MODE ANI_CLI_QUALITY\n'
+            '# Select anime Select episode\n'
+            'version_number="5.2.0"\n'
+            'printf \'\\033[1;31mBlocked by cloudflare. Try installing curl-impersonate\\033[0m\\n\' >&2\n'
+            'exit 1\n'
+        )
+        p.chmod(0o755)
+        android.fetch_anicli(force=True)
+        got, msg = phoneplay._run_capture(LINK, "1", "sub")
+        self.assertIsNone(got)
+        with mock.patch.object(android, "vpn_probe", return_value="tun0"):
+            self.assertEqual(streaming.friendly_stream_error(msg, "E1"), streaming.VPN_BLOCKED)
+            with self.assertRaises(anicli.AniCliError) as e:
+                anicli.anicli_search("frieren")
+            self.assertEqual(streaming.reach_error(str(e.exception)), streaming.VPN_BLOCKED)
+        with mock.patch.object(android, "vpn_probe", return_value=""):
+            plain = streaming.friendly_stream_error(msg, "E1")
+            self.assertEqual(plain, "The streaming site is blocking requests right now — try again later.")
+            self.assertNotIn("curl-impersonate", plain)
+            self.assertNotIn("Settings", plain)
+
 
 class AndroidFiles(Base):
     def test_the_picker_opens_on_the_phones_storage(self):
