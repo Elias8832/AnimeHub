@@ -1268,8 +1268,32 @@ class Handler(BaseHTTPRequestHandler):
                         return
                     r = peersync.pc_control(body["action"], body.get("value"))
                     self.send_json(r, 400 if r.get("error") and r["error"] != "nothing is playing" else 200)
+                elif op == "download":
+                    # Additive (TODO 250): queue downloads on the paired PC from the app.
+                    mid = body.get("media_id")
+                    eps = body.get("episodes")
+                    vpn_ok = body.get("vpn_ok")
+                    if not (isinstance(mid, int) and not isinstance(mid, bool) and mid > 0) \
+                            or not (isinstance(eps, list) and eps and all(isinstance(e, str) and e for e in eps)) \
+                            or not (vpn_ok is None or isinstance(vpn_ok, bool)):
+                        self._bad("'media_id' must be a positive integer, 'episodes' a non-empty list of strings, and 'vpn_ok' a boolean")
+                        return
+                    r = peersync.pc_download(mid, eps, vpn_ok=vpn_ok)
+                    self.send_json(r, 400 if r.get("error") else 200)
+                elif op == "download_cancel":
+                    # Additive (TODO 250): cancel a download on the paired PC.
+                    jid = body.get("id")
+                    if not (isinstance(jid, int) and not isinstance(jid, bool)):
+                        self._bad("'id' must be an integer")
+                        return
+                    r = peersync.pc_download_cancel(jid)
+                    self.send_json(r, 400 if r.get("error") else 200)
+                elif op == "download_clear":
+                    # Additive (TODO 250): clear finished downloads on the paired PC.
+                    r = peersync.pc_download_clear()
+                    self.send_json(r, 400 if r.get("error") else 200)
                 else:
-                    self._bad("'op' is one of: pair, now, soon, away, forget, sync, control, play")
+                    self._bad("'op' is one of: pair, now, soon, away, forget, sync, control, play, download, download_cancel, download_clear")
             except peersync.SyncError as e:
                 self.send_json({**peersync.status(), "error": str(e)}, 400)
         elif route == "/api/remote":
@@ -1906,8 +1930,16 @@ class Handler(BaseHTTPRequestHandler):
                 eps = body.get("episodes")
                 if not self._fields(body, ints=("media_id",)):
                     return
-                if not isinstance(eps, list) or not eps or not all(isinstance(e, str) for e in eps):
+                # Additive (TODO 250): a paired Android app passes vpn_ok=False first so
+                # the PC checks its own VPN before touching the streaming site.
+                vpn_ok = body.get("vpn_ok")
+                if vpn_ok is not None and not isinstance(vpn_ok, bool):
+                    self._bad("'vpn_ok' must be a boolean")
+                elif not isinstance(eps, list) or not eps or not all(isinstance(e, str) and e for e in eps):
                     self._bad("'episodes' must be a non-empty list of episode strings")
+                elif vpn_ok is False and not settings.site_ok():
+                    self.send_json({"ask": "vpn", "vpn": settings.vpn_status(),
+                                    "error": "No VPN on the PC. Turn one on there, then try again."})
                 else:
                     self.send_json(downloader.download_enqueue(body["media_id"], eps))
             elif route == "/api/download/cancel":

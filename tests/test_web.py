@@ -692,6 +692,7 @@ class Polish(unittest.TestCase):
             const esc = (s) => String(s);
             const selKey = () => "fr:1";
             const cmOther = () => "";
+            const dlWhere = () => "local";
             const cmRow = (a, v, icon, label, key = "", extra = "", attrs = "") => ({ a, v, icon, label, key, attrs });
         """ + cm_items.replace('.map((g) => g.join("")).join(\'<div class="sep"></div>\')', '.flat().filter((r) => typeof r === "object")') + """
             const ep = { watched: true, position: 945, duration: 1485 };
@@ -729,6 +730,7 @@ class Polish(unittest.TestCase):
             const esc = (s) => String(s);
             const selKey = () => "fr:1";
             const cmOther = () => "";
+            const dlWhere = () => "local";
             const cmRow = (a, v, icon, label, key = "", extra = "", attrs = "") => ({ a, v, icon, label, key, attrs });
         """ + cm_items.replace('.map((g) => g.join("")).join(\'<div class="sep"></div>\')', '.flat().filter((r) => typeof r === "object")') + """
             const call = (ep, extra = {}) => cmItems({ id: "loc:1", ep, files: [{ label: "default" }], verId: "loc:1", online: false, onlineId: null, mode: "sub", other: "dub", local: true, dl: false, fix: false, ...extra });
@@ -843,7 +845,8 @@ class Polish(unittest.TestCase):
         self.assertIn("if (s.android) return here + rc; // the Android app has no mpv", APP)  # here: Play button, once paired (TODO 263)
         self.assertIn('${s.android ? "" : `<div class="group"><h3>Subtitle look</h3>', APP)
         self.assertIn('${s.android ? "" : srow("Mark them on the seek bar"', APP)
-        self.assertIn('if (s.android) return `<div class="group"><h3>Termux</h3>', APP)
+        self.assertIn('return `<div class="group"><h3>Termux</h3>', APP[APP.index("if (s.android) {\n    const dlDesc"):])
+        self.assertIn('<div class="group"><h3>Downloads</h3>${srow("Download to", dlDesc', APP)  # TODO 250: the paired PC, else not yet
         self.assertIn('library: s.android && !s.files_ok ? g("Your files", filesAsk())', APP)
         self.assertIn('DirPick("settings") + (s.android ? "" : lengthRow(s))', APP)  # no mpv to measure with
         self.assertIn('data: s.android ? g("Updates", updateRows(s))', APP)  # updates in the app (Decision 88)
