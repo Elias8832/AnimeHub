@@ -924,8 +924,111 @@ def _remove_ipc_files(sock_path):
         system.ipc_remove(sock_path)
         system.ipc_marker(sock_path).unlink(missing_ok=True)
         system.ipc_go(sock_path).unlink(missing_ok=True)
+        system.ipc_eof(sock_path).unlink(missing_ok=True)
     except OSError:
         pass
+
+
+# Automatic reconnect when an online stream cuts off mid-episode (premature
+# HLS EOF or stream error). Bounded so a genuinely broken stream never loops.
+PREMATURE_LEFT = 15.0
+RECONNECT_REWIND = 3.0
+RECONNECT_MAX = 2
+RECONNECT_MIN_GAP = 30.0
+RECONNECT_COOLDOWN = 60.0
+_reconnect = {"ep_id": None, "pos": 0.0, "count": 0, "ts": 0.0, "in_flight": False}
+
+
+def _note_manual_start(ep_id):
+    with _active_lock:
+        if not _reconnect.get("in_flight"):
+            _reconnect.update(ep_id=None, pos=0.0, count=0, ts=0.0)
+
+
+def _eof_marker(sock_path):
+    """The end-file reason skip-credits.lua wrote on EOF or error, or None."""
+    path = system.ipc_eof(sock_path)
+    try:
+        raw = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    path.unlink(missing_ok=True)
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) and data.get("reason") in ("eof", "error") else None
+
+
+def _fmt_left(seconds):
+    m = round(seconds / 60)
+    return f"{m} min" if m >= 1 else f"{max(1, round(seconds))} s"
+
+
+def _take_reconnect(ep_id, pos):
+    """Consume one auto-reconnect slot for ep_id at pos, or return False when
+    the retry budget is spent or playback barely moved since the last try."""
+    now = time.time()
+    with _active_lock:
+        if _reconnect["ep_id"] == ep_id:
+            if (_reconnect["count"] >= RECONNECT_MAX
+                    or abs(pos - _reconnect["pos"]) < RECONNECT_MIN_GAP
+                    or now - _reconnect["ts"] < RECONNECT_COOLDOWN):
+                return False
+            _reconnect.update(pos=pos, count=_reconnect["count"] + 1, ts=now)
+        else:
+            _reconnect.update(ep_id=ep_id, pos=pos, count=1, ts=now)
+        return True
+
+
+def _handle_premature_exit(ep_id, last_time, duration, rc, seen, eof):
+    """Handle an episode ending mid-way without the user quitting: auto-reconnect
+    once (when VPN allows) on a dropped online stream, else surface a clear error."""
+    if eof:
+        dur = duration
+        if not dur and isinstance(eof.get("dur"), (int, float)) and eof["dur"] > 0:
+            dur = float(eof["dur"])
+        pos = last_time
+        if isinstance(eof.get("pos"), (int, float)) and eof["pos"] > pos and (not dur or eof["pos"] <= dur + 1):
+            pos = min(float(eof["pos"]), dur) if dur else float(eof["pos"])
+        left = (dur - pos) if dur and dur > pos else 0.0
+        premature = bool(dur and pos / dur < 0.9 and left > PREMATURE_LEFT)
+        if premature or (eof["reason"] == "error" and seen):
+            left_note = f" with {_fmt_left(left)} left" if left > 0 else ""
+            if ep_id.startswith("stream:"):
+                if not settings.site_ok():
+                    _record_session_error(
+                        ep_id, f"The stream cut off{left_note} — VPN is off, so AnimeHub didn't reconnect.",
+                    )
+                    return
+                if _take_reconnect(ep_id, pos):
+                    util.log("stream %s cut off at %d/%ds (%s) — reconnecting" % (ep_id, int(pos), int(dur), eof["reason"]))
+                    if dur > 0:
+                        save_position(ep_id, max(0.0, pos - RECONNECT_REWIND), dur)
+                    streaming._session_notice.update(msg="Stream cut off — reconnecting…", ts=time.time())
+                    with _active_lock:
+                        _reconnect["in_flight"] = True
+                    try:
+                        r = streaming.start_stream(ep_id, cold=True)
+                    finally:
+                        with _active_lock:
+                            _reconnect["in_flight"] = False
+                    if isinstance(r, dict) and r.get("error"):
+                        _record_session_error(ep_id, r["error"])
+                    return
+                util.log("stream %s cut off again at %d/%ds (%s)" % (ep_id, int(pos), int(dur), eof["reason"]))
+                _record_session_error(ep_id, f"The stream cut off{left_note} — try playing again.")
+                return
+            util.log("playback %s stopped early at %d/%ds (%s)" % (ep_id, int(pos), int(dur), eof["reason"]))
+            _record_session_error(
+                ep_id, f"Playback stopped early{left_note} — the file may be incomplete or damaged.",
+            )
+            return
+    if seen and rc not in (0, 4):
+        log_name = "anicli-stderr.log" if ep_id.startswith("stream:") else "mpv-stderr.log"
+        _record_session_error(ep_id, f"The player stopped unexpectedly (exit code {rc}). See {log_name} in the data dir.")
 
 
 def _watch(proc, ep_id, sock_path, startup, failure):
@@ -1127,6 +1230,7 @@ def _watch(proc, ep_id, sock_path, startup, failure):
         entry = _active.get(ep_id, {})
         menu, show = (entry.get("menu"), entry.get("show_title")) if entry.get("proc") is proc else (None, None)
     picked = None if retired else _picked_episode(sock_path, menu)
+    eof = None if retired else _eof_marker(sock_path)
     settings.remember_volume(last_volume)
     done = (duration and duration - last_time <= 3) or marker.exists()
     if not retired:
@@ -1136,12 +1240,14 @@ def _watch(proc, ep_id, sock_path, startup, failure):
         from . import peersync  # here: peersync reaches player through library
         peersync.touched()  # a paired phone hears of it at once (Decision 99)
     autoplay = False
+    owned = False
     version = 0
     with _active_lock:
         # A same-episode replay inserts a fresh entry under the same id while
         # this watcher is winding down; only remove our own generation.
         entry = _active.get(ep_id, {})
         if entry.get("proc") is proc:
+            owned = True
             version = entry.get("version", 0)
             _active.pop(ep_id, None)
             autoplay = not _active and bool(done) and not retired and not entry.get("stop_after")
@@ -1153,6 +1259,8 @@ def _watch(proc, ep_id, sock_path, startup, failure):
             print(f"Episode pick: {e}", file=sys.stderr, flush=True)
     elif autoplay:
         autoplay_next(ep_id, version)
+    elif owned and not retired and not done and not picked and not _active:
+        _handle_premature_exit(ep_id, last_time, duration, rc, seen, eof)
     _remove_ipc_files(sock_path)
 
 
@@ -1293,6 +1401,7 @@ def start_play(ep_id, version=0, from_start=False, handoff=None):
     dismiss_next_prompt()  # playing anything answers the prompt
     if ep_id.startswith("stream:"):
         return streaming.start_stream(ep_id, from_start=from_start)
+    _note_manual_start(ep_id)
     s, ep = library.episode_by_id(ep_id)
     if not ep:
         return {"error": "unknown episode"}

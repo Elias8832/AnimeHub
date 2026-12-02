@@ -796,8 +796,11 @@ def _prepare_key(link, ep_id, mode):
 def player_flags(ep_id, sock, from_start=False, handoff=None):
     """mpv's flags for an online episode (on top of ani-cli's own): the
     hub's socket, where it starts, Settings → mpv, the hub's scripts. The
-    first one is the socket."""
+    first one is the socket. seg_max_retry lets FFmpeg's HLS demuxer retry
+    failed segments instead of skipping the rest of the episode on a brief
+    CDN or VPN hiccup (FFmpeg's default is 0)."""
     flags = [f"--input-ipc-server={sock}", "--no-input-terminal",
+             "--demuxer-lavf-o-append=seg_max_retry=5",
              *player.start_args(ep_id, from_start, handoff), *settings.mpv_flags()]
     script = mpv_script_flag()
     if script:
@@ -839,6 +842,26 @@ def prepare_after(ep_id):
         util.log("preparing after %s failed: %s" % (ep_id, e))
 
 
+def _archive_prep_stderr(prep, title, code, play_mode):
+    """Keep a prepared run's stderr in anicli-stderr.log when it wrote
+    anything, before prepare.clean deletes its temp folder."""
+    try:
+        data = prep["err"].read_bytes()
+    except OSError:
+        return
+    if not data.strip():
+        return
+    try:
+        config.DATA.mkdir(parents=True, exist_ok=True)
+        with open(config.DATA / "anicli-stderr.log", "ab") as f:
+            f.write(f"\n=== {util.utc_stamp()}  {title} {code} ({play_mode})\n".encode())
+            f.write(data)
+            if not data.endswith(b"\n"):
+                f.write(b"\n")
+    except OSError:
+        pass
+
+
 def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=False, cold=False, handoff=None):
     """Play an online episode: link the release if nobody has yet, then let
     ani-cli resolve the episode and run mpv in the foreground
@@ -850,6 +873,7 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
     skips that, for the retry after one failed. handoff: the player's
     Sub/Dub switch (player._switch) — its own prepared run, the spot
     to start at, and the old player left running until this one plays."""
+    player._note_manual_start(ep_id)
     mid = stream_media_id(ep_id)
     token = ep_id.split(":", 2)[2] if mid else ""
     if not mid or not anicli.STREAM_EP_RE.match(token):
@@ -961,6 +985,7 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
             player.watch_process(proc, ep_id, sock, startup=anicli.STREAM_STARTUP_TIMEOUT, failure=failure)
         finally:
             if prep:
+                _archive_prep_stderr(prep, s["title"], code, play_mode)
                 prepare.clean(prep)
 
     threading.Thread(target=watch, daemon=True).start()
