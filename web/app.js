@@ -16,7 +16,7 @@ const S = {
          year: Array.isArray(year) ? year : "all", score: Array.isArray(score) ? score : "all", average: Array.isArray(average) ? average : "all" }))(lsGet("hubLib", {})),
   histRange: lsGet("histRange", "7d"), histMax: 120, jTab: lsGet("jTab", "history"),
   match: {}, tour: { step: 0, choice: "anilist" }, rec: null, navIn: true, opener: null,
-  slink: {}, dl: [], loadingEp: null, frDown: {},
+  slink: {}, dl: [], pcDl: [], loadingEp: null, frDown: {},
 };
 
 /* @pure:start */
@@ -2995,13 +2995,14 @@ function paintSel() {
   document.body.classList.toggle("sel-on", !!on); // phones: the bar takes the Play row's place on the dock
   if (!on) { bar?.remove(); return; }
   const eps = selEps(), n = eps.length;
-  const fe = S.view === "fr" ? frEntry() : null, ok = !!(fe && S.data.stream_ready && fe.online.available);
-  const dl = ok ? eps.filter((x) => x.online && !x.local && !dlJob(x.online.id)) : [];
+  const fe = S.view === "fr" ? frEntry() : null, pcDl = dlWhere() === "pc";
+  const ok = !!(fe && (pcDl ? (fe.aired > 0 || fe.slots.some((x) => x.online)) : (S.data.stream_ready && fe.online.available)));
+  const dl = ok ? eps.filter((x) => pcDl ? !dlJob(x.online?.id || `stream:${fe.id}:${x.number}`) : (x.online && !x.local && !dlJob(x.online.id))) : [];
   if (!bar) { bar = document.createElement("div"); bar.id = "selbar"; bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", "Selected episodes"); document.body.append(bar); }
   bar.innerHTML = `<b>${n} selected</b><button class="link-btn" data-a="selall">Select season</button><span class="fill"></span><i class="selbr"></i>
     <button class="btn" data-a="selmark" data-w="true" ${n ? "" : "disabled"}>${ico("check")}Mark watched</button>
     <button class="btn" data-a="selmark" data-w="false" ${n ? "" : "disabled"}>${ico("undo")}Mark unwatched</button>
-    ${ok ? `<button class="btn" data-a="seldl" ${dl.length ? "" : "disabled"}>${ico("download")}Download${dl.length ? " " + dl.length : ""}</button>` : ""}
+    ${ok ? `<button class="btn" data-a="seldl" ${dl.length ? "" : "disabled"}>${ico("download")}${pcDl ? "Download on PC" : "Download"}${dl.length ? " " + dl.length : ""}</button>` : ""}
     <button class="btn" data-a="selmode" aria-label="Stop selecting">${ico("close")}</button>`;
 }
 /* @detail:end */
@@ -3010,7 +3011,11 @@ function paintSel() {
    itself, and online episodes are just episodes. The only way a source
    ever surfaces is "Wrong episodes?", for the rare bad match. */
 const SLMODES = [["sub", "Sub"], ["dub", "Dub"]];
-const dlJob = (id) => S.dl.find((j) => `stream:${j.media_id}:${j.token}` === id && (j.status === "running" || j.status === "queued"));
+/* Where downloads go (TODO 250; ready for phone downloads in TODO 249):
+   "pc" on a paired Android app, "phone" on an unpaired one, "local" on PC/web remote. */
+const dlWhere = () => (S.settings?.android ? (S.pcPaired ? "pc" : "phone") : "local");
+const dlJobs = () => (dlWhere() === "pc" ? (S.pcDl || []) : S.dl);
+const dlJob = (id) => dlJobs().find((j) => `stream:${j.media_id}:${j.token}` === id && (j.status === "running" || j.status === "queued"));
 const epLoading = (id) => id === S.loadingEp || (!!S.data.now?.loading && S.data.now.episode_id === id);
 const dlBtn = (mid, eps, label) => `<button class="dl-btn" data-a="dlmany" data-v="${mid}" data-eps="${esc(JSON.stringify(eps))}">${ico("download")}${label}</button>`;
 
@@ -3227,13 +3232,15 @@ function slotTile(p, e, x, tgId, i = 0) {
   const art = x.thumb || e.poster || p.poster || e.banner;
   const pos = x.thumb ? "50% 50%" : e.poster || p.poster ? "50% 22%" : "50% 50%";
   const pct = x.duration ? Math.min(100, (100 * x.position) / x.duration) : 0, part = resumable(x), done = slotDone(e, x);
-  const ok = playableSlot(e, x), loading = slotIds(x).some(epLoading), job = x.online && !x.local && dlJob(x.online.id);
+  const pcDl = dlWhere() === "pc";
+  const ok = playableSlot(e, x), loading = slotIds(x).some(epLoading);
+  const job = pcDl ? dlJob(x.online?.id || `stream:${e.id}:${x.number}`) : (x.online && !x.local && dlJob(x.online.id));
   const picking = S.sel?.show === frSelKey(), picked = picking && S.sel.ids.has(x.id);
   const cls = ["ep", picking ? "pick" : "", picked ? "sel" : "", done && !part ? "watched" : "", x.id === tgId ? "resume" : "", art ? "" : "noart", loading ? "loading" : "", ok ? "" : "off", x.thumb && spoils(x) ? "spoil" : ""].filter(Boolean).join(" ");
   const files = x.local?.files || [], mins = minsOf(x.duration || x.length, e.duration), csub = x.custom_subs?.length || 0;
   const src = x.local ? `disk · ${fileLangs({ files })}` : ok ? `online · ${e.online.mode || S.settings?.stream?.mode || "sub"}` : "not available";
   const subTxt = csub ? ` · ${csub === 1 ? "custom sub" : csub + " custom subs"}` : "";
-  const meta = loading ? "loading…" : job ? (job.status === "running" ? `downloading · ${Math.floor(job.percent)}%` : "waiting to download")
+  const meta = loading ? "loading…" : job ? (job.status === "running" ? `${pcDl ? "downloading on PC" : "downloading"} · ${Math.floor(job.percent)}%` : pcDl ? "waiting on PC" : "waiting to download")
     : part ? `${fmtLeft(x.duration, x.position)} left · ${src}${subTxt}` : `${mins ? mins + " min · " : ""}${src}${subTxt}`;
   const movie = e.format === "MOVIE" && e.slots.length <= 1;
   return tileHTML({ cls, a: ok ? "playep" : "unavail", v: x.id, i, art, pos, num: movie ? "Movie" : "E" + String(x.number).padStart(2, "0"),
@@ -3308,9 +3315,16 @@ function Fran() {
   const ordIds = new Set((p.order || []).length >= 2 ? p.order.filter((x) => x.on_page).map((x) => x.id) : []);
   const byOrder = p.entries.length > 1 && p.entries.every((x) => ordIds.has(x.id));
   const tabs = p.entries.length < 2 || byOrder ? "" : `${main.length ? `<div class="rels" data-glide="frmain">${main.map((x) => chip(x)).join("")}</div>` : ""}${extra.length ? `<div class="rels extra" data-glide="frextra">${extra.map((x) => chip(x, true)).join("")}</div>` : ""}`;
-  const ready = !!S.data.stream_ready, linked = e.online.linked, rw = frRw(e);
+  const ready = !!S.data.stream_ready, linked = e.online.linked, rw = frRw(e), pcDl = dlWhere() === "pc";
   const seen = e.slots.filter((x) => playableSlot(e, x)), allW = seen.length > 0 && seen.every((x) => slotDone(e, x));
-  const missing = ready && e.online.available ? e.slots.filter((x) => x.online && !x.local && !dlJob(x.online.id)) : [];
+  const dlEps = pcDl
+    ? (e.slots.some((x) => x.online)
+      ? e.slots.filter((x) => x.online && !dlJob(x.online.id)).map((x) => ({ n: x.number, t: x.online.token }))
+      : Array.from({ length: e.aired || 0 }, (_, i) => String(i + 1))
+        .filter((t) => !dlJob(`stream:${e.id}:${t}`)).map((t) => ({ n: +t, t })))
+    : (ready && e.online.available
+      ? e.slots.filter((x) => x.online && !x.local && !dlJob(x.online.id)).map((x) => ({ n: x.number, t: x.online.token }))
+      : []);
   const mBusy = S.modeBusy === e.id, curMode = e.online.mode || S.settings?.stream?.mode || "sub";
   const modeSeg = ready && linked ? `<span class="seg${mBusy ? " busy" : ""}" role="group" aria-label="Audio for online episodes" title="Audio for online episodes">${SLMODES.map(([m, l]) => `<button class="${curMode === m ? "on" : ""}" aria-pressed="${curMode === m}" data-a="smode" data-v="${m}" ${mBusy ? "disabled" : ""}>${mBusy && curMode !== m ? '<i class="spin"></i>' : ""}${l}</button>`).join("")}</span>` : "";
   const local = e.slots.filter((x) => x.local).map((x) => x.number), online = e.slots.filter((x) => !x.local && x.online).map((x) => x.number);
@@ -3318,7 +3332,9 @@ function Fran() {
   const allDisk = local.length > 0 && local.length === e.slots.length;
   const srcLine = [allDisk ? (local.length === 1 ? "on disk" : `all ${local.length} on disk`) : local.length ? `${span(local)} on disk` : "", online.length && ready && e.online.available ? `${span(online)} online` : ""].filter(Boolean).join(" · ");
   const vpn = S.data?.vpn, vpnTag = !vpn?.known ? "" : vpn.active ? '<span class="v ok">vpn ✓</span>' : '<span class="v warn">no vpn</span>';
-  const dlLabel = movie ? "Download" : missing.length === e.slots.length ? "Download all" : `Download ${span(missing.map((x) => x.number))}`;
+  const dlLabel = pcDl
+    ? (movie ? "Download on PC" : (!e.slots.length || dlEps.length === e.slots.length) ? "Download all on PC" : `Download ${span(dlEps.map((x) => x.n))} on PC`)
+    : (movie ? "Download" : dlEps.length === e.slots.length ? "Download all" : `Download ${span(dlEps.map((x) => x.n))}`);
   const resolving = p.resolving.includes(e.id);
   /* The list is behind AniList and no VPN lets the hub look by itself
      (TODO 183): say so, and let a click look (the play click's VPN ask). */
@@ -3336,7 +3352,7 @@ function Fran() {
   const framed = isPhone() || !(e.banner || p.banner) || lookGet("art") !== "full"; // phones: poster beside the title (TODO 177, Show C)
   const title = e.title || p.title;
   const ph = isPhone(); // phones show these as a row of icons with short words (TODO 177)
-  const dlBtn = missing.length ? `<button class="gb" data-a="dlmany" data-v="${e.id}" data-eps="${esc(JSON.stringify(missing.map((x) => x.online.token)))}">${ico("download")}<span>${esc(ph ? "Download" : dlLabel)}</span>${vpnTag}</button>` : "";
+  const dlBtn = dlEps.length ? `<button class="gb" data-a="dlmany" data-v="${e.id}" data-eps="${esc(JSON.stringify(dlEps.map((x) => x.t)))}">${ico("download")}<span>${esc(ph ? (pcDl ? "Download on PC" : "Download") : dlLabel)}</span>${pcDl ? "" : vpnTag}</button>` : "";
   const bulkBtn = rw ? `<button class="gb" data-a="rwend" data-v="aid:${e.id}">${ico("undo")}<span>End rewatch</span></button>`
     : seen.length ? `<button class="gb" data-a="frbulk" data-w="${!allW}">${ico(allW ? "undo" : "check")}<span>${allW ? (movie || ph ? "Unwatch" : "Unwatch all") : movie ? "Mark watched" : ph ? "All watched" : "Mark all watched"}</span></button>` : "";
   return `<div class="sp2 frpage">${backBtn()}
@@ -3719,9 +3735,9 @@ function cmOther(id) {
   const to = pw === "phone" ? "pc" : "phone";
   return cmRow("playon", id, to === "pc" ? "tv" : "phone", to === "pc" ? "Play on the PC" : "Play on this phone", "", "", `data-where="${to}"`);
 }
-function cmItems({ id, ep, files, verId, online, onlineId, mode, other, local, dl, fix, playable = true, watched = ep.watched, csubs = ep.custom_subs || [] }) {
+function cmItems({ id, ep, files, verId, online, onlineId, dlId, mode, other, local, dl, fix, playable = true, watched = ep.watched, csubs = ep.custom_subs || [] }) {
   const vpn = S.data?.vpn, vpnTag = !vpn?.known ? "" : vpn.active ? '<span class="v ok">vpn ✓</span>' : '<span class="v warn">no vpn</span>';
-  const res = resumable(ep), rows = [];
+  const res = resumable(ep), rows = [], pcDl = dlWhere() === "pc";
   if (playable) rows.push(cmRow("playep", id, "play", res ? `Resume at ${fmtTime(ep.position)}` : "Play", "↵"));
   if (playable && res) rows.push(cmRow("playstart", id, "undo", "Play from the start", "B"));
   if (playable) rows.push(cmOther(id));
@@ -3738,7 +3754,7 @@ function cmItems({ id, ep, files, verId, online, onlineId, mode, other, local, d
     end.push(cmRow("subep", id, "cc", "Custom subtitles", "", csubs.length ? `<span class="v">${csubs.length}</span>` : ""));
     if (csubs.length) end.push(cmRow("subrmep", id, "trash", csubs.length === 1 ? "Remove custom subtitle" : `Remove custom subtitles (${csubs.length})`, "", "", 'data-warn="1"'));
   }
-  if (dl) end.push(cmRow("dlep", onlineId, "download", "Download", "D", vpnTag));
+  if (dl) end.push(cmRow("dlep", dlId || onlineId, "download", pcDl ? "Download on PC" : "Download", "D", pcDl ? "" : vpnTag));
   if (fix) end.push(cmRow("srcfix", "", "search", local ? "Wrong online episodes?" : "Wrong episode?"));
   return [rows, mid, end].filter((g) => g.length).map((g) => g.join("")).join('<div class="sep"></div>');
 }
@@ -3759,8 +3775,9 @@ function frCm(id, x0, y0, targetEl = null) {
   const eyebrow = movie ? (hasTitle ? "Movie" : (e.year ? String(e.year) : "")) : hasTitle ? `Episode ${String(x.number).padStart(2, "0")}` : e.label || "";
   const title = hasTitle ? x.title : movie ? (e.label || p?.title || "Movie") : `Episode ${String(x.number).padStart(2, "0")}`;
   const head = cmHead({ eyebrow, title, fact, art, kind: "still", pos, pct, spoil: !!(x.thumb && spoils(x)) });
-  const rows = cmItems({ id: x.id, ep: x, files, verId: x.local?.id, online, onlineId: x.online?.id, mode, other, local: !!x.local, playable: playableSlot(e, x),
-    watched: slotDone(e, x), dl: online && !x.local && !dlJob(x.online.id), fix: !!S.data.stream_ready && !!x.online });
+  const pcDl = dlWhere() === "pc", dlId = x.online?.id || `stream:${e.id}:${x.number}`;
+  const rows = cmItems({ id: x.id, ep: x, files, verId: x.local?.id, online, onlineId: x.online?.id, dlId, mode, other, local: !!x.local, playable: playableSlot(e, x),
+    watched: slotDone(e, x), dl: pcDl ? !dlJob(dlId) : (online && !x.local && !dlJob(x.online.id)), fix: !!S.data.stream_ready && !!x.online });
   m.innerHTML = cmWrap(head, rows);
   cmShow(m, x0, y0, targetEl, cmAccent(e.color || p?.color || ""));
   return true;
@@ -5301,7 +5318,7 @@ function syncGroup() {
   const last = p.last_ok ? `Last synced ${syncAgo(p.last_ok)}.` : "Not synced yet.";
   return `<div class="group"><h3>Sync with your PC</h3>
     ${srow(esc(p.pc || "Your PC"), "", pkdo('<button class="btn" data-a="peerforget">Unpair</button>'))}
-    ${srow("Sync data", syncOn ? "Watching, playlists and list edits stay the same on both." : "Paired for PC controls and Play on the PC only.", pick("Sync data", "peersync", null, [["on", "On"], ["off", "Off"]], syncOn ? "on" : "off", { off: !!S.peerBusy }))}
+    ${srow("Sync data", syncOn ? "Watching, playlists and list edits stay the same on both." : "Paired for PC controls, playback and downloads only.", pick("Sync data", "peersync", null, [["on", "On"], ["off", "Off"]], syncOn ? "on" : "off", { off: !!S.peerBusy }))}
     ${syncOn ? srow(`Sync${err ? swarn(p.vpn_blocked ? "VPN" : "Waiting") : ""}`, esc(err ? `${err} ${last}` : last), pkdo(`<button class="btn" data-a="peernow"${S.peerBusy || p.running ? " disabled" : ""}>${S.peerBusy || p.running ? "Syncing…" : "Sync now"}</button>`)) : ""}</div>`;
 }
 /* The PC's QR page, "Open in the app": the app hands over the address and
@@ -5323,6 +5340,7 @@ async function peerDo(body, done) {
   try {
     const r = await api("/api/peer", body);
     S.peer = r; S.pcPaired = !!r?.paired;
+    if (!S.pcPaired) { S.pcNow = null; S.pcDl = []; }
     if (r.error) toast(r.error, "err"); else if (done) toast(done(r));
   } catch { toast("Could not reach the hub.", "err"); }
   S.peerBusy = false; render(true);
@@ -5347,9 +5365,15 @@ async function remoteSet(body) {
 const QLABEL = { best: "Best available", worst: "Smallest" };
 function streamGroup(s) {
   const st = s.stream || {}, off = !s.tools?.["ani-cli"], a = aniState(s);
-  if (s.android) return `<div class="group"><h3>Termux</h3><p class="sub">Anime Hub finds online episodes with ani-cli, which runs in the Termux app.</p>${termuxBox(s)}</div>
+  if (s.android) {
+    const dlDesc = S.pcPaired
+      ? `Queued on ${esc(S.peer?.pc || "your paired PC")} (uses its library folder, quality and VPN). Phone downloads aren't in the app yet.`
+      : "Phone downloads aren't in the app yet. Pair with a PC in PC sync to download there.";
+    return `<div class="group"><h3>Termux</h3><p class="sub">Anime Hub finds online episodes with ani-cli, which runs in the Termux app.</p>${termuxBox(s)}</div>
     <div class="group ${termuxReady(s) ? "" : "off"}"><h3>Online episodes</h3><p class="sub">Sub or dub is in Subtitles, the VPN warning in Privacy &amp; VPN.</p>
-    ${srow("Quality", "For watching.", pick("Quality", "spref", "stream_quality", (st.qualities || []).map((q) => [q, QLABEL[q] || q + "p"]), st.quality, { off: !termuxReady(s) }))}</div>`;
+    ${srow("Quality", "For watching.", pick("Quality", "spref", "stream_quality", (st.qualities || []).map((q) => [q, QLABEL[q] || q + "p"]), st.quality, { off: !termuxReady(s) }))}</div>
+    <div class="group"><h3>Downloads</h3>${srow("Download to", dlDesc, pkdo(dotTxt(S.pcPaired ? "The PC" : "Not paired", S.pcPaired ? "ok" : "")))}</div>`;
+  }
   const bad = !off && st.check?.ok === false; // anicli_check: this ani-cli lacks a setting/menu the bridge uses
   const aniDesc = off
     ? esc(aniLine(s)) + (st.can_get ? " This fetches the latest official version from its GitHub." : "")
@@ -5562,6 +5586,7 @@ async function loadSettings() {
     paintNav(); // the status line says when a new version is out
     const now = aniState(), nowSig = `${now.has}|${now.broken}|${now.st.version || ""}|${now.upd?.version || ""}`;
     if (nowSig !== wasSig && (S.view === "home" || S.view === "fr" || S.view === "settings")) render(true);
+    if (S.settings?.android && S.pcPaired === undefined) pcPoll();
   }
   return S.settings;
 }
@@ -5719,18 +5744,19 @@ const alSearchable = () => aniMode() || !!S.data?.stream_ready;
 /* Downloads (status line, Decision 38 mockup): art · "Show · E09" · what is
    happening (online → disk · size · time left) · bar · cancel, or open when done. */
 function dlPop() {
-  const rows = S.dl.slice().reverse().map((j) => {
+  const pc = dlWhere() === "pc", list = dlJobs();
+  const rows = list.slice().reverse().map((j) => {
     const live = j.status === "running" || j.status === "queued", e = S.data?.spine?.entries?.find((x) => x.id === j.media_id);
     const art = e?.banner || e?.poster, ep = /^\d+$/.test(j.token) ? "E" + String(j.token).padStart(2, "0") : "E" + j.token;
-    const meta = j.status === "running" ? ["online → disk", j.size, j.eta ? j.eta + " left" : `${Math.floor(j.percent)}%`].filter(Boolean).join(" · ")
-      : j.status === "queued" ? "waiting · next in line" : j.status === "done" ? "✓ done · added to your library" : j.status === "failed" ? "failed" + (j.error ? " — " + j.error : "") : "cancelled";
+    const meta = j.status === "running" ? [pc ? "online → pc" : "online → disk", j.size, j.eta ? j.eta + " left" : `${Math.floor(j.percent)}%`].filter(Boolean).join(" · ")
+      : j.status === "queued" ? "waiting · next in line" : j.status === "done" ? (pc ? "✓ done · added on the PC" : "✓ done · added to your library") : j.status === "failed" ? "failed" + (j.error ? " — " + j.error : "") : "cancelled";
     return `<div class="dlj ${j.status}"><span class="dlth"${art ? ` style="background-image:${esc(cssUrl(art))}"` : ""}></span><div class="dlj-t"><b>${esc(j.show)} · ${esc(ep)}</b><small>${esc(meta)}</small>
       ${live ? `<div class="bar"><i style="width:${j.percent || 0}%"></i></div>` : ""}</div>${live ? `<button class="dlc" aria-label="Cancel download" title="Cancel" data-a="dlcancel" data-v="${j.id}">${ico("close")}</button>`
       : j.status === "done" ? `<button class="dlc" aria-label="Open ${esc(j.show)}" title="Open" data-a="dlopen" data-v="${j.media_id}">${ico("play")}</button>` : ""}</div>`;
   }).join("");
-  const over = S.dl.some((j) => j.status !== "running" && j.status !== "queued");
-  return `<div class="pop dl"><div class="dlh"><span>downloads</span>${over ? '<button class="link-btn" data-a="dlclear">clear finished</button>' : ""}</div>${rows ? `<div class="dlist">${rows}</div>` : '<p class="dl-empty">Nothing downloading.</p>'}
-    ${S.data?.stream_ready ? "" : '<p class="dl-empty">Install ani-cli to download episodes.</p>'}</div>`;
+  const over = list.some((j) => j.status !== "running" && j.status !== "queued");
+  return `<div class="pop dl"><div class="dlh"><span>${pc ? "downloads · pc" : "downloads"}</span>${over ? '<button class="link-btn" data-a="dlclear">clear finished</button>' : ""}</div>${rows ? `<div class="dlist">${rows}</div>` : '<p class="dl-empty">Nothing downloading.</p>'}
+    ${pc || S.data?.stream_ready ? "" : '<p class="dl-empty">Install ani-cli to download episodes.</p>'}</div>`;
 }
 /* The sync chip's list (TODO 14): what is queued for AniList, why it is
    still waiting, and a cancel per change — the local change stays. */
@@ -6250,7 +6276,7 @@ function paintNav() {
   fitPal();
   if (!wasOpen && S.menu === "sr") { const bx = $("#pal .pbox"); bx.classList.remove("in"); void bx.offsetWidth; bx.classList.add("in"); }
   const now = S.data?.now, ctx = now && findEpContext(now.episode_id), pct = now ? Math.round(now.percent) : 0;
-  const nr = $("#nr"), popHad = !!nr.querySelector(".pop"), dlActive = S.dl.filter((j) => j.status === "running" || j.status === "queued");
+  const nr = $("#nr"), popHad = !!nr.querySelector(".pop"), dlActive = dlJobs().filter((j) => j.status === "running" || j.status === "queued");
   const dlPct = dlActive.find((j) => j.status === "running")?.percent;
   /* The status line (Decision 38): playing · next source · downloads · VPN · AniList sync · on the right: new version · keys. */
   const html = `${now ? `<button class="st np" ${ctx ? `data-a="open" data-v="${esc(ctx.s.id)}"` : ""}><i class="led"></i><span class="npt">playing <b>${esc(now.show)} · ${esc(now.label)}</b></span><span class="pc">${now.loading ? "loading" : "@P@%"}</span></button>${nextChip(now)}` : ""}
@@ -7026,8 +7052,28 @@ async function pcPoll() {
   pcBusy = true;
   try {
     const r = await api("/api/peer/now");
+    const pairedChanged = !!r?.paired !== !!S.pcPaired;
+    const prevDl = S.pcDl || [], dls = r?.paired ? (r?.downloads || []) : [];
+    const dlChanged = JSON.stringify(dls) !== JSON.stringify(prevDl);
+    const prevLive = new Set(prevDl.filter((j) => j.status === "running" || j.status === "queued").map((j) => j.id));
     S.pcNow = r?.now || null;
-    if (!!r?.paired !== !!S.pcPaired) { S.pcPaired = !!r?.paired; if (S.view === "settings") render(true); } // Play on the PC is offered once paired
+    S.pcPaired = !!r?.paired;
+    S.pcDl = dls;
+    for (const j of dls) {
+      if (!prevLive.has(j.id)) continue;
+      if (j.status === "done") toast(`Downloaded ${j.show ? `${j.show} · ` : ""}E${j.token} on the PC`);
+      else if (j.status === "failed") toast(j.error ? `PC download failed: ${j.error}` : "Download failed on the PC", "err");
+    }
+    if (pairedChanged) {
+      if (S.view === "settings") render(true);
+      else pagePatch();
+      if (S.sel) paintSel();
+      paintNav();
+    } else if (dlChanged) {
+      pagePatch();
+      if (S.sel) paintSel();
+      paintNav();
+    }
     if (!S.data?.now) { if (S.pcNow) liveFrom({ ...S.pcNow, playing: true }); else S.live = null; }
     paintRemote();
   } catch {} finally { pcBusy = false; }
@@ -8401,7 +8447,7 @@ async function pollNow() {
     S.dl = dls;
     if (finished) await reload(); // a finished download is a new file on disk
     else if (dlChanged) pagePatch(); // progress on the tiles
-    const sig = JSON.stringify([S.data?.now, S.outbox, S.dl, S.data?.vpn]);
+    const sig = JSON.stringify([S.data?.now, S.outbox, S.dl, S.pcDl, S.data?.vpn]);
     if (sig !== navSig) { navSig = sig; paintNav(); }
     if (!now.playing) { if (!S.pcNow) S.live = null; } // the app keeps the PC's (pcPoll)
     else if (!S.live || S.live.ep !== now.episode_id) liveFrom(now);
@@ -8412,7 +8458,8 @@ async function pollNow() {
     if (now.next_prompt) maybeNextPrompt(now.next_prompt);
     else if (S.modal?.t === "nxt") closeModal(); // answered elsewhere
   } catch {}
-  pollSoon(S.rmtOpen || S.data?.now || S.pcNow || S.lists?.loading ? 1000 : S.artWorking ? 1500 : 2000); // while playing: Home follows mpv within a second; idle: a sync with the phone or PC shows within 2 s (Decision 99)
+  const pcDlLive = (S.pcDl || []).some((j) => j.status === "running" || j.status === "queued");
+  pollSoon(S.rmtOpen || S.data?.now || S.pcNow || pcDlLive || S.lists?.loading ? 1000 : S.artWorking ? 1500 : 2000); // while playing: Home follows mpv within a second; idle: a sync with the phone or PC shows within 2 s (Decision 99)
 }
 /* A banner was upscaled (or put back) under the same name: point every
    copy of its URL at the new ?v= stamp — the data the page draws from and
@@ -8478,7 +8525,7 @@ const PEER_TAKE = [
   ["pc", "Use the PC's", "This phone's watching, playlists and list edits are replaced by the PC's."],
   ["phone", "Use the phone's", "The PC's watching, playlists and list edits are replaced by this phone's."],
   ["new", "Only from now on", "Keep what's already on each device; only sync changes made after this."],
-  ["none", "Keep them separate", "Don't sync data. Pair only for PC controls and Play on the PC."],
+  ["none", "Keep them separate", "Don't sync data. Pair only for PC controls, playback and downloads."],
 ];
 function PeerDlg() {
   const mode = S.modal.mode, opts = mode === "sync" ? PEER_TAKE.filter(([v]) => v !== "none") : PEER_TAKE;
@@ -9198,15 +9245,34 @@ async function rwSet(ref, active, restore) {
   refreshData();
   return r;
 }
-/* Queue ani-cli downloads; they land in the library folder as ordinary files. */
-async function download(mid, eps, asked) {
-  if (!asked) return vpnGate(() => download(mid, eps, true));
+/* Queue ani-cli downloads; they land in the library folder as ordinary files.
+   On Android: paired with a PC queues on the PC via /api/peer (TODO 250);
+   unpaired honestly says phone downloads aren't in the app yet (TODO 249). */
+async function download(mid, eps, asked, where) {
+  const w = where || dlWhere();
+  if (w === "pc") return pcDownload(mid, eps);
+  if (S.settings?.android) return toast("Downloads to this phone aren't in the Android app yet. Pair with a PC to download there.");
+  if (!asked) return vpnGate(() => download(mid, eps, true, w));
   const r = await api("/api/download", { media_id: mid, episodes: eps }).catch(() => null);
   if (!r || r.error) {
-    if (r?.anicli_update) return openAniUp({ err: r.error, retryLabel: "Download now", retry: () => download(mid, eps, true) });
+    if (r?.anicli_update) return openAniUp({ err: r.error, retryLabel: "Download now", retry: () => download(mid, eps, true, w) });
     return toast(r?.error || "Could not reach the hub.");
   }
   toast(r.queued ? `Downloading ${r.queued} episode${r.queued === 1 ? "" : "s"}` : "Already downloaded or downloading");
+  pollSoon(300);
+}
+/* Queue downloads on the paired PC from the Android app (TODO 250).
+   The PC checks its own VPN first (like pcPlay, TODO 274). */
+async function pcDownload(mid, eps, ans = {}) {
+  toast("Queueing download on the PC…", "busy");
+  const r = await api("/api/peer", { op: "download", media_id: mid, episodes: eps, ...ans }).catch(() => ({ error: "Could not reach the PC." }));
+  if (r.ask === "vpn") {
+    toastDone();
+    return openModal({ t: "vpn", go: () => pcDownload(mid, eps, { ...ans, vpn_ok: true }), skp: false, pc: r.vpn || {} });
+  }
+  if (r.error) return toast(r.error, "err");
+  toast(r.queued ? `Downloading ${r.queued} episode${r.queued === 1 ? "" : "s"} on the PC` : "Already on the PC or downloading");
+  pcPoll();
   pollSoon(300);
 }
 async function upCheck(tell) {
@@ -9480,8 +9546,18 @@ const A = {
       S.obItems = (S.obItems || []).filter((it) => it.id !== +v); paintNav();
     }).catch(() => toast("Could not reach the hub — is it running?"));
   },
-  dlcancel: (v) => { api("/api/download/cancel", { id: +v }).then(() => pollSoon(200)).catch(() => {}); },
-  dlclear: () => { api("/api/download/clear", {}).then(() => { S.dl = S.dl.filter((j) => j.status === "running" || j.status === "queued"); paintNav(); }).catch(() => {}); },
+  dlcancel: (v) => {
+    const pc = dlWhere() === "pc";
+    api(pc ? "/api/peer" : "/api/download/cancel", pc ? { op: "download_cancel", id: +v } : { id: +v }).then(() => { if (pc) pcPoll(); pollSoon(200); }).catch(() => {});
+  },
+  dlclear: () => {
+    const pc = dlWhere() === "pc";
+    api(pc ? "/api/peer" : "/api/download/clear", pc ? { op: "download_clear" } : {}).then(() => {
+      const keep = (j) => j.status === "running" || j.status === "queued";
+      if (pc) S.pcDl = S.pcDl.filter(keep); else S.dl = S.dl.filter(keep);
+      paintNav();
+    }).catch(() => {});
+  },
   tipgo: () => { const go = S.modal?.go; S.settings.play_tip_done = true; api("/api/settings", { play_tip_done: true }).catch(() => {}); closeModal(); go?.(); },
   hkset: (v) => { S.hkWait = S.hkWait === v ? null : v; render(true); },
   hkclear: (v) => { const [a, n] = hkSlot(v), over = hkMoved(); hkPut(over, a, n, ""); hkSave(over); },
@@ -9651,8 +9727,9 @@ const A = {
     }).catch(() => toast("Could not save — is the hub running?"));
   },
   seldl: () => {
-    const e = frEntry(), xs = selEps().filter((x) => x.online && !x.local && !dlJob(x.online.id));
-    if (e && xs.length) download(e.id, xs.map((x) => x.online.token));
+    const e = frEntry(), pcDl = dlWhere() === "pc";
+    const xs = selEps().filter((x) => pcDl ? !dlJob(x.online?.id || `stream:${e.id}:${x.number}`) : (x.online && !x.local && !dlJob(x.online.id)));
+    if (e && xs.length) download(e.id, xs.map((x) => x.online?.token || String(x.number)));
     selEnd();
   },
   nxgo: () => { const id = S.modal?.p?.id; closeModal(); if (id) play(id, 0, undefined, true, undefined, true); },

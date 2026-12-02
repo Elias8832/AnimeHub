@@ -736,5 +736,219 @@ class SwitchTakeoverTests(LifecycleBase):
         self.assertEqual(position, 1439.0)
         auto.assert_called_once_with("e1", 0)
 
+
+class PrematureCutoffTests(LifecycleBase):
+    """A dropped HLS stream exits cleanly with rc=0 (reason 'eof') mid-episode.
+    The hub detects premature EOF via skip-credits.lua's .eof marker, retries
+    online streams once when VPN allows, stops looping if it drops again, and
+    preserves prepared-run stderr for diagnosis."""
+
+    def setUp(self):
+        super().setUp()
+        player._note_manual_start(None)
+        streaming._session_notice.update(msg=None, ts=0.0)
+        self.addCleanup(player._note_manual_start, None)
+        self.addCleanup(streaming._session_notice.update, msg=None, ts=0.0)
+
+    def _run_watch(self, ep_id, pos, dur, eof=None, rc=0, seed=True):
+        sock = Path(self.directory.name) / f"cut-{ep_id.replace(':', '-')}.sock"
+        sock.write_text("")
+        if eof is not None:
+            system.ipc_eof(sock).write_text(json.dumps(eof), encoding="utf-8")
+        proc = Mock(hub_pty=None, hub_retired=False)
+        proc.poll.side_effect = [None, None]
+        proc.wait.return_value = rc
+        self.register(ep_id, proc)
+        if seed:
+            self.seed(ep_id, watched=0, position=0.0)
+
+        def fake_ipc(sock_path, cmd):
+            if cmd[:2] == ["get_property", "time-pos"]:
+                return {"data": pos}
+            if cmd[:2] == ["get_property", "duration"]:
+                return {"data": dur}
+            return {}
+
+        with patch.object(player, "mpv_ipc", side_effect=fake_ipc), patch.object(player, "send_info"), \
+                patch.object(player, "send_skips"), patch.object(player, "next_up", return_value={"id": None, "source": None}), \
+                patch.object(player.progress, "completion_for_episode"), \
+                patch.object(player.progress, "auto_track_after_play"):
+            player.watch_process(proc, ep_id, sock)
+        return sock
+
+    def test_online_premature_eof_reconnects_cold_and_rewinds(self):
+        with patch.object(player.settings, "site_ok", return_value=True), \
+                patch.object(streaming, "start_stream", return_value={"ok": True}) as start:
+            sock = self._run_watch(
+                "stream:141391:1", 618.3, 1429.5,
+                eof={"reason": "eof", "pos": 619.7, "dur": 1429.5},
+            )
+        start.assert_called_once_with("stream:141391:1", cold=True)
+        self.assertIn("reconnecting", streaming._session_notice["msg"].lower())
+        self.assertIsNone(player._session_error["error"])
+        _, pos, dur, _ = row("stream:141391:1", self.db)
+        self.assertAlmostEqual(pos, 619.7 - player.RECONNECT_REWIND, places=1)
+        self.assertAlmostEqual(dur, 1429.5, places=1)
+        self.assertFalse(system.ipc_eof(sock).exists())
+
+    def test_repeated_cutoff_at_same_spot_stops_retrying_and_explains(self):
+        with patch.object(player.settings, "site_ok", return_value=True), \
+                patch.object(streaming, "start_stream", return_value={"ok": True}) as start:
+            self._run_watch("stream:141391:1", 618.3, 1429.5, eof={"reason": "eof", "pos": 619.7, "dur": 1429.5})
+            self._run_watch("stream:141391:1", 619.0, 1429.5, eof={"reason": "eof", "pos": 619.7, "dur": 1429.5}, seed=False)
+        self.assertEqual(start.call_count, 1)
+        self.assertIn("13 min left", player._session_error["error"])
+
+    def test_online_cutoff_with_vpn_off_does_not_reconnect(self):
+        with patch.object(player.settings, "site_ok", return_value=False), \
+                patch.object(streaming, "start_stream") as start:
+            self._run_watch("stream:141391:1", 618.3, 1429.5, eof={"reason": "eof", "pos": 619.7, "dur": 1429.5})
+        start.assert_not_called()
+        self.assertIn("VPN is off", player._session_error["error"])
+        self.assertIn("13 min left", player._session_error["error"])
+
+    def test_normal_user_quit_does_not_reconnect_or_error(self):
+        with patch.object(player.settings, "site_ok", return_value=True), \
+                patch.object(streaming, "start_stream") as start:
+            self._run_watch("stream:141391:1", 618.3, 1429.5, eof=None, rc=0)
+        start.assert_not_called()
+        self.assertIsNone(player._session_error["error"])
+
+    def test_natural_eof_marks_watched_and_autoplays(self):
+        with patch.object(player.settings, "site_ok", return_value=True), \
+                patch.object(streaming, "start_stream") as start, \
+                patch.object(player, "autoplay_next") as auto:
+            self._run_watch("stream:141391:1", 1428.0, 1429.5, eof={"reason": "eof", "pos": 1429.4, "dur": 1429.5})
+        start.assert_not_called()
+        auto.assert_called_once_with("stream:141391:1", 0)
+        self.assertIsNone(player._session_error["error"])
+
+    def test_local_file_premature_eof_explains_without_restarting(self):
+        with patch.object(player, "start_play") as start:
+            self._run_watch("ep1", 300.0, 1440.0, eof={"reason": "eof", "pos": 300.0, "dur": 1440.0})
+        start.assert_not_called()
+        self.assertIn("19 min left", player._session_error["error"])
+        self.assertIn("incomplete or damaged", player._session_error["error"])
+
+    def test_mid_playback_crash_reports_error(self):
+        self._run_watch("ep1", 300.0, 1440.0, eof=None, rc=2)
+        self.assertIn("exit code 2", player._session_error["error"])
+
+    def test_player_flags_enables_hls_segment_retries(self):
+        flags = streaming.player_flags("stream:141391:1", "/tmp/test.sock")
+        self.assertIn("--demuxer-lavf-o-append=seg_max_retry=5", flags)
+        self.assertTrue(all(" " not in f for f in flags))
+
+    def test_archive_prep_stderr_keeps_errors_and_skips_empty(self):
+        err = Path(self.directory.name) / "prep-stderr.log"
+        err.write_text("", encoding="utf-8")
+        streaming._archive_prep_stderr({"err": err}, "Show", "E1", "dub")
+        log = config.DATA / "anicli-stderr.log"
+        self.assertFalse(log.exists())
+        err.write_text("[ffmpeg/demuxer] hls: Failed to open segment 207\n", encoding="utf-8")
+        streaming._archive_prep_stderr({"err": err}, "Show", "E1", "dub")
+        text = log.read_text(encoding="utf-8")
+        self.assertIn("Show E1 (dub)", text)
+        self.assertIn("Failed to open segment 207", text)
+
+    def test_real_mpv_skip_credits_eof_marker_and_hls_retry(self):
+        import http.server
+        import os
+        import shutil
+        import threading
+        import time
+        if not (shutil.which("mpv") and shutil.which("ffmpeg")):
+            self.skipTest("mpv and ffmpeg required")
+        d = Path(self.directory.name) / "hls"
+        d.mkdir()
+        subprocess.run([
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "testsrc=duration=10:size=160x90:rate=10",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=10",
+            "-c:v", "libx264", "-preset", "ultrafast", "-g", "20", "-c:a", "aac",
+            "-f", "hls", "-hls_time", "2", "-hls_playlist_type", "vod",
+            str(d / "index.m3u8"),
+        ], check=True)
+        hits, mode = {}, {"fail_from": 2, "fail_count": 99}
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_GET(self):
+                name = os.path.basename(self.path)
+                hits[name] = hits.get(name, 0) + 1
+                if name.startswith("index") and name.endswith(".ts"):
+                    if int(name[5:-3]) >= mode["fail_from"] and hits[name] <= mode["fail_count"]:
+                        self.send_response(500); self.end_headers(); return
+                data = (d / name).read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            # 1) Permanent segment outage -> skip-credits.lua writes .eof with premature pos < dur.
+            sock = d / "cut.sock"
+            env = {**os.environ, **player.mpv_env(sock)}
+            subprocess.run([
+                "mpv", "--no-config", "--vo=null", "--ao=null", "--speed=10",
+                f"--script={player.SKIP_CREDITS_LUA}",
+                f"http://127.0.0.1:{port}/index.m3u8",
+            ], env=env, capture_output=True, timeout=20, check=True)
+            eof = player._eof_marker(sock)
+            self.assertIsNotNone(eof)
+            self.assertEqual(eof["reason"], "eof")
+            self.assertLess(eof["pos"], 6.0)
+            self.assertGreater(eof["dur"], 9.0)
+
+            # 2) Transient 4x error -> seg_max_retry=5 recovers and plays to the real end.
+            hits.clear()
+            mode.update(fail_from=2, fail_count=4)
+            sock2 = d / "ok.sock"
+            env2 = {**os.environ, **player.mpv_env(sock2)}
+            subprocess.run([
+                "mpv", "--no-config", "--vo=null", "--ao=null", "--speed=10",
+                "--demuxer-lavf-o-append=seg_max_retry=5",
+                f"--script={player.SKIP_CREDITS_LUA}",
+                f"http://127.0.0.1:{port}/index.m3u8",
+            ], env=env2, capture_output=True, timeout=20, check=True)
+            eof2 = player._eof_marker(sock2)
+            self.assertIsNotNone(eof2)
+            self.assertGreater(eof2["pos"], 9.0)
+
+            # 3) Normal quit (IPC ["quit"]) leaves NO .eof marker.
+            mode.update(fail_from=99, fail_count=0)
+            sock3 = player.ipc_socket_path()
+            env3 = {**os.environ, **player.mpv_env(sock3)}
+            proc = subprocess.Popen([
+                "mpv", "--no-config", "--vo=null", "--ao=null",
+                f"--input-ipc-server={sock3}",
+                f"--script={player.SKIP_CREDITS_LUA}",
+                f"http://127.0.0.1:{port}/index.m3u8",
+            ], env=env3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(player._remove_ipc_files, sock3)
+            try:
+                deadline = time.time() + 10
+                while time.time() < deadline and proc.poll() is None:
+                    if system.ipc_ready(sock3):
+                        try:
+                            player.mpv_ipc(sock3, ["quit"])
+                            break
+                        except OSError:
+                            pass
+                    time.sleep(0.05)
+                proc.wait(timeout=10)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+            self.assertIsNone(player._eof_marker(sock3))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()

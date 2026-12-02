@@ -334,6 +334,13 @@ def ipc_go(address):
     return marker.with_name(marker.name + ".go")
 
 
+def ipc_eof(address):
+    """Where skip-credits.lua notes an EOF or playback error when mpv ends:
+    beside the marker, the same way on every system."""
+    marker = ipc_marker(address)
+    return marker.with_name(marker.name + ".eof")
+
+
 def ipc_marker(address):
     """The skip-credits lua's "finished by the hotkey" marker file: beside
     the socket on POSIX; a pipe can't have a file beside it, so on Windows

@@ -901,6 +901,8 @@ def forget():
     with database.db() as c:
         c.execute("DELETE FROM sync_peer")
     _state["last"] = None
+    with _pc_lock:
+        _pc.update(at=0.0, now=None, downloads=[])
 
 
 def changed():
@@ -1278,8 +1280,9 @@ def sync_once():
 
 PC_NOW_KEYS = ("show", "label", "percent", "episode_id", "loading", "next", "slot", "cover", "banner", "position", "duration",
                "paused", "volume", "tracks", "speed", "sub_delay", "segments", "stop_after")
+PC_DL_KEYS = ("id", "media_id", "token", "mode", "show", "status", "percent", "size", "eta", "error")
 PC_TIMEOUT = 4       # a poll: a PC that's gone answers "nothing" quickly
-_pc = {"at": 0.0, "now": None}
+_pc = {"at": 0.0, "now": None, "downloads": []}
 _pc_lock = threading.Lock()
 _slots = {}
 
@@ -1364,22 +1367,101 @@ def pc_play(ep_id, from_start=False, mode=None, vpn_ok=None, aniskip=None, rewat
 
 
 def pc_now():
-    """GET /api/peer/now: what mpv plays on the paired PC, {"now": {...}} or
-    {"now": None}, and whether a PC is paired. Pages share one answer per second."""
+    """GET /api/peer/now: what mpv plays (and downloads) on the paired PC,
+    {"now": {...}, "paired": True[, "downloads": [...]]}. Pages share one
+    answer per second."""
     p = peer()
     if not p:
         return {"now": None, "paired": False}
     with _pc_lock:
         if time.time() - _pc["at"] < 0.8:
-            return {"now": _pc["now"], "paired": True}
+            out = {"now": _pc["now"], "paired": True}
+            if _pc["downloads"]:
+                out["downloads"] = _pc["downloads"]
+            return out
         try:
             got, _ = _call(p["address"], "/api/now", p["token"], timeout=PC_TIMEOUT)
         except SyncError:
             got = {}
         now = ({k: got[k] for k in PC_NOW_KEYS if k in got}
                if isinstance(got, dict) and got.get("playing") is True and isinstance(got.get("episode_id"), str) else None)
-        _pc.update(at=time.time(), now=now)
-        return {"now": now, "paired": True}
+        raw_dls = got.get("downloads") if isinstance(got, dict) and isinstance(got.get("downloads"), list) else []
+        dls = [{k: j[k] for k in PC_DL_KEYS if k in j} for j in raw_dls if isinstance(j, dict)]
+        _pc.update(at=time.time(), now=now, downloads=dls)
+        out = {"now": now, "paired": True}
+        if dls:
+            out["downloads"] = dls
+        return out
+
+
+PC_NO_VPN = "No VPN on the PC. Turn one on there, then try again."
+
+
+def _pc_vpn_ask(p):
+    """The PC's own VPN rule (settings.site_ok), asked from the app's side so a
+    PC on an older version, whose /api/download ignores vpn_ok, still gets
+    the question (Elias, 2026-12-02: "it just downloaded it anyway"). Every
+    version's /api/now carries "vpn" and /api/settings "vpn_warn"."""
+    got, _ = _call(p["address"], "/api/now", p["token"], timeout=PC_TIMEOUT)
+    vpn = got.get("vpn") if isinstance(got, dict) else None
+    if not isinstance(vpn, dict) or vpn.get("active") or not vpn.get("known"):
+        return None
+    try:
+        s, _ = _call(p["address"], "/api/settings", p["token"], timeout=PC_TIMEOUT)
+    except SyncError:
+        s = {}
+    if isinstance(s, dict) and s.get("vpn_warn") is False:
+        return None  # the PC's warning is off
+    return {"ask": "vpn", "vpn": vpn, "error": PC_NO_VPN}
+
+
+def pc_download(media_id, episodes, vpn_ok=None):
+    """POST /api/peer {op: "download"}: queue downloads on the paired PC
+    (TODO 250). Sends vpn_ok=False until confirmed so the PC checks its own
+    VPN first, answering {"ask": "vpn", "vpn": ..., "error": ...} when off."""
+    p = peer()
+    if not p:
+        return {"error": "Not paired with a PC."}
+    _pc["at"] = 0.0
+    try:
+        if not vpn_ok:
+            ask = _pc_vpn_ask(p)
+            if ask:
+                return ask
+        got, _ = _call(p["address"], "/api/download", p["token"],
+                       {"media_id": media_id, "episodes": episodes, "vpn_ok": bool(vpn_ok)},
+                       timeout=30)
+    except SyncError as e:
+        return {"error": str(e)}
+    return got if isinstance(got, dict) else {"error": "The PC answered something odd."}
+
+
+def pc_download_cancel(job_id):
+    """POST /api/peer {op: "download_cancel"}: cancel a queued/running
+    download on the paired PC (TODO 250)."""
+    p = peer()
+    if not p:
+        return {"error": "Not paired with a PC."}
+    _pc["at"] = 0.0
+    try:
+        got, _ = _call(p["address"], "/api/download/cancel", p["token"], {"id": job_id}, timeout=8)
+    except SyncError as e:
+        return {"error": str(e)}
+    return got if isinstance(got, dict) else {"error": "The PC answered something odd."}
+
+
+def pc_download_clear():
+    """POST /api/peer {op: "download_clear"}: clear finished downloads on the
+    paired PC (TODO 250)."""
+    p = peer()
+    if not p:
+        return {"error": "Not paired with a PC."}
+    _pc["at"] = 0.0
+    try:
+        got, _ = _call(p["address"], "/api/download/clear", p["token"], {}, timeout=8)
+    except SyncError as e:
+        return {"error": str(e)}
+    return got if isinstance(got, dict) else {"error": "The PC answered something odd."}
 
 
 def pc_control(action, value=None):

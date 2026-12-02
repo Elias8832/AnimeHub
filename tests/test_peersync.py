@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests import support
-from animehub import database, library, peersync, player, playlists, progress, remote, server, settings, streaming
+from animehub import database, downloader, library, peersync, player, playlists, progress, remote, server, settings, streaming
 from animehub.config import config
 
 PC_DB = support.TMP / "peersync-pc.db"
@@ -1023,6 +1023,94 @@ class Pairing(unittest.TestCase):
             self.assertEqual(peersync.pc_play("stream:21:3", aniskip=True), {"ok": True})
             self.assertTrue(player.aniskip_allowed("f9"))
         self.assertEqual(started, ["stream:21:4", "f9", "stream:21:4", "f9"])
+
+    def test_download_on_the_pc_asks_about_the_pcs_vpn_and_queues(self):
+        """TODO 250: paired Android app queues downloads on the PC, respects
+        the PC's VPN check, sees PC download progress in /api/peer/now, and
+        can cancel/clear PC downloads."""
+        self.assertEqual(peersync.pc_download(21, ["1"]), {"error": "Not paired with a PC."})
+        self.assertEqual(peersync.pc_download_cancel(1), {"error": "Not paired with a PC."})
+        self.assertEqual(peersync.pc_download_clear(), {"error": "Not paired with a PC."})
+        code = remote.new_code()
+        with patch.object(peersync, "soon", lambda *a: None):
+            peersync.pair(self.addr, code)
+        off = {"active": False, "iface": None, "known": True}
+        on = {"active": True, "iface": "wg0", "known": True}
+        queued = []
+
+        def fake_enqueue(mid, eps):
+            queued.append((mid, list(eps)))
+            return {"ok": True, "queued": len(eps), "dest": "/tmp/fake"}
+
+        with patch.object(settings, "vpn_status", lambda: off), \
+                patch.object(downloader, "download_enqueue", fake_enqueue):
+            r = peersync.pc_download(21, ["1", "2"])
+            self.assertEqual((r["ask"], r["vpn"]), ("vpn", off))
+            self.assertIn("No VPN on the PC", r["error"])
+            self.assertEqual(queued, [])  # nothing touched the streaming site
+            self.assertEqual(peersync.pc_download(21, ["1", "2"], vpn_ok=True),
+                             {"ok": True, "queued": 2, "dest": "/tmp/fake"})
+            self.assertEqual(queued, [(21, ["1", "2"])])
+
+        with patch.object(settings, "vpn_status", lambda: on), \
+                patch.object(downloader, "download_enqueue", fake_enqueue):
+            r = peersync.pc_download(21, ["3"])
+            self.assertNotIn("ask", r)
+            self.assertEqual(r["queued"], 1)
+            self.assertEqual(queued[-1], (21, ["3"]))
+
+        # Elias, 2026-12-02: his PC ran master, whose /api/download ignores vpn_ok,
+        # and the app downloaded without asking. The app's hub asks the PC's VPN itself.
+        real_call = peersync._call
+
+        def older_pc(address, path, token=None, body=None, timeout=peersync.TIMEOUT):
+            if path == "/api/download" and body:
+                body = {k: v for k, v in body.items() if k != "vpn_ok"}
+            return real_call(address, path, token, body, timeout)
+
+        with patch.object(peersync, "_call", older_pc), patch.object(settings, "vpn_status", lambda: off), \
+                patch.object(downloader, "download_enqueue", fake_enqueue):
+            del queued[:]
+            r = peersync.pc_download(21, ["5"])
+            self.assertEqual((r.get("ask"), r.get("vpn")), ("vpn", off))
+            self.assertEqual(queued, [])
+            self.assertEqual(peersync.pc_download(21, ["5"], vpn_ok=True)["queued"], 1)
+            real_on = settings.automation_enabled
+            with patch.object(settings, "automation_enabled", lambda k: False if k == "vpn_warn" else real_on(k)):
+                self.assertEqual(peersync.pc_download(21, ["6"])["queued"], 1)  # the PC's warning is off
+            self.assertEqual(queued, [(21, ["5"]), (21, ["6"])])
+        with patch.object(peersync, "_call", older_pc), patch.object(downloader, "download_enqueue", fake_enqueue), \
+                patch.object(settings, "vpn_status", lambda: {"active": False, "iface": None, "known": False}):
+            self.assertEqual(peersync.pc_download(21, ["7"])["queued"], 1)  # a PC that can't tell isn't stopped
+
+        # Active downloads on the PC flow through /api/peer/now (without leaking PC paths),
+        # and cancel/clear forward cleanly.
+        with downloader._dl_cv:
+            downloader._downloads[:] = [
+                {"id": 7, "media_id": 21, "token": "3", "mode": "sub", "show": "One Piece",
+                 "show_id": "aid:21", "dest": "/secret/pc/path", "status": "queued",
+                 "percent": 0, "error": None},
+            ]
+        self.addCleanup(lambda: downloader._downloads.clear())
+        peersync._pc["at"] = 0.0
+        snap = peersync.pc_now()
+        self.assertEqual(len(snap["downloads"]), 1)
+        self.assertEqual((snap["downloads"][0]["id"], snap["downloads"][0]["token"], snap["downloads"][0]["status"]),
+                         (7, "3", "queued"))
+        self.assertNotIn("dest", snap["downloads"][0])
+
+        self.assertEqual(peersync.pc_download_cancel(7), {"ok": True})
+        self.assertEqual(downloader._downloads[0]["status"], "cancelled")
+        self.assertEqual(peersync.pc_download_clear(), {"ok": True})
+        self.assertEqual(downloader._downloads, [])
+        peersync._pc["at"] = 0.0
+        self.assertEqual(peersync.pc_now(), {"now": None, "paired": True})
+
+        with database.db() as c:
+            c.execute("UPDATE sync_peer SET address='http://127.0.0.1:9'")
+        self.assertIn("Can't reach the PC", peersync.pc_download(21, ["4"])["error"])
+        peersync.forget()
+        self.assertEqual(peersync.pc_now(), {"now": None, "paired": False})
 
     def test_the_pc_picks_its_file_before_its_online_episode(self):
         with patch.object(peersync, "slot_map", lambda: {"21:3": ["stream:21:3", "f9"], "21:4": ["stream:21:4"]}):
