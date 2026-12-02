@@ -77,6 +77,11 @@ const ICONS = {
   disk: ['<rect x="3.5" y="12.5" width="17" height="7" rx="2"/><path d="M5.5 12.5 8 5.5h8l2.5 7"/><path d="M16.5 16h.01"/>'],
   radio: ['<circle cx="12" cy="12" r="2"/><path d="M8 8a5.6 5.6 0 0 0 0 8M16 8a5.6 5.6 0 0 1 0 8M5 5a9.9 9.9 0 0 0 0 14M19 5a9.9 9.9 0 0 1 0 14"/>'],
   tag: ['<path d="M3.5 12V5a1.5 1.5 0 0 1 1.5-1.5h7l8.5 8.5-8.5 8.5z"/><circle cx="8.2" cy="8.2" r="1.4"/>'],
+  gear: ['<path d="M12.22 2.5h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73v.18a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4.5a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>'],
+  rot: ['<rect x="7" y="3.5" width="10" height="17" rx="2.5"/><path d="M11 17.5h2"/><path d="M20.5 9.5a8.5 8.5 0 0 0-3-5.2M20.6 5.6l-.1 3.9-3.8-.6" stroke-width="1.7"/>'],
+  moon: ['<path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/>'],
+  unlock: ['<rect x="5.5" y="10.5" width="13" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 6.6-1.6"/>'],
+  fit: ['<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M8 9.5v5M16 9.5v5"/>'],
 };
 const ico = (n, c = "") => `<svg class="ico${ICONS[n][1] ? " ico-f" : ""}${c ? " " + c : ""}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n][0]}</svg>`;
 /* Lucide icons (ISC licence, web/icons/LICENSE-lucide.txt, v1.61.0): a playlist's
@@ -8588,26 +8593,27 @@ async function phonePlay(id, version = 0, fromStart = false, mode, skipOk, rewat
   if (!v) {
     el.innerHTML = `<video playsinline preload="auto" disablepictureinpicture disableremoteplayback crossorigin="anonymous"></video>
     <div class="pp-wait"><i class="pp-spin"></i><span></span></div>
+    <div class="pp-scrim"></div>
     <div class="pp-tap" aria-hidden="true"><b class="l"></b><b class="c"></b><b class="r"></b></div>
-    <div class="pp-top"><button class="pp-ic" data-a="ppclose" aria-label="Close the player">${ico("chevl")}</button><div class="pp-t"><b></b><span></span></div><button class="pp-ic" data-a="pplock" aria-label="Lock the controls">${ico("lock")}</button></div>
-    <button class="pp-unlock" data-a="pplock">${ico("lock")}<span>Tap to unlock</span></button>
+    <div class="pp-top"><button class="pp-ic" data-a="ppclose" aria-label="Close the player">${ico("chevl")}</button><div class="pp-t"><b></b><span></span></div><button class="pp-ic pp-gear" data-a="ppmenu" aria-label="Settings" aria-expanded="false">${ico("gear")}</button></div>
+    <div class="pp-mid"><button class="pp-ic pp-ten" data-a="ppjump" data-v="-10" aria-label="Back 10 seconds">${ico("rew")}</button><button class="pp-pb" data-a="pptoggle" aria-label="Play or pause">${ico("pause")}</button><button class="pp-ic pp-ten" data-a="ppjump" data-v="10" aria-label="Forward 10 seconds">${ico("fwd")}</button></div>
+    <div class="pp-bot"><div class="pp-meta"><span class="pp-clock"><span class="pp-time">0:00</span><i> / <span class="pp-dur">0:00</span></i></span><button class="pp-ic pp-rot" data-a="pprot" aria-label="Turn the picture">${ico("rot")}</button></div><span class="pp-track"><span class="pp-marks" aria-hidden="true"></span><input class="pp-seek" type="range" min="0" max="1000" step="1" value="0" aria-label="Position"></span></div>
+    <button class="pp-unlock" data-a="pplock">${ico("unlock")}<span>Tap to unlock</span></button>
     <button class="pp-skip" data-a="ppskip" hidden></button>
-    <div class="pp-deck">
-      <div class="pp-bot"><button class="pp-pb" data-a="pptoggle" aria-label="Play or pause">${ico("pause")}</button><span class="pp-time">0:00</span><span class="pp-track"><span class="pp-marks" aria-hidden="true"></span><input class="pp-seek" type="range" min="0" max="1000" step="1" value="0" aria-label="Position"></span><span class="pp-dur">0:00</span></div>
-      <div class="pp-tabs"><button data-a="pptab" data-v="eps">${ico("list")}<span>Episodes</span></button><button data-a="pptab" data-v="audio">${ico("cc")}<span class="lw">Audio &amp; subtitles</span><span class="sw">Audio &amp; subs</span></button><button data-a="pptab" data-v="menu">${ico("speed")}<span class="pp-spd">Speed 1×</span></button><button class="pp-nx" data-a="ppnextep">${ico("next")}<span class="lw">Next episode</span><span class="sw">Next ep</span></button></div>
-    </div>
+    <div class="pp-menu" hidden><div class="pp-mv"><div class="pp-mp"></div><div class="pp-mp"></div></div></div>
     <div class="pp-end" hidden></div><div class="pp-panel" hidden></div><div class="pp-note" role="status"></div>`;
     v = ppVideo();
     ppWireControls(el);
   } else {
     v.pause(); v.querySelectorAll("track").forEach((t) => t.remove()); v.removeAttribute("src"); v.load();
-    el.querySelector(".pp-skip").hidden = true; el.querySelector(".pp-end").hidden = true; ppPanel(null);
+    el.querySelector(".pp-skip").hidden = true; el.querySelector(".pp-end").hidden = true; ppPanel(null); ppMenu(null);
   }
   PP.locked = false; el.classList.remove("locked", "unl");
   PP.seeking = false; ppPaintTime(); ppPaintPlay();
   el.querySelector(".pp-wait span").textContent = online ? `Finding ${what} online…` : `Loading ${what}…`;
   el.querySelector(".pp-t b").textContent = ctx?.s.title || ""; el.querySelector(".pp-t span").textContent = ctx ? epCode(ctx.sea, ctx.ep) : "";
   el.classList.add("on", "ui", "wait");
+  PP.vland = innerWidth > innerHeight; ppFit();
   document.body.classList.add("pp-open");
   if (typeof ovOpen === "function") ovOpen("pp", () => ppClose(true));
   const ac = PP.ac = new AbortController(), on = (ev, fn, o) => v.addEventListener(ev, fn, { signal: ac.signal, ...o });
@@ -8665,8 +8671,8 @@ async function ppLoad(id, version, r) {
   PP.subIdx = tracks.length ? 0 : -1;
   PP.subDelay = tracks[0]?.delay || 0;
   for (const [i, t] of tracks.entries()) v.insertAdjacentHTML("beforeend", `<track kind="subtitles" srclang="${esc(t.lang || "en")}" label="${esc(t.label || ("Subtitles " + (i + 1)))}" src="${esc(t.url)}"${i ? "" : " default"}>`);
-  for (const tr of v.querySelectorAll("track")) tr.addEventListener("load", () => ppSubDelay(0), { signal: ac.signal });
-  ppPaintSpeed(); ppEpsLoad().then(ppPaintNext);
+  for (const tr of v.querySelectorAll("track")) tr.addEventListener("load", () => { ppSubDelay(0); ppLift(true); }, { signal: ac.signal });
+  ppEpsLoad().then(() => ppSkipCheck());
   el.classList.toggle("fill", !!lsGet("ppFill", false));
   if (!(await ppSource(v, r, false))) return; // closed or replaced while hls.js loaded
   v.play().catch(() => ppShowBar());
@@ -8722,37 +8728,112 @@ function ppSubDelay(delta) {
     c.startTime = Math.max(0, c._o + PP.subDelay); c.endTime = Math.max(0, c._e + PP.subDelay);
   }
 }
+/* Sideways the subtitles sit at the bottom, where the timeline shows: while the
+   controls show they move up above it (YouTube does the same). Only lines the
+   file leaves where they fall move; placed ones (signs) stay. */
+function ppLift(force) {
+  const el = $("#pp"), v = ppVideo(); if (!el || !v) return;
+  const up = el.classList.contains("ui") && !el.classList.contains("locked") && (!el.classList.contains("tall") || el.classList.contains("fill"));
+  if (up === PP.lifted && !force) return;
+  PP.lifted = up;
+  for (const t of v.textTracks || []) {
+    for (const c of t.cues || []) {
+      if (c._l === undefined) c._l = c.line;
+      if (c._l === "auto") c.line = up ? -5 : "auto";
+    }
+    for (const c of [...(t.activeCues || [])]) if (c._l === "auto") { t.removeCue(c); t.addCue(c); } // a line on screen only moves when put back
+  }
+}
 function ppSleep(v) {
   clearTimeout(PP.sleepT); PP.sleep = v;
-  if (typeof v === "number") { PP.sleepUntil = Date.now() + v * 60000; PP.sleepT = setTimeout(() => { PP.sleep = null; ppVideo()?.pause(); ppNote("Sleep timer: paused"); ppPanel(PP.panel); }, v * 60000); }
+  if (typeof v === "number") { PP.sleepUntil = Date.now() + v * 60000; PP.sleepT = setTimeout(() => { PP.sleep = null; ppVideo()?.pause(); ppNote("Sleep timer: paused"); if (PP.menu) ppMenu(PP.menu); }, v * 60000); }
 }
-const ppRow = (label, act, opts, cur) => `<div class="pp-row"><span>${label}</span><span class="seg">${opts.map(([k, l]) => `<button class="${String(cur) === String(k) ? "on" : ""}" aria-pressed="${String(cur) === String(k)}" data-a="${act}" data-v="${k}">${l}</button>`).join("")}</span></div>`;
-/* Playback tab: speed, sleep, picture, Finish. */
-function ppMenuHTML() {
+/* Which subtitle track shows (-1: none). */
+function ppSubCur() {
+  const v = ppVideo();
+  for (let i = 0; i < (v?.textTracks?.length || 0); i++) if (v.textTracks[i].mode === "showing") return i;
+  return -1;
+}
+/* The ⚙ menu (TODO 302, Elias picked B "on the picture"): what is set once an
+   episode lives here, not on the picture. It grows from the corner; a row with
+   a value slides to its list in place, Episodes opens the sheet. */
+function ppMenuMain() {
+  const a = PP.r?.audio, tracks = PP.subTracks || [], cur = ppSubCur(), fill = !!lsGet("ppFill", false);
   const left = typeof PP.sleep === "number" ? Math.max(1, Math.round((PP.sleepUntil - Date.now()) / 60000)) : 0;
-  return `${ppRow("Speed", "ppspeed", [[0.75, "0.75×"], [1, "1×"], [1.25, "1.25×"], [1.5, "1.5×"], [2, "2×"]], ppSpeed())}
-    ${ppRow(left ? `Sleep · ${left} min left` : "Sleep", "ppsleep", [["", "Off"], [15, "15m"], [30, "30m"], [60, "60m"], ["end", "This ep"]], PP.sleep ? PP.sleep : "")}
-    ${ppRow("Fill screen", "ppfill", [[0, "Off"], [1, "On"]], lsGet("ppFill", false) ? 1 : 0)}
-    ${ppCanFull() ? ppRow("Full screen", "ppfull", [[0, "Off"], [1, "On"]], ppIsFull() ? 1 : 0) : ""}
-    <button class="btn pp-finish" data-a="ppfinish">${ico("next")}Finish episode</button>`;
+  const audio = [a ? (a.current === "dub" ? "Dub" : "Sub") : "", tracks.length ? (cur >= 0 ? tracks[cur]?.label || "On" : "Off") : ""].filter(Boolean).join(" · ");
+  const row = (act, v, icon, label, val, more = true) => `<button class="pp-mi" data-a="${act}"${v ? ` data-v="${v}"` : ""}>${ico(icon)}<span>${label}</span>${val ? `<em>${esc(val)}</em>` : ""}${more ? ico("chevr", "ch") : ""}</button>`;
+  return row("ppmepi", "", "list", "Episodes", "")
+    + (a || tracks.length ? row("ppmenu", "audio", "cc", "Audio &amp; subs", audio) : "")
+    + row("ppmenu", "speed", "speed", "Speed", `${ppSpeed()}×`)
+    + row("ppmenu", "sleep", "moon", "Sleep timer", left ? `${left} min left` : PP.sleep === "end" ? "This episode" : "Off")
+    + row("ppmenu", "pic", "fit", "Picture", fill ? "Fill" : "Fit")
+    + `<div class="pp-msep"></div>`
+    + row("ppfinish", "", "next", "Finish episode", "", false)
+    + row("pplock", "", "lock", "Lock the screen", "", false);
 }
-/* Audio tab: Sub/Dub, subtitle tracks (custom + built-in) and timing. */
-function ppAudioHTML() {
-  const r = PP.r || {}, a = r.audio, tracks = PP.subTracks || [], v = ppVideo();
-  if (!a && !tracks.length) return `<p class="sub">This episode has one language and no separate subtitles.</p>`;
-  let cur = -1;
-  if (v?.textTracks) {
-    for (let i = 0; i < v.textTracks.length; i++) if (v.textTracks[i].mode === "showing") { cur = i; break; }
+function ppMenuList(view) {
+  const back = (t) => `<button class="pp-mi pp-mback" data-a="ppmenu" data-v="main">${ico("chevl")}<span>${t}</span></button><div class="pp-msep"></div>`;
+  const pick = (act, v, on, label) => `<button class="pp-mi pp-pick${on ? " on" : ""}" data-a="${act}" data-v="${v}" aria-pressed="${on}">${ico("check", "pp-tk")}<span>${label}</span></button>`;
+  if (view === "speed") return back("Speed") + [0.75, 1, 1.25, 1.5, 2].map((x) => pick("ppspeed", x, ppSpeed() === x, `${x}×`)).join("");
+  if (view === "sleep") return back("Sleep timer") + [["", "Off"], [15, "15 minutes"], [30, "30 minutes"], [60, "60 minutes"], ["end", "End of this episode"]].map(([k, l]) => pick("ppsleep", k, String(PP.sleep ?? "") === String(k), l)).join("");
+  if (view === "pic") {
+    const fill = !!lsGet("ppFill", false), full = ppIsFull();
+    return back("Picture") + pick("ppfill", 0, !fill, "Fit the picture") + pick("ppfill", 1, fill, "Fill the screen")
+      + (ppCanFull() ? `<div class="pp-msep"></div>${pick("ppfull", full ? 0 : 1, full, "Full screen")}` : "");
   }
-  const subOpts = tracks.length <= 1
-    ? [[0, "Off"], [1, tracks[0]?.label ? esc(tracks[0].label) : "On"]]
-    : [[-1, "Off"], ...tracks.map((t, i) => [i, esc(t.label || `Track ${i + 1}`)])];
-  const subVal = tracks.length <= 1 ? (cur >= 0 ? 1 : 0) : cur;
-  return `${a ? ppRow("Language", "ppaudio", [["sub", "Sub"], ["dub", "Dub"]], a.current) : ""}
-    ${tracks.length ? `${ppRow("Subtitles", "ppsubs", subOpts, subVal)}<div class="pp-row"><span>Subtitle timing</span><span class="pp-step seg"><button data-a="ppsubd" data-v="-0.25" aria-label="Earlier">${ico("minus")}</button><b>${(PP.subDelay || 0) > 0 ? "+" : ""}${(PP.subDelay || 0).toFixed(2)} s</b><button data-a="ppsubd" data-v="0.25" aria-label="Later">${ico("plus")}</button></span></div>` : ""}
-    ${a ? `<p class="sub">Switching goes back 5 s.</p>` : ""}`;
+  const a = PP.r?.audio, tracks = PP.subTracks || [], cur = ppSubCur(), d = PP.subDelay || 0;
+  const subs = tracks.length <= 1
+    ? [[0, "Subtitles off", cur < 0], [1, tracks[0]?.label ? esc(tracks[0].label) : "Subtitles on", cur >= 0]]
+    : [[-1, "Subtitles off", cur < 0], ...tracks.map((t, i) => [i, esc(t.label || `Track ${i + 1}`), cur === i])];
+  return back("Audio &amp; subtitles")
+    + (a ? pick("ppaudio", "sub", a.current !== "dub", "Japanese (Sub)") + pick("ppaudio", "dub", a.current === "dub", "English (Dub)") : "")
+    + (tracks.length ? `${a ? `<div class="pp-msep"></div>` : ""}${subs.map(([k, l, on]) => pick("ppsubs", k, on, l)).join("")}
+      <div class="pp-mi pp-mstep"><span>Timing</span><span class="pp-step seg"><button data-a="ppsubd" data-v="-0.25" aria-label="Earlier">${ico("minus")}</button><b>${d > 0 ? "+" : ""}${d.toFixed(2)} s</b><button data-a="ppsubd" data-v="0.25" aria-label="Later">${ico("plus")}</button></span></div>` : "");
 }
-/* Episodes tab: stills like the show page's, from the library the page already has. */
+/* view: "main", a list ("audio", "speed", "sleep", "pic"), or null to close. */
+/* The ⚙ menu and the Episodes sheet share one history entry while either
+   shows, so Android's back closes them before the player. Back pops it off
+   OV first, so the close below finds nothing left to take back. */
+function ppLayer() {
+  const open = !!(PP.menu || PP.panel), has = OV.some((o) => o.name === "ppl");
+  if (open && !has) ovOpen("ppl", () => { ppMenu(null); ppPanel(null); });
+  else if (!open && has) ovClosed("ppl");
+}
+function ppMenu(view) {
+  const el = $("#pp"), m = el?.querySelector(".pp-menu"); if (!m) return;
+  PP.menu = view || null;
+  ppLayer();
+  clearTimeout(PP.menuT);
+  el.classList.toggle("menuon", !!view);
+  el.querySelector(".pp-gear")?.setAttribute("aria-expanded", String(!!view));
+  if (!view) {
+    if (!m.hidden) { m.classList.remove("on"); PP.menuT = setTimeout(() => { m.hidden = true; m.classList.remove("deep"); m.style.height = ""; }, 220); }
+    return;
+  }
+  if (PP.panel) ppPanel(null);
+  const [p0, p1] = m.querySelectorAll(".pp-mp"), deep = view !== "main";
+  p0.innerHTML = ppMenuMain();
+  if (deep) p1.innerHTML = ppMenuList(view);
+  const fresh = m.hidden;
+  if (fresh) { m.hidden = false; m.classList.remove("deep"); m.style.height = ""; void m.offsetWidth; }
+  m.classList.add("on");
+  m.classList.toggle("deep", deep);
+  /* As tall as the page it shows, and never past the screen's bottom (that page scrolls then). */
+  const max = Math.max(120, el.clientHeight - m.offsetTop - 12), page = deep ? p1 : p0;
+  for (const x of [p0, p1]) x.style.maxHeight = max + "px";
+  m.style.height = Math.min(max, page.scrollHeight) + "px";
+  ppShowBar();
+}
+/* A pick in a list: its tick moves, then the menu goes (set it and watch). */
+function ppPicked(t) {
+  if (!PP.menu) return;
+  const group = t?.closest(".pp-menu") ? [...t.parentElement.querySelectorAll(`.pp-pick[data-a="${t.dataset.a}"]`)] : [];
+  for (const b of group) { const on = group.length > 1 ? b === t : b.dataset.v === "1"; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }
+  if (!group.length) ppMenu(PP.menu);
+  clearTimeout(PP.pickT);
+  PP.pickT = setTimeout(() => ppMenu(null), 260);
+}
+/* The Episodes sheet: stills like the show page's, from the library the page already has. */
 function ppEpsHTML() {
   const eps = PP.eps;
   if (!eps) return `<p class="sub">Loading…</p>`;
@@ -8764,14 +8845,13 @@ function ppEpsHTML() {
     return `<button class="pp-ep${cur ? " cur" : ""}${x.watched ? " seen" : ""}" data-a="ppep" data-v="${esc(x.id)}"><span class="pp-th"${art ? ` style="background-image:${esc(cssUrl(art))}"` : ""}><i>E${esc(String(x.number))}</i>${p > 1 && !x.watched ? `<em style="width:${p}%"></em>` : ""}</span><span class="pp-et"><b>${esc(x.title || `Episode ${x.number}`)}</b><small>${what}</small></span>${x.watched ? ico("check") : ""}</button>`;
   }).join("")}</div>`;
 }
-const PP_TABS = [["eps", "Episodes"], ["audio", "Audio"], ["menu", "Playback"]];
-/* One sheet with three tabs, opened from the deck's buttons or a swipe up. The
-   three tabs sit side by side and slide; a finger can drag them sideways and the
-   sheet itself down (TODO 177). */
+/* The Episodes sheet, from ⚙ → Episodes or a swipe up on the picture; a finger
+   pulls it down again (TODO 177). Like the Library's filter sheet. */
 function ppPanel(kind, o = {}) {
   const p = $("#pp .pp-panel"), el = $("#pp"); if (!p) return;
   const was = PP.panel;
-  PP.panel = kind || null;
+  PP.panel = kind ? "eps" : null;
+  ppLayer();
   clearTimeout(PP.sheetT);
   el.classList.toggle("sheet", !!kind);
   if (!kind) {
@@ -8780,43 +8860,25 @@ function ppPanel(kind, o = {}) {
     PP.sheetT = setTimeout(() => { p.hidden = true; p.classList.remove("out"); p.innerHTML = ""; }, 260);
     return;
   }
-  const idx = PP_TABS.findIndex(([k]) => k === kind);
-  const fresh = p.hidden || !p.querySelector(".pp-pages");
+  if (PP.menu) ppMenu(null);
+  const fresh = p.hidden || !p.querySelector(".pp-body");
   p.classList.remove("out");
   if (fresh) {
-    p.innerHTML = `<i class="pp-grab"></i><div class="pp-sh"><span class="seg" role="tablist"><i class="pp-ind"></i>${PP_TABS.map(([k, l]) => `<button role="tab" data-a="pptab" data-v="${k}">${l}</button>`).join("")}</span></div><div class="pp-pages">${PP_TABS.map(([k]) => `<div class="pp-body" data-k="${k}"></div>`).join("")}</div>`;
+    p.innerHTML = `<i class="pp-grab"></i><div class="pp-body"></div>`;
     p.hidden = false;
     p.classList.toggle("enter", !o.drag);
     if (!o.drag) setTimeout(() => p.classList.remove("enter"), 400);
   }
-  for (const pane of p.querySelectorAll(".pp-body")) {
-    const k = pane.dataset.k, top = pane.scrollTop;
-    pane.innerHTML = k === "eps" ? ppEpsHTML() : k === "audio" ? ppAudioHTML() : ppMenuHTML();
-    pane.scrollTop = top;
-  }
-  ppPage(idx, !fresh && was !== kind);
+  const pane = p.querySelector(".pp-body"), top = pane.scrollTop;
+  pane.innerHTML = ppEpsHTML();
+  pane.scrollTop = top;
   ppShowBar();
   if (!PP.eps) ppEpsLoad().then(() => { if (PP.panel) ppPanel(PP.panel); });
-  if (kind === "eps" && (fresh || was !== "eps")) ppEpsCenter();
-}
-/* Show tab i: the row of tabs slides (animated unless told not to), the highlight moves to its button.
-   `f` (-1..1) is a finger part of the way to the next or previous tab. */
-function ppPage(i, anim = true, f = 0) {
-  const p = $("#pp .pp-panel"); if (!p) return;
-  const pages = p.querySelector(".pp-pages"), btns = [...p.querySelectorAll(".pp-sh button")], ind = p.querySelector(".pp-ind");
-  pages.style.transition = anim ? "" : "none";
-  pages.style.transform = `translateX(${(-i - f) * 100}%)`;
-  const bi = Math.max(0, Math.min(btns.length - 1, f > 0 ? i + 1 : f < 0 ? i - 1 : i)), t = Math.abs(f), near = t > 0.5 ? bi : i;
-  btns.forEach((x, j) => { x.classList.toggle("on", j === near); x.setAttribute("aria-selected", j === i); });
-  const a = btns[i], b = btns[bi];
-  if (!a || !ind) return;
-  ind.style.transition = anim ? "" : "none";
-  ind.style.transform = `translateX(${a.offsetLeft + (b.offsetLeft - a.offsetLeft) * t}px)`;
-  ind.style.width = `${a.offsetWidth + (b.offsetWidth - a.offsetWidth) * t}px`;
+  if (fresh || !was) ppEpsCenter();
 }
 function ppEpsCenter() {
   requestAnimationFrame(() => {
-    const pane = $('#pp .pp-body[data-k="eps"]'), c = pane?.querySelector(".pp-ep.cur");
+    const pane = $("#pp .pp-panel .pp-body"), c = pane?.querySelector(".pp-ep.cur");
     if (c) pane.scrollTop = Math.max(0, c.offsetTop - (pane.clientHeight - c.offsetHeight) / 2);
   });
 }
@@ -8827,8 +8889,6 @@ function ppEpsLoad() {
   return api(`/api/phone/episodes?id=${encodeURIComponent(id)}`).then((x) => { if (PP.id === id) PP.eps = x.episodes || []; return PP.eps; }).catch(() => { if (PP.id === id) PP.eps = []; return PP.eps; });
 }
 const ppNextEp = () => { const eps = PP.eps || [], i = eps.findIndex((x) => x.id === PP.id); return i >= 0 ? eps[i + 1] || null : null; };
-function ppPaintNext() { const b = $("#pp .pp-nx"); if (b) b.disabled = !!PP.eps && !ppNextEp(); }
-function ppPaintSpeed() { const b = $("#pp .pp-spd"); if (b) b.textContent = `Speed ${ppSpeed()}×`; }
 function ppGo(id, version = 0) {
   if (!id.startsWith("stream:")) return phonePlay(id, version);
   if (document.fullscreenElement && S.data?.vpn?.known && !vpnOn() && S.settings?.vpn_warn !== false) document.exitFullscreen().catch(() => {});
@@ -8860,7 +8920,7 @@ function ppShowBar() {
   if (!el.classList.contains("ui") && Date.now() - (PP.quiet || 0) < 1500) return; // a double tap's own pause/play
   el.classList.add("ui");
   clearTimeout(PP.hideT);
-  PP.hideT = setTimeout(() => { const v = ppVideo(); if (v && !v.paused && !PP.seeking && !PP.panel) el.classList.remove("ui"); }, 3000);
+  PP.hideT = setTimeout(() => { const v = ppVideo(); if (v && !v.paused && !PP.seeking && !PP.panel && !PP.menu) el.classList.remove("ui"); }, 3000);
 }
 const ppClock = (t) => { t = Math.max(0, Math.floor(t || 0)); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, x = String(t % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; };
 function ppPaintTime() {
@@ -8874,7 +8934,8 @@ function ppPaintTime() {
 }
 function ppPaintPlay() {
   const v = ppVideo(), b = $("#pp .pp-pb"); if (!v || !b) return;
-  b.innerHTML = ico(v.paused ? "play" : "pause");
+  const n = v.paused ? "play" : "pause";
+  if (b.dataset.i !== n) { b.dataset.i = n; b.innerHTML = ico(n); } // a new icon pops in (CSS), so only when it changes
 }
 function ppWireControls(el) {
   const r = el.querySelector(".pp-seek");
@@ -8882,32 +8943,28 @@ function ppWireControls(el) {
   r.addEventListener("change", () => { const v = ppVideo(); PP.seeking = false; if (v && isFinite(v.duration)) v.currentTime = PP.seekTo; ppPaintTime(); ppShowBar(); });
   if (el.dataset.wired) return;
   el.dataset.wired = "1";
+  new MutationObserver(() => ppLift()).observe(el, { attributes: true, attributeFilter: ["class"] });
   /* Any touch keeps the controls up. */
   el.addEventListener("pointerdown", () => { if (el.classList.contains("ui")) ppShowBar(); }, true);
   /* Swipes, following the finger (touch events: a list scrolling under it cancels pointer events):
      up on the picture pulls the sheet up; on the sheet, sideways moves between its tabs and down
      (from its top, or a list already at its top) pulls it away. */
   el.addEventListener("touchstart", (e) => {
-    const t = e.touches[0], sheet = e.target.closest(".pp-panel"), pane = e.target.closest(".pp-body");
-    PP.g = e.touches.length > 1 || PP.locked || (!sheet && (PP.panel || e.target.closest(".pp-deck, .pp-top, input"))) ? null
-      : { x: t.clientX, y: t.clientY, t: Date.now(), sheet: !!sheet, top: !pane || pane.scrollTop <= 0, axis: null, dx: 0, dy: 0 };
+    const t = ppPt(e.touches[0]), sheet = e.target.closest(".pp-panel"), pane = e.target.closest(".pp-body");
+    PP.g = e.touches.length > 1 || PP.locked || PP.menu || (!sheet && (PP.panel || e.target.closest(".pp-top, .pp-mid, .pp-bot, .pp-menu, input"))) ? null
+      : { x: t.x, y: t.y, t: Date.now(), sheet: !!sheet, top: !pane || pane.scrollTop <= 0, axis: null, dx: 0, dy: 0 };
   }, { capture: true, passive: true });
   el.addEventListener("touchmove", (e) => {
-    const g = PP.g, t = e.touches[0]; if (!g || !t) return;
-    g.dx = t.clientX - g.x; g.dy = t.clientY - g.y;
+    const g = PP.g, t = e.touches[0] && ppPt(e.touches[0]); if (!g || !t) return;
+    g.dx = t.x - g.x; g.dy = t.y - g.y;
     const ax = Math.abs(g.dx), ay = Math.abs(g.dy);
     if (!g.axis) {
       if (ax < 10 && ay < 10) return;
-      g.axis = g.sheet ? (ax > ay ? "x" : g.dy > 0 && g.top ? "down" : "scroll") : (g.dy < 0 && ay > ax ? "up" : "none");
+      g.axis = g.sheet ? (ay > ax && g.dy > 0 && g.top ? "down" : "scroll") : (g.dy < 0 && ay > ax ? "up" : "none");
       if (g.axis === "up") ppPanel("eps", { drag: true });
     }
     const p = $("#pp .pp-panel"); if (!p) return;
-    if (g.axis === "x") {
-      const i = PP_TABS.findIndex(([k]) => k === PP.panel), w = p.clientWidth || 1;
-      let f = -g.dx / w;
-      if ((i === 0 && f < 0) || (i === PP_TABS.length - 1 && f > 0)) f /= 3; // the ends give a little, then stop
-      ppPage(i, false, Math.max(-1, Math.min(1, f)));
-    } else if (g.axis === "down" || g.axis === "up") {
+    if (g.axis === "down" || g.axis === "up") {
       const h = p.offsetHeight || 1;
       const y = g.axis === "down" ? Math.max(0, g.dy) : Math.max(0, h + g.dy);
       p.style.transition = "none"; p.style.transform = `translateY(${y}px)`;
@@ -8921,12 +8978,6 @@ function ppWireControls(el) {
     const p = $("#pp .pp-panel"), fast = Date.now() - g.t < 250;
     el.style.removeProperty("--dim");
     if (!p) return;
-    if (g.axis === "x") {
-      const i = PP_TABS.findIndex(([k]) => k === PP.panel), w = p.clientWidth || 1;
-      const go = g.dx < -w * 0.22 || (fast && g.dx < -40) ? 1 : g.dx > w * 0.22 || (fast && g.dx > 40) ? -1 : 0;
-      const n = Math.max(0, Math.min(PP_TABS.length - 1, i + go));
-      return n === i ? ppPage(i) : ppPanel(PP_TABS[n][0]);
-    }
     const h = p.offsetHeight || 1, y = g.axis === "down" ? g.dy : h + g.dy;
     p.style.transition = ""; p.style.transform = "";
     // pulled down: closes past a third or on a flick; pulled up: stays open past 40 % or on a flick
@@ -8936,7 +8987,8 @@ function ppWireControls(el) {
   el.addEventListener("click", (e) => {
     if (Date.now() - (PP.swiped || 0) < 400) return;
     if (PP.locked) { if (!e.target.closest(".pp-unlock")) ppUnlockHint(); return; }
-    if (e.target.closest("button, input, .pp-end, .pp-panel, .pp-deck, .pp-top")) return;
+    if (PP.menu && !e.target.closest(".pp-menu, .pp-gear")) { e.stopPropagation(); return ppMenu(null); } // a tap beside the menu only closes it
+    if (e.target.closest("button, input, .pp-end, .pp-panel, .pp-menu, .pp-mid, .pp-bot, .pp-top")) return;
     if (PP.panel) return ppPanel(null); // a tap beside the sheet closes it
     ppTap(e);
   });
@@ -8946,8 +8998,8 @@ function ppWireControls(el) {
    right third jump 10 s, each tap soon after adds 10 more. Double taps never bring
    the controls up (Elias, TODO 177). */
 function ppTap(e) {
-  const el = $("#pp"), v = ppVideo(), w = el.clientWidth, now = Date.now(), T = PP.tap || {};
-  const side = e.clientX < w * 0.36 ? -1 : e.clientX > w * 0.64 ? 1 : 0;
+  const el = $("#pp"), v = ppVideo(), w = el.clientWidth, now = Date.now(), T = PP.tap || {}, x = ppPt(e).x;
+  const side = x < w * 0.36 ? -1 : x > w * 0.64 ? 1 : 0;
   const again = T.t && side === T.side && now - T.t < (T.run ? 700 : 300) && (!T.run || side);
   clearTimeout(T.timer);
   if (again) {
@@ -8991,6 +9043,47 @@ function ppFull(on = true) {
   if (document.fullscreenElement) return;
   el.requestFullscreen?.().then(() => screen.orientation?.lock?.("landscape").catch(() => {})).catch(() => {});
 }
+/* Turning the picture (TODO 302, Elias: "a control to turn the player by ninety
+   degrees"). The Android app turns its own screen (AnimeHubApp.setOrientation),
+   a browser in full screen locks the turn; anywhere else (an older app, an iPhone)
+   the player itself turns 90° inside the upright page. */
+const ppPt = (t) => PP.turned ? { x: t.clientY, y: innerWidth - t.clientX } : { x: t.clientX, y: t.clientY };
+const ppHasAppTurn = () => typeof window.AnimeHubApp?.setOrientation === "function";
+function ppRotate() {
+  const el = $("#pp"); if (!el) return;
+  const want = (innerWidth > innerHeight) !== !!PP.turned ? "portrait" : "landscape";
+  ppMenu(null); ppPanel(null);
+  el.classList.add("turning"); clearTimeout(PP.turnT);
+  PP.turnT = setTimeout(() => { el.classList.remove("turning"); ppShowBar(); }, 450); // the controls fade out while it turns
+  const css = () => ppTurn((innerWidth > innerHeight) !== (want === "landscape"));
+  if (ppHasAppTurn()) { ppTurn(false); try { return window.AnimeHubApp.setOrientation(want); } catch {} }
+  if (document.fullscreenElement && screen.orientation?.lock) { ppTurn(false); return screen.orientation.lock(want).catch(css); }
+  css();
+}
+function ppTurn(on) {
+  PP.turned = !!on;
+  ppFit();
+}
+/* The player's box: turned or not; "tall" (upright) puts the video in a box the
+   picture's own shape, so subtitles sit on the picture, not at the screen's bottom. */
+function ppFit() {
+  const el = $("#pp"); if (!el) return;
+  const W = innerWidth, H = innerHeight;
+  Object.assign(el.style, PP.turned
+    ? { left: W + "px", top: "0px", width: H + "px", height: W + "px", transformOrigin: "0 0", transform: "rotate(90deg)" }
+    : { left: "", top: "", width: "", height: "", transformOrigin: "", transform: "" });
+  el.classList.toggle("turned", !!PP.turned);
+  el.classList.toggle("tall", el.clientHeight > el.clientWidth);
+  if (PP.menu) ppMenu(PP.menu);
+}
+/* The phone itself turned (or its auto-rotate did): that is the turn wanted now. */
+addEventListener("resize", () => {
+  if (!PP.id) return;
+  const land = innerWidth > innerHeight;
+  if (PP.vland !== undefined && land !== PP.vland && PP.turned) PP.turned = false;
+  PP.vland = land;
+  ppFit();
+});
 /* The opening/ending ranges, the same as mpv's: auto skips, prompt shows a button. */
 function ppSkipCheck() {
   const v = ppVideo(), b = $("#pp .pp-skip");
@@ -8998,7 +9091,15 @@ function ppSkipCheck() {
   const t = v.currentTime, seg = PP.segs.find((x) => t >= x.start - 1 && t < x.end - 1);
   if (seg && seg.auto && !PP.skipped.has(seg.start)) { PP.skipped.add(seg.start); return ppDoSkip(seg); }
   b.hidden = !seg || seg.auto;
-  if (seg && b.dataset.s !== String(seg.start)) { b.innerHTML = `<i class="dot ${seg.kind === "op" ? "op" : "ed"}"></i>${seg.kind === "op" ? "Skip opening" : seg.finish ? "Next episode" : "Skip ending"}${ico("arrowr")}`; b.dataset.s = seg.start; }
+  if (!seg) return;
+  /* Next episode left the controls (TODO 302): the ending offers it, with how far the ending has run. */
+  const nx = seg.kind === "ed" && !!ppNextEp(), key = `${seg.start}${nx ? "n" : ""}`;
+  if (b.dataset.k !== key) {
+    Object.assign(b.dataset, { k: key, s: seg.start, a: nx ? "ppnextep" : "ppskip" });
+    b.classList.toggle("nx", nx);
+    b.innerHTML = `<i class="dot ${seg.kind === "op" ? "op" : "ed"}"></i>${seg.kind === "op" ? "Skip opening" : nx || seg.finish ? "Next episode" : "Skip ending"}${ico("arrowr")}${nx ? `<span class="pp-np"><i></i></span>` : ""}`;
+  }
+  if (nx) b.style.setProperty("--np", `${Math.min(100, Math.max(0, (t - seg.start) / Math.max(1, seg.end - seg.start) * 100)).toFixed(1)}%`);
 }
 function ppDoSkip(seg) {
   const v = ppVideo();
@@ -9041,13 +9142,16 @@ function ppClose(fromBack, quiet) {
   clearInterval(PP.tick); clearInterval(PP.cd);
   ppTeardown();
   if (v) { v.pause(); v.removeAttribute("src"); v.load(); }
-  PP.id = null;
-  el.classList.remove("on", "ui"); el.innerHTML = "";
+  PP.id = null; PP.menu = null; PP.vland = undefined;
+  ppTurn(false);
+  if (ppHasAppTurn()) { try { window.AnimeHubApp.setOrientation("auto"); } catch {} }
+  el.classList.remove("on", "ui", "menuon", "sheet", "tall", "turned", "turning"); el.innerHTML = "";
   document.body.classList.remove("pp-open");
   if (ppHasAppFull()) { PP.full = false; try { window.AnimeHubApp.setFullscreen(false); } catch {} }
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   try { screen.orientation?.unlock?.(); } catch {}
-  if (!fromBack && typeof ovClosed === "function") ovClosed("pp");
+  if (!fromBack && OV.some((o) => o.name === "ppl")) { ovDrop("ppl"); ovDrop("pp"); ovSkip++; history.go(-2); } // the menu's entry and the player's, in one step
+  else if (!fromBack) ovClosed("pp");
   setTimeout(reload, 400);
 }
 document.addEventListener("visibilitychange", () => { if (document.hidden && PP.id) ppReport({}); if (S.settings?.android) api("/api/peer", { op: document.hidden ? "away" : "soon" }).catch(() => {}); }); // back in the app: sync with the PC (Decision 91); away: stop waiting on it (Decision 99)
@@ -9641,32 +9745,34 @@ const A = {
   recapoff: () => { const m = S.modal; setToggle("recap_ask", false); toast("Turned off. Settings → Player turns it back on."); closeModal(); m.go(); },
   playwhere: (v) => { lsSet("playWhere", v || null); render(true); },
   ppclose: () => ppClose(false),
-  ppfull: (v) => {
+  ppfull: (v, t) => {
     const want = v === undefined ? !ppIsFull() : (v === "1" || v === 1);
     ppFull(want);
-    if (ppHasAppFull()) { if (PP.panel === "menu") ppPanel("menu"); }
-    else setTimeout(() => { if (PP.panel === "menu") ppPanel("menu"); }, 400);
+    if (ppHasAppFull()) ppPicked(t); else setTimeout(() => ppPicked(t), 400); // the browser answers later
   },
-  pptab: (val, t) => ppPanel(PP.panel === val && !t.closest(".pp-sh") ? null : val), // the deck's button again closes; a tab in the sheet only switches
+  /* ⚙: open or close; with a list's name, slide to that list (or back to "main"). */
+  ppmenu: (val) => ppMenu(val || (PP.menu ? null : "main")),
+  ppmepi: () => ppPanel("eps"),
+  pprot: () => ppRotate(),
   pplock: () => {
     const el = $("#pp"); if (!el) return;
-    PP.locked = !PP.locked; ppPanel(null);
+    PP.locked = !PP.locked; ppPanel(null); ppMenu(null);
     el.classList.toggle("locked", PP.locked); el.classList.remove("unl");
     if (PP.locked) { el.classList.remove("ui"); ppUnlockHint(); } else ppShowBar();
   },
-  ppnextep: async () => { await ppEpsLoad(); const n = ppNextEp(); if (n) ppGo(n.id, n.online ? 0 : PP.version); else { ppPaintNext(); ppNote("That was the last episode"); } },
-  ppspeed: (val) => { lsSet("ppSpeed", +val); const v = ppVideo(); if (v) v.defaultPlaybackRate = v.playbackRate = +val; ppPaintSpeed(); ppPanel("menu"); },
-  ppsleep: (val) => { ppSleep(val === "" ? null : val === "end" ? "end" : +val); ppPanel("menu"); if (val) ppNote(val === "end" ? "Stops after this episode" : `Pauses in ${val} minutes`); },
-  ppfill: (val) => { lsSet("ppFill", val === "1"); $("#pp")?.classList.toggle("fill", val === "1"); ppPanel("menu"); },
-  ppaudio: (val) => { ppPanel(null); ppSwitch(val); },
-  ppsubs: (val) => {
+  ppnextep: async () => { await ppEpsLoad(); const n = ppNextEp(); if (n) ppGo(n.id, n.online ? 0 : PP.version); else ppNote("That was the last episode"); },
+  ppspeed: (val, t) => { lsSet("ppSpeed", +val); const v = ppVideo(); if (v) v.defaultPlaybackRate = v.playbackRate = +val; ppPicked(t); },
+  ppsleep: (val, t) => { ppSleep(val === "" ? null : val === "end" ? "end" : +val); ppPicked(t); if (val) ppNote(val === "end" ? "Stops after this episode" : `Pauses in ${val} minutes`); },
+  ppfill: (val, t) => { lsSet("ppFill", val === "1"); $("#pp")?.classList.toggle("fill", val === "1"); ppPicked(t); },
+  ppaudio: (val) => { ppMenu(null); ppSwitch(val); },
+  ppsubs: (val, t) => {
     const v = ppVideo(), tracks = PP.subTracks || [];
     if (!v?.textTracks) return;
     const idx = tracks.length <= 1 ? (val === "1" ? 0 : -1) : +val;
     PP.subIdx = idx;
     for (let i = 0; i < v.textTracks.length; i++) v.textTracks[i].mode = i === idx ? "showing" : "hidden";
     if (idx >= 0 && tracks[idx]) { PP.subDelay = tracks[idx].delay || 0; ppSubDelay(0); }
-    ppPanel("audio");
+    ppPicked(t);
   },
   ppsubd: (val) => {
     ppSubDelay(+val);
@@ -9676,7 +9782,7 @@ const A = {
       clearTimeout(PP.subSaveT);
       PP.subSaveT = setTimeout(() => api("/api/subtitles/update", { id: cur.id, delay: cur.delay }).catch(() => {}), 350);
     }
-    ppPanel("audio");
+    if (PP.menu) ppMenu(PP.menu); // the timing stays open: it takes a few taps
   },
   subep: (v) => subOpenEp(v),
   subsea: (v) => subOpenSeason(+v),
@@ -9751,7 +9857,7 @@ const A = {
       subReloadModal();
     } catch { toast("Could not reach the hub."); }
   },
-  ppfinish: () => { ppPanel(null); const v = ppVideo(); if (v && !PP.ended) { v.pause(); ppReport({ ended: true }); } },
+  ppfinish: () => { ppPanel(null); ppMenu(null); const v = ppVideo(); if (v && !PP.ended) { v.pause(); ppReport({ ended: true }); } },
   ppep: (val) => { ppPanel(null); if (val !== PP.id) ppGo(val, 0); },
   pptoggle: () => { const v = ppVideo(); if (v) v.paused ? v.play().catch(() => {}) : v.pause(); ppShowBar(); },
   ppjump: (val) => { const v = ppVideo(); if (v && isFinite(v.duration)) v.currentTime = Math.max(0, Math.min(v.duration - 1, v.currentTime + +val)); ppShowBar(); },

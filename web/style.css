@@ -3318,7 +3318,7 @@ body.swiping #pal{background:rgba(10,11,13,.9)}
    Its look is the app's (TODO 177 round 2, Elias picked D1 in the app's look): the controls are one
    deck made like the dock, the menus one sheet like the Library's filter sheet. */
 #pp{display:none}
-#pp.on{display:block;position:fixed;inset:0;top:0;left:0;width:100vw;height:100vh;height:100dvh;z-index:55;background:#000;color:var(--ink);font-family:var(--ui);touch-action:none;-webkit-user-select:none;user-select:none;--sat:max(env(safe-area-inset-top,0px),var(--pp-sat,0px));--sar:max(env(safe-area-inset-right,0px),var(--pp-sar,0px));--sab:max(env(safe-area-inset-bottom,0px),var(--pp-sab,0px));--sal:max(env(safe-area-inset-left,0px),var(--pp-sal,0px));--deck:122px;--pbot:max(16px,var(--sab));--pdock:#1c1d22;--pedge:inset 1px 0 0 rgba(255,255,255,.13),inset -1px 0 0 rgba(255,255,255,.13),inset 0 -1px 0 rgba(255,255,255,.13),inset 0 1px 0 rgba(255,255,255,.1);--pshadow:0 14px 38px -10px rgba(0,0,0,.7)}
+#pp.on{display:block;position:fixed;inset:0;top:0;left:0;width:100vw;height:100vh;height:100dvh;z-index:55;background:#000;color:var(--ink);font-family:var(--ui);touch-action:none;-webkit-user-select:none;user-select:none;--sat:max(env(safe-area-inset-top,0px),var(--pp-sat,0px));--sar:max(env(safe-area-inset-right,0px),var(--pp-sar,0px));--sab:max(env(safe-area-inset-bottom,0px),var(--pp-sab,0px));--sal:max(env(safe-area-inset-left,0px),var(--pp-sal,0px));--pdock:#1c1d22;--pedge:inset 1px 0 0 rgba(255,255,255,.13),inset -1px 0 0 rgba(255,255,255,.13),inset 0 -1px 0 rgba(255,255,255,.13),inset 0 1px 0 rgba(255,255,255,.1);--pshadow:0 14px 38px -10px rgba(0,0,0,.7)}
 body.pp-open{overflow:hidden}
 #pp video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
 #pp.fill video{object-fit:cover}
@@ -3329,27 +3329,50 @@ body.pp-open{overflow:hidden}
 #pp.wait video{visibility:hidden}
 /* A question asked while the player is open (the VPN one before an online episode) shows above it. */
 body.pp-open #modal{z-index:70}
-/* Top row: bare icons like the show page's, the title in its tall caps. */
-#pp .pp-top{position:absolute;z-index:2;left:0;right:0;top:0;display:flex;align-items:center;gap:6px;padding:max(10px,var(--sat)) max(10px,var(--sar)) 40px max(10px,var(--sal));background:linear-gradient(rgba(0,0,0,.66),transparent);opacity:0;pointer-events:none;transition:opacity .25s}
-#pp.ui .pp-top{opacity:1;pointer-events:auto}
-#pp .pp-ic{width:44px;height:44px;flex:none;display:grid;place-items:center;border:0;background:none;color:#fff;padding:0}
+/* TODO 302: Elias picked B "on the picture" (like YouTube and Crunchyroll): no deck. Back, the title and ⚙
+   at the top; −10 · Play · +10 in the middle; the time, Turn and the timeline along the bottom; the
+   edges darken while they show. What is set once an episode (episodes, audio, speed, sleep, lock) is in ⚙. */
+#pp .pp-scrim{position:absolute;inset:0;z-index:1;pointer-events:none;opacity:0;transition:opacity .25s;background:linear-gradient(rgba(0,0,0,.66),transparent 130px,transparent calc(100% - 170px),rgba(0,0,0,.75))}
+#pp.ui .pp-scrim{opacity:1}
+#pp .pp-top,#pp .pp-mid,#pp .pp-bot{opacity:0;pointer-events:none;transition:opacity .25s,transform .35s var(--ease)}
+#pp.ui .pp-top,#pp.ui .pp-bot{opacity:1;pointer-events:auto}
+#pp.ui .pp-mid{opacity:1}
+#pp.ui .pp-mid>*{pointer-events:auto}
+#pp.wait .pp-mid,#pp.wait .pp-bot{opacity:0!important;pointer-events:none!important}
+#pp.wait .pp-mid>*{pointer-events:none!important}
+#pp .pp-ic{width:44px;height:44px;flex:none;display:grid;place-items:center;border:0;border-radius:50%;background:none;color:#fff;padding:0;transition:transform .12s,background .15s}
+#pp .pp-ic:active{transform:scale(.88);background:rgba(255,255,255,.12)}
 #pp .pp-ic .ico{width:24px;height:24px;filter:drop-shadow(0 1px 3px rgba(0,0,0,.65))}
+/* Top row: bare icons like the show page's, the title in its tall caps. */
+#pp .pp-top{position:absolute;z-index:2;left:0;right:0;top:0;display:flex;align-items:center;gap:6px;padding:max(10px,var(--sat)) max(10px,var(--sar)) 0 max(10px,var(--sal))}
 #pp .pp-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
 #pp .pp-t b{font:700 22px/1 var(--display);text-transform:uppercase;letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 6px rgba(0,0,0,.5)}
 #pp .pp-t span{font-size:12px;font-weight:500;color:#d6d6d4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 4px rgba(0,0,0,.6)}
-/* The deck: the dock's colour, edge and buttons; the timeline with Play on top, the labelled buttons under it. */
-#pp .pp-deck{position:absolute;z-index:2;left:max(12px,var(--sal));right:max(12px,var(--sar));bottom:var(--pbot);padding:6px 6px 5px;border-radius:26px;background:var(--pdock);box-shadow:var(--pshadow),var(--pedge);opacity:0;pointer-events:none;transform:translateY(12px);transition:opacity .25s,transform .35s var(--ease)}
-#pp.ui .pp-deck{opacity:1;pointer-events:auto;transform:none}
-#pp.wait .pp-deck{opacity:0;pointer-events:none}
-#pp .pp-bot{display:flex;align-items:center;gap:10px;height:52px;padding:0 14px 0 4px}
-#pp .pp-pb{width:44px;height:44px;flex:none;border-radius:50%;border:0;padding:0;display:grid;place-items:center;background:rgba(255,255,255,.1);color:var(--ink)}
-#pp .pp-pb .ico{width:20px;height:20px}
-#pp .pp-time,#pp .pp-dur{flex:none;font-size:12px;font-variant-numeric:tabular-nums;color:var(--ink-2);min-width:36px}
-#pp .pp-dur{text-align:right}
-#pp .pp-track{position:relative;flex:1;min-width:0;display:flex;align-items:center}
-#pp .pp-seek{flex:1;min-width:0;height:36px;margin:0;background:transparent;-webkit-appearance:none;appearance:none;--p:0%;position:relative;z-index:1;touch-action:none}
+#pp .pp-gear .ico{transition:transform .4s var(--ease)}
+#pp.menuon .pp-gear .ico{transform:rotate(60deg)}
+/* The middle: −10 · Play · +10 on the picture's centre. */
+#pp .pp-mid{position:absolute;z-index:2;left:0;right:0;top:50%;height:80px;margin-top:-40px;display:flex;align-items:center;justify-content:center;gap:44px}
+#pp .pp-ten{width:56px;height:56px}
+#pp .pp-ten .ico{width:30px;height:30px}
+#pp .pp-pb{width:72px;height:72px;flex:none;border-radius:50%;border:0;padding:0;display:grid;place-items:center;background:rgba(20,21,25,.55);color:#fff;transition:transform .12s}
+#pp .pp-pb:active{transform:scale(.9)}
+#pp .pp-pb .ico{width:32px;height:32px;animation:ppPop .2s var(--ease)}
+@keyframes ppPop{from{transform:scale(.6);opacity:0}}
+/* The bottom: the time and Turn, the timeline under them. */
+#pp.on{--pbot:max(14px,var(--sab));--bot:76px}
+#pp .pp-bot{position:absolute;z-index:2;left:0;right:0;bottom:0;padding:0 max(16px,var(--sar)) var(--pbot) max(16px,var(--sal));transform:translateY(8px)}
+#pp.ui .pp-bot{transform:none}
+#pp .pp-meta{display:flex;align-items:center;justify-content:space-between;height:44px}
+#pp .pp-clock{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink);text-shadow:0 1px 3px rgba(0,0,0,.6)}
+#pp .pp-clock i{font-style:normal;font-weight:500;color:var(--ink-2)}
+#pp .pp-rot{margin-right:-10px}
+#pp .pp-rot .ico{transition:transform .45s var(--ease)}
+#pp:not(.tall) .pp-rot .ico{transform:rotate(-90deg)}
+#pp .pp-track{position:relative;display:flex;align-items:center;height:32px;margin:0 -8px}
+#pp .pp-seek{flex:1;min-width:0;height:32px;margin:0;background:transparent;-webkit-appearance:none;appearance:none;--p:0%;position:relative;z-index:1;touch-action:none}
 #pp .pp-seek::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:transparent}
-#pp .pp-seek::-webkit-slider-thumb{-webkit-appearance:none;position:relative;z-index:3;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:var(--ink);border:0;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+#pp .pp-seek::-webkit-slider-thumb{-webkit-appearance:none;position:relative;z-index:3;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:var(--ink);border:0;box-shadow:0 1px 4px rgba(0,0,0,.5);transition:transform .15s}
+#pp .pp-seek:active::-webkit-slider-thumb{transform:scale(1.3)}
 #pp .pp-seek::-moz-range-track,#pp .pp-seek::-moz-range-progress{height:4px;background:transparent}
 #pp .pp-seek::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:var(--ink);border:0}
 /* The bar is drawn under the slider (played part, then the opening/ending marks), so only the dot sits on top (Elias: a mark ran over the dot). */
@@ -3358,20 +3381,20 @@ body.pp-open #modal{z-index:70}
 #pp .pp-marks i{position:absolute;top:0;bottom:0;border-radius:2px;opacity:.95}
 #pp .pp-marks i.op{background:var(--online)}
 #pp .pp-marks i.ed{background:#c9a3ff}
-#pp .pp-tabs{display:flex;padding-top:4px;margin-top:0;border-top:1px solid rgba(255,255,255,.07)}
-#pp .pp-tabs button{flex:1;min-width:0;height:52px;border:0;padding:0;border-radius:999px;background:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font:600 11px var(--ui);color:var(--ink-2);white-space:nowrap}
-#pp .pp-tabs button .ico{width:21px;height:21px}
-#pp .pp-tabs button:active{background:rgba(255,255,255,.16);color:var(--ink)}
-#pp .pp-tabs button:disabled{opacity:.35}
-#pp .pp-tabs .lw{display:none}
-/* Skip: a pill of the dock's material; its dot has the timeline mark's colour. */
-#pp .pp-skip{position:absolute;z-index:2;right:max(12px,var(--sar));bottom:var(--pbot);display:flex;align-items:center;gap:9px;height:44px;padding:0 14px 0 16px;border:0;border-radius:999px;background:var(--pdock);color:var(--ink);box-shadow:var(--pshadow),inset 0 0 0 1px rgba(255,255,255,.13);font:650 14px var(--ui);transition:bottom .35s var(--ease)}
-#pp.ui .pp-skip{bottom:calc(var(--pbot) + var(--deck) + 10px)}
+/* Upright, the video's box is the picture's own shape, so subtitles sit on the picture, not at the screen's bottom. */
+#pp.tall:not(.fill) video{top:0;bottom:0;height:auto;max-height:100%;margin:auto 0}
+/* Skip, and Next episode in the ending: a pill of the dock's material; its dot has the timeline mark's colour. */
+#pp .pp-skip{position:absolute;z-index:2;right:max(12px,var(--sar));bottom:calc(var(--pbot) + 8px);display:flex;align-items:center;gap:9px;height:44px;padding:0 14px 0 16px;border:0;border-radius:999px;background:var(--pdock);color:var(--ink);box-shadow:var(--pshadow),inset 0 0 0 1px rgba(255,255,255,.13);font:650 14px var(--ui);overflow:hidden;transition:bottom .35s var(--ease),transform .12s;animation:ppSlide .35s var(--ease)}
+#pp .pp-skip:active{transform:scale(.95)}
+#pp.ui .pp-skip{bottom:calc(var(--pbot) + var(--bot) + 8px)}
+@keyframes ppSlide{from{opacity:0;transform:translateX(24px)}}
 #pp .pp-skip .dot{width:8px;height:8px;border-radius:50%;background:var(--online)}
 #pp .pp-skip .dot.ed{background:#c9a3ff}
 #pp .pp-skip .ico{width:18px;height:18px;color:var(--ink-2)}
-/* Up next / the last episode: a card of the same material, above the deck. */
-#pp .pp-end{position:absolute;right:max(12px,var(--sar));bottom:calc(var(--pbot) + var(--deck) + 10px);z-index:3;width:min(340px,calc(100% - 24px));padding:16px 18px;border-radius:22px;background:var(--pdock);box-shadow:var(--pshadow),var(--pedge);display:flex;flex-direction:column;gap:6px}
+#pp .pp-np{position:absolute;left:14px;right:14px;bottom:5px;height:2px;border-radius:1px;background:rgba(255,255,255,.12);overflow:hidden}
+#pp .pp-np i{display:block;height:100%;width:var(--np,0%);background:var(--ink-2)}
+/* Up next / the last episode: a card of the same material, above the timeline. */
+#pp .pp-end{position:absolute;right:max(12px,var(--sar));bottom:calc(var(--pbot) + var(--bot) + 8px);z-index:3;width:min(340px,calc(100% - 24px));padding:16px 18px;border-radius:22px;background:var(--pdock);box-shadow:var(--pshadow),var(--pedge);display:flex;flex-direction:column;gap:6px}
 #pp .pp-end b{font:700 16px/1.3 var(--ui)}
 #pp .pp-end .sub{margin:0;font-size:13px;color:var(--ink-2)}
 #pp .pp-end .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
@@ -3385,12 +3408,39 @@ body.pp-open #modal{z-index:70}
 #pp .pp-tap b.on{opacity:1;transition:none}
 #pp .pp-tap .ico{width:30px;height:30px;filter:drop-shadow(0 1px 4px rgba(0,0,0,.6))}
 #pp .pp-tap span{text-shadow:0 1px 4px rgba(0,0,0,.7)}
-/* Locked: everything hides; a tap shows how to unlock. */
-#pp .pp-unlock{position:absolute;z-index:5;left:50%;top:max(16px,var(--sat));display:flex;align-items:center;gap:8px;height:44px;padding:0 18px;border:0;border-radius:999px;background:var(--pdock);color:var(--ink);box-shadow:var(--pshadow),inset 0 0 0 1px rgba(255,255,255,.13);font:650 14px var(--ui);opacity:0;pointer-events:none;transform:translate(-50%,-8px);transition:opacity .2s,transform .3s var(--spring)}
+/* Locked (⚙ → Lock the screen): everything hides; a tap shows how to unlock. */
+#pp .pp-unlock{position:absolute;z-index:5;left:50%;bottom:max(40px,calc(var(--sab) + 24px));display:flex;align-items:center;gap:8px;height:44px;padding:0 18px;border:0;border-radius:999px;background:var(--pdock);color:var(--ink);box-shadow:var(--pshadow),inset 0 0 0 1px rgba(255,255,255,.13);font:650 14px var(--ui);opacity:0;pointer-events:none;transform:translate(-50%,10px);transition:opacity .2s,transform .3s var(--spring)}
 #pp .pp-unlock .ico{width:18px;height:18px}
 #pp.locked.unl .pp-unlock{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
-#pp.locked .pp-top,#pp.locked .pp-deck,#pp.locked .pp-skip{opacity:0!important;pointer-events:none!important}
-/* The sheet: Episodes · Audio · Playback, like the Library's filter sheet; the picture dims behind it. */
+#pp.locked .pp-top,#pp.locked .pp-mid,#pp.locked .pp-bot,#pp.locked .pp-skip,#pp.locked .pp-scrim{opacity:0!important;pointer-events:none!important}
+#pp.locked .pp-mid>*{pointer-events:none!important}
+/* While the picture turns, the controls fade out and come back after. */
+#pp.turning .pp-top,#pp.turning .pp-mid,#pp.turning .pp-bot,#pp.turning .pp-scrim{opacity:0!important;pointer-events:none!important}
+/* The ⚙ menu grows from its corner; a list slides in over it, Back slides out. */
+#pp .pp-menu{position:absolute;z-index:4;right:max(12px,var(--sar));top:calc(max(10px,var(--sat)) + 50px);width:min(284px,calc(100% - 24px));border-radius:20px;background:var(--pdock);box-shadow:var(--pshadow),var(--pedge);transform-origin:top right;transform:scale(.85);opacity:0;overflow:hidden;transition:transform .26s var(--ease),opacity .18s,height .28s var(--ease)}
+#pp .pp-menu.on{transform:none;opacity:1}
+#pp .pp-mv{display:flex;align-items:flex-start;width:200%;transition:transform .28s var(--ease)}
+#pp .pp-menu.deep .pp-mv{transform:translateX(-50%)}
+#pp .pp-mp{width:50%;padding:6px;overflow-y:auto;overscroll-behavior:contain}
+#pp .pp-mi{display:flex;align-items:center;gap:12px;width:100%;height:46px;border:0;background:none;border-radius:14px;padding:0 10px;color:var(--ink);font:600 14px var(--ui);text-align:left}
+#pp button.pp-mi:active{background:rgba(255,255,255,.1)}
+#pp .pp-mi .ico{width:20px;height:20px;flex:none;color:var(--ink-2)}
+#pp .pp-mi>span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pp .pp-mi em{display:block;max-width:48%;font-style:normal;font-weight:500;font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pp .pp-mi .ch{width:16px;height:16px}
+#pp .pp-mback{color:var(--ink-2)}
+#pp .pp-msep{height:1px;background:rgba(255,255,255,.07);margin:4px 6px}
+#pp .pp-pick .pp-tk{color:var(--ink);opacity:0;transform:scale(.4);transition:opacity .15s,transform .25s var(--spring)}
+#pp .pp-pick.on .pp-tk{opacity:1;transform:none}
+#pp .pp-mstep{height:52px}
+#pp .pp-mstep>.pp-step{flex:none}
+#pp .seg{display:inline-flex;gap:2px;padding:3px;border-radius:999px;background:rgba(14,15,18,.5);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}
+#pp .seg button{height:34px;padding:0 13px;border:0;border-radius:999px;background:none;font:650 12px var(--ui);color:var(--ink-2)}
+#pp .pp-step{align-items:center}
+#pp .pp-step button{width:36px;padding:0;display:grid;place-items:center}
+#pp .pp-step button .ico{width:16px;height:16px;color:var(--ink)}
+#pp .pp-step b{min-width:62px;text-align:center;font-size:12px;font-weight:500;color:var(--ink)}
+/* The Episodes sheet, like the Library's filter sheet; the picture dims behind it. */
 #pp.on::after{content:"";position:absolute;inset:0;z-index:3;background:rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .26s}
 #pp.sheet::after{opacity:var(--dim,1)}
 #pp .pp-panel{position:absolute;z-index:4;left:0;right:0;bottom:0;margin:0 auto;width:100%;max-height:min(64%,600px);display:flex;flex-direction:column;padding:8px 0 max(14px,var(--sab));border-radius:26px 26px 0 0;background:var(--pdock);box-shadow:0 -10px 30px -12px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.13);touch-action:pan-y;transition:transform .32s var(--ease)}
@@ -3398,27 +3448,9 @@ body.pp-open #modal{z-index:70}
 #pp .pp-panel.out{transform:translateY(100%)!important;transition:transform .26s cubic-bezier(.4,0,1,1)}
 @keyframes ppSheet{from{transform:translateY(100%)}}
 #pp .pp-grab{display:block;flex:none;width:36px;height:5px;border-radius:5px;background:rgba(255,255,255,.25);margin:0 auto 12px}
-#pp .pp-sh{flex:none;display:flex;justify-content:center;margin-bottom:8px}
-#pp .pp-pages{flex:1;min-height:0;display:flex;transition:transform .34s var(--ease);will-change:transform}
 #pp .pp-panel{overflow:hidden}
-#pp .pp-body{position:relative;flex:none;width:100%;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 16px 4px}
-#pp .seg{display:inline-flex;gap:2px;padding:3px;border-radius:999px;background:rgba(14,15,18,.5);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);-webkit-backdrop-filter:none;backdrop-filter:none}
-#pp .seg button{height:34px;padding:0 13px;border:0;border-radius:999px;background:none;font:650 12px var(--ui);color:var(--ink-2)}
-#pp .seg button.on{background:var(--accent);color:#111}
-#pp .pp-sh .seg{position:relative}
-#pp .pp-sh .seg button{position:relative;z-index:1;padding:0 16px;font-size:13px;transition:color .2s}
-#pp .pp-sh .seg button.on{background:none;color:#111}
-#pp .pp-ind{position:absolute;left:0;top:3px;bottom:3px;border-radius:999px;background:var(--accent);transition:transform .34s var(--ease),width .34s var(--ease)}
+#pp .pp-body{position:relative;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 16px 4px}
 #pp .pp-panel .sub{margin:8px 2px;font-size:13px;color:var(--ink-2)}
-#pp .pp-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:56px;font-size:15px;border-bottom:1px solid rgba(255,255,255,.07)}
-#pp .pp-row:last-of-type{border-bottom:0}
-#pp .pp-row>span:first-child{color:var(--ink)}
-#pp .pp-row .seg{flex:none;flex-wrap:nowrap}
-#pp .pp-step{align-items:center}
-#pp .pp-step button{width:36px;padding:0;display:grid;place-items:center}
-#pp .pp-step button .ico{width:16px;height:16px}
-#pp .pp-step b{min-width:66px;text-align:center;font-size:12px;font-weight:500;color:var(--ink)}
-#pp .pp-finish{width:100%;height:46px;margin-top:12px;justify-content:center;gap:8px;border-radius:999px;background:rgba(255,255,255,.1);border:0;color:var(--ink)}
 #pp .pp-eps{display:flex;flex-direction:column;gap:4px}
 #pp .pp-ep{display:flex;align-items:center;gap:12px;padding:6px 4px;border:0;border-radius:16px;background:none;color:var(--ink);text-align:left;font:inherit;width:100%}
 #pp .pp-th{position:relative;flex:none;width:128px;aspect-ratio:16/9;border-radius:12px;overflow:hidden;background:linear-gradient(160deg,color-mix(in srgb,var(--accent) 18%,#1a1b20),#17181c) center/cover;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
@@ -3434,18 +3466,14 @@ body.pp-open #modal{z-index:70}
 #pp .pp-note{position:absolute;z-index:6;left:50%;top:max(16px,var(--sat));max-width:min(520px,80%);padding:10px 16px;border-radius:999px;background:var(--pdock);box-shadow:var(--pshadow),inset 0 0 0 1px rgba(255,255,255,.13);font:500 14px/1.3 var(--ui);opacity:0;pointer-events:none;transform:translate(-50%,-8px);transition:opacity .2s,transform .3s var(--spring)}
 #pp .pp-note.on{opacity:1;transform:translate(-50%,0)}
 #pp .pp-note[data-k=err]{color:var(--bad)}
-/* Sideways: the deck leaves room at the sides, its buttons sit in one row with their full words. */
-@media (orientation:landscape){
-  #pp.on{--deck:114px;--pbot:max(12px,var(--sab))}
-  #pp .pp-deck{left:max(48px,var(--sal));right:max(48px,var(--sar))}
-  #pp .pp-skip,#pp .pp-end{right:max(48px,var(--sar))}
-  #pp .pp-tabs button{flex-direction:row;gap:8px;height:44px;font-size:13px}
-  #pp .pp-tabs button .ico{width:19px;height:19px}
-  #pp .pp-tabs .lw{display:inline}
-  #pp .pp-tabs .sw{display:none}
-  #pp .pp-panel{width:min(600px,calc(100% - 96px));max-height:calc(100% - 16px)}
-  #pp .pp-top{padding-left:max(14px,var(--sal));padding-right:max(14px,var(--sar))}
-}
+/* Sideways (the phone, or the player turned): more room at the sides, the sheet narrower. */
+#pp:not(.tall){--pbot:max(12px,var(--sab))}
+#pp:not(.tall) .pp-top{padding-left:max(18px,var(--sal));padding-right:max(18px,var(--sar))}
+#pp:not(.tall) .pp-bot{padding-left:max(28px,var(--sal));padding-right:max(28px,var(--sar))}
+#pp:not(.tall) .pp-skip,#pp:not(.tall) .pp-end{right:max(28px,var(--sar))}
+#pp:not(.tall) .pp-menu{right:max(20px,var(--sar))}
+#pp:not(.tall) .pp-mi{height:42px}
+#pp:not(.tall) .pp-panel{width:min(600px,calc(100% - 96px));max-height:calc(100% - 16px)}
 
 /* ───────── phone Library (TODO 239, Elias picked mockup 1, 2026-11-13) ─────────
    The list you're on is the title. Switching lists, sort, filter and posters ⇄

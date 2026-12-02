@@ -471,47 +471,83 @@ class PhoneLibrary(unittest.TestCase):
         self.assertIn(".sp2 .eps.strip .ep.resume .eprog,.sp2 .eps.strip .ep.sel .eprog{left:2px;right:2px;bottom:2px", CSS)
 
 
-class PhonePlayerDeck(unittest.TestCase):
-    """TODO 177 round 2: Elias picked D1 in the app's own look — one deck made like the
-    dock (Play on the timeline, labelled buttons under it), Skip as a dock-material pill,
-    one sheet with tabs, double-tap jumps, a lock."""
+class PhonePlayerOnThePicture(unittest.TestCase):
+    """TODO 302: Elias picked B "on the picture" (2026-12-02): no deck. Back, the title and ⚙
+    at the top; −10 · Play · +10 in the middle; the time, Turn and the timeline at the bottom;
+    darker edges. Episodes, audio, speed, sleep, picture and the lock live in the ⚙ menu."""
 
-    def test_the_deck_replaces_the_middle_buttons(self):
-        self.assertIn('<div class="pp-deck">', APP)
+    def test_the_controls_sit_on_the_picture(self):
+        self.assertNotIn("pp-deck", APP + CSS)
+        self.assertNotIn("pp-tabs", APP + CSS)
+        self.assertIn('<button class="pp-ic pp-gear" data-a="ppmenu"', APP)
+        self.assertIn('data-a="ppjump" data-v="-10"', APP)
         self.assertIn('<button class="pp-pb" data-a="pptoggle"', APP)
-        self.assertNotIn("pp-mid", APP)
-        self.assertNotIn("pp-big", APP)
-        for v in ('data-v="eps"', 'data-v="audio"', 'data-v="menu"', 'data-a="ppnextep"'):
-            self.assertIn(v, APP)
-        self.assertIn("#pp .pp-deck{position:absolute;z-index:2;", CSS)
-        self.assertIn("--pdock:#1c1d22", CSS)  # the dock's colour; no blur in the player (it lags phones)
+        self.assertIn('data-a="ppjump" data-v="10"', APP)
+        self.assertIn('<button class="pp-ic pp-rot" data-a="pprot" aria-label="Turn the picture">', APP)
+        self.assertIn("#pp .pp-scrim{position:absolute;inset:0;z-index:1;pointer-events:none;opacity:0", CSS)  # darker edges
+        self.assertIn("--pdock:#1c1d22", CSS)  # the dock's colour for the menu and pills; no blur (it lags phones)
 
-    def test_skip_rides_above_the_deck(self):
+    def test_the_lock_left_the_top_row(self):
+        top = APP[APP.index('<div class="pp-top">'):APP.index('<div class="pp-mid">')]
+        self.assertNotIn("pplock", top)
+        self.assertIn('row("pplock", "", "lock", "Lock the screen", "", false)', APP)
+        self.assertIn("#pp.locked .pp-top,#pp.locked .pp-mid,#pp.locked .pp-bot,#pp.locked .pp-skip,#pp.locked .pp-scrim{opacity:0!important", CSS)
+
+    def test_the_gear_menu(self):
+        main = APP[APP.index("function ppMenuMain()"):APP.index("function ppMenuList(view)")]
+        for what in ('"Episodes"', '"Audio &amp; subs"', '"Speed"', '"Sleep timer"', '"Picture"', '"Finish episode"'):
+            self.assertIn(what, main)
+        self.assertIn('ppmenu: (val) => ppMenu(val || (PP.menu ? null : "main")),', APP)
+        self.assertIn("#pp .pp-menu{position:absolute;z-index:4;", CSS)
+        self.assertIn("transform-origin:top right", CSS)  # grows from the corner
+        self.assertIn("#pp .pp-menu.deep .pp-mv{transform:translateX(-50%)}", CSS)  # a list slides in
+        self.assertIn("PP.pickT = setTimeout(() => ppMenu(null), 260);", APP)  # a pick closes it after the tick moves
+        self.assertIn("if (PP.menu && !e.target.closest(\".pp-menu, .pp-gear\")) { e.stopPropagation(); return ppMenu(null); }", APP)
+
+    def test_back_closes_the_menu_or_sheet_first(self):
+        # One shared history entry while ⚙ or Episodes shows; back takes that, not the player.
+        layer = APP[APP.index("function ppLayer()"):APP.index("function ppMenu(view)")]
+        self.assertIn('ovOpen("ppl", () => { ppMenu(null); ppPanel(null); });', layer)
+        self.assertIn('ovClosed("ppl")', layer)
+        menu = APP[APP.index("function ppMenu(view)"):APP.index("function ppPicked(t)")]
+        self.assertIn("PP.menu = view || null;\n  ppLayer();", menu)
+        self.assertIn('PP.panel = kind ? "eps" : null;\n  ppLayer();', APP)
+        # Closed by hand with the menu up: both entries go in one step.
+        self.assertIn('ovDrop("ppl"); ovDrop("pp"); ovSkip++; history.go(-2);', APP)
+
+    def test_browser_back_only_leaves_full_screen(self):
+        # A phone browser spends the first back on leaving full screen; the menu stays
+        # for the next back. Elias (2026-12-02): one back doing both "is just weird".
+        self.assertNotIn('addEventListener("fullscreenchange"', APP)
+        self.assertNotIn("PP.refull", APP)
+
+    def test_next_episode_shows_in_the_ending(self):
+        self.assertNotIn('class="pp-nx"', APP)
+        self.assertIn('const nx = seg.kind === "ed" && !!ppNextEp()', APP)
+        self.assertIn('a: nx ? "ppnextep" : "ppskip"', APP)
+        self.assertIn("#pp .pp-np i{display:block;height:100%;width:var(--np,0%)", CSS)
+
+    def test_skip_rides_above_the_timeline(self):
         self.assertIn('<i class="dot ${seg.kind === "op" ? "op" : "ed"}"></i>', APP)
-        self.assertIn("#pp.ui .pp-skip{bottom:calc(var(--pbot) + var(--deck) + 10px)}", CSS)
+        self.assertIn("#pp.ui .pp-skip{bottom:calc(var(--pbot) + var(--bot) + 8px)}", CSS)
 
-    def test_one_sheet_three_tabs(self):
-        self.assertIn('const PP_TABS = [["eps", "Episodes"], ["audio", "Audio"], ["menu", "Playback"]];', APP)
-        self.assertIn("function ppAudioHTML()", APP)
-        self.assertIn("safeThumb(c.sea, c.ep)", APP)  # stills, spoiler-safe
+    def test_subtitles_sit_on_the_picture(self):
+        # Elias's screenshot: upright, the lines sat at the screen's bottom, under the controls
+        self.assertIn("#pp.tall:not(.fill) video{top:0;bottom:0;height:auto;max-height:100%;margin:auto 0}", CSS)
+        self.assertIn('el.classList.toggle("tall", el.clientHeight > el.clientWidth);', APP)
+        # sideways they move above the timeline while it shows, and placed lines (signs) stay
+        self.assertIn('if (c._l === "auto") c.line = up ? -5 : "auto";', APP)
+        self.assertIn("t.removeCue(c); t.addCue(c);", APP)
 
-    def test_gestures_and_lock(self):
+    def test_gestures(self):
         self.assertIn("function ppTap(e)", APP)
         self.assertIn("now - T.t < (T.run ? 700 : 300)", APP)  # two taps jump, each tap after adds 10 s
         # Elias: two taps in the middle play/pause, and a double tap never brings the controls up
         self.assertIn("if (!side) { PP.tap = {}; if (v) v.paused ? v.play()", APP)
         self.assertIn("Date.now() - (PP.quiet || 0) < 1500) return;", APP)
         self.assertIn('el.addEventListener("touchend"', APP)  # a scrolling list cancels pointer events
-        self.assertIn("#pp.locked .pp-top,#pp.locked .pp-deck,#pp.locked .pp-skip{opacity:0!important", CSS)
-
-    def test_the_sheet_follows_the_finger(self):
-        # Elias: swipe animations, above all between Episodes · Audio · Playback
-        self.assertIn('<div class="pp-pages">', APP)  # the three tabs side by side
-        self.assertIn("function ppPage(i, anim = true, f = 0)", APP)  # slides, or follows a finger part way
-        self.assertIn('el.addEventListener("touchmove"', APP)
-        self.assertIn('g.axis = g.sheet ? (ax > ay ? "x" : g.dy > 0 && g.top ? "down" : "scroll")', APP)
+        self.assertIn('g.axis = g.sheet ? (ay > ax && g.dy > 0 && g.top ? "down" : "scroll")', APP)
         self.assertIn("#pp .pp-panel.out{transform:translateY(100%)!important", CSS)  # closing slides away
-        self.assertIn("#pp .pp-ind{position:absolute", CSS)  # the tab highlight moves
 
     def test_the_dot_sits_on_top_of_the_marks(self):
         # Elias: the opening's mark ran over the timeline's dot — the bar is drawn under the slider now
@@ -519,6 +555,26 @@ class PhonePlayerDeck(unittest.TestCase):
         self.assertIn("z-index:0;pointer-events:none;border-radius:2px;background:rgba(255,255,255,.18)}", CSS)
         self.assertIn('r.parentElement.style.setProperty("--p"', APP)
 
+
+class PhonePlayerTurn(unittest.TestCase):
+    """TODO 302: "a control to turn the player by ninety degrees"."""
+
+    def test_the_app_turns_its_screen(self):
+        java = (support.ROOT / "android/app/src/main/java/io/github/elias8832/animehub/MainActivity.java").read_text(encoding="utf-8")
+        self.assertIn("@JavascriptInterface public void setOrientation(String how)", java)
+        self.assertIn("ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE", java)
+        self.assertIn("setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);  // a player left turned", java)
+        self.assertIn("if (ppHasAppTurn()) { ppTurn(false); try { return window.AnimeHubApp.setOrientation(want); } catch {} }", APP)
+        self.assertIn('if (ppHasAppTurn()) { try { window.AnimeHubApp.setOrientation("auto"); } catch {} }', APP)  # closing gives the phone its own turning back
+
+    def test_elsewhere_the_player_itself_turns(self):
+        # a browser in full screen locks the turn; an older app or an iPhone turns the player 90°
+        self.assertIn("return screen.orientation.lock(want).catch(css);", APP)
+        self.assertIn('transformOrigin: "0 0", transform: "rotate(90deg)"', APP)
+        # taps and swipes are read in the turned player's own directions
+        self.assertIn("const ppPt = (t) => PP.turned ? { x: t.clientY, y: innerWidth - t.clientX } : { x: t.clientX, y: t.clientY };", APP)
+        # the phone really turning drops the player's own turn
+        self.assertIn("if (PP.vland !== undefined && land !== PP.vland && PP.turned) PP.turned = false;", APP)
 
 
 class PhoneRound3(unittest.TestCase):
@@ -834,7 +890,7 @@ class AndroidPlayerFullscreen(unittest.TestCase):
         self.assertIn('const ppHasAppFull = () => typeof window.AnimeHubApp?.setFullscreen === "function";', APP)
         self.assertIn("window.AnimeHubApp.setFullscreen(!!on);", APP)
         self.assertIn("window.AnimeHubApp.setFullscreen(false);", APP)
-        self.assertIn("ppIsFull() ? 1 : 0", APP)
+        self.assertIn("full = ppIsFull();", APP)
         self.assertIn("--sat:max(env(safe-area-inset-top,0px),var(--pp-sat,0px))", CSS)
         self.assertIn("--sal:max(env(safe-area-inset-left,0px),var(--pp-sal,0px))", CSS)
         self.assertIn("#pp .pp-top{position:absolute;z-index:2;left:0;right:0;top:0;display:flex;align-items:center;gap:6px;padding:max(10px,var(--sat))", CSS)
