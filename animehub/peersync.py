@@ -1394,6 +1394,27 @@ def pc_now():
         return out
 
 
+PC_NO_VPN = "No VPN on the PC. Turn one on there, then try again."
+
+
+def _pc_vpn_ask(p):
+    """The PC's own VPN rule (settings.site_ok), asked from the app's side so a
+    PC on an older version, whose /api/download ignores vpn_ok, still gets
+    the question (Elias, 2026-12-02: "it just downloaded it anyway"). Every
+    version's /api/now carries "vpn" and /api/settings "vpn_warn"."""
+    got, _ = _call(p["address"], "/api/now", p["token"], timeout=PC_TIMEOUT)
+    vpn = got.get("vpn") if isinstance(got, dict) else None
+    if not isinstance(vpn, dict) or vpn.get("active") or not vpn.get("known"):
+        return None
+    try:
+        s, _ = _call(p["address"], "/api/settings", p["token"], timeout=PC_TIMEOUT)
+    except SyncError:
+        s = {}
+    if isinstance(s, dict) and s.get("vpn_warn") is False:
+        return None  # the PC's warning is off
+    return {"ask": "vpn", "vpn": vpn, "error": PC_NO_VPN}
+
+
 def pc_download(media_id, episodes, vpn_ok=None):
     """POST /api/peer {op: "download"}: queue downloads on the paired PC
     (TODO 250). Sends vpn_ok=False until confirmed so the PC checks its own
@@ -1403,6 +1424,10 @@ def pc_download(media_id, episodes, vpn_ok=None):
         return {"error": "Not paired with a PC."}
     _pc["at"] = 0.0
     try:
+        if not vpn_ok:
+            ask = _pc_vpn_ask(p)
+            if ask:
+                return ask
         got, _ = _call(p["address"], "/api/download", p["token"],
                        {"media_id": media_id, "episodes": episodes, "vpn_ok": bool(vpn_ok)},
                        timeout=30)

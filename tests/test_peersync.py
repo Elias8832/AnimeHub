@@ -1059,6 +1059,30 @@ class Pairing(unittest.TestCase):
             self.assertEqual(r["queued"], 1)
             self.assertEqual(queued[-1], (21, ["3"]))
 
+        # Elias, 2026-12-02: his PC ran master, whose /api/download ignores vpn_ok,
+        # and the app downloaded without asking. The app's hub asks the PC's VPN itself.
+        real_call = peersync._call
+
+        def older_pc(address, path, token=None, body=None, timeout=peersync.TIMEOUT):
+            if path == "/api/download" and body:
+                body = {k: v for k, v in body.items() if k != "vpn_ok"}
+            return real_call(address, path, token, body, timeout)
+
+        with patch.object(peersync, "_call", older_pc), patch.object(settings, "vpn_status", lambda: off), \
+                patch.object(downloader, "download_enqueue", fake_enqueue):
+            del queued[:]
+            r = peersync.pc_download(21, ["5"])
+            self.assertEqual((r.get("ask"), r.get("vpn")), ("vpn", off))
+            self.assertEqual(queued, [])
+            self.assertEqual(peersync.pc_download(21, ["5"], vpn_ok=True)["queued"], 1)
+            real_on = settings.automation_enabled
+            with patch.object(settings, "automation_enabled", lambda k: False if k == "vpn_warn" else real_on(k)):
+                self.assertEqual(peersync.pc_download(21, ["6"])["queued"], 1)  # the PC's warning is off
+            self.assertEqual(queued, [(21, ["5"]), (21, ["6"])])
+        with patch.object(peersync, "_call", older_pc), patch.object(downloader, "download_enqueue", fake_enqueue), \
+                patch.object(settings, "vpn_status", lambda: {"active": False, "iface": None, "known": False}):
+            self.assertEqual(peersync.pc_download(21, ["7"])["queued"], 1)  # a PC that can't tell isn't stopped
+
         # Active downloads on the PC flow through /api/peer/now (without leaking PC paths),
         # and cancel/clear forward cleanly.
         with downloader._dl_cv:
