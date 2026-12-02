@@ -1,3 +1,10 @@
+-- This Source Code Form is subject to the terms of the Mozilla Public
+-- License, v. 2.0. If a copy of the MPL was not distributed with this
+-- file, You can obtain one at https://mozilla.org/MPL/2.0/.
+-- It builds on thumbfast (https://github.com/po5/thumbfast, MPL-2.0): the
+-- helper mpv's flags, its filter chain and the frame sizing. Licence text:
+-- LICENSE-thumbfast.txt beside this file. The rest of Anime Hub is GPL-3.0.
+--
 -- Anime Hub seekbar thumbnail preview (local files and online streams).
 -- Runs inside mpv alongside player-soft.lua / player-deck.lua.
 -- * Local files: pre-spawns a lightweight helper mpv for instant scrubbing.

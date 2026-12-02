@@ -1154,6 +1154,17 @@ mp.add_timeout(10, function() mp.command("quit") end)
             self.assertEqual(reqs_after_hover, [], f"Session 2 hit network despite t0.jpg on disk: {reqs_after_hover}")
 
 
+class ThumbfastLicence(unittest.TestCase):
+    def test_mpl_notice_and_text_ship_with_the_script(self):
+        # player-thumb.lua builds on thumbfast (MPL-2.0): the file keeps the MPL
+        # notice and the licence text sits beside it (mpv/ ships whole in every build).
+        head = (MPV_DIR / "player-thumb.lua").read_text(encoding="utf-8")[:600]
+        self.assertIn("Mozilla Public", head)
+        self.assertIn("po5/thumbfast", head)
+        text = (MPV_DIR / "LICENSE-thumbfast.txt").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("Mozilla Public License Version 2.0"))
+
+
 class ThumbCachePythonTests(unittest.TestCase):
     def test_dir_clear_and_prune(self):
         from animehub import player

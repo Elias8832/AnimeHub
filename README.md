@@ -13,7 +13,7 @@ Everything you need to watch anime in one app:
 
 - mpv pre-configured/own configuration
 
-- Calendar/Journal
+- Browse/Calendar/Journal
 
 - VPN warnings
 
@@ -145,12 +145,13 @@ Anime/
 - [ani.zip](https://api.ani.zip): episode titles and pictures.
 - [MyAnimeList](https://myanimelist.net): your list, only if you connect it.
 - [AniSkip](https://aniskip.com): only if you turn it on, skipping times
+- YouTube/Dailymotion: a show's trailer picture, if it has a trailer. Trailers and "watch on" links open in your browser only on your click.
 
 ### GitHub
 
 - The list of all anime titles, for typo-proof search. On your first AniList search, then every two weeks. 6 MB (62 MB on Windows).
 - Getting or updating ani-cli.
-- Checking for new versions: on a click, or once a day if you say yes. You can allow this only while a VPN is on.
+- Checking for new versions of AnimeHub and ani-cli: on a click, or once a day if you say yes. You can allow this only while a VPN is on.
 
 ### Windows-setup
 
@@ -159,6 +160,7 @@ Anime/
 ### Online-episodes
 
 - Are handled solely through ani-cli, AnimeHub does not contain any code for scraping, or similar! The app warns you when no VPN is on. Without a click, it contacts the site only while a VPN is on: to link a show, refresh its episode list or get the next episode ready. To allow these without a VPN, turn off _Online episodes and downloads_ in Settings → Privacy & VPN; this also stops the warning.
+- Seek bar previews of a part that isn't loaded yet: a second mpv asks the same site for that moment. Set _Seek bar preview_ in Settings → Player to _On disk only_ or _Off_ to stop this.
 
 ### Phone-sync
 
@@ -168,7 +170,7 @@ Anime/
 
 - AnimeHub **contains no streaming, downloading or hosting of anime**, and no provider code.
 - It plays files you already own and gets info and artwork from AniList.
-- Online episodes and downloads are done by your own ani-cli. AnimeHub only starts it; it never contacts a video site itself.
+- Online episodes and downloads are done by your own ani-cli. AnimeHub only starts it and mpv; it never contacts a video site itself.
 
 ## License
 
@@ -176,12 +178,13 @@ GPL-3.0. See [LICENSE](LICENSE).
 
 ## Credits
 
-- Info, artwork, airing times and recommendations from [AniList](https://anilist.co). Unofficial; not affiliated with AniList.
+- Info, artwork, airing times, recommendations, Browse, people and studios from [AniList](https://anilist.co). Unofficial; not affiliated with AniList.
 - AnimeHub is a player for your files, not a list or tracking service. Your list lives on AniList or MyAnimeList.
 - MyAnimeList lists, progress and scores through the [MyAnimeList API](https://myanimelist.net/apiconfig/references/api/v2). Unofficial; not affiliated with MyAnimeList.
 - AniList data is kept on your PC only to show it, never as a backup. Free and non-commercial, following the [AniList API terms](https://docs.anilist.co/guide/terms-of-use).
 - Typo-proof search uses the [anime-offline-database](https://github.com/manami-project/anime-offline-database) by manami-project, under the [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) / [DbCL 1.0](https://opendatacommons.org/licenses/dbcl/1-0/). Only its titles and AniList links are kept.
-- Playback by [mpv](https://mpv.io).
+- Playback by [mpv](https://mpv.io). Seek bar previews build on [thumbfast](https://github.com/po5/thumbfast) by po5, so `mpv/player-thumb.lua` is under the MPL 2.0 (text in `mpv/LICENSE-thumbfast.txt`).
+- The phone player streams with [hls.js](https://github.com/video-dev/hls.js), Apache 2.0 (text in `web/vendor/`).
 - Online episodes and downloads by your own [ani-cli](https://github.com/pystardust/ani-cli).
 - The Android app runs the same Python code through [Chaquopy](https://chaquo.com/chaquopy/) (MIT) and starts ani-cli through [Termux](https://termux.dev). Python's and Chaquopy's licence texts ship inside the app.
 - Sharper banners by [Upscayl](https://upscayl.org), if you install it.
