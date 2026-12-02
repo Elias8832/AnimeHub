@@ -242,7 +242,14 @@ local function parse(raw)
     return out
 end
 
+local end_pos, end_dur = nil, nil
+
+mp.observe_property("duration", "number", function(_, d)
+    if type(d) == "number" and d > 0 then end_dur = d end
+end)
+
 mp.observe_property("time-pos", "number", function(_, t)
+    if type(t) == "number" then end_pos = t end
     local seg = segment_at(t)
     if seg == current then return end
     current = seg
@@ -286,7 +293,30 @@ end)
 mp.register_event("start-file", function()
     segments = {}
     current = nil
+    end_pos, end_dur = nil, nil
     hide()
+end)
+
+-- Premature EOF / playback error: tell the hub why mpv ended, because a
+-- dropped HLS stream exits cleanly (code 0, reason "eof") just like a user
+-- pressing q (reason "quit"). Only "eof" and "error" leave this marker.
+local function json_str(s)
+    return '"' .. s:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("[\r\n]", " ") .. '"'
+end
+
+mp.register_event("end-file", function(ev)
+    if type(ev) ~= "table" or (ev.reason ~= "eof" and ev.reason ~= "error") then return end
+    local marker = marker_path()
+    local f = marker and marker ~= "" and io.open(marker .. ".eof", "w")
+    if not f then return end
+    local parts = { '"reason":' .. json_str(ev.reason) }
+    if type(ev.file_error) == "string" and ev.file_error ~= "" then
+        parts[#parts + 1] = '"error":' .. json_str(ev.file_error)
+    end
+    if type(end_pos) == "number" then parts[#parts + 1] = string.format('"pos":%.3f', end_pos) end
+    if type(end_dur) == "number" then parts[#parts + 1] = string.format('"dur":%.3f', end_dur) end
+    f:write("{" .. table.concat(parts, ",") .. "}")
+    f:close()
 end)
 
 -- The player's Sub/Dub switch (TODO 153): a note at the top while the other
