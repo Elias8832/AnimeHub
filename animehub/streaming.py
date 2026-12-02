@@ -324,11 +324,13 @@ def reach_error(msg):
     """The site turning ani-cli away or not answering, in the app's words;
     None for any other failure. Through a VPN both mostly mean the site
     drops that VPN server (a silent drop is curl's exit 28, a timeout), so
-    both name the same fix."""
+    both name the same fix. On Android (Termux) and Windows there is no
+    curl-impersonate option in Settings, so ani-cli's plain-curl hint falls
+    through to the VPN / Cloudflare message instead."""
     m = (msg or "").lower()
-    if "curl-impersonate" in m:
+    if "curl-impersonate" in m and not system.ANDROID and not system.WINDOWS:
         return "The streaming site turns plain curl away — install curl-impersonate (Settings → Online episodes)."
-    blocked = "cloudflare" in m
+    blocked = "cloudflare" in m or "curl-impersonate" in m
     if not blocked and not any(k in m for k in _UNREACHABLE):
         return None
     if settings.vpn_status().get("active"):
