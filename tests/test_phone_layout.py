@@ -598,6 +598,16 @@ class PlayOnTheOtherSide(unittest.TestCase):
         self.assertIn("const here = awayDevice() && (!S.settings?.android || S.pcPaired) ? ", APP)
         self.assertIn('if (S.settings?.android) return pcPlay(id, fromStart, mode, rewatch);', APP)  # "On the PC" goes through the app's hub, Sub/Dub too
 
+    def test_the_android_app_downloads_to_the_pc_when_paired(self):
+        # TODO 250: paired Android app queues downloads on the PC with its own VPN check;
+        # unpaired still reports phone downloads aren't in the app yet (future-proofed via dlWhere).
+        self.assertIn('const dlWhere = () => (S.settings?.android ? (S.pcPaired ? "pc" : "phone") : "local");', APP)
+        self.assertIn('if (w === "pc") return pcDownload(mid, eps);', APP)
+        self.assertIn('api("/api/peer", { op: "download", media_id: mid, episodes: eps, ...ans })', APP)
+        self.assertIn('openModal({ t: "vpn", go: () => pcDownload(mid, eps, { ...ans, vpn_ok: true }), skp: false, pc: r.vpn || {} })', APP)
+        self.assertIn('pcDl ? "Download on PC" : "Download"', APP)
+        self.assertIn('Downloads to this phone aren\'t in the Android app yet.', APP)
+
     def test_one_floating_player_at_a_time(self):
         # TODO 263 (Elias: "two pills", round 4: Play strip look): with the remote's
         # bar up, Play + ⋯ sit in the page as a pair and the bar wears the strip's round still.

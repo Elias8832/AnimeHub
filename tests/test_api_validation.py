@@ -168,6 +168,30 @@ class ApiValidationTests(unittest.TestCase):
             self.assertEqual(status, 400)
             self.assertIn(f"'{k}'", payload["error"])
 
+    def test_download_on_the_pc_validation(self):
+        """TODO 250: /api/peer download ops and /api/download vpn_ok validation."""
+        for bad in (
+            {"op": "download", "media_id": "21", "episodes": ["1"]},
+            {"op": "download", "media_id": True, "episodes": ["1"]},
+            {"op": "download", "media_id": 0, "episodes": ["1"]},
+            {"op": "download", "media_id": 21, "episodes": []},
+            {"op": "download", "media_id": 21, "episodes": [""]},
+            {"op": "download", "media_id": 21, "episodes": [1]},
+            {"op": "download", "media_id": 21, "episodes": ["1"], "vpn_ok": "yes"},
+            {"op": "download", "media_id": 21, "episodes": ["1"], "vpn_ok": 1},  # 1 == True in Python
+            {"op": "download_cancel", "id": "1"},
+            {"op": "download_cancel", "id": True},
+        ):
+            status, payload = self.post("/api/peer", json.dumps(bad).encode())
+            self.assertEqual(status, 400, bad)
+            self.assertIn("error", payload)
+        status, payload = self.post("/api/download", b'{"media_id":21,"episodes":["1"],"vpn_ok":"yes"}')
+        self.assertEqual(status, 400)
+        self.assertIn("'vpn_ok'", payload["error"])
+        status, payload = self.post("/api/download", b'{"media_id":21,"episodes":[""]}')
+        self.assertEqual(status, 400)
+        self.assertIn("'episodes'", payload["error"])
+
     def test_reset_with_empty_id_is_rejected(self):
         status, payload = self.post("/api/reset", b'{"id":""}')
         self.assertEqual(status, 400)

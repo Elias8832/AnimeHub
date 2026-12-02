@@ -47,7 +47,7 @@ def download_enqueue(media_id, tokens):
     try:
         link = streaming.stream_autolink(media_id)
     except anicli.AniCliError as e:
-        return {"error": streaming.reach_error(str(e)) or str(e)}
+        return anicli.error_dict(e, streaming.reach_error(str(e)) or str(e))
     scan = library.scan_library()
     library.merge_db(scan)
     try:
