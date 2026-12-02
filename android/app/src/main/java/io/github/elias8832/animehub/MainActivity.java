@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.res.AssetManager;
 import android.os.Bundle;
@@ -129,6 +130,7 @@ public class MainActivity extends Activity {
 
         @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap favicon) {
             if (fullscreen) setFullscreen(false);
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);  // a player left turned
         }
 
         @Override public void onPageFinished(WebView v, String url) {
@@ -218,6 +220,17 @@ public class MainActivity extends Activity {
         /** Full-screen player: hide or restore Android's status and navigation bars. */
         @JavascriptInterface public void setFullscreen(boolean on) {
             runOnUiThread(() -> MainActivity.this.setFullscreen(on));
+        }
+
+        /**
+         * The player's Turn button (TODO 302): "landscape" (either side, by the sensor),
+         * "portrait", or anything else to follow the phone's own auto-rotate again.
+         */
+        @JavascriptInterface public void setOrientation(String how) {
+            int o = "landscape".equals(how) ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    : "portrait".equals(how) ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+            runOnUiThread(() -> setRequestedOrientation(o));
         }
     }
 
