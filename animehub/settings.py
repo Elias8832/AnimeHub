@@ -87,7 +87,8 @@ def mpv_mode(key):
 # Settings → mpv beyond on/off/own (Decision 53). Setting → (default, choices).
 # "own" sends nothing: mpv.conf and input.conf decide, as in Decision 45.
 CLICK_CHOICES = ("own", "menu", "pause", "fullscreen", "off")
-SUB_FONTS = ("own", "app", "sans", "serif", "mono")
+SUB_FONTS = ("own", "app", "lexend", "atkinson", "sans", "serif", "mono")
+_BUNDLED_SUB_FONTS = {"app": "Hanken Grotesk", "lexend": "Lexend", "atkinson": "Atkinson Hyperlegible"}
 SUB_SIZE_MIN, SUB_SIZE_MAX = 16, 96
 _HEX_COLOR = re.compile(r"^#[0-9a-f]{6}\Z", re.I)
 MPV_CHOICES = {"mpv_start_volume": ("last", ("own", "last", "25", "50", "75", "100")),
@@ -103,6 +104,12 @@ MPV_CHOICES = {"mpv_start_volume": ("last", ("own", "last", "25", "50", "75", "1
                "mpv_sub_back": ("own", ("own", "none", "shadow", "deep", "box", "solid")),
                "mpv_sub_pos": ("own", ("own", "bottom", "low", "raised", "high", "top")),
                "mpv_sub_styled": ("own", ("own", "keep", "scale", "style", "override", "strip")),
+               "mpv_sub_easy_read": ("off", ("off", "on")),
+               "mpv_sub_er_anchors": ("bigger", ("off", "bigger", "bold", "both")),
+               "mpv_sub_er_dim": ("on", ("off", "on")),
+               "mpv_sub_er_font": ("lexend", ("keep", "lexend", "atkinson")),
+               "mpv_sub_er_tracking": ("subtle", ("off", "subtle", "wide")),
+               "mpv_sub_er_contrast": ("on", ("off", "on")),
                # Read by the player look, not flags.
                "mpv_skip_seconds": ("10", ("5", "10", "15", "30")),
                # The click rows share one list (Decision 74); left click splits fullscreen vs
@@ -195,32 +202,57 @@ def set_sub_color(key, value):
     set_setting(key, value.lower())
 
 
+ER_SUB_KEYS = ("sub_er_anchors", "sub_er_dim", "sub_er_font", "sub_er_tracking", "sub_er_contrast")
+_ER_DEFAULTS = {"sub_easy_read": "off", "sub_er_anchors": "bigger", "sub_er_dim": "on",
+                "sub_er_font": "lexend", "sub_er_tracking": "subtle", "sub_er_contrast": "on"}
 SUB_LOOK_KEYS = ("sub_styled", "sub_font", "sub_size", "sub_bold", "sub_color", "sub_outline",
-                 "sub_outline_color", "sub_blur", "sub_spacing", "sub_back", "sub_pos")
+                 "sub_outline_color", "sub_blur", "sub_spacing", "sub_back", "sub_pos",
+                 "sub_easy_read", *ER_SUB_KEYS)
 SUB_PRESETS = {
     "own": {"id": "own", "name": "My config",
-            "values": {k: "own" for k in SUB_LOOK_KEYS}},
+            "values": {**{k: "own" for k in SUB_LOOK_KEYS}, **_ER_DEFAULTS}},
     "animehub": {"id": "animehub", "name": "Anime Hub",
                  "values": {"sub_styled": "style", "sub_font": "app", "sub_size": "normal", "sub_bold": "on",
                             "sub_color": "white", "sub_outline": "none", "sub_outline_color": "black",
-                            "sub_blur": "none", "sub_spacing": "tight", "sub_back": "shadow", "sub_pos": "bottom"}},
+                            "sub_blur": "none", "sub_spacing": "tight", "sub_back": "shadow", "sub_pos": "bottom",
+                            **_ER_DEFAULTS}},
+    "easyread": {"id": "easyread", "name": "Easy read",
+                 "values": {"sub_styled": "style", "sub_font": "lexend", "sub_size": "normal", "sub_bold": "off",
+                            "sub_color": "warm", "sub_outline": "thin", "sub_outline_color": "black",
+                            "sub_blur": "none", "sub_spacing": "relaxed", "sub_back": "box", "sub_pos": "low",
+                            **_ER_DEFAULTS, "sub_easy_read": "on"}},
     "yellow": {"id": "yellow", "name": "Classic yellow",
                "values": {"sub_styled": "style", "sub_font": "sans", "sub_size": "normal", "sub_bold": "on",
                           "sub_color": "yellow", "sub_outline": "normal", "sub_outline_color": "black",
-                          "sub_blur": "soft", "sub_spacing": "normal", "sub_back": "shadow", "sub_pos": "low"}},
+                          "sub_blur": "soft", "sub_spacing": "normal", "sub_back": "shadow", "sub_pos": "low",
+                          **_ER_DEFAULTS}},
     "contrast": {"id": "contrast", "name": "High contrast",
                  "values": {"sub_styled": "style", "sub_font": "sans", "sub_size": "large", "sub_bold": "on",
                             "sub_color": "white", "sub_outline": "thick", "sub_outline_color": "black",
-                            "sub_blur": "none", "sub_spacing": "relaxed", "sub_back": "deep", "sub_pos": "low"}},
+                            "sub_blur": "none", "sub_spacing": "relaxed", "sub_back": "deep", "sub_pos": "low",
+                            **_ER_DEFAULTS}},
     "boxed": {"id": "boxed", "name": "Boxed",
               "values": {"sub_styled": "style", "sub_font": "app", "sub_size": "normal", "sub_bold": "off",
                          "sub_color": "warm", "sub_outline": "thin", "sub_outline_color": "black",
-                         "sub_blur": "none", "sub_spacing": "normal", "sub_back": "box", "sub_pos": "low"}},
+                         "sub_blur": "none", "sub_spacing": "normal", "sub_back": "box", "sub_pos": "low",
+                         **_ER_DEFAULTS}},
 }
 
 
+def easy_read_prefs():
+    """All Easy-read subtitle settings as one dict for mpv, phone player, and IPC."""
+    return {
+        "on": mpv_choice("mpv_sub_easy_read") == "on",
+        "anchors": mpv_choice("mpv_sub_er_anchors"),
+        "dim": mpv_choice("mpv_sub_er_dim") == "on",
+        "font": mpv_choice("mpv_sub_er_font"),
+        "tracking": mpv_choice("mpv_sub_er_tracking"),
+        "contrast": mpv_choice("mpv_sub_er_contrast") == "on",
+    }
+
+
 def current_sub_look():
-    """The 11 active Subtitle look settings as {sub_*: value}."""
+    """The active Subtitle look settings as {sub_*: value}."""
     out = {}
     for k in SUB_LOOK_KEYS:
         if k == "sub_font":
@@ -236,10 +268,11 @@ def current_sub_look():
 
 def _clean_sub_values(raw):
     if not isinstance(raw, dict):
-        return {k: "own" for k in SUB_LOOK_KEYS}
+        return {**{k: "own" for k in SUB_LOOK_KEYS}, **_ER_DEFAULTS}
     out = {}
     for k in SUB_LOOK_KEYS:
-        v = raw.get(k, "own")
+        default = _ER_DEFAULTS.get(k, "own")
+        v = raw.get(k, default)
         if k == "sub_font":
             ok = isinstance(v, str) and (v in SUB_FONTS or (v.startswith("u:") and fonts.sub_font_info(v[2:])))
             out[k] = v if ok else "own"
@@ -248,7 +281,7 @@ def _clean_sub_values(raw):
         elif k in ("sub_color", "sub_outline_color"):
             out[k] = v.lower() if _valid_sub_color("mpv_" + k, v) else "own"
         else:
-            out[k] = v if v in MPV_CHOICES["mpv_" + k][1] else "own"
+            out[k] = v if v in MPV_CHOICES["mpv_" + k][1] else default
     return out
 
 
@@ -376,7 +409,14 @@ class Profiles:
             raise ValueError("unknown profile op — use apply, save, delete, default or reset")
 
 
-SUB_PROFILES = Profiles("subtitle", "mpv_sub", SUB_PRESETS, "own", current_sub_look, _clean_sub_values, _write_sub_values)
+class _SubProfiles(Profiles):
+    def matches(self, prof, cur):
+        vals = self.clean(prof["values"])
+        skip_er = vals.get("sub_easy_read") == "off" and cur.get("sub_easy_read") == "off"
+        return all(cur.get(k) == v for k, v in vals.items() if not (skip_er and k in ER_SUB_KEYS))
+
+
+SUB_PROFILES = _SubProfiles("subtitle", "mpv_sub", SUB_PRESETS, "own", current_sub_look, _clean_sub_values, _write_sub_values)
 sub_profiles = SUB_PROFILES.saved
 sub_default_profile = SUB_PROFILES.default
 active_sub_profile = SUB_PROFILES.active
@@ -414,8 +454,8 @@ def _sub_font_flags():
         return []
     if v in _SUB_FONT_SIMPLE:
         return [_SUB_FONT_SIMPLE[v]]
-    if v == "app":
-        folder, family = PLAYER_FONTS, "Hanken Grotesk"
+    if v in _BUNDLED_SUB_FONTS:
+        folder, family = PLAYER_FONTS, _BUNDLED_SUB_FONTS[v]
     else:
         info = fonts.sub_font_info(v[2:])
         if not info:
@@ -472,7 +512,7 @@ PLAYER_KEYS = {
     # episodes without marking anything watched. Enter itself stays skip-credits.lua's.
     "skip": "", "finish": "", "prev_ep": "", "next_ep": "",
     # Sound and tracks
-    "vol_up": "0", "vol_down": "9", "mute": "m", "subs": "j", "subs_toggle": "v", "audio": "SHARP",
+    "vol_up": "0", "vol_down": "9", "mute": "m", "subs": "j", "subs_toggle": "v", "easy_read": "", "audio": "SHARP",
     # Window
     "fullscreen": "f", "screenshot": "s", "menu": "", "quit": "q"}
 # Each action's second key (TODO 296): mpv's own second ones (p pauses, * and / set the volume).

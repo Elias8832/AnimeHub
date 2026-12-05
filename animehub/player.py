@@ -14,7 +14,7 @@ import time
 import uuid
 
 from . import anicli, database, library, mapping, pages, prepare, progress, settings, skips, streaming, subtitles, system, tracks, util
-from .config import config, PLAYER_FONTS, PLAYER_LOOKS, PLAYER_MOUSE_LUA, PLAYER_THUMB_LUA, SKIP_CREDITS_LUA
+from .config import config, PLAYER_FONTS, PLAYER_LOOKS, PLAYER_MOUSE_LUA, PLAYER_THUMB_LUA, SKIP_CREDITS_LUA, SUB_EASYREAD_LUA
 
 
 _active = {}
@@ -564,6 +564,47 @@ def design_args(path=str):
     return out
 
 
+def easy_read_args(path=str):
+    """mpv script and initial options for Easy-read subtitles. Loaded for both
+    local files and online streams (even with mpv_design off) so it works
+    everywhere and can toggle live from Settings or the player menu."""
+    if not SUB_EASYREAD_LUA.exists():
+        return []
+    script = path(SUB_EASYREAD_LUA)
+    if not script:
+        return []
+    er = settings.easy_read_prefs()
+    out = [f"--script={script}"]
+    if er["on"]:
+        out.extend((
+            "--script-opts-append=animehub_easyread-on=yes",
+            f"--script-opts-append=animehub_easyread-anchors={er['anchors']}",
+            f"--script-opts-append=animehub_easyread-dim={'yes' if er['dim'] else 'no'}",
+            f"--script-opts-append=animehub_easyread-font={er['font']}",
+            f"--script-opts-append=animehub_easyread-tracking={er['tracking']}",
+            f"--script-opts-append=animehub_easyread-contrast={'yes' if er['contrast'] else 'no'}",
+        ))
+        # When mpv_design is off, design_args() doesn't pass --osd-fonts-dir,
+        # so pass bundled PLAYER_FONTS here when Easy-read uses Lexend/Atkinson.
+        if settings.mpv_mode("mpv_design") != "on" and er["font"] in ("lexend", "atkinson"):
+            fdir = path(PLAYER_FONTS)
+            if fdir:
+                out.append(f"--osd-fonts-dir={fdir}")
+    return out
+
+
+def sync_easy_read():
+    """Push Easy-read subtitle settings live to any running mpv window."""
+    payload = json.dumps(settings.easy_read_prefs())
+    with _active_lock:
+        socks = [e.get("sock") for e in _active.values() if e.get("sock")]
+    for sock in socks:
+        try:
+            mpv_ipc(sock, ["script-message", "anime-hub-easyread", payload])
+        except Exception:
+            pass
+
+
 _ACCENT = re.compile(r"#[0-9a-fA-F]{6}\Z")
 # The show's colour from the app, kept while the hub runs so episodes that
 # chain on by themselves keep it. show id → "#rrggbb".
@@ -738,7 +779,7 @@ def _send_info(proc, ep_id, sock_path):
             info = {"title": entry.get("show_title"), "episode": entry.get("label"), "current": ep_id,
                     "accent": _accents.get(_accent_key(ep_id)), "episodes": episodes,
                     "prefs": settings.player_prefs(), "sleep": sleep_info(), "audio": audio,
-                    "thumb_cache": tcache}
+                    "thumb_cache": tcache, "easy_read": settings.easy_read_prefs()}
         mpv_ipc(sock_path, ["script-message", "anime-hub-info", json.dumps(info)])
     except Exception as exc:
         util.log("player info not sent: %s" % exc)
@@ -1044,7 +1085,7 @@ def _watch(proc, ep_id, sock_path, startup, failure):
     custom_subs = {"map": {}, "seen_ext": set(), "delays": {}, "active": None}
     picks = {} if tracks.enabled() else None
     speed_set = False
-    last_volume = sleep_seen = audio_seen = None
+    last_volume = sleep_seen = audio_seen = easy_seen = None
     prepared = False
     video_path = None
     with _active_lock:
@@ -1159,6 +1200,19 @@ def _watch(proc, ep_id, sock_path, startup, failure):
                 if isinstance(audio, str) and audio != audio_seen:
                     audio_seen = audio
                     switch_audio(ep_id, proc, sock_path, audio.split(" ")[0])
+                easy = (mpv_ipc(sock_path, ["get_property", "user-data/anime-hub/easyread"]) or {}).get("data")
+                if isinstance(easy, str) and easy != easy_seen:
+                    easy_seen = easy
+                    try:
+                        er_obj = json.loads(easy)
+                    except ValueError:
+                        er_obj = None
+                    if isinstance(er_obj, dict):
+                        if isinstance(er_obj.get("on"), bool):
+                            settings.set_setting("mpv_sub_easy_read", "on" if er_obj["on"] else "off")
+                        anc = er_obj.get("anchors")
+                        if anc in settings.MPV_CHOICES["mpv_sub_er_anchors"][1]:
+                            settings.set_setting("mpv_sub_er_anchors", anc)
                 if sleep_due():
                     with _active_lock:
                         entry = _active.get(ep_id)
@@ -1418,6 +1472,7 @@ def start_play(ep_id, version=0, from_start=False, handoff=None):
     # the --start the hub decided on.
     if SKIP_CREDITS_LUA.exists():
         args.append(f"--script={SKIP_CREDITS_LUA}")
+    args += easy_read_args()
     args += design_args()
     # One serialized transition (TODO 24): supersede → spawn → register.
     # Without the lock, concurrent play requests spawn two live mpv

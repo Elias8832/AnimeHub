@@ -147,7 +147,8 @@ def start(ep_id, version=0, from_start=False, at=None):
             "start": _start_at(ep_id, from_start, at), "show": s["title"], "label": label,
             # Sub/Dub (Decision 70's rules): each version's audio, the player switches between them.
             "versions": [player.file_mode(f) for f in (ep.get("files") or [])],
-            "audio": player.audio_choice(ep_id, {"version": version})}
+            "audio": player.audio_choice(ep_id, {"version": version}),
+            "easy_read": settings.easy_read_prefs()}
 
 
 def _label(s, ep, ep_id):
@@ -460,7 +461,8 @@ def start_online(ep_id, mode=None, from_start=False, at=None, switch=False, rema
     out = {"ok": True, "id": ep_id, "src": src, "hls": is_hls,
            "subs": sub_urls, "sub_tracks": sub_tracks,
            "start": _start_at(ep_id, from_start, at), "show": s["title"], "label": label,
-           "audio": {"current": play_mode, "options": list(anicli.STREAM_MODES)}}
+           "audio": {"current": play_mode, "options": list(anicli.STREAM_MODES)},
+           "easy_read": settings.easy_read_prefs()}
     if note:
         out["note"] = note
     return out
