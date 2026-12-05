@@ -554,10 +554,9 @@ local function render()
 
     local raw_full = mp.get_property("sub-text/ass-full")
     if not raw_full or raw_full == "" then
-        local codec = mp.get_property("current-tracks/sub/codec")
-        -- On ASS/SSA tracks, wait for sub-text/ass-full rather than flashing
-        -- stripped plain text (which would drop sign coordinates) for a frame.
-        if codec == "ass" or codec == "ssa" then
+        -- While sub-ass is enabled, wait for sub-text/ass-full rather than
+        -- flashing stripped plain text (which drops signs and italics) for a frame.
+        if mp.get_property_bool("sub-ass", true) and mp.get_property("current-tracks/sub/codec") ~= nil then
             clear_overlay()
             return
         end

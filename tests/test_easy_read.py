@@ -24,7 +24,7 @@ NODE = shutil.which("node")
 
 
 def run_js(code):
-    r = subprocess.run([NODE, "-e", code], capture_output=True, text=True, timeout=15)
+    r = subprocess.run([NODE, "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=15)
     if r.returncode != 0:
         raise AssertionError(f"node failed ({r.returncode}): {r.stderr}")
     return r.stdout
