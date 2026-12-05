@@ -12,6 +12,12 @@
 @font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:100 800;font-display:swap;src:url(/fonts/jetbrains-mono-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
 @font-face{font-family:"Barlow Condensed";font-style:normal;font-weight:700;font-display:swap;src:url(/fonts/barlow-condensed-700-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:"Barlow Condensed";font-style:normal;font-weight:700;font-display:swap;src:url(/fonts/barlow-condensed-700-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Lexend";font-style:normal;font-weight:100 900;font-display:swap;src:url(/fonts/lexend-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Lexend";font-style:normal;font-weight:100 900;font-display:swap;src:url(/fonts/lexend-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Atkinson Hyperlegible";font-style:normal;font-weight:400;font-display:swap;src:url(/fonts/atkinson-400-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Atkinson Hyperlegible";font-style:normal;font-weight:400;font-display:swap;src:url(/fonts/atkinson-400-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Atkinson Hyperlegible";font-style:normal;font-weight:700;font-display:swap;src:url(/fonts/atkinson-700-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Atkinson Hyperlegible";font-style:normal;font-weight:700;font-display:swap;src:url(/fonts/atkinson-700-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
 /* Numbers: Inter's digits (only 0–9) with Hanken's letters, sized to Hanken's digit height (Decision 100, Elias: "I just do not like how the numbers look"). */
 @font-face{font-family:"Anime Hub Digits";font-style:normal;font-weight:100 900;font-display:swap;src:url(/fonts/inter-digits.woff2) format("woff2");unicode-range:U+0030-0039;size-adjust:95.8%}
 @font-face{font-family:"Anime Hub Digits Mono";font-style:normal;font-weight:100 800;font-display:swap;src:url(/fonts/jetbrains-mono-latin.woff2) format("woff2");unicode-range:U+0030-0039;size-adjust:95.4%}
@@ -2044,7 +2050,24 @@ body.srch #pal{display:grid}
 .subprev .sp-art{position:absolute;inset:-6px;background:center/cover;opacity:.46;filter:blur(2px) saturate(1.05)}
 .subprev .sp-scene{position:absolute;inset:0;background:radial-gradient(65% 80% at 74% 26%,rgba(255,220,185,.2),transparent 70%),linear-gradient(180deg,rgba(10,12,18,.26) 0%,rgba(10,12,18,.52) 100%)}
 .subprev .sp-stage{position:relative;z-index:1;width:100%;display:flex;justify-content:center;text-align:center}
-.subprev .sp-line{display:inline-block;max-width:100%;line-height:1.28;border-radius:5px;transition:font-size .18s var(--ease),color .18s,background .18s,padding .18s}
+.subprev .sp-line{display:inline-block;max-width:100%;line-height:1.28;border-radius:7px;transition:font-size .18s var(--ease),color .18s,background .18s,padding .18s,letter-spacing .18s}
+.subprev .sp-line .er-big{font-size:1.26em}
+.subprev .sp-line .er-bold{font-weight:700}
+.subprev .sp-line .er-both{font-size:1.26em;font-weight:700}
+.subprev .sp-line .er-tail{opacity:.78}
+.er-sub{margin:2px 0 8px 6px;padding-left:18px;border-left:1px solid rgba(255,255,255,.12);animation:fin .22s var(--ease) both}
+.set2:where(.phone,.pset) .settings .er-sub{margin:8px 0 0;padding-left:0;border-left:0}
+#pp video::cue(c.er-big){font-size:1.26em}
+#pp video::cue(c.er-bold){font-weight:700}
+#pp video::cue(c.er-both){font-size:1.26em;font-weight:700}
+#pp video::cue(c.er-tail){color:rgba(255,255,255,.76)}
+#pp.er-contrast video::cue{color:#fff5d6;background:rgba(10,12,16,.62);text-shadow:0 1px 2px rgba(0,0,0,.85)}
+#pp.er-contrast video::cue(c.er-tail){color:rgba(255,245,214,.76)}
+#pp.er-font-lexend video::cue{font-family:"Lexend",sans-serif}
+#pp.er-font-atkinson video::cue{font-family:"Atkinson Hyperlegible",sans-serif}
+#pp.er-track-subtle video::cue{letter-spacing:.04em}
+#pp.er-track-wide video::cue{letter-spacing:.08em}
+.pp-mhead{padding:6px 14px 2px;font:600 11px/1.2 var(--ui);letter-spacing:.05em;text-transform:uppercase;color:var(--mute)}
 .subprev .sp-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 2px 0}
 .subprev .sp-note{margin:0;font:400 12.5px/1.4 var(--ui);color:var(--mute)}
 .subprev .sp-bgs{display:flex;align-items:center;gap:7px;flex:none}

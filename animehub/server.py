@@ -1127,6 +1127,8 @@ class Handler(BaseHTTPRequestHandler):
             for key in choices:
                 if key in body:
                     settings.set_setting(key, body[key])
+            if any(k in body for k in ("mpv_sub_easy_read", "mpv_sub_er_anchors", "mpv_sub_er_dim", "mpv_sub_er_font", "mpv_sub_er_tracking", "mpv_sub_er_contrast")):
+                player.sync_easy_read()
             if "upscale_style" in body:
                 upscale.style_changed()
             for key in keys:
@@ -1160,6 +1162,8 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 self._bad(str(e))
                 return
+            if route == "/api/subtitles/profile" and body.get("op") in ("apply", "reset"):
+                player.sync_easy_read()
             self.send_json({"ok": True, **settings.settings_payload(), "phone": self.remote_device is not None or system.ANDROID,
                             "fonts": fonts.all_fonts()})
         elif route == "/api/phone/play":

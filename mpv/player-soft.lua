@@ -636,6 +636,28 @@ local CONTENT = {
             run = function() mp.set_property("sid", "no") end } }
         options(rows, "sub")
         rows[#rows + 1] = shift("sub-delay", 10)
+        local er = ui.easy_read or (type(info.easy_read) == "table" and info.easy_read) or { on = false, anchors = "bigger" }
+        local function send_er(patch)
+            local next_er = { on = er.on == true, anchors = er.anchors or "bigger" }
+            for k, v in pairs(patch) do next_er[k] = v end
+            ui.easy_read = next_er
+            ui.easy_asked = (ui.easy_asked or 0) + 1
+            local msg = utils.format_json({ on = next_er.on, anchors = next_er.anchors, seq = ui.easy_asked })
+            mp.commandv("script-message", "anime-hub-easyread", msg)
+            mp.set_property_native("user-data/anime-hub/easyread", msg)
+        end
+        rows[#rows + 1] = { title = "Easy-read", picks = {
+            { text = "Off", on = not er.on, run = function() send_er({ on = false }) end },
+            { text = "On", on = er.on == true, run = function() send_er({ on = true }) end },
+        } }
+        if er.on then
+            local items = {}
+            for _, pair in ipairs({ { "Off", "off" }, { "Bigger", "bigger" }, { "Bold", "bold" }, { "Both", "both" } }) do
+                local label, val = pair[1], pair[2]
+                items[#items + 1] = { text = label, on = (er.anchors or "bigger") == val, run = function() send_er({ anchors = val }) end }
+            end
+            rows[#rows + 1] = { picks = items, title = "Word starts" }
+        end
         return rows
     end,
     Episodes = function()
@@ -1797,6 +1819,14 @@ end)
 mp.register_script_message("anime-hub-thumb-info", function(raw)
     hub_thumb = utils.parse_json(raw or "")
     if ui.opacity > 0 then redraw() end
+end)
+
+mp.register_script_message("anime-hub-easyread", function(raw)
+    local data = utils.parse_json(raw or "")
+    if type(data) == "table" then
+        ui.easy_read = { on = data.on == true, anchors = data.anchors or (ui.easy_read and ui.easy_read.anchors) or "bigger" }
+        if ui.opacity > 0 then redraw() end
+    end
 end)
 
 mp.register_script_message("thumbfast-info", function(raw)

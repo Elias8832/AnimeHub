@@ -1,0 +1,759 @@
+-- Easy-read subtitles for Anime Hub: modular readability overlay for mpv.
+-- Loaded by player.py (local files) and streaming.py (online episodes).
+-- Dormant when off; when enabled on text subtitle tracks, applies any enabled
+-- combination of readability font (Lexend / Atkinson Hyperlegible), letter
+-- spacing (\fsp), calm low-glare contrast (warm white + translucent box),
+-- word-start anchors (bigger first letter / bold word starts / both), and
+-- softer word tails — while leaving positioned ASS signs, vector drawings,
+-- and bitmap tracks (PGS/VobSub) intact.
+
+local mp = require("mp")
+local options = require("mp.options")
+local utils = require("mp.utils")
+
+local VALID_ANCHORS = { off = true, bigger = true, bold = true, both = true }
+local VALID_FONTS = { keep = true, lexend = true, atkinson = true }
+local VALID_TRACKING = { off = true, subtle = true, wide = true }
+local FONT_NAMES = { lexend = "Lexend", atkinson = "Atkinson Hyperlegible" }
+local TRACKING_PX = { off = 0, subtle = 1.4, wide = 2.8 }
+local BITMAP_CODECS = {
+    hdmv_pgs_subtitle = true,
+    dvd_subtitle = true,
+    dvb_subtitle = true,
+    xsub = true,
+}
+
+local opts = {
+    on = false,
+    anchors = "bigger",
+    dim = true,
+    font = "lexend",
+    tracking = "subtle",
+    contrast = true,
+}
+options.read_options(opts, "animehub_easyread")
+
+local cfg = {
+    on = opts.on == true,
+    anchors = VALID_ANCHORS[opts.anchors] and opts.anchors or "bigger",
+    dim = opts.dim ~= false,
+    font = VALID_FONTS[opts.font] and opts.font or "lexend",
+    tracking = VALID_TRACKING[opts.tracking] and opts.tracking or "subtle",
+    contrast = opts.contrast ~= false,
+}
+
+local cfg_locked = false -- true once changed live via script-message
+local user_visible = true
+local native_hidden = false
+local setting_vis = false
+local ov = nil
+
+-- Parsed ASS header state (from sub-ass-extradata).
+local ass_res_x, ass_res_y = 1280, 720
+local ass_styles = {}
+local last_extradata = nil
+
+-- Decode one UTF-8 codepoint starting at byte index i.
+local function utf8_next(s, i)
+    local b1 = s:byte(i)
+    if not b1 then return nil, i end
+    if b1 < 0x80 then return b1, i + 1 end
+    if b1 >= 0xC2 and b1 <= 0xDF then
+        local b2 = s:byte(i + 1)
+        if b2 and b2 >= 0x80 and b2 <= 0xBF then
+            return (b1 - 0xC0) * 64 + (b2 - 0x80), i + 2
+        end
+    elseif b1 >= 0xE0 and b1 <= 0xEF then
+        local b2, b3 = s:byte(i + 1), s:byte(i + 2)
+        if b2 and b3 and b2 >= 0x80 and b2 <= 0xBF and b3 >= 0x80 and b3 <= 0xBF then
+            return (b1 - 0xE0) * 4096 + (b2 - 0x80) * 64 + (b3 - 0x80), i + 3
+        end
+    elseif b1 >= 0xF0 and b1 <= 0xF4 then
+        local b2, b3, b4 = s:byte(i + 1), s:byte(i + 2), s:byte(i + 3)
+        if b2 and b3 and b4 and b2 >= 0x80 and b2 <= 0xBF and b3 >= 0x80 and b3 <= 0xBF and b4 >= 0x80 and b4 <= 0xBF then
+            return (b1 - 0xF0) * 262144 + (b2 - 0x80) * 4096 + (b3 - 0x80) * 64 + (b4 - 0x80), i + 4
+        end
+    end
+    return b1, i + 1
+end
+
+-- Alphabetic letters (Latin, accented/German, Greek, Cyrillic).
+-- Digits, punctuation, symbols, and CJK ideographs return false so they pass through untouched.
+local function is_letter(cp)
+    if not cp then return false end
+    if (cp >= 0x41 and cp <= 0x5A) or (cp >= 0x61 and cp <= 0x7A) then return true end
+    if (cp >= 0xC0 and cp <= 0xD6) or (cp >= 0xD8 and cp <= 0xF6) or (cp >= 0xF8 and cp <= 0x24F) then return true end
+    if cp >= 0x386 and cp <= 0x3CE then return true end
+    if cp >= 0x400 and cp <= 0x4FF then return true end
+    return false
+end
+
+local function is_apostrophe(cp)
+    return cp == 0x27 or cp == 0x2019
+end
+
+-- Fixation prefix length (must stay identical to easyReadFixLen in web/app.js).
+local function fixation_len(n)
+    if n <= 2 then return 1 end
+    if n <= 4 then return 2 end
+    if n <= 7 then return 3 end
+    return math.ceil(n * 0.4)
+end
+
+-- Compute dimmed ASS primary alpha (&HAA&) from base alpha byte (00=opaque, FF=transparent).
+local function dim_alpha_tag(base_a)
+    local num = tonumber((base_a or "&H00&"):match("%x%x"), 16) or 0
+    return string.format("&H%02X&", math.min(255, num + 56))
+end
+
+-- Transform plain subtitle text (no ASS braces or \N escapes) according to anchors + dim.
+local function transform_plain(text, anchors, use_dim, cur_fs, bright_a, dim_a)
+    if text == "" or anchors == "off" then return text end
+    local out = {}
+    local len = #text
+    local i = 1
+    local big_fs = math.max(1, math.floor(cur_fs * 1.26 + 0.5))
+    local hi = use_dim and ("\\1a" .. bright_a) or ""
+    local lo = use_dim and ("\\1a" .. dim_a) or ""
+
+    while i <= len do
+        local cp, nxt = utf8_next(text, i)
+        if is_letter(cp) then
+            -- Collect one word: letters plus internal apostrophes (e.g. We'll, don't).
+            local chars = { text:sub(i, nxt - 1) }
+            local letter_count = 1
+            local pre_apos = nil
+            local j = nxt
+            while j <= len do
+                local c2, n2 = utf8_next(text, j)
+                if is_letter(c2) then
+                    chars[#chars + 1] = text:sub(j, n2 - 1)
+                    letter_count = letter_count + 1
+                    j = n2
+                elseif is_apostrophe(c2) then
+                    local c3 = utf8_next(text, n2)
+                    if is_letter(c3) then
+                        if not pre_apos then pre_apos = #chars end
+                        chars[#chars + 1] = text:sub(j, n2 - 1)
+                        j = n2
+                    else
+                        break
+                    end
+                else
+                    break
+                end
+            end
+
+            local word = table.concat(chars)
+            if anchors == "bigger" then
+                if letter_count >= 2 then
+                    out[#out + 1] = string.format("{%s\\fs%d}%s{\\fs%d%s}%s",
+                        hi, big_fs, chars[1], cur_fs, lo, table.concat(chars, "", 2))
+                else
+                    out[#out + 1] = use_dim and ("{" .. hi .. "}" .. word .. "{" .. lo .. "}") or word
+                end
+            elseif anchors == "bold" then
+                local k = fixation_len(letter_count)
+                if pre_apos and k > pre_apos then k = pre_apos end
+                if k < 1 then k = 1 end
+                local head = table.concat(chars, "", 1, k)
+                local tail = k < #chars and table.concat(chars, "", k + 1) or ""
+                out[#out + 1] = "{" .. hi .. "\\b1}" .. head .. "{\\b0" .. lo .. "}" .. tail
+            elseif anchors == "both" then
+                local k = fixation_len(letter_count)
+                if pre_apos and k > pre_apos then k = pre_apos end
+                if k < 1 then k = 1 end
+                if letter_count >= 2 then
+                    if k == 1 then
+                        out[#out + 1] = string.format("{%s\\b1\\fs%d}%s{\\fs%d\\b0%s}%s",
+                            hi, big_fs, chars[1], cur_fs, lo, table.concat(chars, "", 2))
+                    else
+                        local mid = table.concat(chars, "", 2, k)
+                        local tail = k < #chars and table.concat(chars, "", k + 1) or ""
+                        out[#out + 1] = string.format("{%s\\b1\\fs%d}%s{\\fs%d}%s{\\b0%s}%s",
+                            hi, big_fs, chars[1], cur_fs, mid, lo, tail)
+                    end
+                else
+                    out[#out + 1] = "{" .. hi .. "\\b1}" .. word .. "{\\b0" .. lo .. "}"
+                end
+            else
+                out[#out + 1] = word
+            end
+            i = j
+        else
+            out[#out + 1] = text:sub(i, nxt - 1)
+            i = nxt
+        end
+    end
+    return table.concat(out)
+end
+
+-- Transform an ASS event text while preserving {...} override blocks and \N/\n/\h escapes.
+local function transform_ass_text(text, anchors, use_dim, base_fs, bright_a, dim_a)
+    if anchors == "off" then return text end
+    local out = {}
+    local cur_fs = base_fs
+    local len = #text
+    local i = 1
+    local plain_start = 1
+
+    local function flush(stop_before)
+        if stop_before >= plain_start then
+            out[#out + 1] = transform_plain(text:sub(plain_start, stop_before), anchors, use_dim, cur_fs, bright_a, dim_a)
+        end
+    end
+
+    while i <= len do
+        local ch = text:sub(i, i)
+        if ch == "{" then
+            local close = text:find("}", i + 1, true)
+            if close then
+                flush(i - 1)
+                local block = text:sub(i, close)
+                if block:find("\\r") then
+                    cur_fs = base_fs
+                end
+                for n in block:gmatch("\\fs(%d+%.?%d*)") do
+                    local num = tonumber(n)
+                    if num and num > 0 then cur_fs = math.floor(num + 0.5) end
+                end
+                out[#out + 1] = block
+                i = close + 1
+                plain_start = i
+            else
+                i = i + 1
+            end
+        elseif ch == "\\" and i < len then
+            local nxt = text:sub(i + 1, i + 1)
+            if nxt == "N" or nxt == "n" or nxt == "h" then
+                flush(i - 1)
+                out[#out + 1] = text:sub(i, i + 1)
+                i = i + 2
+                plain_start = i
+            else
+                i = i + 1
+            end
+        else
+            i = i + 1
+        end
+    end
+    flush(len)
+    return table.concat(out)
+end
+
+local function strip_ass_tags(text)
+    return (text:gsub("{[^}]*}", ""))
+end
+
+-- Convert mpv #AARRGGBB color string to ASS color (&HBBGGRR&) and inverted alpha (&HAA&).
+local function mpv_color_to_ass(col, def_rgb, def_a)
+    if type(col) == "string" then
+        local a, r, g, b = col:match("^#(%x%x)(%x%x)(%x%x)(%x%x)$")
+        if a then
+            local alpha = 255 - tonumber(a, 16)
+            return string.format("&H%s%s%s&", b:upper(), g:upper(), r:upper()),
+                   string.format("&H%02X&", alpha)
+        end
+        local r2, g2, b2 = col:match("^#(%x%x)(%x%x)(%x%x)$")
+        if r2 then
+            return string.format("&H%s%s%s&", b2:upper(), g2:upper(), r2:upper()), "&H00&"
+        end
+    end
+    return def_rgb or "&HFFFFFF&", def_a or "&H00&"
+end
+
+-- Convert ASS style &HAABBGGRR color to (\c, \a).
+local function ass_style_color(col)
+    if type(col) ~= "string" then return "&HFFFFFF&", "&H00&" end
+    local h = col:match("^&[Hh](%x+)")
+    if not h then return "&HFFFFFF&", "&H00&" end
+    while #h < 8 do h = "0" .. h end
+    local a = h:sub(1, 2):upper()
+    local bgr = h:sub(3, 8):upper()
+    return "&H" .. bgr .. "&", "&H" .. a .. "&"
+end
+
+-- Parse [Script Info] PlayRes and [V4+ Styles] from sub-ass-extradata.
+local function parse_extradata(extra)
+    if extra == last_extradata then return end
+    last_extradata = extra
+    ass_res_x, ass_res_y = 1280, 720
+    ass_styles = {}
+    if type(extra) ~= "string" or extra == "" then return end
+
+    local format_cols = nil
+    local in_styles = false
+    for raw in extra:gmatch("[^\r\n]+") do
+        local line = raw:match("^%s*(.-)%s*$")
+        local sec = line:match("^%[(.+)%]$")
+        if sec then
+            in_styles = (sec:lower() == "v4+ styles" or sec:lower() == "v4 styles")
+        elseif not in_styles then
+            local rx = line:match("^[Pp]lay[Rr]es[Xx]:%s*(%d+)")
+            local ry = line:match("^[Pp]lay[Rr]es[Yy]:%s*(%d+)")
+            if rx and tonumber(rx) > 0 then ass_res_x = tonumber(rx) end
+            if ry and tonumber(ry) > 0 then ass_res_y = tonumber(ry) end
+        else
+            local fmt = line:match("^[Ff]ormat:%s*(.+)$")
+            if fmt then
+                format_cols = {}
+                for col in fmt:gmatch("[^,]+") do
+                    format_cols[#format_cols + 1] = col:match("^%s*(.-)%s*$"):lower()
+                end
+            else
+                local body = line:match("^[Ss]tyle:%s*(.+)$")
+                if body and format_cols then
+                    local vals = {}
+                    local pos = 1
+                    for idx = 1, #format_cols do
+                        if idx == #format_cols then
+                            vals[format_cols[idx]] = body:sub(pos):match("^%s*(.-)%s*$")
+                        else
+                            local comma = body:find(",", pos, true)
+                            if not comma then break end
+                            vals[format_cols[idx]] = body:sub(pos, comma - 1):match("^%s*(.-)%s*$")
+                            pos = comma + 1
+                        end
+                    end
+                    if vals.name and vals.name ~= "" then
+                        ass_styles[vals.name] = vals
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- Build ASS tag prefix from a parsed [V4+ Styles] entry (optionally applying Easy-read overrides).
+local function style_to_tags(st, scale, force_regular, apply_er, res_y)
+    local fn = (apply_er and FONT_NAMES[cfg.font]) or st.fontname or "sans-serif"
+    local fs = math.max(8, math.floor((tonumber(st.fontsize) or 40) * scale + 0.5))
+    local c1, a1 = ass_style_color(st.primarycolour)
+    local c3, a3 = ass_style_color(st.outlinecolour)
+    local c4, a4 = ass_style_color(st.backcolour)
+    local bold = (not force_regular and tonumber(st.bold) and tonumber(st.bold) ~= 0) and 1 or 0
+    local ital = (tonumber(st.italic) and tonumber(st.italic) ~= 0) and 1 or 0
+    local bord = (tonumber(st.outline) or 2) * scale
+    local shad = (tonumber(st.shadow) or 0) * scale
+    local align = tonumber(st.alignment) or 2
+    local ratio = res_y / 720.0
+    local fsp = apply_er and ((TRACKING_PX[cfg.tracking] or 0) * ratio) or 0
+    if apply_er and cfg.contrast then
+        c1, a1 = "&HD6F5FF&", "&H00&"
+        c3, a3 = "&H000000&", "&H20&"
+        bord = 1.0 * ratio
+        shad = 0
+    end
+    local line_a1 = (apply_er and cfg.dim and cfg.anchors ~= "off") and dim_alpha_tag(a1) or a1
+    local tags = string.format(
+        "\\fn%s\\fs%d\\fsp%.2f\\b%d\\i%d\\c%s\\1a%s\\3c%s\\3a%s\\4c%s\\4a%s\\bord%.2f\\shad%.2f\\an%d",
+        fn, fs, fsp, bold, ital, c1, line_a1, c3, a3, c4, a4, bord, shad, align
+    )
+    return tags, fs, align, a1, fsp
+end
+
+-- Build ASS tag prefix from mpv's active sub-* properties plus Easy-read overrides.
+local function mpv_style_tags(res_y, force_regular)
+    local sub_scale = mp.get_property_number("sub-scale", 1.0) or 1.0
+    local ratio = (res_y / 720.0) * sub_scale
+    local fn = FONT_NAMES[cfg.font] or mp.get_property("sub-font") or "sans-serif"
+    local raw_fs = mp.get_property_number("sub-font-size", 38) or 38
+    local fs = math.max(10, math.floor(raw_fs * ratio + 0.5))
+    local bold = (not force_regular and mp.get_property_bool("sub-bold", false)) and 1 or 0
+    local c1, a1 = mpv_color_to_ass(mp.get_property("sub-color"), "&HFFFFFF&", "&H00&")
+    local c3, a3 = mpv_color_to_ass(mp.get_property("sub-outline-color"), "&H000000&", "&H00&")
+    local c4, a4 = mpv_color_to_ass(mp.get_property("sub-back-color"), "&H000000&", "&H80&")
+    local bord = (mp.get_property_number("sub-outline-size", 1.65) or 1.65) * ratio
+    local shad = (mp.get_property_number("sub-shadow-offset", 0) or 0) * ratio
+    local blur = (mp.get_property_number("sub-blur", 0) or 0) * ratio
+    local bstyle = mp.get_property("sub-border-style") or "outline-and-shadow"
+    local fsp = (TRACKING_PX[cfg.tracking] or 0) * ratio
+    if cfg.contrast then
+        c1, a1 = "&HD6F5FF&", "&H00&"
+        c3, a3 = "&H000000&", "&H20&"
+        c4, a4 = "&H100C0A&", "&H64&"
+        bord = 1.0 * ratio
+        shad = 0
+        blur = 0
+        bstyle = "background-box"
+    elseif bstyle == "background-box" then
+        shad = 0
+    end
+    local line_a1 = (cfg.dim and cfg.anchors ~= "off") and dim_alpha_tag(a1) or a1
+    local tags = string.format(
+        "\\fn%s\\fs%d\\fsp%.2f\\b%d\\i0\\c%s\\1a%s\\3c%s\\3a%s\\4c%s\\4a%s\\bord%.2f\\shad%.2f\\blur%.2f",
+        fn, fs, fsp, bold, c1, line_a1, c3, a3, c4, a4, bord, shad, blur
+    )
+    return tags, fs, bstyle, c4, a4, a1, fsp
+end
+
+-- Detect signs, typesetting, and vector drawings that should NOT receive word transforms.
+local function is_typeset_event(text)
+    if text:find("\\p[1-9]") then return true end
+    if text:find("\\pos%(") or text:find("\\move%(") or text:find("\\org%(") then return true end
+    if text:find("\\frz") or text:find("\\fax") or text:find("\\fay") then return true end
+    if text:find("\\i?clip%(") then return true end
+    return false
+end
+
+-- Parse a Dialogue: line from sub-text/ass-full into (style_name, text).
+local function parse_dialogue_line(line)
+    local body = line:match("^Dialogue:%s*(.+)$")
+    if not body then return nil, line end
+    local pos = 1
+    local style_name = "Default"
+    for field = 1, 9 do
+        local comma = body:find(",", pos, true)
+        if not comma then return nil, line end
+        if field == 4 then
+            style_name = body:sub(pos, comma - 1):match("^%s*(.-)%s*$")
+        end
+        pos = comma + 1
+    end
+    return style_name, body:sub(pos)
+end
+
+-- Split a transformed ASS line on \N/\n into separate visual lines, carrying
+-- open italic/underline/strikeout state across breaks so explicit line spacing
+-- never loses formatting on line 2+.
+local function split_visual_lines(line_tags, transformed)
+    local out = {}
+    local ital, under, strike = 0, 0, 0
+    local start_ital, start_under, start_strike = 0, 0, 0
+    local cur = {}
+    local len = #transformed
+    local i = 1
+    local function flush_line()
+        local carry = ""
+        if start_ital == 1 then carry = carry .. "\\i1" end
+        if start_under == 1 then carry = carry .. "\\u1" end
+        if start_strike == 1 then carry = carry .. "\\s1" end
+        out[#out + 1] = "{" .. line_tags .. carry .. "}" .. table.concat(cur)
+        cur = {}
+        start_ital, start_under, start_strike = ital, under, strike
+    end
+    while i <= len do
+        local ch = transformed:sub(i, i)
+        if ch == "{" then
+            local close = transformed:find("}", i + 1, true)
+            if close then
+                local block = transformed:sub(i, close)
+                for v in block:gmatch("\\i([01])") do ital = tonumber(v) end
+                for v in block:gmatch("\\u([01])") do under = tonumber(v) end
+                for v in block:gmatch("\\s([01])") do strike = tonumber(v) end
+                if block:find("\\r") then ital, under, strike = 0, 0, 0 end
+                cur[#cur + 1] = block
+                i = close + 1
+            else
+                cur[#cur + 1] = ch
+                i = i + 1
+            end
+        elseif ch == "\\" and i < len and (transformed:sub(i + 1, i + 1) == "N" or transformed:sub(i + 1, i + 1) == "n") then
+            flush_line()
+            i = i + 2
+        else
+            cur[#cur + 1] = ch
+            i = i + 1
+        end
+    end
+    flush_line()
+    return out
+end
+
+-- Rounded rectangle ASS vector drawing for background-box / calm-contrast backdrop.
+local function box_drawing(cx, y, align, plain_lines, fs, fsp, line_step, res_x, bg_c, bg_a)
+    local max_chars = 0
+    for _, ln in ipairs(plain_lines) do
+        local n = 0
+        local i, l = 1, #ln
+        while i <= l do
+            local _, nxt = utf8_next(ln, i)
+            n = n + 1
+            i = nxt
+        end
+        if n > max_chars then max_chars = n end
+    end
+    if max_chars == 0 then return nil end
+    local pad_x = math.floor(fs * 0.65)
+    local pad_y = math.floor(fs * 0.30)
+    local char_w = fs * 0.49 + (fsp or 0)
+    local est_w = math.min(math.floor(res_x * 0.92), math.floor(max_chars * char_w + pad_x * 2))
+    local est_h = math.floor(math.max(0, #plain_lines - 1) * line_step + fs * 1.18 + pad_y * 1.8)
+    local r = math.min(math.floor(fs * 0.28), math.floor(est_h / 2))
+    local x1 = math.floor(cx - est_w / 2)
+    local x2 = x1 + est_w
+    local y1, y2
+    if align == 8 then
+        y1 = math.floor(y - pad_y * 0.6)
+        y2 = y1 + est_h
+    else
+        y2 = math.floor(y + pad_y * 0.7)
+        y1 = y2 - est_h
+    end
+    local d = string.format(
+        "m %d %d l %d %d b %d %d %d %d %d %d l %d %d b %d %d %d %d %d %d l %d %d b %d %d %d %d %d %d l %d %d b %d %d %d %d %d %d",
+        x1 + r, y1,
+        x2 - r, y1, x2, y1, x2, y1, x2, y1 + r,
+        x2, y2 - r, x2, y2, x2, y2, x2 - r, y2,
+        x1 + r, y2, x1, y2, x1, y2, x1, y2 - r,
+        x1, y1 + r, x1, y1, x1, y1, x1 + r, y1
+    )
+    return string.format("{\\an7\\pos(0,0)\\bord0\\shad0\\blur0\\c%s\\1a%s\\p1}%s{\\p0}", bg_c, bg_a, d)
+end
+
+local function is_bitmap_track()
+    local codec = mp.get_property("current-tracks/sub/codec")
+    return codec ~= nil and BITMAP_CODECS[codec] == true
+end
+
+local function has_sub_track()
+    local sid = mp.get_property_number("sid")
+    return sid ~= nil and sid > 0
+end
+
+local function should_take_over()
+    return cfg.on and has_sub_track() and not is_bitmap_track()
+end
+
+local function set_native_vis(val)
+    if mp.get_property_bool("sub-visibility", true) == val then return end
+    setting_vis = true
+    mp.set_property_bool("sub-visibility", val)
+    setting_vis = false
+end
+
+local function clear_overlay()
+    if ov then
+        ov:remove()
+    end
+end
+
+local function render()
+    local active = should_take_over()
+    if not active then
+        clear_overlay()
+        if native_hidden then
+            native_hidden = false
+            set_native_vis(user_visible)
+        end
+        return
+    end
+
+    if not native_hidden then
+        user_visible = mp.get_property_bool("sub-visibility", true)
+        native_hidden = true
+        set_native_vis(false)
+    elseif mp.get_property_bool("sub-visibility", false) then
+        set_native_vis(false)
+    end
+
+    if not user_visible then
+        clear_overlay()
+        return
+    end
+
+    local raw_full = mp.get_property("sub-text/ass-full")
+    if not raw_full or raw_full == "" then
+        local codec = mp.get_property("current-tracks/sub/codec")
+        -- On ASS/SSA tracks, wait for sub-text/ass-full rather than flashing
+        -- stripped plain text (which would drop sign coordinates) for a frame.
+        if codec == "ass" or codec == "ssa" then
+            clear_overlay()
+            return
+        end
+        local plain = mp.get_property("sub-text")
+        if not plain or plain == "" then
+            clear_overlay()
+            return
+        end
+        raw_full = plain:gsub("\r?\n", "\\N")
+    end
+
+    local extra = mp.get_property("sub-ass-extradata")
+    parse_extradata(extra)
+    local res_x, res_y = ass_res_x, ass_res_y
+    local override = mp.get_property("sub-ass-override") or "yes"
+    local keep_ass = (override == "no" or override == "scale") and next(ass_styles) ~= nil
+    local strip_ass = (override == "strip")
+    local force_regular = (cfg.anchors == "bold" or cfg.anchors == "both")
+    local use_dim = (cfg.dim and cfg.anchors ~= "off")
+
+    local base_tags, base_fs, bstyle, bg_c, bg_a, base_a1, base_fsp = mpv_style_tags(res_y, force_regular)
+    local sub_scale = mp.get_property_number("sub-scale", 1.0) or 1.0
+    local ratio = (res_y / 720.0) * sub_scale
+    local line_gap = (mp.get_property_number("sub-line-spacing", 0) or 0) * ratio
+    local line_step = math.max(math.floor(base_fs * 0.85), math.floor(base_fs * 1.18 + line_gap + 0.5))
+    local sub_pos = mp.get_property_number("sub-pos", 100) or 100
+    local cx = math.floor(res_x / 2)
+    local margin_v = math.floor(res_y * 0.045)
+    local bot_y = math.floor(margin_v + (res_y - 2 * margin_v) * (math.max(0, math.min(100, sub_pos)) / 100))
+    local top_y = margin_v
+
+    local bottom_lines, bottom_plain = {}, {}
+    local top_lines, top_plain = {}, {}
+    local sign_events = {}
+
+    for line in raw_full:gmatch("[^\r\n]+") do
+        if line ~= "" then
+            local style_name, text = parse_dialogue_line(line)
+            if strip_ass then
+                if not text:find("\\p[1-9]") then
+                    local clean = strip_ass_tags(text)
+                    if clean ~= "" then
+                        local t = transform_ass_text(clean, cfg.anchors, use_dim, base_fs, base_a1, dim_alpha_tag(base_a1))
+                        for _, vl in ipairs(split_visual_lines(base_tags, t)) do
+                            bottom_lines[#bottom_lines + 1] = vl
+                        end
+                        for seg in (clean:gsub("\\[Nn]", "\n")):gmatch("[^\n]+") do
+                            bottom_plain[#bottom_plain + 1] = seg
+                        end
+                    end
+                end
+            elseif is_typeset_event(text) then
+                -- Preserve positioned signs and vector drawings untouched.
+                local st = style_name and ass_styles[style_name]
+                local st_tags = st and style_to_tags(st, override == "scale" and sub_scale or 1.0, false, false, res_y) or base_tags
+                sign_events[#sign_events + 1] = "{" .. st_tags .. "}" .. text
+            else
+                local st = keep_ass and style_name and ass_styles[style_name] or nil
+                local line_tags, line_fs, align, bright_a
+                if st then
+                    line_tags, line_fs, align, bright_a = style_to_tags(st, override == "scale" and sub_scale or 1.0, force_regular, true, res_y)
+                else
+                    line_tags, line_fs, align, bright_a = base_tags, base_fs, 2, base_a1
+                end
+                local inline_an = text:match("\\an([1-9])")
+                if inline_an then align = tonumber(inline_an) end
+                local transformed = transform_ass_text(text, cfg.anchors, use_dim, line_fs, bright_a, dim_alpha_tag(bright_a))
+                local plain = strip_ass_tags(text)
+                if align >= 7 and align <= 9 then
+                    for _, vl in ipairs(split_visual_lines(line_tags, transformed)) do
+                        top_lines[#top_lines + 1] = vl
+                    end
+                    for seg in (plain:gsub("\\[Nn]", "\n")):gmatch("[^\n]+") do
+                        top_plain[#top_plain + 1] = seg
+                    end
+                else
+                    for _, vl in ipairs(split_visual_lines(line_tags, transformed)) do
+                        bottom_lines[#bottom_lines + 1] = vl
+                    end
+                    for seg in (plain:gsub("\\[Nn]", "\n")):gmatch("[^\n]+") do
+                        bottom_plain[#bottom_plain + 1] = seg
+                    end
+                end
+            end
+        end
+    end
+
+    local draw_box = (bstyle == "background-box") and (cfg.contrast or not keep_ass)
+    local box_c = cfg.contrast and "&H100C0A&" or bg_c
+    local box_a = cfg.contrast and "&H64&" or bg_a
+    local events = {}
+    for _, s in ipairs(sign_events) do
+        events[#events + 1] = s
+    end
+    if #bottom_lines > 0 then
+        local align = sub_pos <= 25 and 8 or 2
+        if draw_box then
+            local box = box_drawing(cx, bot_y, align, bottom_plain, base_fs, base_fsp, line_step, res_x, box_c, box_a)
+            if box then events[#events + 1] = box end
+        end
+        local n = #bottom_lines
+        for idx, vl in ipairs(bottom_lines) do
+            local ly = align == 8 and (bot_y + (idx - 1) * line_step) or (bot_y - (n - idx) * line_step)
+            events[#events + 1] = string.format("{\\an%d\\pos(%d,%d)}%s", align, cx, ly, vl)
+        end
+    end
+    if #top_lines > 0 then
+        if draw_box then
+            local box = box_drawing(cx, top_y, 8, top_plain, base_fs, base_fsp, line_step, res_x, box_c, box_a)
+            if box then events[#events + 1] = box end
+        end
+        for idx, vl in ipairs(top_lines) do
+            local ly = top_y + (idx - 1) * line_step
+            events[#events + 1] = string.format("{\\an8\\pos(%d,%d)}%s", cx, ly, vl)
+        end
+    end
+
+    if #events == 0 then
+        clear_overlay()
+        return
+    end
+    if not ov then
+        ov = mp.create_osd_overlay("ass-events")
+    end
+    ov.res_x = res_x
+    ov.res_y = res_y
+    ov.z = 0
+    ov.data = table.concat(events, "\n")
+    ov:update()
+end
+
+local function apply_cfg(data, from_user)
+    if type(data) ~= "table" then return end
+    if from_user then cfg_locked = true end
+    local changed = false
+    if type(data.on) == "boolean" and data.on ~= cfg.on then cfg.on = data.on; changed = true end
+    if VALID_ANCHORS[data.anchors] and data.anchors ~= cfg.anchors then cfg.anchors = data.anchors; changed = true end
+    if type(data.dim) == "boolean" and data.dim ~= cfg.dim then cfg.dim = data.dim; changed = true end
+    if VALID_FONTS[data.font] and data.font ~= cfg.font then cfg.font = data.font; changed = true end
+    if VALID_TRACKING[data.tracking] and data.tracking ~= cfg.tracking then cfg.tracking = data.tracking; changed = true end
+    if type(data.contrast) == "boolean" and data.contrast ~= cfg.contrast then cfg.contrast = data.contrast; changed = true end
+    if changed then render() end
+end
+
+mp.register_script_message("anime-hub-easyread", function(raw)
+    if type(raw) ~= "string" then return end
+    local ok, data = pcall(utils.parse_json, raw)
+    if ok and type(data) == "table" then
+        apply_cfg(data, true)
+    elseif raw == "off" or raw == "on" then
+        apply_cfg({ on = raw == "on" }, true)
+    end
+end)
+
+local toggle_seq = 0
+mp.register_script_message("anime-hub-easyread-toggle", function()
+    cfg_locked = true
+    cfg.on = not cfg.on
+    toggle_seq = toggle_seq + 1
+    render()
+    mp.osd_message("Easy-read subtitles: " .. (cfg.on and "on" or "off"))
+    local msg = utils.format_json({ on = cfg.on, anchors = cfg.anchors, seq = "k" .. toggle_seq })
+    mp.commandv("script-message", "anime-hub-easyread", msg)
+    mp.set_property_native("user-data/anime-hub/easyread", msg)
+end)
+
+mp.register_script_message("anime-hub-info", function(raw)
+    if cfg_locked then return end
+    local ok, data = pcall(utils.parse_json, raw)
+    if ok and type(data) == "table" and type(data.easy_read) == "table" then
+        apply_cfg(data.easy_read, false)
+    end
+end)
+
+-- Intercept external sub-visibility toggles (e.g. pressing 'v' / 'c') while active.
+mp.observe_property("sub-visibility", "bool", function(_, val)
+    if setting_vis or not native_hidden then return end
+    if val == true then
+        user_visible = not user_visible
+        set_native_vis(false)
+        render()
+        mp.osd_message("Subtitles: " .. (user_visible and "yes" or "no"))
+    end
+end)
+
+local WATCH = {
+    "sub-text/ass-full", "sub-text", "sub-ass-extradata", "sid",
+    "current-tracks/sub/codec", "sub-pos", "sub-font", "sub-font-size",
+    "sub-bold", "sub-color", "sub-outline-size", "sub-outline-color",
+    "sub-blur", "sub-border-style", "sub-back-color", "sub-shadow-offset",
+    "sub-line-spacing", "sub-scale", "sub-ass-override",
+}
+for _, prop in ipairs(WATCH) do
+    mp.observe_property(prop, "string", render)
+end
+
+mp.register_event("shutdown", function()
+    clear_overlay()
+end)

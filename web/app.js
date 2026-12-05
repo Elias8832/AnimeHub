@@ -4791,7 +4791,7 @@ const HK_GROUPS = [
     ["back_60", "Back 1 min"], ["forward_60", "Forward 1 min"], ["chapter_prev", "Previous chapter"], ["chapter_next", "Next chapter"]]],
   ["Jump to a point", [["start", "Back to the start"], ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`pct_${n}0`, `${n}0 %`])]],
   ["Episode", [["skip", "Skip opening or ending"], ["finish", "Finish episode"], ["prev_ep", "Previous episode"], ["next_ep", "Next episode"]]],
-  ["Sound and tracks", [["vol_up", "Volume up"], ["vol_down", "Volume down"], ["mute", "Mute"], ["subs", "Next subtitles"], ["subs_toggle", "Subtitles on / off"], ["audio", "Next audio"]]],
+  ["Sound and tracks", [["vol_up", "Volume up"], ["vol_down", "Volume down"], ["mute", "Mute"], ["subs", "Next subtitles"], ["subs_toggle", "Subtitles on / off"], ["easy_read", "Easy-read on / off"], ["audio", "Next audio"]]],
   ["Window", [["fullscreen", "Fullscreen"], ["screenshot", "Screenshot"], ["menu", "Open the menu"], ["quit", "Close the player"]]],
 ];
 const HK_ACTIONS = HK_GROUPS.flatMap(([, list]) => list);
@@ -4930,8 +4930,12 @@ function playerGroup(s) {
     ${rc}${m.keys && !pickTouch ? hkGroup(m) : ""}` : rc}`;
 }
 const PLAYER_PRESET_LIST = [["own", "My config"], ["animehub", "Anime Hub"], ["youtube", "YouTube"], ["netflix", "Netflix"], ["prime", "Prime Video"], ["vlc", "VLC"], ["mpv", "Plain mpv"]];
-const SUB_LOOK_KEYS = ["sub_styled", "sub_font", "sub_size", "sub_bold", "sub_color", "sub_outline", "sub_outline_color", "sub_blur", "sub_spacing", "sub_back", "sub_pos"];
-const SUB_PRESET_LIST = [["own", "My config"], ["animehub", "Anime Hub"], ["yellow", "Classic yellow"], ["contrast", "High contrast"], ["boxed", "Boxed"]];
+const SUB_LOOK_KEYS = ["sub_styled", "sub_font", "sub_size", "sub_bold", "sub_color", "sub_outline", "sub_outline_color", "sub_blur", "sub_spacing", "sub_back", "sub_pos", "sub_easy_read", "sub_er_anchors", "sub_er_dim", "sub_er_font", "sub_er_tracking", "sub_er_contrast"];
+const SUB_PRESET_LIST = [["own", "My config"], ["animehub", "Anime Hub"], ["easyread", "Easy read"], ["yellow", "Classic yellow"], ["contrast", "High contrast"], ["boxed", "Boxed"]];
+const SUB_ER_ANCHORS = [["off", "Off"], ["bigger", "Bigger first letter"], ["bold", "Bold word starts"], ["both", "Bigger + bold"]];
+const SUB_ER_FONTS = [["keep", "Keep my font"], ["lexend", "Lexend", '"Lexend", sans-serif'], ["atkinson", "Atkinson Hyperlegible", '"Atkinson Hyperlegible", sans-serif']];
+const SUB_ER_TRACKING = [["off", "Off"], ["subtle", "Subtle"], ["wide", "Wide"]];
+const SUB_ONOFF = [["off", "Off"], ["on", "On"]];
 const SUB_ALANGS = [["own", "My config"], ["jpn", "Japanese"], ["eng", "English"], ["ger", "German"], ["jpn_eng", "Japanese, then English"], ["eng_jpn", "English, then Japanese"], ["ger_jpn", "German, then Japanese"]];
 const SUB_SLANGS = [["own", "My config"], ["eng", "English"], ["ger", "German"], ["ger_eng", "German, then English"], ["eng_ger", "English, then German"], ["jpn", "Japanese"], ["spa", "Spanish"], ["fre", "French"], ["por", "Portuguese"], ["off", "Off by default"]];
 const SUB_STYLED = [
@@ -4984,31 +4988,88 @@ function subShadowCss(r, col, blur, back) {
 function subFontStack(v) {
   if (!v || v === "own" || v === "sans") return "sans-serif";
   if (v === "app") return '"Hanken Grotesk", sans-serif';
+  if (v === "lexend") return '"Lexend", sans-serif';
+  if (v === "atkinson") return '"Atkinson Hyperlegible", sans-serif';
   if (v === "serif") return "Georgia, serif";
   if (v === "mono") return '"JetBrains Mono", monospace';
   return v.startsWith("u:") ? `"${userFam(v.slice(2))}", sans-serif` : "sans-serif";
 }
+const EASY_LETTER = /[A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u0386-\u03CE\u0400-\u04FF]/;
+const EASY_WORD_RE = /([A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u0386-\u03CE\u0400-\u04FF]+(?:['\u2019][A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u0386-\u03CE\u0400-\u04FF]+)*)/g;
+function easyReadFixLen(n) { return n <= 2 ? 1 : n <= 4 ? 2 : n <= 7 ? 3 : Math.ceil(n * 0.4); }
+function easyReadCfg(m) {
+  if (!m) return { on: false, anchors: "bigger", dim: true, font: "lexend", tracking: "subtle", contrast: true };
+  if (typeof m.on === "boolean") return { on: m.on, anchors: m.anchors || "bigger", dim: m.dim !== false, font: m.font || "lexend", tracking: m.tracking || "subtle", contrast: m.contrast !== false };
+  return {
+    on: m.sub_easy_read === "on",
+    anchors: m.sub_er_anchors || "bigger",
+    dim: (m.sub_er_dim || "on") === "on",
+    font: m.sub_er_font || "lexend",
+    tracking: m.sub_er_tracking || "subtle",
+    contrast: (m.sub_er_contrast || "on") === "on",
+  };
+}
+function easyReadWord(word, anchors, dim, wrap) {
+  const chars = [...word];
+  const apos = chars.findIndex((c) => c === "'" || c === "\u2019");
+  const letters = chars.filter((c) => EASY_LETTER.test(c)).length;
+  const tailCls = dim ? "er-tail" : "";
+  if (anchors === "bigger") {
+    if (letters < 2) return wrap("", word);
+    return wrap("er-big", chars[0]) + wrap(tailCls, chars.slice(1).join(""));
+  }
+  let k = easyReadFixLen(letters);
+  if (apos > 0 && k > apos) k = apos;
+  if (k < 1) k = 1;
+  if (anchors === "bold") return wrap("er-bold", chars.slice(0, k).join("")) + wrap(tailCls, chars.slice(k).join(""));
+  if (anchors === "both") {
+    if (letters < 2) return wrap("er-bold", word);
+    return wrap("er-both", chars[0]) + (k > 1 ? wrap("er-bold", chars.slice(1, k).join("")) : "") + wrap(tailCls, chars.slice(k).join(""));
+  }
+  return wrap("", word);
+}
+function easyReadHtml(text, anchors, dim = false) {
+  if (!anchors || anchors === "off") return esc(text);
+  const tailCls = dim ? "er-tail" : "";
+  return String(text).split(EASY_WORD_RE).map((part, i) => (i % 2
+    ? easyReadWord(part, anchors, dim, (cls, s) => (s ? (cls ? `<span class="${cls}">${esc(s)}</span>` : esc(s)) : ""))
+    : (tailCls && part ? `<span class="${tailCls}">${esc(part)}</span>` : esc(part)))).join("");
+}
+function easyReadVtt(text, anchors, dim = false) {
+  if (!anchors || anchors === "off") return text;
+  const tailCls = dim ? "er-tail" : "";
+  return String(text).split(/(<[^>]+>|&[a-zA-Z0-9#]+;)/g).map((seg, idx) => (idx % 2 ? seg
+    : seg.split(EASY_WORD_RE).map((part, i) => (i % 2
+      ? easyReadWord(part, anchors, dim, (cls, s) => (s ? (cls ? `<c.${cls}>${s}</c>` : s) : ""))
+      : (tailCls && part && part.trim() ? `<c.${tailCls}>${part}</c>` : part))).join(""))).join("");
+}
 function subLineStyle(m) {
   const st = m.sub_styled || "own", keep = st === "keep", scaleOnly = st === "scale";
+  const er = easyReadCfg(m), anchors = er.on ? er.anchors : "off";
+  const forceReg = anchors === "bold" || anchors === "both";
   const size = keep ? 17 : subPvPx(m.sub_size);
-  const fam = keep || scaleOnly ? "sans-serif" : subFontStack(m.sub_font);
-  const weight = keep || scaleOnly ? 400 : m.sub_bold === "on" ? 700 : 400;
-  const col = keep || scaleOnly ? "#ffffff" : (isHexCol(m.sub_color) ? m.sub_color : (SUB_PV_COLOR[m.sub_color] || "#ffffff"));
-  const outR = keep || scaleOnly ? 1.5 : (SUB_PV_OUTLINE[m.sub_outline] ?? 1.5);
-  const outC = keep || scaleOnly ? "#000000" : (isHexCol(m.sub_outline_color) ? m.sub_outline_color : (SUB_PV_OCOLOR[m.sub_outline_color] || "#000000"));
-  const blur = keep || scaleOnly ? 0 : (SUB_PV_BLUR[m.sub_blur] || 0);
+  const fam = er.on && er.font !== "keep" ? subFontStack(er.font) : keep || scaleOnly ? "sans-serif" : subFontStack(m.sub_font);
+  const weight = forceReg ? 400 : keep || scaleOnly ? 400 : m.sub_bold === "on" ? 700 : 400;
+  const calm = er.on && er.contrast;
+  const col = calm ? "#fff5d6" : keep || scaleOnly ? "#ffffff" : (isHexCol(m.sub_color) ? m.sub_color : (SUB_PV_COLOR[m.sub_color] || "#ffffff"));
+  const outR = calm ? 0.9 : keep || scaleOnly ? 1.5 : (SUB_PV_OUTLINE[m.sub_outline] ?? 1.5);
+  const outC = calm ? "#000000" : keep || scaleOnly ? "#000000" : (isHexCol(m.sub_outline_color) ? m.sub_outline_color : (SUB_PV_OCOLOR[m.sub_outline_color] || "#000000"));
+  const blur = calm ? 0 : keep || scaleOnly ? 0 : (SUB_PV_BLUR[m.sub_blur] || 0);
   const lh = keep || scaleOnly ? 1.28 : (SUB_PV_LH[m.sub_spacing] || 1.28);
-  const back = keep || scaleOnly ? "own" : (m.sub_back || "own");
-  const bg = back === "box" ? "rgba(0,0,0,.56)" : back === "solid" ? "rgba(0,0,0,.86)" : "transparent";
-  const pad = back === "box" || back === "solid" ? "3px 10px" : "0";
+  const back = calm ? "box" : keep || scaleOnly ? "own" : (m.sub_back || "own");
+  const bg = calm ? "rgba(10,12,16,.62)" : back === "box" ? "rgba(0,0,0,.56)" : back === "solid" ? "rgba(0,0,0,.86)" : "transparent";
+  const pad = calm ? "5px 12px" : back === "box" || back === "solid" ? "3px 10px" : "0";
+  const ls = er.on ? (er.tracking === "wide" ? "0.08em" : er.tracking === "subtle" ? "0.04em" : "0") : "0";
   const shadow = subShadowCss(outR, outC, blur, back);
-  return `font-family:${fam};font-size:${size}px;font-weight:${weight};line-height:${lh};color:${col};text-shadow:${shadow};background:${bg};padding:${pad}`;
+  return `font-family:${fam};font-size:${size}px;font-weight:${weight};line-height:${lh};letter-spacing:${ls};color:${col};text-shadow:${shadow};background:${bg};padding:${pad}`;
 }
 function subPreview(m) {
-  const st = m.sub_styled || "own";
-  const anySet = SUB_LOOK_KEYS.some((k) => m[k] && m[k] !== "own");
+  const st = m.sub_styled || "own", er = easyReadCfg(m);
+  const anchors = er.on ? er.anchors : "off", dim = er.on && er.dim && anchors !== "off";
+  const anySet = er.on || SUB_LOOK_KEYS.some((k) => !k.startsWith("sub_er_") && k !== "sub_easy_read" && m[k] && m[k] !== "own");
   const lineCss = subLineStyle(m);
-  const note = st === "keep" ? "Styled tracks keep their own look · plain tracks use your picks"
+  const note = er.on ? "Easy-read active · dialogue uses your reading picks, signs stay in place"
+    : st === "keep" ? "Styled tracks keep their own look · plain tracks use your picks"
     : st === "scale" ? "Size scales styled tracks · signs & songs stay original"
     : st === "style" ? "Dialogue uses your style · signs stay in place"
     : st === "override" ? "Replaces everything · signs & songs can look wrong"
@@ -5018,7 +5079,7 @@ function subPreview(m) {
   const pvBg = subPvBg(), ref = pvBg === "art" && S.data ? (nextUpInfo()?.s || lastShow()) : null, art = ref && (ref.banner || ref.poster);
   const bgs = SUB_PV_BGS.map(([k, l]) => `<button class="sp-bg bg-${k}${pvBg === k ? " on" : ""}" data-a="subbg" data-v="${k}" aria-label="Preview background: ${l}" aria-pressed="${pvBg === k}" title="${l}"></button>`).join("");
   return `<div class="subprev" aria-label="Live subtitle preview"><div class="sp-frame bg-${pvBg}">${art ? `<i class="sp-art" style="background-image:${esc(cssUrl(art))}" aria-hidden="true"></i>` : ""}${pvBg === "art" ? '<i class="sp-scene" aria-hidden="true"></i>' : ""}
-    <div class="sp-stage"><span class="sp-line" style="${esc(lineCss)}">We'll meet again when the<br>cherry blossoms fall.</span></div></div>
+    <div class="sp-stage"><span class="sp-line" style="${esc(lineCss)}">${easyReadHtml("We'll meet again when the", anchors, dim)}<br>${easyReadHtml("cherry blossoms fall.", anchors, dim)}</span></div></div>
     <div class="sp-bar"><p class="sp-note">${esc(note)}</p><div class="sp-bgs" role="group" aria-label="Preview background">${bgs}</div></div></div>`;
 }
 const SUB_POP_SWATCHES = ["#ffffff", "#fff5d6", "#ffe64d", "#ffb86c", "#80ecff", "#a8f5a2", "#f2a4d8", "#101218"];
@@ -5229,11 +5290,23 @@ function profileSavePop(kind, sel) {
     document.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopImmediatePropagation(); subPopClose(false); } }, { ...sig, capture: true });
   }, 0);
 }
+function easyReadRows(m) {
+  const er = easyReadCfg(m);
+  const master = srow("Easy-read subtitles", "Readability font, spacing, calm contrast and word-start anchors. Applies live.", mpick(m, "sub_easy_read", "Easy-read subtitles", SUB_ONOFF));
+  if (!er.on) return master;
+  return `${master}<div class="er-sub">
+    ${srow("Word starts", "Emphasises the opening letter(s) of each word to anchor your eyes.", mpick(m, "sub_er_anchors", "Word starts", SUB_ER_ANCHORS))}
+    ${er.anchors !== "off" ? srow("Softer word tails", "Dims the rest of each word slightly so word starts guide the eye calmly.", mpick(m, "sub_er_dim", "Softer word tails", SUB_ONOFF)) : ""}
+    ${srow("Readability font", "Lexend reduces visual crowding; Atkinson makes I / l / 1 unmistakably distinct.", pick("Readability font", "spref", "mpv_sub_er_font", SUB_ER_FONTS, er.font, { cls: "pkfont" }))}
+    ${srow("Letter spacing", "Extra breathing room between letters on fast lines.", mpick(m, "sub_er_tracking", "Letter spacing", SUB_ER_TRACKING))}
+    ${srow("Calm contrast", "Warm off-white text on a soft dark box so bright scenes never wash out dialogue.", mpick(m, "sub_er_contrast", "Calm contrast", SUB_ONOFF))}
+  </div>`;
+}
 function subsGroup(s) {
   const m = s.mpv || {}, st = s.stream || {}, mine = s.fonts || [];
   if (!s.android) loadUserFonts(mine);
   const styled = m.sub_styled || "own", styledDesc = SUB_STYLED.find(([v]) => v === styled)?.[2] || "";
-  const fontOpts = [["own", "My config"], ["app", "Anime Hub", '"Hanken Grotesk", sans-serif'], ["sans", "Sans-serif", "sans-serif"], ["serif", "Serif", "Georgia, serif"], ["mono", "Monospace", '"JetBrains Mono", monospace'],
+  const fontOpts = [["own", "My config"], ["app", "Anime Hub", '"Hanken Grotesk", sans-serif'], ["lexend", "Lexend", '"Lexend", sans-serif'], ["atkinson", "Atkinson Hyperlegible", '"Atkinson Hyperlegible", sans-serif'], ["sans", "Sans-serif", "sans-serif"], ["serif", "Serif", "Georgia, serif"], ["mono", "Monospace", '"JetBrains Mono", monospace'],
     ...mine.filter((f) => /\.(ttf|otf)$/i.test(f.id)).map((f) => ["u:" + f.id, f.name, `"${userFam(f.id)}", sans-serif`])];
   const curSize = m.sub_size || "own", customSz = /^\d+$/.test(curSize);
   const sizeOpts = [...SUB_SIZES, customSz ? [curSize, `${curSize} px`, "", "", "Custom", 1] : ["__custom__", "Custom size…", "", "", "", 1]];
@@ -5245,10 +5318,12 @@ function subsGroup(s) {
     ${s.android ? "" : srow("Preferred audio", "Default audio language for multi-track files before track memory takes over.", mpick(m, "alang", "Preferred audio", SUB_ALANGS))
       + srow("Preferred subtitles", "Default subtitle language for multi-track files.", mpick(m, "slang", "Preferred subtitles", SUB_SLANGS))
       + srow("Hide [SDH] cues", "Strips [music], (sighs) and sound effects from closed-caption tracks.", onoff("mpv_sub_sdh", "Hide [SDH] cues", m.sub_sdh === true))}</div>
+    ${s.android ? `<div class="group"><h3>Easy-read</h3>${subPreview(m)}${easyReadRows(m)}</div>` : ""}
     ${s.android ? "" : `<div class="group"><h3>Subtitle look</h3><p class="sub">From the next episode on. My config leaves an option to your mpv.conf.${pf.reset}</p>
     ${subPreview(m)}
     ${pf.row}
     ${srow("Styled subtitles", styledDesc, mpick(m, "sub_styled", "Styled subtitles", SUB_STYLED.map(([v, l]) => [v, l])))}
+    ${easyReadRows(m)}
     ${srow("Font", fontHelp, pick("Subtitle font", "spref", "mpv_sub_font", fontOpts, m.sub_font || "own", { cls: "pkfont" }))}
     ${srow("Size", styled === "scale" ? "Scales styled and plain subtitles alike." : "", pick("Subtitle size", "spref", "mpv_sub_size", sizeOpts, curSize))}
     ${srow("Bold", "", mpick(m, "sub_bold", "Bold subtitles", [["own", "My config"], ["on", "On"], ["off", "Off"]]))}
@@ -5604,8 +5679,8 @@ const srRank = (t, ql) => { const l = String(t || "").toLowerCase(), i = l.index
 const SETTINGS_INDEX = [
   ["Profile", "player", "mpv player profile preset default save anime hub youtube netflix prime video amazon vlc plain"], ["Fullscreen", "player", "mpv fullscreen window player config"], ["Starting volume", "player", "mpv volume start remember last"], ["Player design", "player", "mpv controls design skin osc interface anime hub controls"], ["Player layout", "player", "mpv look layout design style float dock skin"],
   ["Season reminder", "player", "recap recaps season before previous remind remember new season popup last episode", "recap_ask"], ["Remind me after", "player", "recap reminder season before months wait remember"],
-  ["Smooth controls while playing", "player", "mpv smooth lag laggy video sync display refresh"], ["Loaded part on the seek bar", "player", "mpv buffer cache loaded preload seek bar"], ["Seek bar preview", "player", "mpv thumbnail preview seek bar hover online stream thumbfast"], ["Skip length", "player", "mpv skip buttons jump seconds forward back length arrow keys"], ["Click (fullscreen)", "player", "mpv mouse click pause picture fullscreen"], ["Click (windowed)", "player", "mpv mouse click pause picture windowed non fullscreen"], ["Double-click", "player", "mpv mouse double click fullscreen"], ["Scroll wheel", "player", "mpv mouse scroll wheel volume seek"], ["Right click", "player", "mpv mouse right click menu context pause fullscreen"], ["Right double-click", "player", "mpv mouse right double click menu pause fullscreen"], ["Play / pause", "player", "mpv keys hotkeys shortcuts keyboard bind keybind input space mouse button middle side"], ["Back 10 s", "player", "mpv keys jump seek 10 seconds j l second key"], ["Forward 1 min", "player", "mpv keys jump seek minute up down"], ["Next chapter", "player", "mpv keys chapter page up down"], ["Next frame", "player", "mpv keys frame step period comma"], ["Normal speed", "player", "mpv keys speed reset backspace"], ["Subtitles on / off", "player", "mpv keys subtitles visibility hide show captions c v"], ["Back to the start", "player", "mpv keys jump percent number 1 2 3 4 5 6 7 8 9 point home 0 start"], ["Skip opening or ending", "player", "mpv keys skip intro opening ending credits s netflix"], ["Next episode", "player", "mpv keys next previous episode shift n p"], ["Finish episode", "player", "mpv keys finish episode watched enter"], ["Who wins", "player", "mpv input.conf priority config settings override clash conflict"],
-  ["Sub or dub", "subs", "sub dub audio language online japanese english"], ["Remember audio and subtitles", "subs", "audio subtitle subs track language dual remember", "remember_tracks"], ["Preferred audio", "subs", "mpv audio language alang japanese english german default track"], ["Preferred subtitles", "subs", "mpv subtitle language slang english german japanese spanish french off default track"], ["Hide [SDH] cues", "subs", "mpv subtitle sdh closed caption music sighs hearing impaired filter strip"], ["Profile", "subs", "mpv subtitle profile preset default save anime hub yellow contrast boxed"], ["Styled subtitles", "subs", "mpv subtitle styled ass keep scale restyle replace override strip plain signs songs"], ["Font", "subs", "mpv subtitle font typeface family"], ["Size", "subs", "mpv subtitle size scale exact px slider bigger smaller extra"], ["Bold", "subs", "mpv subtitle bold weight thick"], ["Colour", "subs", "mpv subtitle colour color custom hex white warm yellow cyan green grey"], ["Outline", "subs", "mpv subtitle outline border thick thin none"], ["Outline colour", "subs", "mpv subtitle outline border colour color custom hex black charcoal blue white"], ["Edge softness", "subs", "mpv subtitle blur edge soft sharp gaussian"], ["Line spacing", "subs", "mpv subtitle line spacing gap tight relaxed wide"], ["Background", "subs", "mpv subtitle background box shadow drop dim solid"], ["Position", "subs", "mpv subtitle position height bottom raised high top margin"],
+  ["Smooth controls while playing", "player", "mpv smooth lag laggy video sync display refresh"], ["Loaded part on the seek bar", "player", "mpv buffer cache loaded preload seek bar"], ["Seek bar preview", "player", "mpv thumbnail preview seek bar hover online stream thumbfast"], ["Skip length", "player", "mpv skip buttons jump seconds forward back length arrow keys"], ["Click (fullscreen)", "player", "mpv mouse click pause picture fullscreen"], ["Click (windowed)", "player", "mpv mouse click pause picture windowed non fullscreen"], ["Double-click", "player", "mpv mouse double click fullscreen"], ["Scroll wheel", "player", "mpv mouse scroll wheel volume seek"], ["Right click", "player", "mpv mouse right click menu context pause fullscreen"], ["Right double-click", "player", "mpv mouse right double click menu pause fullscreen"], ["Play / pause", "player", "mpv keys hotkeys shortcuts keyboard bind keybind input space mouse button middle side"], ["Back 10 s", "player", "mpv keys jump seek 10 seconds j l second key"], ["Forward 1 min", "player", "mpv keys jump seek minute up down"], ["Next chapter", "player", "mpv keys chapter page up down"], ["Next frame", "player", "mpv keys frame step period comma"], ["Normal speed", "player", "mpv keys speed reset backspace"], ["Subtitles on / off", "player", "mpv keys subtitles visibility hide show captions c v"], ["Easy-read on / off", "player", "mpv keys easy read readable bionic subtitles toggle hotkey shortcut"], ["Back to the start", "player", "mpv keys jump percent number 1 2 3 4 5 6 7 8 9 point home 0 start"], ["Skip opening or ending", "player", "mpv keys skip intro opening ending credits s netflix"], ["Next episode", "player", "mpv keys next previous episode shift n p"], ["Finish episode", "player", "mpv keys finish episode watched enter"], ["Who wins", "player", "mpv input.conf priority config settings override clash conflict"],
+  ["Sub or dub", "subs", "sub dub audio language online japanese english"], ["Remember audio and subtitles", "subs", "audio subtitle subs track language dual remember", "remember_tracks"], ["Preferred audio", "subs", "mpv audio language alang japanese english german default track"], ["Preferred subtitles", "subs", "mpv subtitle language slang english german japanese spanish french off default track"], ["Hide [SDH] cues", "subs", "mpv subtitle sdh closed caption music sighs hearing impaired filter strip"], ["Profile", "subs", "mpv subtitle profile preset default save anime hub easy read yellow contrast boxed"], ["Styled subtitles", "subs", "mpv subtitle styled ass keep scale restyle replace override strip plain signs songs"], ["Easy-read subtitles", "subs", "mpv subtitle easy read readable bionic adhd focus first letter bigger bold word starts lexend atkinson letter spacing contrast"], ["Word starts", "subs", "easy read bionic bigger first letter bold word starts"], ["Softer word tails", "subs", "easy read dim fade softer word tails"], ["Readability font", "subs", "easy read lexend atkinson hyperlegible dyslexia font"], ["Letter spacing", "subs", "easy read letter spacing tracking crowding"], ["Calm contrast", "subs", "easy read warm contrast box glare"], ["Font", "subs", "mpv subtitle font typeface family lexend atkinson"], ["Size", "subs", "mpv subtitle size scale exact px slider bigger smaller extra"], ["Bold", "subs", "mpv subtitle bold weight thick"], ["Colour", "subs", "mpv subtitle colour color custom hex white warm yellow cyan green grey"], ["Outline", "subs", "mpv subtitle outline border thick thin none"], ["Outline colour", "subs", "mpv subtitle outline border colour color custom hex black charcoal blue white"], ["Edge softness", "subs", "mpv subtitle blur edge soft sharp gaussian"], ["Line spacing", "subs", "mpv subtitle line spacing gap tight relaxed wide"], ["Background", "subs", "mpv subtitle background box shadow drop dim solid"], ["Position", "subs", "mpv subtitle position height bottom raised high top margin"],
   ["Skip openings", "skipping", "skip opening op intro chapter mpv"], ["Skip endings", "skipping", "skip ending credits ed outro chapter mpv"], ["Mark them on the seek bar", "skipping", "mpv timeline chapters marks opening ending seek bar", "mpv_marks"], ["Skip times from AniSkip", "skipping", "aniskip skip times opening ending privacy", "aniskip"],
   ["Quality", "online", "quality resolution 1080 720 stream download"], ["Load the next episode early", "online", "prepare next episode speed faster ready", "prepare_online"], ["Preload while watching", "online", "mpv cache buffer preload ram memory unlimited online stream seek preview back"], ["ani-cli", "online", "ani-cli update version install streaming"],
   ["Accent colour", "appearance", "colour color accent theme follow"], ["Text font", "appearance", "font fonts typeface text letters serif"], ["Title font", "appearance", "font fonts typeface title heading"], ["Your fonts", "appearance", "font fonts import add installed system pc upload ttf otf woff own remove"], ["Zoom", "appearance", "zoom size scale bigger smaller"],
@@ -8670,8 +8745,11 @@ async function ppLoad(id, version, r) {
   PP.subTracks = tracks;
   PP.subIdx = tracks.length ? 0 : -1;
   PP.subDelay = tracks[0]?.delay || 0;
+  PP.easyRead = easyReadCfg(r.easy_read || S.settings?.mpv);
+  ppEasyReadClasses();
   for (const [i, t] of tracks.entries()) v.insertAdjacentHTML("beforeend", `<track kind="subtitles" srclang="${esc(t.lang || "en")}" label="${esc(t.label || ("Subtitles " + (i + 1)))}" src="${esc(t.url)}"${i ? "" : " default"}>`);
-  for (const tr of v.querySelectorAll("track")) tr.addEventListener("load", () => { ppSubDelay(0); ppLift(true); }, { signal: ac.signal });
+  for (const tr of v.querySelectorAll("track")) tr.addEventListener("load", () => { ppSubDelay(0); ppEasyRead(tr.track); ppLift(true); }, { signal: ac.signal });
+  v.textTracks?.addEventListener?.("addtrack", (e) => { if (e.track) e.track.addEventListener("cuechange", () => ppEasyRead(e.track), { signal: ac.signal }); }, { signal: ac.signal });
   ppEpsLoad().then(() => ppSkipCheck());
   el.classList.toggle("fill", !!lsGet("ppFill", false));
   if (!(await ppSource(v, r, false))) return; // closed or replaced while hls.js loaded
@@ -8726,6 +8804,32 @@ function ppSubDelay(delta) {
   for (const t of ppVideo()?.textTracks || []) for (const c of t.cues || []) {
     if (c._o == null) { c._o = c.startTime; c._e = c.endTime; }
     c.startTime = Math.max(0, c._o + PP.subDelay); c.endTime = Math.max(0, c._e + PP.subDelay);
+  }
+}
+/* Easy-read subtitles in the phone player: CSS classes for font/spacing/contrast
+   plus live WebVTT cue rewrites from saved _raw text. */
+function ppEasyReadClasses() {
+  const el = $("#pp"); if (!el) return;
+  const er = easyReadCfg(PP.easyRead);
+  el.classList.toggle("er-contrast", er.on && er.contrast);
+  el.classList.toggle("er-font-lexend", er.on && er.font === "lexend");
+  el.classList.toggle("er-font-atkinson", er.on && er.font === "atkinson");
+  el.classList.toggle("er-track-subtle", er.on && er.tracking === "subtle");
+  el.classList.toggle("er-track-wide", er.on && er.tracking === "wide");
+}
+function ppEasyRead(onlyTrack) {
+  const er = easyReadCfg(PP.easyRead), v = ppVideo();
+  const anchors = er.on ? er.anchors : "off", dim = er.on && er.dim && anchors !== "off";
+  ppEasyReadClasses();
+  const list = onlyTrack ? [onlyTrack] : [...(v?.textTracks || [])];
+  for (const t of list) {
+    let touched = false;
+    for (const c of t.cues || []) {
+      if (c._raw === undefined) c._raw = c.text;
+      const want = easyReadVtt(c._raw, anchors, dim);
+      if (c.text !== want) { c.text = want; touched = true; }
+    }
+    if (touched) for (const c of [...(t.activeCues || [])]) { t.removeCue(c); t.addCue(c); }
   }
 }
 /* Sideways the subtitles sit at the bottom, where the timeline shows: while the
@@ -8785,10 +8889,13 @@ function ppMenuList(view) {
   const subs = tracks.length <= 1
     ? [[0, "Subtitles off", cur < 0], [1, tracks[0]?.label ? esc(tracks[0].label) : "Subtitles on", cur >= 0]]
     : [[-1, "Subtitles off", cur < 0], ...tracks.map((t, i) => [i, esc(t.label || `Track ${i + 1}`), cur === i])];
+  const er = easyReadCfg(PP.easyRead);
   return back("Audio &amp; subtitles")
     + (a ? pick("ppaudio", "sub", a.current !== "dub", "Japanese (Sub)") + pick("ppaudio", "dub", a.current === "dub", "English (Dub)") : "")
     + (tracks.length ? `${a ? `<div class="pp-msep"></div>` : ""}${subs.map(([k, l, on]) => pick("ppsubs", k, on, l)).join("")}
-      <div class="pp-mi pp-mstep"><span>Timing</span><span class="pp-step seg"><button data-a="ppsubd" data-v="-0.25" aria-label="Earlier">${ico("minus")}</button><b>${d > 0 ? "+" : ""}${d.toFixed(2)} s</b><button data-a="ppsubd" data-v="0.25" aria-label="Later">${ico("plus")}</button></span></div>` : "");
+      <div class="pp-mi pp-mstep"><span>Timing</span><span class="pp-step seg"><button data-a="ppsubd" data-v="-0.25" aria-label="Earlier">${ico("minus")}</button><b>${d > 0 ? "+" : ""}${d.toFixed(2)} s</b><button data-a="ppsubd" data-v="0.25" aria-label="Later">${ico("plus")}</button></span></div>
+      <div class="pp-msep"></div><div class="pp-mhead">Easy-read</div>${pick("ppeasy", "off", !er.on, "Off")}${pick("ppeasy", "on", er.on, "On")}
+      ${er.on ? `<div class="pp-msep"></div><div class="pp-mhead">Word starts</div>${SUB_ER_ANCHORS.map(([k, l]) => pick("ppeasya", k, er.anchors === k, l)).join("")}` : ""}` : "");
 }
 /* view: "main", a list ("audio", "speed", "sleep", "pic"), or null to close. */
 /* The ⚙ menu and the Episodes sheet share one history entry while either
@@ -9783,6 +9890,24 @@ const A = {
       PP.subSaveT = setTimeout(() => api("/api/subtitles/update", { id: cur.id, delay: cur.delay }).catch(() => {}), 350);
     }
     if (PP.menu) ppMenu(PP.menu); // the timing stays open: it takes a few taps
+  },
+  ppeasy: (val) => {
+    const er = easyReadCfg(PP.easyRead);
+    er.on = val === "on";
+    PP.easyRead = er;
+    if (S.settings?.mpv) S.settings.mpv.sub_easy_read = val;
+    ppEasyRead();
+    api("/api/settings", { mpv_sub_easy_read: val }).then((r) => { if (r && !r.error) S.settings = r; }).catch(() => {});
+    if (PP.menu) ppMenu(PP.menu); // stays open so Word starts can expand/collapse cleanly
+  },
+  ppeasya: (val, t) => {
+    const er = easyReadCfg(PP.easyRead);
+    er.anchors = val;
+    PP.easyRead = er;
+    if (S.settings?.mpv) S.settings.mpv.sub_er_anchors = val;
+    ppEasyRead();
+    api("/api/settings", { mpv_sub_er_anchors: val }).then((r) => { if (r && !r.error) S.settings = r; }).catch(() => {});
+    ppPicked(t);
   },
   subep: (v) => subOpenEp(v),
   subsea: (v) => subOpenSeason(+v),

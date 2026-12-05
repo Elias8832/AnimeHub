@@ -1,0 +1,481 @@
+"""Tests for Easy-read subtitles (expandable settings, bundled fonts, profiles, mpv Lua, streaming parity, JS preview & phone VTT)."""
+
+import json
+import shutil
+import subprocess
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+from tests import support  # noqa: F401
+from animehub import database, player, server, settings, streaming
+from animehub.config import config
+
+ROOT = Path(__file__).resolve().parent.parent
+APP = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+CSS = (ROOT / "web" / "style.css").read_text(encoding="utf-8")
+MPV = shutil.which("mpv")
+NODE = shutil.which("node")
+
+
+def run_js(code):
+    r = subprocess.run([NODE, "-e", code], capture_output=True, text=True, timeout=15)
+    if r.returncode != 0:
+        raise AssertionError(f"node failed ({r.returncode}): {r.stderr}")
+    return r.stdout
+
+
+class EasyReadSettingsAndFlags(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.directory = tempfile.TemporaryDirectory()
+        d = Path(cls.directory.name)
+        cls.patches = [
+            mock.patch.object(config, "DATA", d),
+            mock.patch.object(config, "DB", d / "hub.db"),
+            mock.patch.object(config, "LIBRARY", None),
+        ]
+        for p in cls.patches:
+            p.start()
+        database.init_db()
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls.bound = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        for p in reversed(cls.patches):
+            p.stop()
+        cls.directory.cleanup()
+
+    def get(self, path):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.bound}{path}",
+                                     headers={"Host": "127.0.0.1:8787"})
+        with urllib.request.urlopen(req, timeout=5) as res:
+            return res.status, json.loads(res.read())
+
+    def post(self, body, path="/api/settings"):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.bound}{path}",
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json", "Host": "127.0.0.1:8787"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=5) as res:
+                return res.status, json.loads(res.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def test_bundled_readability_fonts_and_licenses(self):
+        for rel in (
+            "mpv/fonts/Lexend-Regular.ttf",
+            "mpv/fonts/Lexend-Bold.ttf",
+            "mpv/fonts/AtkinsonHyperlegible-Regular.ttf",
+            "mpv/fonts/AtkinsonHyperlegible-Bold.ttf",
+            "web/fonts/lexend-latin.woff2",
+            "web/fonts/atkinson-400-latin.woff2",
+            "web/fonts/atkinson-700-latin.woff2",
+            "web/fonts/OFL-lexend.txt",
+            "web/fonts/OFL-atkinsonhyperlegible.txt",
+        ):
+            self.assertTrue((ROOT / rel).is_file(), rel)
+
+        self.addCleanup(settings.set_setting, "mpv_sub_font", "own")
+        for key, family in (("lexend", "Lexend"), ("atkinson", "Atkinson Hyperlegible")):
+            code, body = self.post({"mpv_sub_font": key})
+            self.assertEqual(code, 200)
+            self.assertEqual(body["mpv"]["sub_font"], key)
+            inc = [f for f in settings.mpv_flags() if f.startswith("--include=")]
+            self.assertEqual(len(inc), 1)
+            self.assertIn(f"sub-font={family}", Path(inc[0].split("=", 1)[1]).read_text(encoding="utf-8"))
+
+    def test_expandable_settings_profiles_and_live_sync(self):
+        self.addCleanup(settings.apply_sub_profile, "own")
+        self.addCleanup(settings.set_setting, "mpv_sub_profiles", "[]")
+
+        # Defaults: master off, sensible modular defaults ready when switched on.
+        code, body = self.get("/api/settings")
+        self.assertEqual(code, 200)
+        self.assertEqual(body["mpv"]["sub_easy_read"], "off")
+        self.assertEqual(body["mpv"]["sub_er_anchors"], "bigger")
+        self.assertEqual(body["mpv"]["sub_er_dim"], "on")
+        self.assertEqual(body["mpv"]["sub_er_font"], "lexend")
+        self.assertEqual(body["mpv"]["sub_er_tracking"], "subtle")
+        self.assertEqual(body["mpv"]["sub_er_contrast"], "on")
+
+        # Updating any Easy-read key persists and triggers live mpv sync.
+        with mock.patch.object(player, "sync_easy_read") as sync_mock:
+            code, body = self.post({
+                "mpv_sub_easy_read": "on",
+                "mpv_sub_er_anchors": "both",
+                "mpv_sub_er_dim": "off",
+                "mpv_sub_er_font": "atkinson",
+                "mpv_sub_er_tracking": "wide",
+                "mpv_sub_er_contrast": "off",
+            })
+            self.assertEqual(code, 200)
+            self.assertTrue(sync_mock.called)
+            self.assertEqual(settings.easy_read_prefs(), {
+                "on": True, "anchors": "both", "dim": False,
+                "font": "atkinson", "tracking": "wide", "contrast": False,
+            })
+
+        # Turning Easy-read back off returns to My config without staying "custom" due to sub-picks.
+        code, body = self.post({"mpv_sub_easy_read": "off"})
+        self.assertEqual(code, 200)
+        self.assertEqual(body["mpv"]["sub_profile"], "own")
+
+        # Invalid values rejected atomically.
+        for bad in ({"mpv_sub_easy_read": "bigger"}, {"mpv_sub_er_anchors": "huge"},
+                    {"mpv_sub_er_font": "comic"}, {"mpv_sub_er_tracking": "max"},
+                    {"mpv_sub_er_dim": "maybe"}, {"mpv_sub_er_contrast": "yes"}):
+            self.assertEqual(self.post(bad)[0], 400, bad)
+
+        # Built-in Easy read preset applies full defaults; Reset returns to My config (off).
+        with mock.patch.object(player, "sync_easy_read") as sync_mock:
+            code, body = self.post({"op": "apply", "id": "easyread"}, "/api/subtitles/profile")
+            self.assertEqual(code, 200)
+            self.assertEqual(body["mpv"]["sub_profile"], "easyread")
+            self.assertEqual(body["mpv"]["sub_easy_read"], "on")
+            self.assertEqual(body["mpv"]["sub_er_font"], "lexend")
+            self.assertEqual(body["mpv"]["sub_er_tracking"], "subtle")
+            self.assertTrue(sync_mock.called)
+
+            code, body = self.post({"op": "reset"}, "/api/subtitles/profile")
+            self.assertEqual(code, 200)
+            self.assertEqual(body["mpv"]["sub_profile"], "own")
+            self.assertEqual(body["mpv"]["sub_easy_read"], "off")
+
+        # Saved profile remembers custom Easy-read picks; legacy profile without them cleans cleanly.
+        self.post({"mpv_sub_easy_read": "on", "mpv_sub_er_font": "atkinson", "mpv_sub_er_anchors": "bold"})
+        code, body = self.post({"op": "save", "name": "Focus mode"}, "/api/subtitles/profile")
+        self.assertEqual(code, 200)
+        pid = body["mpv"]["sub_profiles"][0]["id"]
+        self.post({"op": "apply", "id": "own"}, "/api/subtitles/profile")
+        code, body = self.post({"op": "apply", "id": pid}, "/api/subtitles/profile")
+        self.assertEqual((body["mpv"]["sub_easy_read"], body["mpv"]["sub_er_font"], body["mpv"]["sub_er_anchors"]),
+                         ("on", "atkinson", "bold"))
+
+        cleaned = settings._clean_sub_values({"sub_font": "app", "sub_size": "normal"})
+        self.assertEqual(cleaned["sub_easy_read"], "off")
+        self.assertEqual(cleaned["sub_er_font"], "lexend")
+
+    def test_local_and_streaming_flags_parity(self):
+        self.addCleanup(settings.apply_sub_profile, "own")
+        self.addCleanup(settings.set_setting, "mpv_design", "on")
+
+        settings.set_setting("mpv_design", "off")
+        settings.set_setting("mpv_sub_easy_read", "off")
+        local_off = player.easy_read_args()
+        self.assertTrue(any(f.startswith("--script=") and "sub-easyread.lua" in f for f in local_off))
+        self.assertFalse(any("animehub_easyread-on=" in f for f in local_off))
+
+        settings.set_setting("mpv_sub_easy_read", "on")
+        settings.set_setting("mpv_sub_er_anchors", "both")
+        settings.set_setting("mpv_sub_er_font", "atkinson")
+        settings.set_setting("mpv_sub_er_tracking", "wide")
+        local_on = player.easy_read_args()
+        for expected in (
+            "--script-opts-append=animehub_easyread-on=yes",
+            "--script-opts-append=animehub_easyread-anchors=both",
+            "--script-opts-append=animehub_easyread-font=atkinson",
+            "--script-opts-append=animehub_easyread-tracking=wide",
+        ):
+            self.assertIn(expected, local_on)
+        # With mpv_design off and bundled readability font on, --osd-fonts-dir is still passed.
+        self.assertTrue(any(f.startswith("--osd-fonts-dir=") for f in local_on))
+
+        stream_flags = streaming.player_flags("stream:1:1", "/tmp/test.sock")
+        self.assertTrue(any(f.startswith("--script=") and "sub-easyread.lua" in f for f in stream_flags))
+        self.assertIn("--script-opts-append=animehub_easyread-on=yes", stream_flags)
+        self.assertIn("--script-opts-append=animehub_easyread-font=atkinson", stream_flags)
+        self.assertTrue(all(" " not in f for f in stream_flags))
+
+    def test_sync_easy_read_pushes_ipc_json(self):
+        self.addCleanup(settings.apply_sub_profile, "own")
+        settings.set_setting("mpv_sub_easy_read", "on")
+        settings.set_setting("mpv_sub_er_anchors", "bold")
+        sent = []
+        with mock.patch.dict(player._active, {"ep1": {"sock": "/tmp/fake.sock"}}, clear=False), \
+             mock.patch.object(player, "mpv_ipc", side_effect=lambda s, cmd: sent.append((s, cmd))):
+            player.sync_easy_read()
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0][0], "/tmp/fake.sock")
+        self.assertEqual(sent[0][1][:2], ["script-message", "anime-hub-easyread"])
+        payload = json.loads(sent[0][1][2])
+        self.assertTrue(payload["on"])
+        self.assertEqual(payload["anchors"], "bold")
+
+
+@unittest.skipUnless(MPV, "mpv not installed")
+class EasyReadMpvLuaTests(unittest.TestCase):
+    def _run_capture(self, sub_content, sub_ext, er_opts, extra_args=()):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            sub = p / f"sample{sub_ext}"
+            sub.write_text(sub_content, encoding="utf-8")
+            cap = p / "events.txt"
+            wrap = p / "wrap.lua"
+            lua_src = (ROOT / "mpv" / "sub-easyread.lua").as_posix()
+            wrap.write_text(f"""
+local mp = require("mp")
+local orig_create = mp.create_osd_overlay
+mp.create_osd_overlay = function(fmt)
+    local o = orig_create(fmt)
+    local orig_upd = o.update
+    o.update = function(self)
+        if self.data and self.data ~= "" then
+            local f = io.open({cap.as_posix()!r}, "w")
+            f:write("RES=" .. tostring(self.res_x) .. "x" .. tostring(self.res_y) .. "\\n")
+            f:write(self.data)
+            f:close()
+            mp.add_timeout(0.05, function() mp.command("quit") end)
+        end
+        return orig_upd(self)
+    end
+    return o
+end
+dofile({lua_src!r})
+mp.add_timeout(4.0, function() mp.command("quit") end)
+""", encoding="utf-8")
+            r = subprocess.run([
+                MPV, "--no-config", "--vo=null", "--ao=null",
+                "--sub-font-size=40", "--sub-bold=yes", "--sub-ass-override=yes",
+                f"--sub-file={sub}",
+                f"--script={wrap}",
+                *[f"--script-opts-append=animehub_easyread-{k}={v}" for k, v in er_opts.items()],
+                *extra_args,
+                "av://lavfi:color=c=black:s=640x360:d=2",
+            ], capture_output=True, text=True, timeout=15)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return cap.read_text(encoding="utf-8") if cap.exists() else ""
+
+    def test_ass_modular_features_and_sign_preservation(self):
+        ass = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,24,1
+Style: Sign,Arial,32,&H0000FFFF,&H000000FF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,2,0,8,20,20,20,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,{\\i1}We'll{\\i0} see a Brücke — I've arrived.
+Dialogue: 0,0:00:00.00,0:00:03.00,Sign,,0,0,0,,{\\pos(640,120)}Tokyo Station
+"""
+        # Full stack: Lexend + subtle tracking + calm contrast + bigger + dimmed tails.
+        full = self._run_capture(ass, ".ass", {
+            "on": "yes", "anchors": "bigger", "dim": "yes",
+            "font": "lexend", "tracking": "subtle", "contrast": "yes",
+        })
+        self.assertIn("{\\pos(640,120)}Tokyo Station", full)
+        self.assertIn("\\fnLexend", full)
+        self.assertIn("\\fsp1.40", full)
+        self.assertIn("\\c&HD6F5FF&", full)  # warm off-white calm contrast
+        self.assertIn("\\p1}", full)  # translucent rounded box backdrop
+        self.assertIn("\\1a&H38&", full)  # softened tail alpha
+        self.assertIn("{\\1a&H00&\\fs50}W{\\fs40\\1a&H38&}e'll", full)
+        self.assertIn("{\\1a&H00&\\fs50}B{\\fs40\\1a&H38&}rücke", full)
+
+        # Atkinson + wide tracking + bold + no dim + no calm contrast.
+        bold = self._run_capture(ass, ".ass", {
+            "on": "yes", "anchors": "bold", "dim": "no",
+            "font": "atkinson", "tracking": "wide", "contrast": "no",
+        })
+        self.assertIn("\\fnAtkinson Hyperlegible", bold)
+        self.assertIn("\\fsp2.80", bold)
+        self.assertIn("\\b0", bold)
+        self.assertIn("{\\b1}We{\\b0}'ll", bold)
+        self.assertIn("{\\b1}I{\\b0}'ve", bold)
+        self.assertIn("{\\b1}Brü{\\b0}cke", bold)
+        self.assertNotIn("\\p1}", bold)  # no backdrop box when calm contrast off
+
+        # Anchors off, typography-only Easy-read (Lexend + subtle tracking + calm box, untouched words).
+        typo_only = self._run_capture(ass, ".ass", {
+            "on": "yes", "anchors": "off", "dim": "yes",
+            "font": "lexend", "tracking": "subtle", "contrast": "yes",
+        })
+        self.assertIn("\\fnLexend", typo_only)
+        self.assertIn("{\\i1}We'll{\\i0} see a Brücke", typo_only)
+        self.assertNotIn("\\1a&H38&", typo_only)
+
+    def test_line_spacing_and_hotkey_toggle(self):
+        vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:03.000\n<i>First line here\nSecond line here</i>\n"
+        tight = self._run_capture(vtt, ".vtt", {"on": "yes", "anchors": "bigger", "dim": "no", "font": "keep", "tracking": "off", "contrast": "no"},
+                                  extra_args=("--sub-line-spacing=-4",))
+        wide = self._run_capture(vtt, ".vtt", {"on": "yes", "anchors": "bigger", "dim": "no", "font": "keep", "tracking": "off", "contrast": "no"},
+                                 extra_args=("--sub-line-spacing=11",))
+        # Extract vertical y positions of line 1 and line 2; wide spacing must separate them more than tight.
+        import re
+        ys_tight = [int(y) for y in re.findall(r"\\pos\(\d+,(\d+)\)", tight)]
+        ys_wide = [int(y) for y in re.findall(r"\\pos\(\d+,(\d+)\)", wide)]
+        self.assertEqual(len(ys_tight), 2)
+        self.assertEqual(len(ys_wide), 2)
+        self.assertGreater(ys_wide[1] - ys_wide[0], ys_tight[1] - ys_tight[0] + 10)
+        # Italic state opened on line 1 carries across the \N split onto line 2.
+        line2 = [ln for ln in wide.splitlines() if "econd" in ln][0]
+        self.assertIn("\\i1", line2)
+
+        # Hotkey script-message anime-hub-easyread-toggle flips on -> off -> on and updates user-data.
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            sub = p / "sample.vtt"
+            sub.write_text(vtt, encoding="utf-8")
+            log = p / "log.txt"
+            probe = p / "probe.lua"
+            probe.write_text(f"""
+local f = io.open({log.as_posix()!r}, "w")
+mp.add_timeout(0.35, function()
+    mp.commandv("script-message", "anime-hub-easyread-toggle")
+end)
+mp.add_timeout(0.65, function()
+    f:write("after1=" .. tostring(mp.get_property_bool("sub-visibility")) .. "|" .. tostring(mp.get_property_native("user-data/anime-hub/easyread")) .. "\\n")
+    mp.commandv("script-message", "anime-hub-easyread-toggle")
+end)
+mp.add_timeout(0.95, function()
+    f:write("after2=" .. tostring(mp.get_property_bool("sub-visibility")) .. "|" .. tostring(mp.get_property_native("user-data/anime-hub/easyread")) .. "\\n")
+    f:close()
+    mp.command("quit")
+end)
+""", encoding="utf-8")
+            r = subprocess.run([
+                MPV, "--no-config", "--vo=null", "--ao=null",
+                f"--sub-file={sub}",
+                f"--script={(ROOT / 'mpv' / 'sub-easyread.lua').as_posix()}",
+                "--script-opts-append=animehub_easyread-on=yes",
+                f"--script={probe}",
+                "av://lavfi:color=c=black:s=640x360:d=3",
+            ], capture_output=True, text=True, timeout=15)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            lines = log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertTrue(lines[0].startswith("after1=true|"))
+            self.assertIn('"on":false', lines[0])
+            self.assertTrue(lines[1].startswith("after2=false|"))
+            self.assertIn('"on":true', lines[1])
+
+    def test_webvtt_and_visibility_cycle(self):
+        vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:03.000\n<i>Cherry</i> blossoms fall.\n"
+        out = self._run_capture(vtt, ".vtt", {"on": "yes", "anchors": "both", "dim": "no", "font": "keep", "tracking": "off", "contrast": "no"})
+        self.assertIn("RES=1280x720", out)
+        self.assertIn("{\\i1}{\\b1\\fs50}C{\\fs40}he{\\b0}rry{\\i0}", out)
+
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            sub = p / "sample.vtt"
+            sub.write_text(vtt, encoding="utf-8")
+            log = p / "log.txt"
+            probe = p / "probe.lua"
+            probe.write_text(f"""
+local f = io.open({log.as_posix()!r}, "w")
+mp.add_timeout(0.35, function()
+    f:write("start=" .. tostring(mp.get_property_bool("sub-visibility")) .. "\\n")
+    mp.commandv("cycle", "sub-visibility")
+end)
+mp.add_timeout(0.65, function()
+    f:write("cycled=" .. tostring(mp.get_property_bool("sub-visibility")) .. "\\n")
+    mp.commandv("script-message", "anime-hub-easyread", '{{"on":false}}')
+end)
+mp.add_timeout(0.95, function()
+    f:write("off=" .. tostring(mp.get_property_bool("sub-visibility")) .. "\\n")
+    f:close()
+    mp.command("quit")
+end)
+""", encoding="utf-8")
+            r = subprocess.run([
+                MPV, "--no-config", "--vo=null", "--ao=null",
+                f"--sub-file={sub}",
+                f"--script={(ROOT / 'mpv' / 'sub-easyread.lua').as_posix()}",
+                "--script-opts-append=animehub_easyread-on=yes",
+                f"--script={probe}",
+                "av://lavfi:color=c=black:s=640x360:d=3",
+            ], capture_output=True, text=True, timeout=15)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(log.read_text(encoding="utf-8").splitlines(),
+                             ["start=false", "cycled=false", "off=false"])
+
+
+class EasyReadFrontendTests(unittest.TestCase):
+    def test_ui_wiring_expandable_settings_phone_and_mpv_panels(self):
+        fn = APP[APP.index("function easyReadRows("):APP.index("function skipGroup(")]
+        for row in ('"Easy-read subtitles"', '"Word starts"', '"Softer word tails"',
+                    '"Readability font"', '"Letter spacing"', '"Calm contrast"'):
+            self.assertIn(f"srow({row},", fn)
+        self.assertIn('<div class="er-sub">', fn)
+        self.assertIn('["lexend", "Lexend"', fn)
+        self.assertIn('["atkinson", "Atkinson Hyperlegible"', fn)
+        self.assertIn('["easyread", "Easy read"]', APP)
+        self.assertIn('["Easy-read subtitles", "subs",', APP)
+        self.assertIn('["easy_read", "Easy-read on / off"]', APP)
+        self.assertIn('["Easy-read on / off", "player",', APP)
+        self.assertIn("easy_read", settings.PLAYER_KEYS)
+        self.assertEqual(settings.PLAYER_KEYS["easy_read"], "")
+        self.assertIn('easy_read = { "script-message", "anime-hub-easyread-toggle" }',
+                      (ROOT / "mpv" / "player-mouse.lua").read_text(encoding="utf-8"))
+        self.assertIn('pick("ppeasy",', APP)
+        self.assertIn('pick("ppeasya",', APP)
+        self.assertIn("function ppEasyReadClasses(", APP)
+        self.assertIn('font-family:"Lexend"', CSS)
+        self.assertIn('font-family:"Atkinson Hyperlegible"', CSS)
+        self.assertIn(".subprev .sp-line .er-tail{opacity:.78}", CSS)
+        self.assertIn(".er-sub{", CSS)
+        self.assertIn("#pp.er-contrast video::cue{", CSS)
+        for lua_name in ("player-soft.lua", "player-deck.lua"):
+            src = (ROOT / "mpv" / lua_name).read_text(encoding="utf-8")
+            self.assertIn('title = "Easy-read"', src)
+            self.assertIn('title = "Word starts"', src)
+            self.assertIn("anime-hub-easyread", src)
+            self.assertIn("user-data/anime-hub/easyread", src)
+
+    @unittest.skipUnless(NODE, "node not installed")
+    def test_js_easy_read_html_vtt_and_expandable_render(self):
+        snippet = APP[APP.index("const EASY_LETTER ="):APP.index("function subLineStyle(")]
+        out = run_js(f"""
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({{ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }}[c]));
+{snippet}
+const res = {{
+  off: easyReadHtml("We'll meet & <go>", "off", true),
+  bigger: easyReadHtml("We'll see a Brücke", "bigger", false),
+  biggerDim: easyReadHtml("We'll see", "bigger", true),
+  bold: easyReadHtml("We'll see I've Brücke", "bold", false),
+  bothDim: easyReadHtml("We'll see", "both", true),
+  vtt: easyReadVtt("<i>Rock &amp; Roll</i> We'll go", "both", true),
+}};
+console.log(JSON.stringify(res));
+""")
+        d = json.loads(out)
+        self.assertEqual(d["off"], "We'll meet &amp; &lt;go&gt;")
+        self.assertEqual(
+            d["bigger"],
+            '<span class="er-big">W</span>e\'ll <span class="er-big">s</span>ee a <span class="er-big">B</span>rücke',
+        )
+        self.assertEqual(
+            d["biggerDim"],
+            '<span class="er-big">W</span><span class="er-tail">e\'ll</span><span class="er-tail"> </span><span class="er-big">s</span><span class="er-tail">ee</span>',
+        )
+        self.assertEqual(
+            d["bold"],
+            '<span class="er-bold">We</span>\'ll <span class="er-bold">se</span>e <span class="er-bold">I</span>\'ve <span class="er-bold">Brü</span>cke',
+        )
+        self.assertEqual(
+            d["bothDim"],
+            '<span class="er-both">W</span><span class="er-bold">e</span><span class="er-tail">\'ll</span><span class="er-tail"> </span><span class="er-both">s</span><span class="er-bold">e</span><span class="er-tail">e</span>',
+        )
+        self.assertEqual(
+            d["vtt"],
+            '<i><c.er-both>R</c><c.er-bold>o</c><c.er-tail>ck</c> &amp; <c.er-both>R</c><c.er-bold>o</c><c.er-tail>ll</c></i> <c.er-both>W</c><c.er-bold>e</c><c.er-tail>\'ll</c> <c.er-both>g</c><c.er-tail>o</c>',
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

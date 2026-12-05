@@ -805,7 +805,7 @@ def player_flags(ep_id, sock, from_start=False, handoff=None):
     script = mpv_script_flag()
     if script:
         flags.append(script)
-    return flags + player.design_args(system.space_free_path)
+    return flags + player.easy_read_args(system.space_free_path) + player.design_args(system.space_free_path)
 
 
 def prepare_episode(ep_id, delay=0.0):

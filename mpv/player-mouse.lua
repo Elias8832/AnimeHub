@@ -93,6 +93,7 @@ local ACTIONS = {
     back_60 = { "seek", "-60" }, forward_60 = { "seek", "60" },
     chapter_prev = { "add", "chapter", "-1" }, chapter_next = { "add", "chapter", "1" },
     start = { "seek", "0", "absolute" }, subs_toggle = { "cycle", "sub-visibility" },
+    easy_read = { "script-message", "anime-hub-easyread-toggle" },
     -- Opening/ending skip and finish go to skip-credits.lua, as its button and Enter do.
     skip = { "script-message", "anime-hub-skip-click" }, finish = { "script-message", "anime-hub-finish" },
 }
