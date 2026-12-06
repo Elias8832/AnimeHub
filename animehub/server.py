@@ -50,8 +50,10 @@ def file_name(route):
     path walking), or None. Never one with ":": on Windows "D:x" joined to
     a folder is a file on drive D: (Decision 41). Never "." or "..", nor
     one with a backslash (a path separator on Windows)."""
+    if not route or "\\" in route:
+        return None
     name = os.path.basename(route)
-    if not name or name in (".", "..") or ":" in name or "\\" in name:
+    if not name or name in (".", "..") or ":" in name:
         return None
     return name
 

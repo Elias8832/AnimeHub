@@ -810,19 +810,21 @@ class SubFontConf(unittest.TestCase):
         conf = config.DATA / "mpv-sub.conf"
         conf.unlink(missing_ok=True)
         errors, values = [], ["lexend", "atkinson"]
+        local = threading.local()
 
         def run(i):
             try:
-                with patch.object(settings, "sub_font", return_value=values[i % 2]):
-                    for _ in range(20):
-                        settings._sub_font_flags()
+                local.font = values[i % 2]
+                for _ in range(20):
+                    settings._sub_font_flags()
             except Exception as e:  # pragma: no cover - the failure shows here
                 errors.append(e)
-        threads = [threading.Thread(target=run, args=(i,)) for i in range(6)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(10)
+        with patch.object(settings, "sub_font", side_effect=lambda: getattr(local, "font", "own")):
+            threads = [threading.Thread(target=run, args=(i,)) for i in range(6)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(10)
         self.assertEqual(errors, [])
         self.assertIn("sub-font=", conf.read_text(encoding="utf-8"))
         self.assertEqual([p.name for p in conf.parent.iterdir() if p.name.endswith(".part")], [])

@@ -558,14 +558,17 @@ class WindowsZip(unittest.TestCase):
         for bad_dir in ("../evil/", "AnimeHub/../../evil/", "AnimeHub\\evil/", "AnimeHub/C:/", "AnimeHub//app/"):
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as z:
-                z.writestr(bad_dir, b"")
+                info = zipfile.ZipInfo("placeholder")
+                info.filename = bad_dir  # preserve raw backslashes on Windows
+                z.writestr(info, b"")
                 for name, data in NEW.items():
                     z.writestr("AnimeHub/" + name, data)
             body = buf.getvalue()
             found = {"download": update.DOWNLOADS + "x", "sha256": hashlib.sha256(body).hexdigest()}
             with mock.patch.object(update, "urlopen", return_value=Reply(body)):
                 update._swap_zip(found, self.root)
-            self.assertIn("didn't look right", update._job["error"], bad_dir)
+            self.assertEqual(update._job["state"], "failed", bad_dir)
+            self.assertIn("didn't look right", update._job["error"] or "", bad_dir)
             self.assertUntouched()
 
     def test_a_file_windows_holds_puts_everything_back(self):
