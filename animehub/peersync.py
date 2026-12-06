@@ -23,7 +23,9 @@ still what the merge saw, so something played meanwhile is never overwritten;
 the next sync picks it up. Nothing here talks to AniList: each device sends
 its own watching there, as before."""
 
+import ipaddress
 import json
+import math
 import os
 import re
 import socket
@@ -33,7 +35,7 @@ from datetime import datetime, timedelta
 from http.cookies import CookieError, SimpleCookie
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from . import VERSION as APP_VERSION, anicli, database, library, mapping, streaming, system, util
 
@@ -41,14 +43,18 @@ VERSION = 1
 EVERY = 120          # seconds between syncs while nothing else asks
 SETTLE = 1           # a burst of changes syncs once
 TIMEOUT = 20
+MAX_SYNC_BYTES = 16 * 1024 * 1024
 EMPTY = [False, 0.0, 0.0, None]
 UA = f"AnimeHub-App/{APP_VERSION} (sync)"
 LIST_FIELDS = ("name", "color", "note", "icon", "pinned", "head", "view", "dim", "pos")
 CUR_FIELDS = ("status", "score", "favourite", "rewatches", "started_at", "finished_at", "prefs")
 
 _run_lock = threading.Lock()   # one sync at a time
+_gen_lock = threading.Lock()   # guards peer pairing/sync-mode generation changes
+_gen = 0
 _wake = threading.Event()
 _state = {"running": False, "stamp": 0, "last": None}
+_REAL_URLOPEN = urlopen
 
 # Near-instant sync (Decision 99). On the PC: a count of its own changes a
 # paired app cares about; GET /api/sync/wait holds until it moves (or
@@ -289,7 +295,7 @@ def check_rewatches(v):
         if not (isinstance(upd, str) and len(upd) <= 32):
             return True
         if not (isinstance(done, list) and len(done) <= 2000 and all(
-                isinstance(n, (int, float)) and not isinstance(n, bool) and n >= 0 for n in done)):
+                isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n) and n >= 0 for n in done)):
             return True
     return False
 
@@ -330,7 +336,7 @@ def drop_rewatches(refs):
 # it travels by AniList id: "hidden" {id: when removed}, "shown" {id: when an
 # Undo put it back}. The later of the two wins; an Undo wins a tie.
 
-AID_RE = re.compile(r"^aid:([1-9][0-9]{0,9})$")
+AID_RE = re.compile(r"^aid:([1-9][0-9]{0,9})\Z")
 
 
 def _show_mids():
@@ -418,16 +424,57 @@ def facts_payload():
 
 def _check_fact(f):
     return (isinstance(f, list) and len(f) == 4 and isinstance(f[0], bool)
-            and all(isinstance(x, (int, float)) and not isinstance(x, bool) and x >= 0 for x in f[1:3])
+            and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x >= 0 for x in f[1:3])
             and (f[3] is None or isinstance(f[3], str) and len(f[3]) <= 32))
 
 
-SLOT_RE = re.compile(r"^[1-9][0-9]{0,9}:[1-9][0-9]{0,5}$")
-UID_RE = re.compile(r"^[0-9a-f]{16}$")
+# \Z, not $: "$" also matches before a trailing newline ("1:2\n").
+SLOT_RE = re.compile(r"^[1-9][0-9]{0,9}:[1-9][0-9]{0,5}\Z")
+UID_RE = re.compile(r"^[0-9a-f]{16}\Z")
 
 
 def _scalar(v):
     return v is None or isinstance(v, (str, int, float, bool)) and (not isinstance(v, str) or len(v) <= 4000)
+
+
+def _check_playlists_dict(lists):
+    return (isinstance(lists, dict) and all(
+        isinstance(k, str) and UID_RE.match(k) and isinstance(v, dict) and isinstance(v.get("name"), str)
+        and isinstance(v.get("changed"), str) and isinstance(v.get("items"), list)
+        and all(_scalar(v.get(f)) for f in LIST_FIELDS)
+        and all(isinstance(i, dict) and isinstance(i.get("ref"), str) and AID_RE.match(i["ref"])
+                and isinstance(i.get("title"), str) and (i.get("poster") is None or isinstance(i["poster"], str))
+                for i in v["items"])
+        for k, v in lists.items()))
+
+
+def _check_gone_dict(gone):
+    return isinstance(gone, dict) and all(isinstance(k, str) and UID_RE.match(k) and isinstance(v, str)
+                                          for k, v in gone.items())
+
+
+def _check_curation_dict(cur):
+    return (isinstance(cur, dict) and all(
+        isinstance(k, str) and AID_RE.match(k)
+        and isinstance(v, dict) and isinstance(v.get("updated_at"), str)
+        and all(_scalar(v.get(f)) for f in CUR_FIELDS)
+        for k, v in cur.items()))
+
+
+def check_facts(body):
+    """The shape of GET /api/sync/facts, or a reason it's wrong."""
+    if not isinstance(body, dict):
+        return "facts payload must be a JSON object"
+    eps = body.get("episodes")
+    if not isinstance(eps, dict) or not all(
+            isinstance(k, str) and SLOT_RE.match(k) and _check_fact(v) for k, v in eps.items()):
+        return "'episodes' must map '<id>:<n>' to a fact"
+    pl = body.get("playlists")
+    if not isinstance(pl, dict) or not _check_playlists_dict(pl.get("lists")) or not _check_gone_dict(pl.get("gone")):
+        return "'playlists' must hold valid 'lists' and 'gone'"
+    if not _check_curation_dict(body.get("curation")):
+        return "'curation' must map 'aid:<id>' to an entry"
+    return None
 
 
 def check_apply(body):
@@ -437,28 +484,14 @@ def check_apply(body):
             isinstance(k, str) and SLOT_RE.match(k) and isinstance(v, list) and len(v) == 2
             and all(_check_fact(f) for f in v) for k, v in eps.items()):
         return "'episodes' must map '<id>:<n>' to [was, now]"
-    lists = body.get("playlists", {})
-    if not isinstance(lists, dict) or not all(
-            isinstance(k, str) and UID_RE.match(k) and isinstance(v, dict) and isinstance(v.get("name"), str)
-            and isinstance(v.get("changed"), str) and isinstance(v.get("items"), list)
-            and all(_scalar(v.get(f)) for f in LIST_FIELDS)
-            and all(isinstance(i, dict) and isinstance(i.get("ref"), str) and i["ref"].startswith("aid:")
-                    and isinstance(i.get("title"), str) and (i.get("poster") is None or isinstance(i["poster"], str))
-                    for i in v["items"])
-            for k, v in lists.items()):
+    if not _check_playlists_dict(body.get("playlists", {})):
         return "'playlists' must map a list's uid to the list"
-    gone = body.get("gone", {})
-    if not isinstance(gone, dict) or not all(isinstance(k, str) and UID_RE.match(k) and isinstance(v, str)
-                                             for k, v in gone.items()):
+    if not _check_gone_dict(body.get("gone", {})):
         return "'gone' must map a list's uid to when it went"
-    cur = body.get("curation", {})
-    if not isinstance(cur, dict) or not all(isinstance(k, str) and re.match(r"^aid:[0-9]+$", k)
-                                            and isinstance(v, dict) and isinstance(v.get("updated_at"), str)
-                                            and all(_scalar(v.get(f)) for f in CUR_FIELDS)
-                                            for k, v in cur.items()):
+    if not _check_curation_dict(body.get("curation", {})):
         return "'curation' must map 'aid:<id>' to an entry"
     drop_cur = body.get("drop_curation", [])
-    if not isinstance(drop_cur, list) or not all(isinstance(r, str) and re.match(r"^aid:[0-9]+$", r) for r in drop_cur):
+    if not isinstance(drop_cur, list) or not all(isinstance(r, str) and AID_RE.match(r) for r in drop_cur):
         return "'drop_curation' must be a list of 'aid:<id>' refs"
     if check_hidden(body.get("home_hidden", {"hidden": {}, "shown": {}})):
         return "'home_hidden' must hold 'hidden' and 'shown', each mapping an AniList id to when"
@@ -474,7 +507,7 @@ def check_hidden(v):
     """True when v isn't {"hidden": {id: when}, "shown": {id: when}}."""
     return not (isinstance(v, dict) and all(
         isinstance(v.get(k, {}), dict) and all(
-            isinstance(mid, str) and re.match(r"^[1-9][0-9]{0,9}$", mid) and isinstance(ts, str) and len(ts) <= 32
+            isinstance(mid, str) and re.match(r"^[1-9][0-9]{0,9}\Z", mid) and isinstance(ts, str) and len(ts) <= 32
             for mid, ts in v.get(k, {}).items())
         for k in ("hidden", "shown")))
 
@@ -745,28 +778,70 @@ def normal_address(raw):
     """"192.168.1.20:8789" or a pasted link -> "http://192.168.1.20:8789"."""
     raw = (raw or "").strip().rstrip("/") if isinstance(raw, str) else ""
     if raw and not re.match(r"^https?://", raw, re.I):
+        if "://" in raw:
+            raise SyncError("That isn't an address. Type it as the PC shows it, like 192.168.1.20:8788.")
         raw = "http://" + raw
     try:
         u = urlparse(raw)
         port = u.port
     except ValueError:
         raise SyncError("That isn't an address. Type it as the PC shows it, like 192.168.1.20:8788.")
+    if u.scheme.lower() not in ("http", "https"):
+        raise SyncError("That isn't an address. Type it as the PC shows it, like 192.168.1.20:8788.")
     if not u.hostname:
         raise SyncError("Type the PC's address, as Settings → Phone on the PC shows it.")
-    if not port:
+    if not port or not (1 <= port <= 65535):
         raise SyncError("Add the port, as the PC shows it: like 192.168.1.20:8788.")
+    try:
+        addr = ipaddress.ip_address(u.hostname)
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            addr = addr.ipv4_mapped
+        if addr.is_link_local or addr.is_unspecified or addr.is_multicast:
+            raise SyncError("That isn't a PC address.")
+    except ValueError:
+        pass
     host = f"[{u.hostname}]" if ":" in u.hostname else u.hostname
     return f"{u.scheme.lower()}://{host}:{port}"
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    """Never follow 3xx redirects (would leak the Cookie header to another host)."""
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        if fp is not None:
+            fp.close()
+        raise URLError(f"redirect refused ({code})")
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if fp is not None:
+            fp.close()
+        raise URLError(f"redirect refused ({code})")
+
+
+def _read_capped(fp, limit=None):
+    if limit is None:
+        limit = MAX_SYNC_BYTES
+    data = fp.read(limit + 1)
+    if len(data) > limit:
+        raise OSError("response too large")
+    return data
+
+
 def _plain(url, data, headers, timeout=TIMEOUT):
     """(status, body, Set-Cookie lines) the normal way; OSError when unreachable."""
+    req = Request(url, data=data, headers=headers)
     try:
-        with urlopen(Request(url, data=data, headers=headers), timeout=timeout) as r:
-            return r.status, r.read(), r.headers.get_all("Set-Cookie") or []
+        if urlopen is not _REAL_URLOPEN:
+            ctx = urlopen(req, timeout=timeout)
+        else:
+            ctx = build_opener(_NoRedirect()).open(req, timeout=timeout)
+        with ctx as r:
+            return r.status, _read_capped(r), r.headers.get_all("Set-Cookie") or []
     except HTTPError as e:
         try:
-            return e.code, e.read(), []
+            return e.code, e.read(MAX_SYNC_BYTES), []
         finally:
             e.close()
     except URLError as e:
@@ -825,7 +900,7 @@ def _call(address, path, token=None, body=None, timeout=TIMEOUT):
         raise SyncError("The PC doesn't know this phone any more. Pair again.")
     if status == 404:
         raise SyncError("The PC's Anime Hub is too old to sync. Update it there.")
-    if status >= 400:
+    if status >= 300:
         raise SyncError((answer.get("error") if isinstance(answer, dict) else None) or f"The PC answered {status}.")
     return answer, cookies
 
@@ -865,11 +940,14 @@ def pair(address, code, take="combine"):
         raise SyncError("The PC didn't hand over a key. Try again.")
     pc_name = ans.get("name") if isinstance(ans, dict) and isinstance(ans.get("name"), str) else None
     sync_on = take != "none"
-    with database.db() as c:
-        c.execute("DELETE FROM sync_peer")
-        c.execute("INSERT INTO sync_peer(id, address, token, pc, paired, take, sync, baseline) VALUES(1, ?, ?, ?, ?, ?, ?, NULL)",
-                  (address, token, pc_name, util.utc_stamp(), take if sync_on else None, int(sync_on)))
-    _state["last"] = None
+    global _gen
+    with _gen_lock:
+        with database.db() as c:
+            c.execute("DELETE FROM sync_peer")
+            c.execute("INSERT INTO sync_peer(id, address, token, pc, paired, take, sync, baseline) VALUES(1, ?, ?, ?, ?, ?, ?, NULL)",
+                      (address, token, pc_name, util.utc_stamp(), take if sync_on else None, int(sync_on)))
+        _gen += 1
+        _state["last"] = None
     if sync_on:
         soon(0)
         _watch["wake"].set()  # start waiting on the PC now, not at the next idle check
@@ -878,31 +956,44 @@ def pair(address, code, take="combine"):
 
 def set_sync(on, take="combine"):
     """POST /api/peer {op: "sync"}: pause or resume data sync without unpairing."""
-    p = peer()
-    if not p:
-        raise SyncError("Not paired with a PC.")
-    if not on:
+    global _gen
+    with _gen_lock:
+        p = peer()
+        if not p:
+            raise SyncError("Not paired with a PC.")
+        if not on:
+            with database.db() as c:
+                c.execute("UPDATE sync_peer SET sync=0, take=NULL, snapshot=NULL, baseline=NULL, last_error=NULL WHERE id=1")
+            _gen += 1
+            _state["last"] = None
+            _watch["wake"].set()
+            return status()
+        if take not in SYNC_TAKES:
+            raise SyncError("Pick how to sync with the PC.")
         with database.db() as c:
-            c.execute("UPDATE sync_peer SET sync=0, take=NULL, snapshot=NULL, baseline=NULL, last_error=NULL WHERE id=1")
+            c.execute("UPDATE sync_peer SET sync=1, take=?, snapshot=NULL, baseline=NULL, last_error=NULL WHERE id=1", (take,))
+        _gen += 1
         _state["last"] = None
-        _watch["wake"].set()
-        return status()
-    if take not in SYNC_TAKES:
-        raise SyncError("Pick how to sync with the PC.")
-    with database.db() as c:
-        c.execute("UPDATE sync_peer SET sync=1, take=?, snapshot=NULL, baseline=NULL, last_error=NULL WHERE id=1", (take,))
-    _state["last"] = None
     soon(0)
     _watch["wake"].set()
     return status()
 
 
 def forget():
-    with database.db() as c:
-        c.execute("DELETE FROM sync_peer")
-    _state["last"] = None
+    global _gen
+    with _gen_lock:
+        with database.db() as c:
+            c.execute("DELETE FROM sync_peer")
+        _gen += 1
+        _state["last"] = None
     with _pc_lock:
-        _pc.update(at=0.0, now=None, downloads=[])
+        _pc.update(at=0.0, now=None, downloads=[], gen=_pc.get("gen", 0) + 1)
+    forget_slots()
+
+
+def _current_gen():
+    with _gen_lock:
+        return _gen
 
 
 def changed():
@@ -961,18 +1052,26 @@ def _link_in_progress(for_me, slots, rw_me=None):
 
 def sync_once():
     """One sync with the paired PC. Returns what changed, raises SyncError."""
-    p = peer()
-    if not p:
-        raise SyncError("Not paired with a PC.")
-    if not p["sync"]:
-        raise SyncError("Data sync is off.")
     with _run_lock:
+        with _gen_lock:
+            gen = _gen
+            p = peer()
+        if not p:
+            raise SyncError("Not paired with a PC.")
+        if not p["sync"]:
+            raise SyncError("Data sync is off.")
         _state["running"] = True
         _note(last_try=util.utc_stamp())
         try:
             theirs, _ = _call(p["address"], "/api/sync/facts", p["token"])
             if not isinstance(theirs, dict) or theirs.get("version") != VERSION:
                 raise SyncError("This app and the PC's Anime Hub are different versions. Update the older one.")
+            bad = check_facts(theirs)
+            if bad:
+                raise SyncError(f"The PC sent unexpected sync data ({bad}).")
+            if _current_gen() != gen:
+                return {"pulled": 0, "pushed": 0}
+            pc_name = theirs.get("name") if isinstance(theirs.get("name"), str) else p["pc"]
             slots = slot_map()
             mine = episode_facts(slots)
             base = p["snapshot"]
@@ -995,11 +1094,14 @@ def sync_once():
                 snap, next_baseline = _make_baseline(
                     mine, theirs["episodes"], my_lists, theirs["playlists"],
                     curation_facts(), theirs["curation"], my_hidden, theirs_hid, own_rw, theirs_rw)
-                _state["last"] = {"pulled": 0, "pushed": 0}
-                with database.db() as c:
-                    c.execute("UPDATE sync_peer SET snapshot=?, baseline=?, last_ok=?, last_error=NULL, pc=?, take=NULL WHERE id=1",
-                              (json.dumps(snap), json.dumps(next_baseline) if next_baseline else None,
-                               util.utc_stamp(), theirs.get("name") or p["pc"]))
+                with _gen_lock:
+                    if _gen != gen:
+                        return {"pulled": 0, "pushed": 0}
+                    _state["last"] = {"pulled": 0, "pushed": 0}
+                    with database.db() as c:
+                        c.execute("UPDATE sync_peer SET snapshot=?, baseline=?, last_ok=?, last_error=NULL, pc=?, take=NULL WHERE id=1",
+                                  (json.dumps(snap), json.dumps(next_baseline) if next_baseline else None,
+                                   util.utc_stamp(), pc_name))
                 return _state["last"]
             drop_cur, drop_cur_them = [], []
             keep_ep_base, pending_ep_base = {}, {}
@@ -1182,9 +1284,6 @@ def sync_once():
                 rw_them.update(rt2)
             else:
                 rw_me, rw_them = merge_rewatches(own_rw, theirs_rw)
-            if renames:
-                with database.db() as c:
-                    c.executemany("UPDATE playlists SET uid=? WHERE uid=?", [(new, old) for old, new in renames.items()])
             sent = {"episodes": to_them, "playlists": lists_them, "gone": gone_them, "curation": cur_them}
             if drop_cur_them:
                 sent["drop_curation"] = drop_cur_them
@@ -1194,80 +1293,92 @@ def sync_once():
                 sent["rewatches"] = rw_them
             if drop_rw_them:
                 sent["drop_rewatches"] = drop_rw_them
+            if _current_gen() != gen:
+                return {"pulled": 0, "pushed": 0}
             got = _call(p["address"], "/api/sync/apply", p["token"], sent)[0] if any(sent.values()) else {"applied": []}
             there = set(got.get("applied") or [])
-            here = set(apply_episodes(to_me, slots))
-            apply_playlists(lists_me, gone_me)
-            apply_curation(cur_me)
-            if n_hid_me:
-                apply_hidden(hid_me)
-            if take_pc and n_hid_me and theirs_hid is not None:
-                folders = _show_mids()
-                owners = {}
-                for sid, mids in folders.items():
-                    for mid in mids:
-                        owners.setdefault(str(mid), []).append(sid)
+            with _gen_lock:
+                if _gen != gen:
+                    return {"pulled": 0, "pushed": 0}
+                if renames:
+                    with database.db() as c:
+                        c.executemany("UPDATE playlists SET uid=? WHERE uid=?", [(new, old) for old, new in renames.items()])
+                here = set(apply_episodes(to_me, slots))
+                apply_playlists(lists_me, gone_me)
+                apply_curation(cur_me)
+                if n_hid_me:
+                    apply_hidden(hid_me)
+                if take_pc and n_hid_me and theirs_hid is not None:
+                    folders = _show_mids()
+                    owners = {}
+                    for sid, mids in folders.items():
+                        for mid in mids:
+                            owners.setdefault(str(mid), []).append(sid)
+                    with database.db() as c:
+                        for mid in hid_me.get("shown", {}):
+                            ts = theirs_hid["shown"].get(mid)
+                            for sid in [f"aid:{mid}"] + owners.get(mid, []):
+                                c.execute("DELETE FROM sync_gone WHERE kind='continue' AND key=?", (sid,))
+                            if ts:
+                                c.execute("INSERT INTO sync_gone(kind, key, ts) VALUES('continue', ?, ?)",
+                                          (f"aid:{mid}", ts))
+                        for mid in hid_me.get("hidden", {}):
+                            at = theirs_hid["hidden"][mid]
+                            for sid in [f"aid:{mid}"] + owners.get(mid, []):
+                                c.execute("DELETE FROM sync_gone WHERE kind='continue' AND key=?", (sid,))
+                                c.execute("UPDATE continue_hidden SET at=? WHERE show_id=?", (at, sid))
+                apply_rewatches(rw_me)
+                if take_phone and gone_them:
+                    with database.db() as c:
+                        c.executemany("INSERT INTO sync_gone(kind, key, ts) VALUES('playlist', ?, ?) "
+                                      "ON CONFLICT(kind, key) DO UPDATE SET ts=MAX(ts, excluded.ts)",
+                                      list(gone_them.items()))
+                if take_phone and hid_them.get("shown"):
+                    with database.db() as c:
+                        c.executemany("INSERT INTO sync_gone(kind, key, ts) VALUES('continue', ?, ?) "
+                                      "ON CONFLICT(kind, key) DO UPDATE SET ts=MAX(ts, excluded.ts)",
+                                      [(f"aid:{mid}", ts) for mid, ts in hid_them["shown"].items()])
+                if drop_cur:
+                    drop_curation(drop_cur)
+                if drop_rw:
+                    drop_rewatches(drop_rw)
+                snap = {}
+                for k, v in result.items():
+                    held = (k in to_them and k not in there) or (k in to_me and k not in here)
+                    if held and k in pending_ep_base:
+                        keep_ep_base[k] = pending_ep_base[k]
+                        continue
+                    keep = (base or {}).get(k) if held else v
+                    if keep and _meaningful(keep):
+                        snap[k] = keep
+                if baseline and (keep_ep_base or pl_bm or pl_bt or cur_bm or cur_bt or hid_bm or hid_bt or rw_bm or rw_bt):
+                    next_baseline = {
+                        "since": baseline.get("since") or "",
+                        "episodes": keep_ep_base,
+                        "playlists": {"mine": pl_bm, "theirs": pl_bt},
+                        "curation": {"mine": cur_bm, "theirs": cur_bt},
+                        "hidden": {"mine": hid_bm, "theirs": hid_bt},
+                        "rewatches": {"mine": rw_bm, "theirs": rw_bt},
+                    }
+                pulled = len(here) + len(lists_me) + len(gone_me) + len(cur_me) + len(drop_cur) + n_hid_me + len(rw_me) + len(drop_rw)
+                pushed = len(there) + len(lists_them) + len(gone_them) + len(cur_them) + len(drop_cur_them) + sum(map(len, hid_them.values())) + len(rw_them) + len(drop_rw_them)
+                _state["last"] = {"pulled": pulled, "pushed": pushed}
                 with database.db() as c:
-                    for mid in hid_me.get("shown", {}):
-                        ts = theirs_hid["shown"].get(mid)
-                        for sid in [f"aid:{mid}"] + owners.get(mid, []):
-                            c.execute("DELETE FROM sync_gone WHERE kind='continue' AND key=?", (sid,))
-                        if ts:
-                            c.execute("INSERT INTO sync_gone(kind, key, ts) VALUES('continue', ?, ?)",
-                                      (f"aid:{mid}", ts))
-                    for mid in hid_me.get("hidden", {}):
-                        at = theirs_hid["hidden"][mid]
-                        for sid in [f"aid:{mid}"] + owners.get(mid, []):
-                            c.execute("DELETE FROM sync_gone WHERE kind='continue' AND key=?", (sid,))
-                            c.execute("UPDATE continue_hidden SET at=? WHERE show_id=?", (at, sid))
-            apply_rewatches(rw_me)
-            if take_phone and gone_them:
-                with database.db() as c:
-                    c.executemany("INSERT INTO sync_gone(kind, key, ts) VALUES('playlist', ?, ?) "
-                                  "ON CONFLICT(kind, key) DO UPDATE SET ts=MAX(ts, excluded.ts)",
-                                  list(gone_them.items()))
-            if take_phone and hid_them.get("shown"):
-                with database.db() as c:
-                    c.executemany("INSERT INTO sync_gone(kind, key, ts) VALUES('continue', ?, ?) "
-                                  "ON CONFLICT(kind, key) DO UPDATE SET ts=MAX(ts, excluded.ts)",
-                                  [(f"aid:{mid}", ts) for mid, ts in hid_them["shown"].items()])
-            if drop_cur:
-                drop_curation(drop_cur)
-            if drop_rw:
-                drop_rewatches(drop_rw)
+                    c.execute("UPDATE sync_peer SET snapshot=?, baseline=?, last_ok=?, last_error=NULL, pc=?, take=NULL WHERE id=1",
+                              (json.dumps(snap), json.dumps(next_baseline) if next_baseline else None,
+                               util.utc_stamp(), pc_name))
             _link_in_progress({k: v[1] for k, v in to_me.items() if k in here}, slots, rw_me)
-            snap = {}
-            for k, v in result.items():
-                held = (k in to_them and k not in there) or (k in to_me and k not in here)
-                if held and k in pending_ep_base:
-                    keep_ep_base[k] = pending_ep_base[k]
-                    continue
-                keep = (base or {}).get(k) if held else v
-                if keep and _meaningful(keep):
-                    snap[k] = keep
-            if baseline and (keep_ep_base or pl_bm or pl_bt or cur_bm or cur_bt or hid_bm or hid_bt or rw_bm or rw_bt):
-                next_baseline = {
-                    "since": baseline.get("since") or "",
-                    "episodes": keep_ep_base,
-                    "playlists": {"mine": pl_bm, "theirs": pl_bt},
-                    "curation": {"mine": cur_bm, "theirs": cur_bt},
-                    "hidden": {"mine": hid_bm, "theirs": hid_bt},
-                    "rewatches": {"mine": rw_bm, "theirs": rw_bt},
-                }
-            pulled = len(here) + len(lists_me) + len(gone_me) + len(cur_me) + len(drop_cur) + n_hid_me + len(rw_me) + len(drop_rw)
-            pushed = len(there) + len(lists_them) + len(gone_them) + len(cur_them) + len(drop_cur_them) + sum(map(len, hid_them.values())) + len(rw_them) + len(drop_rw_them)
-            _state["last"] = {"pulled": pulled, "pushed": pushed}
-            with database.db() as c:
-                c.execute("UPDATE sync_peer SET snapshot=?, baseline=?, last_ok=?, last_error=NULL, pc=?, take=NULL WHERE id=1",
-                          (json.dumps(snap), json.dumps(next_baseline) if next_baseline else None,
-                           util.utc_stamp(), theirs.get("name") or p["pc"]))
             return _state["last"]
         except SyncError as e:
-            _note(last_error=str(e))
+            with _gen_lock:
+                if _gen == gen:
+                    _note(last_error=str(e))
             raise
         except Exception as e:
             util.log("sync with the PC failed: %r" % e)
-            _note(last_error="Sync failed. It tries again in a moment.")
+            with _gen_lock:
+                if _gen == gen:
+                    _note(last_error="Sync failed. It tries again in a moment.")
             raise SyncError("Sync failed. It tries again in a moment.")
         finally:
             _state["running"] = False
@@ -1282,16 +1393,35 @@ PC_NOW_KEYS = ("show", "label", "percent", "episode_id", "loading", "next", "slo
                "paused", "volume", "tracks", "speed", "sub_delay", "segments", "stop_after")
 PC_DL_KEYS = ("id", "media_id", "token", "mode", "show", "status", "percent", "size", "eta", "error")
 PC_TIMEOUT = 4       # a poll: a PC that's gone answers "nothing" quickly
-_pc = {"at": 0.0, "now": None, "downloads": []}
-_pc_lock = threading.Lock()
-_slots = {}
+_pc = {"at": 0.0, "now": None, "downloads": [], "gen": 0}
+_pc_lock = threading.Lock()     # guards _pc; never held over a call to the PC
+_pc_fetch = threading.Lock()    # one /api/now to the PC at a time: pages share its answer
+SLOT_TTL = 60                   # a slot is asked again after this (a new match, a rescan)
+_slots = {}                     # ep_id → (slot, when)
+_slots_lock = threading.Lock()
+
+
+def _pc_stale():
+    """The next poll asks the PC again (a button changed what plays). An
+    answer already on its way doesn't count as fresh either."""
+    with _pc_lock:
+        _pc["at"] = 0.0
+        _pc["gen"] = _pc.get("gen", 0) + 1
+
+
+def forget_slots():
+    with _slots_lock:
+        _slots.clear()
 
 
 def slot_of(ep_id):
     """"<AniList id>:<n>" for an episode on this device (the sync's key), or
-    None. Remembered per id: asked on every remote poll."""
-    if ep_id in _slots:
-        return _slots[ep_id]
+    None. Remembered per id for SLOT_TTL seconds: asked on every remote poll."""
+    now = time.time()
+    with _slots_lock:
+        hit = _slots.get(ep_id)
+    if hit and now - hit[1] < SLOT_TTL:
+        return hit[0]
     slot = _stream_slot(ep_id) if ep_id.startswith("stream:") else None
     if not ep_id.startswith("stream:"):
         try:
@@ -1301,9 +1431,10 @@ def slot_of(ep_id):
                     slot = next((f"{u['media_id']}:{n}" for ep, n in u["eps"] if ep["id"] == ep_id), slot)
         except Exception as e:  # a remote poll never fails on this
             util.log("slot_of %s: %r" % (ep_id, e))
-    if len(_slots) > 500:
-        _slots.clear()
-    _slots[ep_id] = slot
+    with _slots_lock:
+        if len(_slots) > 500:
+            _slots.clear()
+        _slots[ep_id] = (slot, now)
     return slot
 
 
@@ -1352,7 +1483,7 @@ def pc_play(ep_id, from_start=False, mode=None, vpn_ok=None, aniskip=None, rewat
     slot = slot_of(ep_id) if isinstance(ep_id, str) else None
     if not slot:
         return {"error": "This show isn't matched to AniList, so the PC can't find it."}
-    _pc["at"] = 0.0
+    _pc_stale()
     try:
         got, _ = _call(p["address"], "/api/play", p["token"],
                        {"slot": slot, "from_start": bool(from_start), **({"mode": mode} if mode else {}),
@@ -1373,12 +1504,27 @@ def pc_now():
     p = peer()
     if not p:
         return {"now": None, "paired": False}
-    with _pc_lock:
-        if time.time() - _pc["at"] < 0.8:
+
+    def fresh():
+        with _pc_lock:
+            if time.time() - _pc["at"] >= 0.8:
+                return None
             out = {"now": _pc["now"], "paired": True}
             if _pc["downloads"]:
                 out["downloads"] = _pc["downloads"]
             return out
+
+    hit = fresh()
+    if hit:
+        return hit
+    # One page asks the PC; the others wait for it and share its answer.
+    # _pc_lock stays free meanwhile, so a remote button never waits on it.
+    with _pc_fetch:
+        hit = fresh()
+        if hit:
+            return hit
+        with _pc_lock:
+            gen = _pc.get("gen", 0)
         try:
             got, _ = _call(p["address"], "/api/now", p["token"], timeout=PC_TIMEOUT)
         except SyncError:
@@ -1387,11 +1533,14 @@ def pc_now():
                if isinstance(got, dict) and got.get("playing") is True and isinstance(got.get("episode_id"), str) else None)
         raw_dls = got.get("downloads") if isinstance(got, dict) and isinstance(got.get("downloads"), list) else []
         dls = [{k: j[k] for k in PC_DL_KEYS if k in j} for j in raw_dls if isinstance(j, dict)]
-        _pc.update(at=time.time(), now=now, downloads=dls)
-        out = {"now": now, "paired": True}
-        if dls:
-            out["downloads"] = dls
-        return out
+        with _pc_lock:
+            # A button pressed while this was asked: the answer may be from
+            # before it, so the next poll asks again.
+            _pc.update(at=time.time() if _pc.get("gen", 0) == gen else 0.0, now=now, downloads=dls)
+    out = {"now": now, "paired": True}
+    if dls:
+        out["downloads"] = dls
+    return out
 
 
 PC_NO_VPN = "No VPN on the PC. Turn one on there, then try again."
@@ -1422,7 +1571,7 @@ def pc_download(media_id, episodes, vpn_ok=None):
     p = peer()
     if not p:
         return {"error": "Not paired with a PC."}
-    _pc["at"] = 0.0
+    _pc_stale()
     try:
         if not vpn_ok:
             ask = _pc_vpn_ask(p)
@@ -1442,7 +1591,7 @@ def pc_download_cancel(job_id):
     p = peer()
     if not p:
         return {"error": "Not paired with a PC."}
-    _pc["at"] = 0.0
+    _pc_stale()
     try:
         got, _ = _call(p["address"], "/api/download/cancel", p["token"], {"id": job_id}, timeout=8)
     except SyncError as e:
@@ -1456,7 +1605,7 @@ def pc_download_clear():
     p = peer()
     if not p:
         return {"error": "Not paired with a PC."}
-    _pc["at"] = 0.0
+    _pc_stale()
     try:
         got, _ = _call(p["address"], "/api/download/clear", p["token"], {}, timeout=8)
     except SyncError as e:
@@ -1470,7 +1619,7 @@ def pc_control(action, value=None):
     p = peer()
     if not p:
         return {"error": "Not paired with a PC."}
-    _pc["at"] = 0.0  # the next poll asks the PC again
+    _pc_stale()  # the next poll asks the PC again
     try:
         got, _ = _call(p["address"], "/api/control", p["token"],
                        {"action": action} if value is None else {"action": action, "value": value}, timeout=8)
@@ -1505,6 +1654,13 @@ def wait_payload(since, timeout=WAIT):
         return {"mark": _touch_mark()}
 
 
+def _nap(ev, seconds):
+    """Wait on ev; clear it only when it fired. Clearing after a timeout
+    could drop a set() that came in right then (away(False), soon())."""
+    if ev.wait(seconds):
+        ev.clear()
+
+
 def away(gone):
     """The app's page went to the back (True) or came to the front."""
     _watch["away"] = bool(gone)
@@ -1521,26 +1677,28 @@ def watch():
         p = peer()
         if not p or not p.get("sync", True) or _watch["away"]:
             mark = None
-            _watch["wake"].wait(30)
-            _watch["wake"].clear()
+            _nap(_watch["wake"], 30)
             continue
         try:
             got, _ = _call(p["address"], "/api/sync/wait?since=" + quote(mark or ""), p["token"])
         except SyncError as e:
             mark = None
-            _watch["wake"].wait(300 if "too old" in str(e) else 15)
-            _watch["wake"].clear()
+            _nap(_watch["wake"], 300 if "too old" in str(e) else 15)
             continue
         except Exception as e:  # never let it die
             util.log("sync watch: %r" % e)
             mark = None
-            _watch["wake"].wait(15)
-            _watch["wake"].clear()
+            _nap(_watch["wake"], 15)
             continue
         new = got.get("mark") if isinstance(got, dict) else None
         if not isinstance(new, str):
-            _watch["wake"].wait(300)
-            _watch["wake"].clear()
+            _nap(_watch["wake"], 300)
+            continue
+        # The wait took up to WAIT seconds: the page may have gone to the
+        # back, or sync been turned off or unpaired, meanwhile.
+        p = peer()
+        if not p or not p.get("sync", True) or _watch["away"]:
+            mark = None
             continue
         if mark is not None and new != mark:
             soon(0)
@@ -1552,8 +1710,7 @@ def loop():
     after a change here. Does nothing until paired."""
     _state["due"] = time.time() + 5
     while True:
-        _wake.wait(max(0.5, min(EVERY, _state["due"] - time.time())))
-        _wake.clear()
+        _nap(_wake, max(0.5, min(EVERY, _state["due"] - time.time())))
         if time.time() < _state["due"]:
             continue
         _state["due"] = time.time() + EVERY

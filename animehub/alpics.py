@@ -30,7 +30,7 @@ KEEP_DAYS = 120  # a copy nobody asked for in this long goes; it is made again w
 OPAQUE = 252
 
 _failed = set()  # copies mpv could not make: AniList's own until a restart
-_locks = {}
+_locks = {}      # name -> [lock, users] (artsize.file_lock)
 _guard = threading.Lock()
 _slots = threading.Semaphore(3)
 _swept = []
@@ -69,25 +69,27 @@ def copy(rel):
     out, keep = folder() / (name + ".jpg"), folder() / (name + ".keep")
     if out.is_file():
         return out
-    if keep.is_file() or name in _failed or not can():
-        return None
     with _guard:
-        lock = _locks.setdefault(name, threading.Lock())
+        failed = name in _failed
+    if keep.is_file() or failed or not can():
+        return None
     try:
-        with lock, _slots:
+        with artsize.file_lock(_locks, _guard, name), _slots:
             if out.is_file():
                 return out
             if keep.is_file():
                 return None
             made = _make(url, out, keep)
             if made is False:
-                _failed.add(name)
+                with _guard:
+                    _failed.add(name)
             return out if made else None
     finally:
         with _guard:
-            _locks.pop(name, None)
-        if not _swept:
-            _swept.append(1)
+            start = not _swept
+            if start:
+                _swept.append(1)
+        if start:
             threading.Thread(target=sweep, daemon=True).start()
 
 

@@ -170,7 +170,7 @@ class BackAndSwipes(unittest.TestCase):
         step and so is the Playlists tab (always the overview); landing inside one
         from elsewhere, back goes where you came from."""
         # from one playlist to another (the side list) the step is replaced, so back still lands on the overview
-        self.assertIn('history[swap ? "replaceState" : "pushState"]({ ...navSnap(), inApp: true, plStep: true }, "", navUrl()); },', APP)
+        self.assertIn('history[swap || inOv ? "replaceState" : "pushState"]({ ...navSnap(), inApp: true, plStep: true }, "", navUrl()); },', APP)
         self.assertIn('const swap = !!plCurrent(); S.lib.pl = +v;', APP)
         self.assertIn('if (step) history.pushState({ ...navSnap(), inApp: true, plTab: true }, "", navUrl()); else navKeep();', APP)
         # on the overview, a second click on the side list's Playlists goes back to the tab before

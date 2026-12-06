@@ -285,8 +285,57 @@ class Prepared(unittest.TestCase):
             subprocess.run([shutil.which("sh") or shutil.which("bash"), system.shell_path(Path(prepare.hub_file("anicli-mpv-wait.sh", prepare.WAIT_SH))),
                             "clip.mp4"], env=env, timeout=10, check=False)
             lines = out.read_text().splitlines()
-            self.assertEqual(lines, ["--start=1:40", "clip.mp4"] if go_first else ["--vid=no", "--pause", "clip.mp4"])
+            self.assertEqual(lines, ["--start=1:40", "clip.mp4"] if go_first else ["--pause", "--vid=no", "clip.mp4"])
             self.assertEqual((folder / "go.started").exists(), not go_first)
+
+    def test_wait_script_preserves_multi_flag_order(self):
+        """WAIT_SH keeps flag order intact and leaves ani-cli's trailing args at the end."""
+        if not (shutil.which("sh") or shutil.which("bash")):
+            self.skipTest("no sh")
+        import subprocess
+        folder = Path(tempfile.mkdtemp(dir=support.TMP))
+        out = folder / "args"
+        (folder / "go").write_text("--flag-one=1\n--flag-two=2\n--flag-three=3\n")
+        env = dict(os.environ, HUB_ANICLI_GO=system.shell_path(folder / "go"), HUB_ANICLI_MPV=system.shell_path(self.mpv),
+                   HUB_ANICLI_WAIT="20", HUB_TEST_ARGS=system.shell_path(out))
+        Path(str(out) + ".end").touch()
+        subprocess.run([shutil.which("sh") or shutil.which("bash"),
+                        system.shell_path(Path(prepare.hub_file("anicli-mpv-wait.sh", prepare.WAIT_SH))),
+                        "--referrer=https://example.com", "clip.mp4"], env=env, timeout=10, check=False)
+        self.assertEqual(out.read_text().splitlines(),
+                         ["--flag-one=1", "--flag-two=2", "--flag-three=3", "--referrer=https://example.com", "clip.mp4"])
+
+    def test_concurrent_first_spawn_sweep_keeps_fresh_dirs(self):
+        """H13: concurrent first prepare.spawn() calls must not wipe each other's fresh prepared dir."""
+        import threading
+        prepare._swept = False
+        stale = config.DATA / "prepared" / "stale-dir"
+        stale.mkdir(parents=True, exist_ok=True)
+        (stale / "leftover").write_text("x")
+        barrier = threading.Barrier(2)
+        results = []
+
+        def fake_spawn(argv, env, stdout, stderr):
+            return mock.Mock(poll=lambda: None)
+
+        def worker(i):
+            barrier.wait()
+            slot = prepare.spawn(self.key(f"stream:900:{i}"), self.link, str(i), "sub",
+                                 player.ipc_socket_path(), {})
+            results.append(slot)
+
+        with mock.patch.object(anicli, "anicli_spawn", side_effect=fake_spawn):
+            threads = [threading.Thread(target=worker, args=(i,)) for i in (1, 2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=5)
+        self.assertEqual(len(results), 2)
+        self.assertFalse(stale.exists())
+        for slot in results:
+            self.assertIsNotNone(slot)
+            self.assertTrue(slot["dir"].is_dir())
+            shutil.rmtree(slot["dir"], ignore_errors=True)
 
     def test_the_lua_keeps_his_settings_for_after_the_click(self):
         lua = prepare.AHEAD_LUA

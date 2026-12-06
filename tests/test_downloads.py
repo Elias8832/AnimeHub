@@ -163,6 +163,56 @@ class Pieces(Downloads):
         self.assertTrue((dest / "Test Show Episode 1.mp4").is_file())
 
 
+class Names(Downloads):
+    def test_adaptive_fragments_are_pieces(self):
+        stem = " Episode 1"
+        for n in ("S Episode 1.mp4.part", "S Episode 1.mp4.ytdl", "S Episode 1.f137.mp4.part",
+                  "S Episode 1.f140.m4a.part", "S Episode 1.mp4.part-Frag3", "S Episode 1.f137.mp4.ytdl"):
+            self.assertTrue(downloader._dl_pieces(n, stem), n)
+        for n in ("S Episode 1.mp4", "S Episode 1.vtt", "S Episode 11.mp4.part", "S Episode 1.5.mp4"):
+            self.assertFalse(downloader._dl_pieces(n, stem), n)
+
+    def test_any_video_format_counts_as_the_file(self):
+        d = self.folder("A", "Show Episode 3.mkv", "Show Episode 4.vtt", "Show Episode 5.WEBM")
+        self.assertTrue(downloader._dl_has_file(d, "3"))
+        self.assertFalse(downloader._dl_has_file(d, "4"))
+        self.assertTrue(downloader._dl_has_file(d, "5"))
+        self.assertFalse(downloader._dl_has_file(d, "33"))
+
+    def test_a_dub_takes_its_subtitle_along(self):
+        d = self.folder("B", "Show Episode 2.mp4", "Show Episode 2.vtt", "Show Episode 1.vtt")
+        downloader._dl_mark_dub(d, "2")
+        self.assertEqual(sorted(os.listdir(d)), ["Show Episode 1.vtt", "Show Episode 2 (Dub).mp4",
+                                                 "Show Episode 2 (Dub).vtt"])
+
+    def test_cancel_kills_what_ignores_the_polite_signal(self):
+        proc, sent = mock.Mock(), []
+        job = {"id": 77, "status": "running", "proc": proc}
+        with downloader._dl_cv:
+            downloader._downloads.append(job)
+        with mock.patch.object(downloader, "CANCEL_GRACE", 0.05), \
+                mock.patch.object(anicli, "stop_process_group", lambda p, sig=None: sent.append(sig)):
+            self.assertEqual(downloader.download_cancel(77), {"ok": True})
+            self.assertTrue(wait_for(lambda: len(sent) == 2, 5), sent)
+        import signal
+        self.assertEqual(sent[0], None)
+        self.assertEqual(sent[1], getattr(signal, "SIGKILL", signal.SIGTERM))
+
+    def test_a_run_that_stopped_in_time_is_not_killed(self):
+        proc, sent = mock.Mock(), []
+        job = {"id": 78, "status": "running", "proc": proc}
+        with downloader._dl_cv:
+            downloader._downloads.append(job)
+        with mock.patch.object(downloader, "CANCEL_GRACE", 0.05), \
+                mock.patch.object(anicli, "stop_process_group", lambda p, sig=None: sent.append(sig)):
+            downloader.download_cancel(78)
+            with downloader._dl_cv:
+                job.pop("proc")
+            import time
+            time.sleep(0.2)
+        self.assertEqual(sent, [None])
+
+
 class CutOff(Downloads):
     PIECES = ("Test Show Episode 2.mp4.part", "Test Show Episode 2.mp4.part-Frag7", "Test Show Episode 2.mp4.part-Frag8.part",
               "Test Show Episode 2.mp4.ytdl", "Test Show Episode 2.vtt")

@@ -257,6 +257,16 @@ class ApiValidationTests(unittest.TestCase):
     def test_the_phone_door_lets_idle_connections_go(self):
         self.assertEqual(server.RemoteHandler.timeout, 60)
 
+    def test_episode_pictures_without_a_name_are_404(self):
+        # M1: the guard said "/epimgs/", so "/epimg/" reached EPIMGS / None (a 500).
+        self.assertEqual(self.get("/epimg/")[0], 404)
+        self.assertEqual(self.get("/epimg/D:x.jpg")[0], 404)
+        for bad in ("/epimg/", "/img/..", "/img/.", "/img/a\\b.jpg", "/fonts/"):
+            self.assertIsNone(server.file_name(bad), bad)
+
+    def test_every_connection_lets_go_when_idle(self):
+        self.assertEqual(server.Handler.timeout, 60)  # M4: the PC's own door too
+
     def test_peer_sync_toggle_requires_boolean_on(self):
         for bad in (b'{"op":"sync"}', b'{"op":"sync","on":"yes"}', b'{"op":"sync","on":1}'):
             status, payload = self.post("/api/peer", bad)

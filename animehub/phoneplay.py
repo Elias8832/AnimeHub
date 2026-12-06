@@ -14,12 +14,13 @@ import mimetypes
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import threading
 import time
 import uuid
 from urllib.parse import quote, urljoin, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from . import anicli, database, library, player, prepare, settings, skips, streaming, subtitles, system, util
 from .config import config
@@ -79,7 +80,16 @@ def file_subtitle(ep_id, version, n):
     if not 0 <= n < len(subs):
         return None
     with open(subs[n], "rb") as f:
-        return to_vtt(f.read(SUB_MAX).decode("utf-8-sig", "replace"), subs[n].suffix)
+        return to_vtt(_sub_text(f.read(SUB_MAX)), subs[n].suffix)
+
+
+def _sub_text(raw):
+    """Subtitle bytes as text: UTF-8, UTF-16 or CP1252 (subtitles.py's
+    rules), so an old Windows .srt reads cleanly too."""
+    try:
+        return subtitles.decode_subtitle_bytes(raw)
+    except subtitles.SubtitleError:
+        return bytes(raw or b"").decode("utf-8-sig", "replace")
 
 
 def _phone_sub_tracks(ep_id, builtin_tracks):
@@ -176,7 +186,9 @@ def report(ep_id, position, duration, ended=False, stop=False):
         # Something started on the PC after the phone did: the PC wins.
         out["stopped"] = "Playing on the PC now."
         stop = True
-    if position > 0 or duration > 0:
+    # Only the session that still owns playback writes the resume point: a
+    # stale tab, or a late stop after the end, can't move it back.
+    if mine and (position > 0 or duration > 0):
         player.save_position(ep_id, position, duration)
     if (ended or stop) and mine:
         done = ended or bool(duration and duration - position <= 3)
@@ -192,6 +204,8 @@ def report(ep_id, position, duration, ended=False, stop=False):
                 nxt = None
             if nxt and nxt.get("id"):
                 out["next"] = {k: nxt.get(k) for k in ("id", "source", "label", "show")}
+                # The AniSkip answer goes on to the next episode, as mpv's does.
+                player.carry_aniskip(ep_id, nxt["id"])
                 # The card's words, the same for a file and an online episode
                 # (the franchise page's label already holds the show's name).
                 s2, ep2 = library.episode_by_id(nxt["id"])
@@ -256,6 +270,8 @@ def byte_range(header, size):
     unit, _, spec = header.partition("=")
     if unit.strip().lower() != "bytes" or "," in spec:
         return None
+    if size <= 0:
+        return "bad"  # an empty file has no byte to send
     a, _, b = spec.strip().partition("-")
     try:
         if not a:  # the last n bytes
@@ -311,7 +327,8 @@ def player_args(lines):
     subs = []
     for x in lines:
         if x.startswith("--sub-file="):
-            subs += [u for u in re.split(r"(?<!\\):(?=https?://)", x.split("=", 1)[1]) if u]
+            subs += [u for u in (p.strip() for p in re.split(r"(?<!\\):(?=https?://)", x.split("=", 1)[1]))
+                     if u and _URL_RE.match(u)]
         elif x.startswith("--audio-file="):
             v = x.split("=", 1)[1].strip()
             if _URL_RE.match(v):
@@ -339,6 +356,7 @@ def _run_capture(link, token, mode):
     script = prepare.player_script("anicli-mpv-phone.sh", CAPTURE_SH)
     if not script:
         return None, "ani-cli can't be given the hub's player here (a space in the data folder's path)."
+    _sweep_once()
     folder = config.DATA / "phone" / uuid.uuid4().hex
     folder.mkdir(parents=True)
     out = folder / "args"
@@ -373,7 +391,37 @@ def _run_capture(link, token, mode):
             text = ""
         return None, anicli.anicli_message(text) or "ani-cli found nothing to play"
     finally:
+        _remove_dir(folder)
+
+
+_swept = []  # whether the folders a hub that quit left behind are gone
+
+
+def _sweep_once():
+    """The first capture of this run clears <DATA>/phone of the folders an
+    earlier hub left behind (killed mid-capture), as prepare.py does."""
+    with _lock:
+        if _swept:
+            return
+        _swept.append(1)
+        shutil.rmtree(config.DATA / "phone", ignore_errors=True)
+
+
+def _remove_dir(folder):
+    """Remove a capture folder. Windows: ani-cli's shell may hold a file a
+    moment after it ends, so it tries a few times."""
+    for _ in range(10 if system.WINDOWS else 1):
         shutil.rmtree(folder, ignore_errors=True)
+        if not folder.exists():
+            return
+        time.sleep(0.1)
+
+
+def _relist(mid):
+    try:
+        streaming.relist(mid)
+    except Exception as exc:
+        util.log("phone sub/dub relist: %s" % exc)
 
 
 def start_online(ep_id, mode=None, from_start=False, at=None, switch=False, rematched=False):
@@ -427,9 +475,14 @@ def start_online(ep_id, mode=None, from_start=False, at=None, switch=False, rema
         note = f"{code} isn't dubbed yet — playing it subbed."
     if got and switch and play_mode != link["mode"]:
         streaming.stream_set_mode(mid, play_mode)  # the pick sticks, as on the PC
+        # The episode list in the new language, as the PC's switch does.
+        threading.Thread(target=_relist, args=(mid,), daemon=True).start()
     if not got:
         util.log("phone stream %s failed: %s" % (ep_id, msg_text))
         return anicli.error_dict(msg, streaming.friendly_stream_error(msg_text, code))
+    if not relay_may_fetch(got["url"], got["url"]) or _inside(urlparse(got["url"]).hostname):
+        util.log("phone stream %s refused url: %s" % (ep_id, got["url"]))
+        return {"error": "Refused stream address."}
     with database.db() as c:
         # Identity stamp (TODO 25), as start_stream does.
         c.execute("INSERT INTO episodes(id,show_id,label) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE"
@@ -437,6 +490,9 @@ def start_online(ep_id, mode=None, from_start=False, at=None, switch=False, rema
     tok = secrets.token_urlsafe(16)
     now = time.time()
     audio = got.get("audio") or ""
+    if audio and not relay_may_fetch(got["url"], audio):
+        audio = ""
+    safe_subs = [u for u in got["subs"] if relay_may_fetch(got["url"], u)]
     is_hls = bool(got.get("hls") or audio or _looks_hls(got["url"]))
     allowed = {got["url"]}
     playlists = set()
@@ -449,13 +505,13 @@ def start_online(ep_id, mode=None, from_start=False, at=None, switch=False, rema
         for k in [k for k, v in _links.items() if now - v["ts"] > LINK_TTL]:
             _links.pop(k, None)
         _links[tok] = {"ep_id": ep_id, "url": got["url"], "referrer": got["referrer"],
-                       "origin": got.get("origin") or "", "audio": audio, "subs": got["subs"],
+                       "origin": got.get("origin") or "", "audio": audio, "subs": safe_subs,
                        "allowed": allowed, "playlists": playlists, "ts": now}
     _begin(ep_id, 0, s["title"], label)
     builtin = [{"url": f"/api/phone/sub/{tok}/{i}",
                 "label": f"English {i + 1}" if i else "English",
                 "lang": "en", "custom": False, "delay": 0.0}
-               for i in range(len(got["subs"]))]
+               for i in range(len(safe_subs))]
     sub_urls, sub_tracks = _phone_sub_tracks(ep_id, builtin)
     src = relay_url(tok, MASTER_KEY) if audio else relay_url(tok, got["url"])
     out = {"ok": True, "id": ep_id, "src": src, "hls": is_hls,
@@ -485,17 +541,45 @@ def _link(tok):
         return L
 
 
+def _is_internal_ip(addr):
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return (addr.is_loopback or addr.is_private or addr.is_link_local
+            or addr.is_reserved or addr.is_unspecified or addr.is_multicast)
+
+
 def _inside(host):
     """A host name that means this PC or the home network: localhost, or a
-    loopback, private, link-local or reserved address."""
+    loopback, private, link-local or reserved address (literal or via DNS)."""
     host = (host or "").lower().rstrip(".")
-    if host == "localhost" or host.endswith(".localhost"):
+    if not host or host == "localhost" or host.endswith(".localhost"):
         return True
     try:
-        a = ipaddress.ip_address(host)
+        return _is_internal_ip(ipaddress.ip_address(host))
     except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
         return False
-    return a.is_loopback or a.is_private or a.is_link_local or a.is_reserved or a.is_unspecified
+    for info in infos:
+        ip_str = info[4][0].split("%", 1)[0]
+        try:
+            if _is_internal_ip(ipaddress.ip_address(ip_str)):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _url_port(parsed):
+    try:
+        p = parsed.port
+    except ValueError:
+        return None
+    if p is not None:
+        return p
+    return 443 if parsed.scheme.lower() == "https" else 80
 
 
 def relay_may_fetch(base, url):
@@ -504,9 +588,14 @@ def relay_may_fetch(base, url):
     the playlist itself came from there: a site's playlist must not turn
     the relay into a way in to the hub's PC-only routes or the router."""
     u, b = urlparse(url), urlparse(base)
-    if u.scheme not in ("http", "https") or not u.hostname:
+    if u.scheme.lower() not in ("http", "https") or not u.hostname:
         return False
-    return not _inside(u.hostname) or (u.hostname or "").lower() == (b.hostname or "").lower()
+    if not _inside(u.hostname):
+        return True
+    if b.scheme.lower() not in ("http", "https") or not b.hostname:
+        return False
+    return ((u.hostname or "").lower().rstrip(".") == (b.hostname or "").lower().rstrip(".")
+            and _url_port(u) == _url_port(b))
 
 
 def master_playlist(tok, video_url, audio_url):
@@ -583,6 +672,45 @@ class RelayRefused(Exception):
     """Not a link ani-cli handed over for the phone (or it ran out)."""
 
 
+_REAL_URLOPEN = urlopen
+
+
+class _SafeRedirectHandler(HTTPRedirectHandler):
+    """Check every redirect target against `relay_may_fetch` before following."""
+
+    def __init__(self, base):
+        super().__init__()
+        self._base = base
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        loc = headers.get("location") or headers.get("uri")
+        if loc:
+            target = urljoin(req.full_url, loc.strip())
+            if not relay_may_fetch(self._base, target):
+                if fp is not None:
+                    fp.close()
+                raise RelayRefused(target)
+        return super().http_error_302(req, fp, code, msg, headers)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urljoin(req.full_url, newurl)
+        if not relay_may_fetch(self._base, target):
+            if fp is not None:
+                fp.close()
+            raise RelayRefused(target)
+        return super().redirect_request(req, fp, code, msg, headers, target)
+
+
+def _relay_open_url(base, req, timeout=20):
+    if not relay_may_fetch(base, req.full_url):
+        raise RelayRefused(req.full_url)
+    if urlopen is not _REAL_URLOPEN:
+        return urlopen(req, timeout=timeout)
+    return build_opener(_SafeRedirectHandler(base)).open(req, timeout=timeout)
+
+
 def _is_m3u8_head(data):
     return data.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"#EXTM3U")
 
@@ -595,8 +723,10 @@ def relay_open(tok, url, rng=None):
     if not L:
         raise RelayRefused(url)
     if url == MASTER_KEY and L.get("audio"):
+        if not relay_may_fetch(L["url"], L["url"]) or not relay_may_fetch(L["url"], L["audio"]):
+            raise RelayRefused(url)
         return "playlist", master_playlist(tok, L["url"], L["audio"])
-    if url not in L["allowed"]:
+    if url not in L["allowed"] or not relay_may_fetch(L["url"], url):
         raise RelayRefused(url)
     headers = {"User-Agent": UA}
     if L["referrer"]:
@@ -605,19 +735,14 @@ def relay_open(tok, url, rng=None):
         headers["Origin"] = L["origin"]
     if rng:
         headers["Range"] = rng
-    resp = urlopen(Request(url, headers=headers), timeout=20)
+    resp = _relay_open_url(L["url"], Request(url, headers=headers), timeout=20)
     ctype = (resp.headers.get("Content-Type") or "").lower()
-    if "mpegurl" in ctype or _looks_hls(url) or url in L.get("playlists", ()):
-        try:
-            body = resp.read(PLAYLIST_MAX)
-        finally:
-            resp.close()
-        if _is_m3u8_head(body):
-            return "playlist", rewrite_playlist(tok, resp.geturl() or url, body.decode("utf-8", "replace"))
-        return "bytes", body
-    if url == L["url"] and not rng and not ctype.startswith("video/"):
-        # Extensionless HLS URLs without --demuxer-lavf-format=hls (ani-cli omits
-        # it when --sub-file is set) may arrive with a generic Content-Type.
+    named = "mpegurl" in ctype or _looks_hls(url) or url in L.get("playlists", ())
+    # Extensionless HLS URLs without --demuxer-lavf-format=hls (ani-cli omits
+    # it when --sub-file is set) may arrive with a generic Content-Type.
+    if named or url == L["url"] and not rng and not ctype.startswith("video/"):
+        # Sniffed, not trusted: a "playlist" that turns out to be the video
+        # itself streams on whole instead of stopping at PLAYLIST_MAX.
         try:
             head = resp.read(16)
         except BaseException:
@@ -641,13 +766,16 @@ def subtitle(tok, n):
     L = _link(tok)
     if not L or not 0 <= n < len(L["subs"]):
         raise RelayRefused(n)
+    sub_url = L["subs"][n]
+    if not relay_may_fetch(L["url"], sub_url):
+        raise RelayRefused(sub_url)
     headers = {"User-Agent": UA}
     if L["referrer"]:
         headers["Referer"] = L["referrer"]
     if L.get("origin"):
         headers["Origin"] = L["origin"]
-    with urlopen(Request(L["subs"][n], headers=headers), timeout=20) as r:
-        text = r.read(PLAYLIST_MAX).decode("utf-8-sig", "replace")
+    with _relay_open_url(L["url"], Request(sub_url, headers=headers), timeout=20) as r:
+        text = _sub_text(r.read(PLAYLIST_MAX))
     return to_vtt(text)
 
 

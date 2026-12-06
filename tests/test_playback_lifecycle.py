@@ -230,7 +230,7 @@ class NaturalEndTests(LifecycleBase):
         with patch.object(player, "mpv_ipc", side_effect=fake_ipc), \
                 patch.object(player, "autoplay_next") as auto:
             player.watch_process(proc, "ep1", sock)
-        auto.assert_called_once_with("ep1", 2)
+        auto.assert_called_once_with("ep1", 2, expected_gen=player.play_gen())
 
     def test_episode_picked_in_mpv_starts_after_it_quits(self):
         """Decision 52: the Episodes list quits mpv with the id in a file.
@@ -313,6 +313,20 @@ class NaturalEndTests(LifecycleBase):
 
         self.assertEqual(thumbs(False), ["/epimg/1.jpg", "/epimg/2.jpg", "/epimg/3.jpg"])
         self.assertEqual(thumbs(True), ["/epimg/1.jpg", "/epimg/2.jpg", None])
+
+    def test_hide_spoilers_keeps_current_online_episode_on_hybrid_slot(self):
+        """A slot with both local and online ids keeps its own title/thumb when
+        played online (`pid == ep_id` even though `x["id"]` is the local id)."""
+        slots = [{"id": "loc1", "number": 1, "title": "E1", "thumb": "/epimg/1.jpg", "watched": True, "local": True, "online": {"id": "stream:7:1"}},
+                 {"id": "loc2", "number": 2, "title": "Now Playing", "thumb": "/epimg/2.jpg", "watched": False, "local": True, "online": {"id": "stream:7:2"}},
+                 {"id": "loc3", "number": 3, "title": "Spoiler", "thumb": "/epimg/3.jpg", "watched": False, "local": True, "online": {"id": "stream:7:3"}}]
+        page = {"entries": [{"id": 7, "slots": slots, "online": {"available": True}}]}
+        with patch.object(player, "entry_of_episode", return_value=(7, 2)), \
+                patch.object(player.pages, "franchise_view", return_value=page), \
+                patch.object(player.settings, "automation_enabled", return_value=True):
+            menu = player.episode_menu("stream:7:2")
+        self.assertEqual([x["title"] for x in menu], ["E1", "Now Playing", None])
+        self.assertEqual([x["thumb"] for x in menu], ["/epimg/1.jpg", "/epimg/2.jpg", None])
 
     def test_sleep_timer_outlives_the_episode(self):
         """Decision 53: each episode is its own mpv, so the hub keeps the time."""
@@ -734,7 +748,7 @@ class SwitchTakeoverTests(LifecycleBase):
         watched, position, duration, _ = row("e1", self.db)
         self.assertEqual(watched, 1)  # tracked to its end after the restore
         self.assertEqual(position, 1439.0)
-        auto.assert_called_once_with("e1", 0)
+        auto.assert_called_once_with("e1", 0, expected_gen=player.play_gen())
 
 
 class PrematureCutoffTests(LifecycleBase):
@@ -783,7 +797,10 @@ class PrematureCutoffTests(LifecycleBase):
                 "stream:141391:1", 618.3, 1429.5,
                 eof={"reason": "eof", "pos": 619.7, "dur": 1429.5},
             )
-        start.assert_called_once_with("stream:141391:1", cold=True)
+        start.assert_called_once_with(
+            "stream:141391:1", cold=True,
+            start=619.7 - player.RECONNECT_REWIND, expected_gen=player.play_gen(),
+        )
         self.assertIn("reconnecting", streaming._session_notice["msg"].lower())
         self.assertIsNone(player._session_error["error"])
         _, pos, dur, _ = row("stream:141391:1", self.db)
@@ -820,8 +837,154 @@ class PrematureCutoffTests(LifecycleBase):
                 patch.object(player, "autoplay_next") as auto:
             self._run_watch("stream:141391:1", 1428.0, 1429.5, eof={"reason": "eof", "pos": 1429.4, "dur": 1429.5})
         start.assert_not_called()
-        auto.assert_called_once_with("stream:141391:1", 0)
+        auto.assert_called_once_with("stream:141391:1", 0, expected_gen=player.play_gen())
         self.assertIsNone(player._session_error["error"])
+
+    def test_fast_speed_natural_eof_marks_watched_and_autoplays(self):
+        """At 2x-4x speed the last 2s poll can sit >3s before EOF; skip-credits.lua's
+        exact EOF position still marks watched and triggers autoplay (H11)."""
+        with patch.object(player.settings, "site_ok", return_value=True), \
+                patch.object(streaming, "start_stream") as start, \
+                patch.object(player, "autoplay_next") as auto:
+            self._run_watch("stream:141391:1", 1422.0, 1429.5, eof={"reason": "eof", "pos": 1429.4, "dur": 1429.5})
+        start.assert_not_called()
+        auto.assert_called_once_with("stream:141391:1", 0, expected_gen=player.play_gen())
+        watched, pos, _, _ = row("stream:141391:1", self.db)
+        self.assertEqual(watched, 1)
+        self.assertAlmostEqual(pos, 1429.4, places=1)
+
+    def test_stream_error_past_90_percent_does_not_mark_watched_and_reconnects(self):
+        """An HLS error >=90% must NOT call finish_episode (watched/thumb/sync/popup)
+        and must reconnect with an explicit start override (H11)."""
+        with patch.object(player.settings, "site_ok", return_value=True), \
+                patch.object(streaming, "start_stream", return_value={"ok": True}) as start, \
+                patch.object(player, "clear_thumb_cache") as clear_thumbs, \
+                patch.object(player, "finish_episode") as fin:
+            self._run_watch(
+                "stream:141391:1", 1350.0, 1440.0,
+                eof={"reason": "error", "pos": 1350.0, "dur": 1440.0},
+            )
+        fin.assert_not_called()
+        clear_thumbs.assert_not_called()
+        start.assert_called_once_with(
+            "stream:141391:1", cold=True,
+            start=1350.0 - player.RECONNECT_REWIND, expected_gen=player.play_gen(),
+        )
+        # Explicit start override bypasses resume_seconds()'s >=92% watched restart rule.
+        self.seed("stream:141391:2", watched=1, position=1350.0, duration=1440.0)
+        self.assertEqual(player.start_args("stream:141391:2", start=1347.0), ["--start=1347.00"])
+
+    def test_long_movie_cutoff_past_90_percent_reconnects_instead_of_marking_watched(self):
+        """A 90-min movie dropping with >90s left (e.g. 5000/5400s = 92.6%) is
+        premature and reconnects without falsely marking watched (H11)."""
+        with patch.object(player.settings, "site_ok", return_value=True), \
+                patch.object(streaming, "start_stream", return_value={"ok": True}) as start, \
+                patch.object(player, "finish_episode") as fin:
+            self._run_watch(
+                "stream:141391:1", 5000.0, 5400.0,
+                eof={"reason": "eof", "pos": 5000.0, "dur": 5400.0},
+            )
+        fin.assert_not_called()
+        start.assert_called_once_with(
+            "stream:141391:1", cold=True,
+            start=5000.0 - player.RECONNECT_REWIND, expected_gen=player.play_gen(),
+        )
+
+    def test_delayed_autoplay_and_reconnect_abort_when_play_gen_advanced(self):
+        """A newer start_play/start_stream bumps _play_gen so delayed autoplay,
+        episode pick, or premature-exit reconnect aborts instead of killing it (H13)."""
+        old_gen = player.play_gen()
+        player._bump_play_gen()
+        with patch.object(player, "start_play") as play, \
+                patch.object(streaming, "start_stream") as stream:
+            player._chain_to("ep1", {"id": "ep2", "source": "local"}, 0, expected_gen=old_gen)
+            player.autoplay_next("ep1", 0, expected_gen=old_gen)
+            player._handle_premature_exit(
+                "stream:141391:1", 600.0, 1440.0, 0, True,
+                {"reason": "eof", "pos": 600.0, "dur": 1440.0}, expected_gen=old_gen,
+            )
+        play.assert_not_called()
+        stream.assert_not_called()
+        self.assertIsNone(player._session_error["error"])
+
+    def test_start_stream_releases_launch_lock_across_prepare_go_and_aborts_if_superseded(self):
+        """prepare.go() may sleep up to SHOW_WAIT; _launch_lock must stay free so
+        another play click isn't blocked, and if superseded the stale prep is ended (H13)."""
+        link = {"media_id": 900, "query": "Q", "title": "Q", "idx": 1, "mode": "sub",
+                "episodes": ["1"], "episodes_ts": 9e9}
+        ep = {"id": "stream:900:1", "number": 1}
+        show = {"id": "aid:900", "title": "Q", "seasons": [{"label": "Episodes", "episodes": [ep]}]}
+        slot = {"proc": Mock(hub_pty=None, hub_retired=False), "dir": Path(self.directory.name),
+                "err": Path(self.directory.name) / "err.log", "sock": "/tmp/s"}
+        lock_was_free = []
+
+        def fake_go(prep, flags):
+            acquired = player._launch_lock.acquire(blocking=False)
+            lock_was_free.append(acquired)
+            if acquired:
+                player._launch_lock.release()
+            # Simulate a newer user click launching during SHOW_WAIT.
+            player._bump_play_gen()
+            return True
+
+        with patch.object(system, "find_program", return_value="/x/mpv"), \
+                patch.object(streaming, "stream_autolink", return_value=link), \
+                patch.object(library, "episode_by_id", return_value=(show, ep)), \
+                patch.object(player.prepare, "take", return_value=slot), \
+                patch.object(player.prepare, "go", side_effect=fake_go), \
+                patch.object(player.prepare, "end") as end_prep, \
+                patch.object(player, "watch_process") as watch:
+            res = streaming.start_stream("stream:900:1")
+        self.assertEqual(lock_was_free, [True])
+        self.assertTrue(res.get("aborted"))
+        end_prep.assert_called_once_with(slot)
+        watch.assert_not_called()
+
+    def test_custom_sub_switch_to_zero_delay_and_live_attach_locking(self):
+        """M10: switching to a 0.0s custom sub resets sub-delay to 0.0; live attach
+        registers in custom_subs before sub-add and rolls back on IPC failure."""
+        p1 = str(Path(self.directory.name) / "a.srt")
+        p2 = str(Path(self.directory.name) / "b.srt")
+        k1 = player._sub_path_keys(p1)
+        k2 = player._sub_path_keys(p2)
+        state = {
+            "map": {**{k: "sub1" for k in k1}, **{k: "sub2" for k in k2}},
+            "seen_ext": set(k1) | set(k2),
+            "delays": {"sub1": 2.5, "sub2": 0.0},
+            "active": "sub1",
+        }
+        tlist = [{"id": 2, "type": "sub", "external": True, "external-filename": p2, "selected": True}]
+        cmds = []
+        with patch.object(player, "mpv_ipc", side_effect=lambda s, c: cmds.append(c) or {"error": "success"}), \
+                patch.object(player.subtitles, "set_delay") as set_delay:
+            player.follow_custom_subs("/tmp/s", "ep1", state, tlist, 2.5)
+        self.assertIn(["set_property", "sub-delay", 0.0], cmds)
+        set_delay.assert_not_called()
+        self.assertEqual(state["delays"]["sub2"], 0.0)
+
+        # attach_live_sub registers before sub-add and rolls back if mpv_ipc fails.
+        cstate = {"map": {}, "seen_ext": set(), "delays": {}, "active": "prev"}
+        self.register("stream:10:1", Mock(hub_pty=None, hub_retired=False))
+        with player._active_lock:
+            player._active["stream:10:1"].update(sock="/tmp/s", custom_subs=cstate)
+        sub_p = Path(self.directory.name) / "c.srt"
+        sub_p.write_text("1\n00:00:01,000 --> 00:00:02,000\nhi\n", encoding="utf-8")
+        seen_during_ipc = []
+
+        def ipc_check(sock, cmd):
+            if cmd[0] == "sub-add":
+                seen_during_ipc.append(bool(cstate["seen_ext"]))
+                raise OSError("gone")
+            return {"error": "success"}
+
+        with patch.object(player.subtitles, "file_path", return_value=sub_p), \
+                patch.object(player, "mpv_ipc", side_effect=ipc_check):
+            ok = player.attach_live_sub("aid:10:1", {"id": "sub3", "label": "Eng", "lang": "en", "delay": 0.0})
+        self.assertFalse(ok)
+        self.assertEqual(seen_during_ipc, [True])  # registered before sub-add
+        self.assertEqual(cstate["map"], {})
+        self.assertEqual(cstate["seen_ext"], set())
+        self.assertEqual(cstate["active"], "prev")
 
     def test_local_file_premature_eof_explains_without_restarting(self):
         with patch.object(player, "start_play") as start:

@@ -805,6 +805,31 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class SubFontConf(unittest.TestCase):
+    def test_players_starting_at_once_share_no_temp_file(self):
+        conf = config.DATA / "mpv-sub.conf"
+        conf.unlink(missing_ok=True)
+        errors, values = [], ["lexend", "atkinson"]
+        local = threading.local()
+
+        def run(i):
+            try:
+                local.font = values[i % 2]
+                for _ in range(20):
+                    settings._sub_font_flags()
+            except Exception as e:  # pragma: no cover - the failure shows here
+                errors.append(e)
+        with patch.object(settings, "sub_font", side_effect=lambda: getattr(local, "font", "own")):
+            threads = [threading.Thread(target=run, args=(i,)) for i in range(6)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(10)
+        self.assertEqual(errors, [])
+        self.assertIn("sub-font=", conf.read_text(encoding="utf-8"))
+        self.assertEqual([p.name for p in conf.parent.iterdir() if p.name.endswith(".part")], [])
+
+
 class MpvVersion(unittest.TestCase):
     """The tour's last page says "mpv 0.41.0 found" (additive `mpv_version`)."""
     def test_reads_the_first_line(self):

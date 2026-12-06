@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -34,6 +35,7 @@ MIN_VALID_SCAN = 10
 scan_state = {"state": "ok", "walk_errors": 0, "root": "ok",
               # extra folders (Decision 42): number -> "ok" / "missing"
               "extra": {}}
+_scan_lock = threading.Lock()
 
 
 EXTRA_REL = re.compile(r"^@(\d+)/(.*)$", re.S)
@@ -228,20 +230,29 @@ def _library_sig(root, seen, real_roots):
 
 
 def scan_library():
-    if config.LIBRARY is not None and config.LIBRARY.is_dir():
-        seen, real_roots = set(), _real_roots()
-        sig = tuple(_library_sig(r, seen, real_roots) if r.is_dir() else (str(r), None) for _, r in roots())
-        if sig == _scan_memo["sig"]:
-            scan_state.update(_scan_memo["state"])
-            stored_root = settings.get_setting("library_root")
-            scan_state["root"] = "changed" if stored_root and stored_root != str(config.LIBRARY) else "ok"
-            return json.loads(_scan_memo["json"])
-        shows = _scan_library()
-        _scan_memo.update(sig=sig, json=json.dumps(shows), state=dict(scan_state))
-        lengths.scan_done(ep["rel"] for s in shows for ep in eps_of(s))
+    with _scan_lock:
+        if config.LIBRARY is not None and config.LIBRARY.is_dir():
+            seen, real_roots = set(), _real_roots()
+            sig = tuple(_library_sig(r, seen, real_roots) if r.is_dir() else (str(r), None) for _, r in roots())
+            if sig == _scan_memo["sig"]:
+                st = dict(_scan_memo["state"])
+                st["extra"] = dict(st.get("extra") or {})
+                stored_root = settings.get_setting("library_root")
+                st["root"] = "changed" if stored_root and stored_root != str(config.LIBRARY) else "ok"
+                scan_state.clear()
+                scan_state.update(st)
+                return json.loads(_scan_memo["json"])
+            shows, st = _scan_library_with_state()
+            scan_state.clear()
+            scan_state.update(st)
+            _scan_memo.update(sig=sig, json=json.dumps(shows), state={**st, "extra": dict(st["extra"])})
+            lengths.scan_done(ep["rel"] for s in shows for ep in eps_of(s))
+            return shows
+        _scan_memo["sig"] = None
+        shows, st = _scan_library_with_state()
+        scan_state.clear()
+        scan_state.update(st)
         return shows
-    _scan_memo["sig"] = None
-    return _scan_library()
 
 
 def _season_label(season):
@@ -314,27 +325,35 @@ def _add_episodes(sea, videos, rel, prefix, overrides):
 
 
 def _scan_library():
+    shows, st = _scan_library_with_state()
+    with _scan_lock:
+        scan_state.clear()
+        scan_state.update(st)
+    return shows
+
+
+def _scan_library_with_state():
     shows = {}
-    scan_state.update(state="ok", walk_errors=0, root="ok", extra={})
+    state = {"state": "ok", "walk_errors": 0, "root": "ok", "extra": {}}
     if config.LIBRARY is None:
         # No library configured (PLAN v0.1 config work): a readable state,
         # not a traceback — the UI explains how to configure one.
-        scan_state["state"] = "unconfigured"
-        return []
+        state["state"] = "unconfigured"
+        return [], state
     if not config.LIBRARY.is_dir():
-        scan_state["state"] = "missing"
-        return []
+        state["state"] = "missing"
+        return [], state
     stored_root = settings.get_setting("library_root")
     if stored_root and stored_root != str(config.LIBRARY):
         # Root-aware identity (Decision 23.7): the database was indexed under
         # a different root. Flag it — the config flow (step 3) must adopt a
         # root explicitly; a scan never silently tombstones the old one.
-        scan_state["root"] = "changed"
+        state["root"] = "changed"
 
     overrides = episode_overrides()
 
     def walk_error(err):
-        scan_state["walk_errors"] += 1
+        state["walk_errors"] += 1
 
     seen, real_roots = set(), _real_roots()  # see _follow
     for prefix, root in roots():
@@ -342,7 +361,7 @@ def _scan_library():
             # An extra folder (Decision 42): a missing one is a state, not
             # an empty folder — merge_db writes no tombstones meanwhile.
             ok = root.is_dir()
-            scan_state["extra"][prefix[1:-1]] = "ok" if ok else "missing"
+            state["extra"][prefix[1:-1]] = "ok" if ok else "missing"
             if not ok:
                 continue
         for dirpath, dirnames, filenames in os.walk(root, onerror=walk_error, followlinks=True):
@@ -462,14 +481,14 @@ def _scan_library():
                 for ep in sea["episodes"]:
                     ep.pop("guessed", None)
     show_list.sort(key=lambda x: (x["collection"] or x["title"]).lower())
-    if scan_state["walk_errors"]:
-        scan_state["state"] = "partial"
+    if state["walk_errors"]:
+        state["state"] = "partial"
     elif stored_root is None and show_list:
         # First clean scan of a root on a database that never recorded one
         # (fresh install configured after migration 3 ran): record it, or
         # the changed-root guard (Decision 23.7) could never arm.
         settings.set_setting("library_root", str(config.LIBRARY))
-    return show_list
+    return show_list, state
 
 
 def eps_of(show):
@@ -530,7 +549,10 @@ def merge_db(scan):
         # step 3). A missing root simply produces an empty scan, which the
         # MIN_VALID_SCAN floor already shields.
         # An unplugged extra folder (Decision 42) holds its shows' rows too.
-        if scan_state.get("root") != "changed" and "missing" not in scan_state.get("extra", {}).values():
+        with _scan_lock:
+            root_st = scan_state.get("root")
+            extra_st = dict(scan_state.get("extra") or {})
+        if root_st != "changed" and "missing" not in extra_st.values():
             now = util.utc_stamp()
             gone_shows = set(meta) - {s["id"] for s in scan}
             with database.db() as c:

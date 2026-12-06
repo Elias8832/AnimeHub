@@ -31,6 +31,10 @@ coverImage{extraLarge color} bannerImage"""
 
 _lock = threading.Lock()
 _building = False
+_failed_at = 0.0
+# After a failed build, no new one for this long: every page poll would
+# otherwise ask AniList again straight away.
+COOLDOWN = 60
 
 
 def _cache_path():
@@ -105,27 +109,29 @@ def _write_cache(payload):
 
 
 @anilist.background_work
-def _build(seeds, key):
-    global _building
+def _build(seeds, key, account=None):
+    global _building, _failed_at
     try:
         res = anilist.anilist_request({"query": build_query(seeds)})
         if res.get("errors") and not res.get("data"):
             raise RuntimeError(anilist._graphql_error_msg(res))
-        _write_cache({"key": key, "ts": time.time(), "items": merge(seeds, res.get("data"))})
+        _write_cache({"key": key, "ts": time.time(), "account_id": account, "items": merge(seeds, res.get("data"))})
+        _failed_at = 0.0
     except Exception as e:
+        _failed_at = time.time()
         util.log("Recommendations not built: %s" % e)
     finally:
         with _lock:
             _building = False
 
 
-def _start(seeds, key):
+def _start(seeds, key, account=None):
     global _building
     with _lock:
-        if _building:
+        if _building or time.time() - _failed_at < COOLDOWN:
             return
         _building = True
-    threading.Thread(target=_build, args=(seeds, key), daemon=True).start()
+    threading.Thread(target=_build, args=(seeds, key, account), daemon=True).start()
 
 
 def recommendations(limit=KEEP):
@@ -140,10 +146,12 @@ def recommendations(limit=KEEP):
     seeds = _seeds(data)
     if not seeds:
         return {"state": "none", "items": []}
-    key, cached = _seed_key(seeds), _read_cache()
+    key, cached, account = _seed_key(seeds), _read_cache(), anilist.account_id()
+    if cached and cached.get("account_id") != account:
+        cached = None  # another account's picks: never shown to this one
     fresh = cached and cached.get("key") == key and time.time() - cached.get("ts", 0) < TTL
     if not fresh:
-        _start(seeds, key)
+        _start(seeds, key, account)
     if not cached:
         return {"state": "loading", "items": []}
     listed = {e["id"] for e in data.get("entries") or []}

@@ -231,6 +231,59 @@ class PerReleaseFeatureTests(unittest.TestCase):
         self.assertEqual(by, {154587: (28, "installed", "frieren"), 182255: (10, "installed", "frieren")})
         self.assertEqual(spine["untracked"], [])
 
+    def test_online_extra_provider_episode_within_slack_syncs_and_completes(self):
+        """H12: streaming._count_fits accepts +1/+10% extra integer episodes
+        (e.g. 13 for a 12-ep release); episodes 1..12 must pass unit_fits so
+        AniList sync and completion popups keep working while ep 13 stays playable."""
+        from animehub import streaming
+        m = {"id": 500, "status": "FINISHED", "episodes": 12}
+        ep_tokens = [str(n) for n in range(1, 14)]  # 13 eps for a 12-ep release
+        self.assertTrue(streaming._count_fits(ep_tokens, m))
+        link = {"media_id": 500, "episodes": ep_tokens, "meta": {"episodes": 12, "title": "Show 500"},
+                "title": "Show 500", "query": "Show 500", "mode": "sub", "episodes_ts": 0}
+        rows = {f"stream:500:{n}": (1, 1400, 1440, "2026-10-20 10:00:00") for n in range(1, 13)}
+        show = streaming._stream_show(link, rows)
+        # Episode 13 stays playable in the show's episode list.
+        self.assertEqual(len(show["seasons"][0]["episodes"]), 13)
+        units = mapping.release_units(streaming.trackable(show))
+        self.assertEqual(len(units), 1)
+        self.assertEqual([n for _, n in units[0]["eps"]], list(range(1, 13)))
+        self.assertTrue(mapping.unit_fits(units[0], 12))
+        # AniList progress sync and completion popup both work for ep 12.
+        fired = []
+        ep12 = show["seasons"][0]["episodes"][11]
+        with self.cached([{"id": 500, "progress": 11, "episodes": 12, "title": "Show 500"}]), \
+                patch.object(library, "episode_by_id", return_value=(show, ep12)), \
+                patch.object(progress, "_completion_event", lambda mid, title: fired.append((mid, title))):
+            settings.set_automation("auto_progress_sync", True)
+            progress.auto_track_after_play("stream:500:12")
+            progress.completion_for_episode("stream:500:12")
+        self.assertEqual(self.payloads(), [(500, {"progress": 12})])
+        self.assertEqual(fired, [(500, "Show 500")])
+
+        # Merged-season listing far past slack (24 eps for a 12-ep release) still fails unit_fits.
+        merged_link = dict(link, episodes=[str(n) for n in range(1, 25)])
+        merged_show = streaming._stream_show(merged_link, {})
+        merged_units = mapping.release_units(streaming.trackable(merged_show))
+        self.assertFalse(mapping.unit_fits(merged_units[0], 12))
+
+    def test_release_units_caps_extra_stream_slot_even_with_open_range(self):
+        """H12: even when a caller (e.g. franchise-page mark watched) passes an
+        open range (last_ep=None), an extra stream: ep within slack is excluded
+        from the unit while an extra local file still fails unit_fits."""
+        hybrid_eps = [{"id": f"loc-{n}", "number": n, "watched": True} for n in range(1, 13)] + [
+            {"id": "stream:500:13", "number": 13, "watched": False}
+        ]
+        hybrid = {"seasons": [{"episodes": hybrid_eps, "releases": [rng(500, total=12)]}]}
+        hu = mapping.release_units(hybrid)
+        self.assertEqual([n for _, n in hu[0]["eps"]], list(range(1, 13)))
+        self.assertTrue(mapping.unit_fits(hu[0], 12))
+
+        local_extra = folder([season(1, "Season 1", range(1, 14), releases=[rng(500, total=12)])], aid=500)
+        lu = mapping.release_units(local_extra)
+        self.assertEqual(len(lu[0]["eps"]), 13)
+        self.assertFalse(mapping.unit_fits(lu[0], 12))
+
 
 if __name__ == "__main__":
     unittest.main()

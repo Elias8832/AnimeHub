@@ -196,7 +196,7 @@ body.srch .search{background:var(--glass-h);color:var(--ink-2)} /* the palette o
 /* the keys sheet (? anywhere, Decision 84): a full-screen cheat sheet over the blurred page */
 #keys{position:fixed;inset:0;z-index:58;display:none;overflow-y:auto;overscroll-behavior:contain;background:radial-gradient(120% 90% at 0 0,color-mix(in srgb,var(--accent) 9%,transparent),transparent 60%),rgba(8,9,11,.72);backdrop-filter:blur(24px) saturate(1.1)}
 #keys:not(:empty){display:block}
-#keys.in{animation:fadein .2s both}#keys.leave{animation:fadeout .18s both;pointer-events:none}
+#keys:focus{outline:none}#keys.in{animation:fadein .2s both}#keys.leave{animation:fadeout .18s both;pointer-events:none}
 .kbox{max-width:1560px;margin:0 auto;padding:clamp(40px,8vh,84px) 64px 80px}
 .kbox header{display:flex;align-items:flex-end;flex-wrap:wrap;gap:12px 26px}
 .kbox h1{font:700 clamp(64px,8vw,112px)/.82 var(--display);text-transform:uppercase;color:var(--ink);margin:0}
@@ -376,7 +376,7 @@ button.kn{cursor:pointer}button.kn:hover{color:var(--ink)}
 .cont{--h:220;position:relative;scroll-snap-align:start;aspect-ratio:16/9;border-radius:var(--r-l);padding:16px 18px;display:flex;flex-direction:column;justify-content:space-between;text-align:left;overflow:hidden;background:hsl(var(--h) 22% 16%);box-shadow:0 0 0 1px rgba(255,255,255,.08) inset,0 12px 26px -18px #000;transition:transform .4s var(--ease),box-shadow .4s var(--ease);scroll-margin:0 24px}
 .cont:before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.05) 30%,rgba(0,0,0,.86));z-index:1}
 .cont:after{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;opacity:0;transition:opacity .3s;background:radial-gradient(300px circle at var(--mx,50%) var(--my,30%),rgba(255,255,255,.16),transparent 60%);mix-blend-mode:soft-light}
-.cont>*:not(.cbg){position:relative;z-index:3}
+.cont>:nth-child(n){position:relative;z-index:3}
 .cont:hover{transform:translateY(-5px) scale(1.012);box-shadow:0 0 0 1px rgba(255,255,255,.14) inset,0 30px 40px -22px #000}
 .cont:hover:after{opacity:1}
 .cont h3{font-size:22px;font-weight:650;letter-spacing:-.022em;line-height:1.15;color:#fff;margin-bottom:6px;text-shadow:0 2px 18px rgba(0,0,0,.6)}
@@ -709,7 +709,7 @@ code{background:var(--s2);padding:1px 6px;border-radius:6px;font:400 13px var(--
 .chip.vpn.off{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,var(--line))}
 
 /* franchise page: every season, movie and special of an anime on one page */
-.rels.extra{background:transparent;border-style:dashed;margin-top:-10px}
+.rels.extra{background:transparent;margin-top:-10px}
 .rels.extra button{font-size:13px;padding:5px 14px}
 .rels button small{font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;opacity:.65;margin-right:7px}
 .frbuild{margin-bottom:14px;display:flex;align-items:center;gap:8px}
@@ -1732,7 +1732,6 @@ html.pldragging,html.pldragging *{cursor:grabbing!important;user-select:none}
 #cm .plmi .plmc{flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;box-shadow:inset 0 0 0 1.5px var(--line-hi);transition:background .2s,box-shadow .2s}
 #cm .plmi .plmc .ico{width:12px;height:12px;color:#111;stroke-width:3;opacity:0;transition:opacity .2s}
 #cm .plmi.on .plmc{background:var(--plc);box-shadow:none}#cm .plmi.on .plmc .ico{opacity:1}
-#cm .plcapm{display:flex;align-items:center;gap:7px;color:var(--ink-2)}#cm .plcapm .plico .ico{width:14px;height:14px}
 #cm .mi[data-danger].sel{color:var(--bad,#e5737a)}#cm .mi[data-danger].sel .ico{color:inherit}@media (hover:hover){#cm .mi[data-danger]:hover{color:var(--bad,#e5737a)}#cm .mi[data-danger]:hover .ico{color:inherit}}
 /* The Undo popup takes clicks */
 #toast.act{padding:8px 10px}
@@ -2281,7 +2280,6 @@ body.srch #pal{display:grid}
 #ddm{position:fixed;z-index:80;display:none;flex-direction:column;gap:1px;max-height:340px;overflow-y:auto;padding:6px;border-radius:18px;background:rgba(20,21,25,.94);box-shadow:0 24px 60px -12px rgba(0,0,0,.75),0 2px 8px rgba(0,0,0,.3),var(--edge);backdrop-filter:blur(30px) saturate(1.3)}
 #ddm.open{display:flex;overscroll-behavior:contain;animation:ddIn .2s var(--ease) both}
 @keyframes ddIn{from{opacity:0;transform:translateY(-4px) scale(.96)}}
-#ddm .ddcap{padding:8px 12px 6px;font:600 11px var(--ui);letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
 #ddm button{flex:none;display:flex;align-items:center;gap:14px;height:38px;padding:0 12px;border-radius:12px;font:500 14px var(--ui);color:var(--ink-2);text-align:left;white-space:nowrap;transition:background .15s,color .15s}
 #ddm button:hover,#ddm button:focus-visible{background:rgba(255,255,255,.07);color:var(--ink);outline:0}
 #ddm button.on{color:var(--ink);font-weight:600}
@@ -4024,7 +4022,6 @@ body.pp-open #modal{z-index:70}
 .tinst{margin-top:4px}
 .tfoot{display:flex;align-items:center;gap:14px;margin-top:12px}.tfoot p{flex:1;color:var(--mute);font-size:13px}.tfoot p.swarn{color:var(--warn)}.tfoot .btn{flex:none}
 .set2 .tinst{padding:0}
-.actions .aright{display:flex;gap:10px;margin-left:auto}
 @media (max-width:700px){.tpick .v{white-space:normal}}
 @keyframes fsFwd{from{opacity:0;transform:translate3d(48px,0,0)}}
 @keyframes fsBack{from{opacity:0;transform:translate3d(-48px,0,0)}}
@@ -4139,7 +4136,7 @@ body.pp-open #modal{z-index:70}
   .set2:where(.phone,.pset) .settings .srow>div:first-child>p{margin:2px 0 0;max-width:none;font-size:12.5px;line-height:1.4;color:#a3a3a8}
   .set2:where(.phone,.pset) .settings .srow>.sline{display:none}
   .set2:where(.phone,.pset) .settings .srow>.ctl{grid-column:2;grid-row:1;width:auto;min-height:0;margin:0;justify-content:flex-end;align-self:center;flex-wrap:nowrap;gap:8px}
-  .set2:where(.phone,.pset) .settings .srow.wide>.ctl,.set2:where(.phone,.pset) .settings .srow>.ctl:has(.path,.fontpick,.lkcard,.looks,textarea,.pairbox){grid-column:1/-1;grid-row:2;justify-content:flex-start;margin-top:10px;flex-wrap:wrap}
+  .set2:where(.phone,.pset) .settings .srow.wide>.ctl,.set2:where(.phone,.pset) .settings .srow>.ctl:has(.path,.fontpick,.looks,textarea,.pairbox){grid-column:1/-1;grid-row:2;justify-content:flex-start;margin-top:10px;flex-wrap:wrap}
   .set2:where(.phone,.pset) .settings .srow:has(>.ctl:empty){grid-template-columns:minmax(0,1fr)}
   .set2:where(.phone,.pset) .settings .srow>.ctl:has(>.pkseg){grid-column:1/-1;grid-row:2;margin-top:10px;justify-content:stretch} /* buttons go under the name, full width */
   .set2:where(.phone,.pset) .settings .srow>.ctl>.pkseg{flex:1}.set2:where(.phone,.pset) .pkseg button{flex:1}
@@ -4980,4 +4977,14 @@ body.pp-open #modal{z-index:70}
   .subbr{flex-wrap:wrap}
   .subbs{max-width:none;flex:1}
 }
+/* Final phone GPU rule: keep backdrop-filter off on touch screens even for overlays appended later (#pal, #cm, #ddm, .overlay). */
+@media (pointer:coarse){
+  #pal,#pal .pin,#cm,#ddm,.overlay{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+  #pal{background:rgba(10,11,13,.94)}
+  #pal .pin{background:#1c1d22}
+  #cm{background:radial-gradient(125% 80% at 12% 0%,color-mix(in srgb,var(--cm-ac) 14%,transparent),transparent 62%),#16171c}
+  #ddm{background:#18191e}
+  .overlay{background:rgba(6,7,10,.76)}
+}
+
 

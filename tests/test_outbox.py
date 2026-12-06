@@ -410,6 +410,48 @@ class OutboxFlushTests(unittest.TestCase):
         self.assertEqual(attempts, 1)
         self.assertIn("progress invalid", error)
 
+    def test_favourite_error_dict_is_not_deleted_as_sent(self):
+        sync.outbox_enqueue(11061, favourite=True)
+        with mock.patch.object(anilist, "anilist_favourite_set",
+                               return_value={"error": "AniList did not confirm the change"}):
+            sent = sync.outbox_flush()
+        self.assertEqual(sent, 0)
+        self.assertEqual(sync.outbox_count(), 1)
+
+    def test_favourite_auth_error_propagates_and_stays_dormant(self):
+        sync.outbox_enqueue(11061, favourite=True)
+        with mock.patch.object(anilist, "anilist_entry_state",
+                               side_effect=anilist.AniListAuthError("token expired")):
+            sent = sync.outbox_flush()
+        self.assertEqual(sent, 0)
+        self.assertEqual(sync.outbox_count(), 1)
+        with database.db() as c:
+            self.assertEqual(c.execute("SELECT attempts FROM outbox").fetchone()[0], 0)
+
+    def test_skipped_other_account_rows_do_not_starve_active_rows(self):
+        other = dict(TOKEN); other["user_id"] = 999
+        with mock.patch.object(anilist, "load_token", lambda: dict(other)):
+            for i in range(25):
+                sync.outbox_enqueue(1000 + i, patch={"progress": 1}, verify={"auto_add": False})
+        sync.outbox_enqueue(2000, patch={"progress": 5})
+        sent_ids = []
+        with mock.patch.object(anilist, "anilist_entry_save",
+                               side_effect=lambda mid, p: sent_ids.append(mid) or {}):
+            sent = sync.outbox_flush(limit=20)
+        self.assertEqual(sent, 1)
+        self.assertEqual(sent_ids, [2000])
+
+    def test_outbox_defer_separates_accounts(self):
+        sync.outbox_defer("show1", [1], manual=False)
+        other = dict(TOKEN); other["user_id"] = 999
+        with mock.patch.object(anilist, "load_token", lambda: dict(other)):
+            sync.outbox_defer("show1", [2], manual=False)
+        with database.db() as c:
+            rows = c.execute("SELECT account_id, payload FROM outbox WHERE media_id=0 ORDER BY id").fetchall()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(json.loads(rows[0][1])["eps"], [1])
+        self.assertEqual(json.loads(rows[1][1])["eps"], [2])
+
 
 class OutboxAccountBindingTests(unittest.TestCase):
     """Decision 24: reconnect same account → flush; different → discard."""

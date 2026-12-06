@@ -40,6 +40,8 @@ use std::fs::File;
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
 #[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 
 #[cfg(unix)]
@@ -61,7 +63,30 @@ fn data_base() -> PathBuf {
     #[cfg(windows)]
     let xdg = xdg.or_else(|| std::env::var("LOCALAPPDATA").ok().map(PathBuf::from));
     xdg.or_else(|| std::env::var("HOME").ok().map(|h| PathBuf::from(h).join(".local/share")))
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
+        .unwrap_or_else(private_tmp)
+}
+
+/// No XDG_DATA_HOME and no HOME: a folder in /tmp that only this user owns
+/// (anime-hub-<uid>, mode 0700), never a shared /tmp path another user
+/// could create first and plant a lock or a profile in.
+#[cfg(unix)]
+fn private_tmp() -> PathBuf {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let uid = unsafe { libc::getuid() };
+    let dir = std::env::temp_dir().join(format!("anime-hub-{uid}"));
+    let _ = fs::DirBuilder::new().mode(0o700).create(&dir);
+    match fs::symlink_metadata(&dir) {
+        Ok(m) if m.is_dir() && m.uid() == uid && m.mode() & 0o077 == 0 => dir,
+        _ => fail(&format!(
+            "neither XDG_DATA_HOME nor HOME is set, and {} is not a private folder of yours",
+            dir.display()
+        )),
+    }
+}
+
+#[cfg(windows)]
+fn private_tmp() -> PathBuf {
+    std::env::temp_dir()
 }
 
 /// Last-resort hub.py location: `anime-hub/hub.py` under the user's data
@@ -189,9 +214,27 @@ fn background_wanted() -> bool {
 fn read_args() -> bool {
     let args: Vec<String> = std::env::args().collect();
     if let Some(cfg) = args.iter().position(|a| a == "--config").and_then(|i| args.get(i + 1)) {
-        std::env::set_var("ANIME_HUB_CONFIG", cfg);
+        std::env::set_var("ANIME_HUB_CONFIG", expand_home(cfg));
     }
     args.iter().any(|a| a == "--background")
+}
+
+/// A leading `~` or `~/` is the home folder, as animehub/config.py's
+/// expanduser: the port must come from the same file the hub reads.
+fn expand_home(path: &str) -> PathBuf {
+    #[cfg(unix)]
+    let (home, seps): (_, &[char]) = (std::env::var_os("HOME"), &['/']);
+    #[cfg(windows)]
+    let (home, seps): (_, &[char]) = (std::env::var_os("USERPROFILE"), &['/', '\\']);
+    if let (Some(rest), Some(home)) = (path.strip_prefix('~'), home.filter(|h| !h.is_empty())) {
+        if rest.is_empty() {
+            return PathBuf::from(home);
+        }
+        if rest.starts_with(seps) {
+            return PathBuf::from(home).join(rest.trim_start_matches(seps));
+        }
+    }
+    PathBuf::from(path)
 }
 
 /// What a login entry should run: the AppImage when this is one (the path
@@ -219,29 +262,47 @@ fn in_background(hub: &mut Option<Child>, window_open: impl Fn() -> bool) {
             #[cfg(windows)]
             let shown = windows::show_tray();
             icon = shown;
+        } else if !wanted {
+            icon = None; // switched off while a window still holds the hub
         }
         thread::sleep(Duration::from_millis(500));
     }
 }
 
 /// A later launch's window has nothing left to show once the hub is gone
-/// (the tray's Quit): wait for it to close, or close it. Only after the hub
-/// answered once, so a slow or failed start keeps the window and its message.
-fn wait_for_window(win: &mut Child, port: u16) {
+/// for good (the tray's Quit): wait for it to close, or close it. Only
+/// after the hub answered once, so a slow or failed start keeps the window
+/// and its message — and only once the launch that owns the hub has ended
+/// (`owner_alive`): a port that goes quiet under a live owner is the hub
+/// restarting (POST /api/update-restart), and the open page reloads itself.
+fn wait_for_window(win: &mut Child, port: u16, owner_alive: impl Fn() -> bool) {
     let (mut seen, mut gone) = (false, 0);
     while matches!(win.try_wait(), Ok(None)) {
         if TcpStream::connect(("127.0.0.1", port)).is_ok() {
             (seen, gone) = (true, 0);
-        } else if seen {
+        } else if seen && !owner_alive() {
             gone += 1;
             if gone >= 2 {
                 close_window(win);
                 break;
             }
+        } else {
+            gone = 0;
         }
         thread::sleep(Duration::from_secs(1));
     }
     let _ = win.wait();
+}
+
+/// Is the launch that owns this port's hub still running? It holds the
+/// wrapper lock (flock) as long as it lives; a probe that gets the lock
+/// drops it again at once.
+#[cfg(unix)]
+fn owner_alive(dir: &std::path::Path, port: u16) -> bool {
+    let Ok(file) = File::open(dir.join(per_port("wrapper", "lock", port))) else {
+        return false;
+    };
+    unsafe { flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) != 0 }
 }
 
 /// Asks the browser to end, so it doesn't report a crash next time.
@@ -250,8 +311,19 @@ fn close_window(win: &mut Child) {
     unsafe { libc::kill(win.id() as i32, libc::SIGTERM) };
 }
 
+/// Windows: asks the browser's windows to close (WM_CLOSE, as the close
+/// button), and ends it only if it is still there after 5 s.
 #[cfg(windows)]
 fn close_window(win: &mut Child) {
+    if windows::close_windows_of(win.id()) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if !matches!(win.try_wait(), Ok(None)) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
     let _ = win.kill();
 }
 
@@ -267,11 +339,15 @@ pub fn open_window() {
 #[cfg(unix)]
 fn chromium_exe() -> Option<String> {
     let path = std::env::var("PATH").unwrap_or_default();
+    // An empty PATH entry is not a folder to look in, and only an
+    // executable file counts (a folder or a plain file named "chromium" doesn't).
     CHROMIUM_FAMILY
         .iter()
         .find(|name| {
-            path.split(':')
-                .any(|dir| fs::metadata(PathBuf::from(dir).join(name)).is_ok())
+            path.split(':').filter(|dir| !dir.is_empty()).any(|dir| {
+                fs::metadata(PathBuf::from(dir).join(name))
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            })
         })
         .map(|s| s.to_string())
 }
@@ -332,14 +408,24 @@ fn spawn_hub(hub_py: &PathBuf) -> Option<Child> {
         if let Ok(cfg) = std::env::var("ANIME_HUB_CONFIG") {
             cmd.arg("--config").arg(cfg);
         }
-        cmd
-            .pre_exec(|| {
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0);
-                Ok(())
-            })
-            .spawn()
+        leashed(&mut cmd).spawn()
     };
     result.ok()
+}
+
+/// PR_SET_PDEATHSIG on a command: the child gets SIGKILL when this process
+/// dies. A wrapper that died between fork and prctl is caught too: the
+/// child then already has another parent, and ends at once.
+#[cfg(unix)]
+unsafe fn leashed(cmd: &mut Command) -> &mut Command {
+    let parent = libc::getpid();
+    cmd.pre_exec(move || {
+        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0);
+        if libc::getppid() != parent {
+            libc::_exit(1);
+        }
+        Ok(())
+    })
 }
 
 /// Windows: the Python to run the hub with — $ANIME_HUB_PYTHON, the one
@@ -411,14 +497,37 @@ fn start_hub(hub_py: &PathBuf) -> Child {
     })
 }
 
+/// Wait until an Anime Hub answers on the port (hub_answers: a port another
+/// program holds accepts connections too). `own` is the hub this launch
+/// started: if it ends first and no other Anime Hub answers (one started by
+/// hand is used), that is a fatal error at once instead of a window at a
+/// dead port. After `secs` the window opens anyway while our own hub still
+/// runs (a slow start) or nothing listens — but never at another program.
 #[cfg(unix)]
-fn wait_for_port(port: u16, secs: u64) {
+fn wait_for_port(port: u16, mut own: Option<&mut Child>, secs: u64) {
     let deadline = Instant::now() + Duration::from_secs(secs);
     loop {
-        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+        if hub_answers(port) {
             return;
         }
+        let ended = own.as_mut().and_then(|c| c.try_wait().ok().flatten());
+        if let Some(status) = ended {
+            if hub_answers(port) {
+                return;
+            }
+            fail(&format!(
+                "the hub stopped while starting ({status}). Is port {port} taken by another program? \
+                 Run the hub in a terminal to see why: python3 <path-to>/hub.py"
+            ));
+        }
         if Instant::now() >= deadline {
+            let ours_starting = own.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
+            if !ours_starting && TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                fail(&format!(
+                    "port {port} is taken by another program, not Anime Hub. \
+                     Close it, or set another \"port\" in Anime Hub's config.json."
+                ));
+            }
             return; // open anyway — the UI's own "Can't reach the hub" recovery takes over
         }
         thread::sleep(Duration::from_millis(150));
@@ -433,9 +542,8 @@ fn profile_in_use(profile: &std::path::Path) -> bool {
     lock.exists() && fs::OpenOptions::new().write(true).open(&lock).is_err()
 }
 
-/// Windows: does an Anime Hub answer on this port? (Not just anything: a
-/// port taken by another program accepts connections too.)
-#[cfg(windows)]
+/// Does an Anime Hub answer on this port? (Not just anything: a port taken
+/// by another program accepts connections too.)
 fn hub_answers(port: u16) -> bool {
     use std::io::{Read, Write};
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
@@ -500,9 +608,19 @@ fn trace(port: u16, msg: &str) {
     }
 }
 
-/// Kill the hub child gracefully (PDEATHSIG is the crash backstop).
+/// Stop the hub child gracefully (PDEATHSIG is the crash backstop): on
+/// Linux SIGTERM first, so it can finish what it writes, and SIGKILL only
+/// if it is still there after 1.5 s.
 fn kill_hub(hub: &mut Option<Child>) {
     if let Some(mut child) = hub.take() {
+        #[cfg(unix)]
+        if matches!(child.try_wait(), Ok(None)) {
+            unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+            let deadline = Instant::now() + Duration::from_millis(1500);
+            while Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
         let _ = child.kill();
         let _ = child.wait();
     }
@@ -537,21 +655,13 @@ fn app_window_cmd(exe: &str, port: u16) -> Command {
 
 #[cfg(unix)]
 fn app_window(exe: &str, port: u16) -> Child {
-    let result = unsafe {
-        app_window_cmd(exe, port)
-            // X11: WM_CLASS "AnimeHub". Wayland ignores it (WAYLAND_CLASS).
-            .arg("--class=AnimeHub")
-            .arg(format!("--ozone-platform={}", ozone_platform()))
-            // Same kernel leash as the hub: when the wrapper dies, the
-            // window must die with it — a leftover app window otherwise
-            // hands off to the profile singleton on the next launch and
-            // confuses everything (found live).
-            .pre_exec(|| {
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0);
-                Ok(())
-            })
-            .spawn()
-    };
+    let mut cmd = app_window_cmd(exe, port);
+    // X11: WM_CLASS "AnimeHub". Wayland ignores it (WAYLAND_CLASS).
+    cmd.arg("--class=AnimeHub").arg(format!("--ozone-platform={}", ozone_platform()));
+    // Same kernel leash as the hub: when the wrapper dies, the window must
+    // die with it — a leftover app window otherwise hands off to the
+    // profile singleton on the next launch and confuses everything (found live).
+    let result = unsafe { leashed(&mut cmd).spawn() };
     result.unwrap_or_else(|e| fail(&format!("could not open its window ({exe}): {e}")))
 }
 
@@ -626,11 +736,15 @@ fn main() {
     // to the running instance and exits immediately — treating that as
     // "window closed" would kill the hub under a live app window.
     let dir = wrapper_profile(port).parent().unwrap().to_path_buf();
-    let _ = fs::create_dir_all(&dir);
+    if let Err(e) = fs::create_dir_all(&dir) {
+        fail(&format!("could not create its folder {}: {e}", dir.display()));
+    }
     // One per port (TODO 74, as Windows' mutex): a launch on another port is
     // another app and starts its own hub; the same port's second launch only
     // asks for a window.
-    let lock = File::create(dir.join(per_port("wrapper", "lock", port))).expect("lock file");
+    let lock_path = dir.join(per_port("wrapper", "lock", port));
+    let lock = File::create(&lock_path)
+        .unwrap_or_else(|e| fail(&format!("could not create its lock file {}: {e}", lock_path.display())));
     let first = unsafe { flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
 
     if background {
@@ -641,19 +755,19 @@ fn main() {
         }
     } else if first {
         let mut hub = Some(start_hub(&hub_py));
-        wait_for_port(port, 15);
+        wait_for_port(port, hub.as_mut(), 15);
         let mut win = app_window(&exe, port);
         let _ = win.wait();
         in_background(&mut hub, || window_lock_held(&dir, port));
     } else {
         // The first launch may still be starting its hub (a login entry).
-        wait_for_port(port, 15);
+        wait_for_port(port, None, 15);
         let _held = hold_window_lock(&dir, port);
         // This chromium hands the window to the running instance's profile
         // singleton and exits. Wait for that: returning now would fire its
         // PR_SET_PDEATHSIG and kill it before the handoff.
         let mut win = app_window(&exe, port);
-        wait_for_window(&mut win, port);
+        wait_for_window(&mut win, port, || owner_alive(&dir, port));
     }
 }
 
@@ -739,6 +853,6 @@ fn main() {
         wait_for_hub(port, None, 120); // the first launch may still be starting its hub
         let mut win = app_window(&exe, port, &leash);
         trace(port, &format!("window asked for (pid {})", win.id()));
-        wait_for_window(&mut win, port);
+        wait_for_window(&mut win, port, || windows::owner_alive(port));
     }
 }

@@ -9,6 +9,10 @@ on:
     paths-ignore:
       - "README.md"
       - "docs/**"
+  pull_request:
+    paths-ignore:
+      - "README.md"
+      - "docs/**"
   workflow_dispatch:
 
 permissions:
@@ -82,13 +86,20 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
       - name: Tests
         run: python -m unittest
+      - name: Check Linux desktop wrapper
+        if: matrix.python-version == '3.13'
+        run: cargo check --manifest-path desktop/Cargo.toml
 
   # The oldest Python the README promises on Linux (3.9+, and the AppImage
   # runs on the system's): the suite on it too, so newer-only code shows up.
@@ -130,12 +141,22 @@ jobs:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+          trap 'rm -f "$RUNNER_TEMP/animehub.jks"' EXIT
+          if [ -n "$ANDROID_KEYSTORE_B64" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            umask 077
             echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/animehub.jks"
+            chmod 600 "$RUNNER_TEMP/animehub.jks"
             export ANDROID_KEYSTORE="$RUNNER_TEMP/animehub.jks"
+          elif [ "${{ github.ref }}" = "refs/heads/master" ]; then
+            echo "ANDROID_KEYSTORE_B64 or ANDROID_KEY_PASSWORD secret is missing on master" >&2
+            exit 1
           fi
           ./gradlew --no-daemon assembleRelease
+          rm -f "$RUNNER_TEMP/animehub.jks"
           cp app/build/outputs/apk/release/app-release*.apk AnimeHub-android.apk
+          APKSIGNER=$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          test -n "$APKSIGNER" || { echo "apksigner not found" >&2; exit 1; }
+          "$APKSIGNER" verify --verbose AnimeHub-android.apk
       - uses: actions/upload-artifact@v7
         with:
           path: android/AnimeHub-android.apk

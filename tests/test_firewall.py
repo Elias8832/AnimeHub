@@ -166,20 +166,50 @@ class Windows(unittest.TestCase):
             self.assertIsNone(firewall.check(8788))
 
     def test_the_admin_script(self):
-        s = firewall._win_allow_script(8788, r"C:\Users\O'Brien\AnimeHub\python\python.exe")
-        self.assertIn(r"'C:\Users\O''Brien\AnimeHub\python\python.exe'", s)
+        import base64
+        for exe in (r"C:\Users\O'Brien\AnimeHub\python\python.exe",
+                    "C:\\Users\\Elias\u2018\u2019\u201a\u201b;Start-Process calc\\python.exe"):
+            s = firewall._win_allow_script(8788, exe)
+            want_b64 = base64.b64encode(exe.encode("utf-8")).decode("ascii")
+            self.assertIn(f"[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{want_b64}'))", s)
+            self.assertNotIn("Start-Process calc", s)
+            self.assertNotIn("O'Brien", s)
         self.assertIn("$n.LocalPorts = '8788'", s)
         self.assertIn("LocalSubnet,100.64.0.0/10", s)
         self.assertIn("$r.Enabled = $false", s)  # switches block rules off, never deletes them
 
     def test_allow_answers(self):
-        with patch.object(firewall.system, "WINDOWS", True):
+        import base64
+        resolved = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        resolved_b64 = base64.b64encode(resolved.encode("utf-8")).decode("ascii")
+        with patch.object(firewall.system, "WINDOWS", True), \
+                patch.object(firewall.system, "powershell", return_value=resolved):
             for rc, want in ((0, None), (1223, "Windows didn't get the OK, so nothing changed."), (5, "Windows Firewall said no (code 5).")):
                 with patch.object(firewall, "_ps", return_value=subprocess.CompletedProcess([], rc, "", "")) as ps:
                     self.assertEqual(firewall.allow(8788), want)
-                    self.assertIn("-Verb RunAs", ps.call_args[0][0])
+                    outer = ps.call_args[0][0]
+                    self.assertIn("-Verb RunAs", outer)
+                    self.assertIn(resolved_b64, outer)
+                    self.assertNotIn("'powershell.exe'", outer)
         with patch.object(firewall.system, "WINDOWS", False):
             self.assertTrue(firewall.allow(8788))
+
+    def test_powershell_prefers_systemroot_over_path(self):
+        from animehub import system
+        with tempfile.TemporaryDirectory() as td:
+            builtin = Path(td) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+            builtin.parent.mkdir(parents=True)
+            builtin.write_bytes(b"")
+            with patch.object(system, "WINDOWS", True), \
+                    patch.dict(system.os.environ, {"SYSTEMROOT": td}), \
+                    patch.object(system.shutil, "which", return_value=r"C:\Temp\evil\powershell.exe") as which:
+                self.assertEqual(system.powershell(), str(builtin))
+                which.assert_not_called()
+            builtin.unlink()
+            with patch.object(system, "WINDOWS", True), \
+                    patch.dict(system.os.environ, {"SYSTEMROOT": td}), \
+                    patch.object(system.shutil, "which", return_value=r"C:\Fallback\powershell.exe"):
+                self.assertEqual(system.powershell(), r"C:\Fallback\powershell.exe")
 
 
 class Cache(unittest.TestCase):
@@ -288,6 +318,26 @@ class AllowButton(unittest.TestCase):
 
     def test_a_phone_cannot_press_it(self):
         self.assertFalse(remote.allowed("/api/remote", 1))
+
+
+class ReviewFixesL16(unittest.TestCase):
+    def test_an_allow_for_one_address_speaks_not_for_every_phone(self):
+        v = firewall._ufw_verdict
+        one = "-A ufw-user-input -p tcp --dport 8790 -s 192.168.2.31/32 -j ACCEPT"
+        self.assertIsNone(v(one, 8790, "e", LAN))  # the default policy decides for the others
+        self.assertFalse(v(one + "\n-A ufw-user-input -p tcp --dport 8790 -j DROP", 8790, "e", LAN))
+        self.assertTrue(v("-A ufw-user-input -p tcp --dport 8790 -s 192.168.2.0/24 -j ACCEPT", 8790, "e", LAN))
+        self.assertIsNone(v("-A ufw-user-input -p tcp --dport 8790 -s fd00::/8 -j ACCEPT", 8790, "e", LAN))
+
+    def test_an_unknown_home_network_matches_no_source_rule(self):
+        v = firewall._ufw_verdict
+        self.assertIsNone(v("-A ufw-user-input -p tcp --dport 8790 -s 192.168.2.0/24 -j ACCEPT", 8790, "e", None))
+        self.assertTrue(v("-A ufw-user-input -p tcp --dport 8790 -j ACCEPT", 8790, "e", None))
+
+    def test_firewalld_odd_port_ranges(self):
+        listing = "home (active)\n  target: default\n  ports: 8000-x/tcp 8790/tcp\n  rich rules: \n"
+        self.assertTrue(firewall._firewalld_open(listing, 8790))
+        self.assertFalse(firewall._firewalld_open("home\n  target: default\n  ports: 8000-x/tcp\n  rich rules: \n", 8790))
 
 
 if __name__ == "__main__":

@@ -38,6 +38,8 @@ def _load():
     if _loaded["db"] == config.DB:
         return
     with _lock:
+        if _loaded["db"] == config.DB:
+            return  # another thread read it while this one waited
         _known.clear()
         try:
             with database.db() as c:
@@ -161,6 +163,8 @@ def _work():
                 break
             while _playing() and enabled():
                 time.sleep(5)
+            if not enabled() or _files["gen"] != seen:
+                break  # switched off (or a new scan) while playback held it
             secs = measure(path, tool)
             _known[path] = (size, mtime, secs)
             try:

@@ -13,12 +13,16 @@ import threading
 import time
 import uuid
 
-from . import anicli, database, library, mapping, pages, prepare, progress, settings, skips, streaming, subtitles, system, tracks, util
+from . import anicli, database, fonts, library, mapping, pages, prepare, progress, settings, skips, streaming, subtitles, system, tracks, util
 from .config import config, PLAYER_FONTS, PLAYER_LOOKS, PLAYER_MOUSE_LUA, PLAYER_THUMB_LUA, SKIP_CREDITS_LUA, SUB_EASYREAD_LUA
 
 
 _active = {}
 _active_lock = threading.Lock()
+# Monotonic generation bumped on every start_play / start_stream under
+# _launch_lock so delayed autoplay / pick / reconnect calls abort instead
+# of killing a newer user session.
+_play_gen = 0
 # Launch/termination of playback sessions is one serialized transition
 # (TODO 24): supersede the old mpv, spawn the new one, register the entry —
 # never interleaved, so two concurrent play requests cannot leave two
@@ -28,6 +32,18 @@ _launch_lock = threading.Lock()
 # socket appeared), surfaced additively in /api/now so the UI can explain
 # a play click that produced nothing.
 _session_error = {"ep_id": None, "error": None, "ts": 0.0, "seq": 0}
+
+
+def play_gen():
+    with _active_lock:
+        return _play_gen
+
+
+def _bump_play_gen():
+    global _play_gen
+    with _active_lock:
+        _play_gen += 1
+        return _play_gen
 
 
 def ipc_socket_path():
@@ -210,13 +226,16 @@ def load_custom_subs(sock_path, ep_id, state):
         cmd = ["sub-add", p.as_posix(), flag, item["label"]]
         if item.get("lang"):
             cmd.append(item["lang"])
+        keys = _sub_path_keys(p)
+        with _active_lock:
+            for k in keys:
+                state["map"][k] = item["id"]
+                state["seen_ext"].add(k)
+            state["delays"][item["id"]] = float(item.get("delay") or 0.0)
         mpv_ipc(sock_path, cmd)
-        for k in _sub_path_keys(p):
-            state["map"][k] = item["id"]
-            state["seen_ext"].add(k)
-        state["delays"][item["id"]] = float(item.get("delay") or 0.0)
     first = items[0]
-    state["active"] = first["id"]
+    with _active_lock:
+        state["active"] = first["id"]
     if first.get("delay"):
         mpv_ipc(sock_path, ["set_property", "sub-delay", float(first["delay"])])
     return True
@@ -237,23 +256,27 @@ def follow_custom_subs(sock_path, ep_id, state, track_list, sub_delay, video_pat
         if not isinstance(ext_fn, str) or not ext_fn.strip():
             continue
         keys = _sub_path_keys(ext_fn)
-        if not keys or any(k in state["seen_ext"] for k in keys):
+        if not keys:
             continue
-        for k in keys:
-            state["seen_ext"].add(k)
+        with _active_lock:
+            if any(k in state["seen_ext"] for k in keys):
+                continue
+            for k in keys:
+                state["seen_ext"].add(k)
         saved = subtitles.capture_mpv_external(
             ep_id, ext_fn, title=t.get("title"), lang=t.get("lang"), video_path=video_path,
         )
         if not saved:
             continue
-        for k in keys:
-            state["map"][k] = saved["id"]
         stored = subtitles.file_path(saved["id"])
-        if stored:
-            for k in _sub_path_keys(stored):
+        stored_keys = _sub_path_keys(stored) if stored else ()
+        with _active_lock:
+            for k in keys:
+                state["map"][k] = saved["id"]
+            for k in stored_keys:
                 state["map"][k] = saved["id"]
                 state["seen_ext"].add(k)
-        state["delays"][saved["id"]] = float(saved.get("delay") or 0.0)
+            state["delays"][saved["id"]] = float(saved.get("delay") or 0.0)
         if not saved.get("deduped"):
             try:
                 mpv_ipc(sock_path, ["show-text", f"Saved subtitle: {saved['label']}", 2500])
@@ -261,29 +284,36 @@ def follow_custom_subs(sock_path, ep_id, state, track_list, sub_delay, video_pat
                 pass
     # Track active custom subtitle and persist any user delay adjustments.
     sel = next((t for t in track_list if t.get("type") == "sub" and t.get("selected")), None)
+    sel_keys = _sub_path_keys(sel["external-filename"]) if (sel and sel.get("external") and sel.get("external-filename")) else ()
     cur_id = None
-    if sel and sel.get("external") and sel.get("external-filename"):
-        for k in _sub_path_keys(sel["external-filename"]):
+    want_delay = None
+    save_delay = None
+    with _active_lock:
+        for k in sel_keys:
             if k in state["map"]:
                 cur_id = state["map"][k]
                 break
-    prev_id = state.get("active")
-    if cur_id and cur_id != prev_id:
-        # Switched to another custom subtitle: apply its saved delay.
-        state["active"] = cur_id
-        want_delay = state["delays"].get(cur_id, 0.0)
-        if want_delay and (not isinstance(sub_delay, (int, float)) or abs(sub_delay - want_delay) >= 0.01):
+        prev_id = state.get("active")
+        if cur_id and cur_id != prev_id:
+            # Switched to another custom subtitle: apply its saved delay (including 0.0).
+            state["active"] = cur_id
+            want_delay = state["delays"].get(cur_id, 0.0)
+        else:
+            state["active"] = cur_id
+            if cur_id and isinstance(sub_delay, (int, float)):
+                val = round(float(sub_delay), 2)
+                if abs(val - state["delays"].get(cur_id, 0.0)) >= 0.01:
+                    state["delays"][cur_id] = val
+                    save_delay = (cur_id, val)
+    if want_delay is not None:
+        if not isinstance(sub_delay, (int, float)) or abs(sub_delay - want_delay) >= 0.01:
             try:
                 mpv_ipc(sock_path, ["set_property", "sub-delay", want_delay])
             except OSError:
                 pass
         return
-    state["active"] = cur_id
-    if cur_id and isinstance(sub_delay, (int, float)):
-        val = round(float(sub_delay), 2)
-        if abs(val - state["delays"].get(cur_id, 0.0)) >= 0.01:
-            state["delays"][cur_id] = val
-            subtitles.set_delay(cur_id, val)
+    if save_delay is not None:
+        subtitles.set_delay(*save_delay)
 
 
 def attach_live_sub(slot, sub_record):
@@ -302,18 +332,45 @@ def attach_live_sub(slot, sub_record):
     cmd = ["sub-add", p.as_posix(), "select", sub_record["label"]]
     if sub_record.get("lang"):
         cmd.append(sub_record["lang"])
+    keys = _sub_path_keys(p)
+    delay = float(sub_record.get("delay") or 0.0)
+    prev_active = None
+    prev_delay = None
+    added_seen = []
+    prev_map = {}
+    if isinstance(cstate, dict):
+        with _active_lock:
+            prev_active = cstate.get("active")
+            had_delay = sub_record["id"] in cstate["delays"]
+            prev_delay = cstate["delays"].get(sub_record["id"]) if had_delay else None
+            for k in keys:
+                if k in cstate["map"]:
+                    prev_map[k] = cstate["map"][k]
+                cstate["map"][k] = sub_record["id"]
+                if k not in cstate["seen_ext"]:
+                    cstate["seen_ext"].add(k)
+                    added_seen.append(k)
+            cstate["delays"][sub_record["id"]] = delay
+            cstate["active"] = sub_record["id"]
     try:
         mpv_ipc(sock, cmd)
-        if sub_record.get("delay"):
-            mpv_ipc(sock, ["set_property", "sub-delay", float(sub_record["delay"])])
+        mpv_ipc(sock, ["set_property", "sub-delay", delay])
     except OSError:
+        if isinstance(cstate, dict):
+            with _active_lock:
+                for k in keys:
+                    if k in prev_map:
+                        cstate["map"][k] = prev_map[k]
+                    else:
+                        cstate["map"].pop(k, None)
+                for k in added_seen:
+                    cstate["seen_ext"].discard(k)
+                if prev_delay is None:
+                    cstate["delays"].pop(sub_record["id"], None)
+                else:
+                    cstate["delays"][sub_record["id"]] = prev_delay
+                cstate["active"] = prev_active
         return False
-    if isinstance(cstate, dict):
-        for k in _sub_path_keys(p):
-            cstate["map"][k] = sub_record["id"]
-            cstate["seen_ext"].add(k)
-        cstate["delays"][sub_record["id"]] = float(sub_record.get("delay") or 0.0)
-        cstate["active"] = sub_record["id"]
     return True
 
 
@@ -322,23 +379,23 @@ def remove_live_subs(removed_records):
     track immediately."""
     if not removed_records:
         return
+    gone_ids = {r["id"] for r in removed_records}
+    gone_keys = {k for r in removed_records for k in _sub_path_keys(r.get("path") or "")}
     with _active_lock:
         a = next(iter(_active.values()), None)
         sock = a.get("sock") if a else None
         cstate = a.get("custom_subs") if a else None
+        if sock and isinstance(cstate, dict):
+            for k, sid in list(cstate["map"].items()):
+                if sid in gone_ids:
+                    gone_keys.add(k)
+                    cstate["map"].pop(k, None)
+            for sid in gone_ids:
+                cstate["delays"].pop(sid, None)
+            if cstate.get("active") in gone_ids:
+                cstate["active"] = None
     if not sock:
         return
-    gone_ids = {r["id"] for r in removed_records}
-    gone_keys = {k for r in removed_records for k in _sub_path_keys(r.get("path") or "")}
-    if isinstance(cstate, dict):
-        for k, sid in list(cstate["map"].items()):
-            if sid in gone_ids:
-                gone_keys.add(k)
-                cstate["map"].pop(k, None)
-        for sid in gone_ids:
-            cstate["delays"].pop(sid, None)
-        if cstate.get("active") in gone_ids:
-            cstate["active"] = None
     try:
         tlist = (mpv_ipc(sock, ["get_property", "track-list"]) or {}).get("data") or []
         for t in tlist:
@@ -544,6 +601,58 @@ def dismiss_next_prompt():
     _next_prompt["id"] = None
 
 
+def _osd_fonts_dir():
+    """Directory passed to mpv's --osd-fonts-dir. Usually bundled PLAYER_FONTS;
+    when a custom uploaded subtitle font (`u:...`) is selected, combines
+    PLAYER_FONTS and the uploaded font files into `<data>/osd-fonts` so OSD
+    overlays (Easy-read with font='keep', plus player looks) can resolve both."""
+    sub_f = settings.sub_font()
+    if not sub_f.startswith("u:"):
+        return PLAYER_FONTS
+    user_dir = fonts.font_dir()
+    if not user_dir.is_dir():
+        return PLAYER_FONTS
+    out = config.DATA / "osd-fonts"
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        sources = {}
+        for folder in (PLAYER_FONTS, user_dir):
+            if folder.is_dir():
+                for p in folder.iterdir():
+                    if p.is_file() and p.suffix.lower() in (".ttf", ".otf"):
+                        sources[p.name] = p
+        for existing in list(out.iterdir()):
+            if existing.name not in sources:
+                try:
+                    existing.unlink()
+                except OSError:
+                    pass
+        for name, src in sources.items():
+            dst = out / name
+            if dst.is_symlink():
+                try:
+                    if dst.resolve() == src.resolve():
+                        continue
+                except OSError:
+                    pass
+                dst.unlink(missing_ok=True)
+            elif dst.exists():
+                try:
+                    st_s, st_d = src.stat(), dst.stat()
+                    if st_s.st_size == st_d.st_size and int(st_s.st_mtime) == int(st_d.st_mtime):
+                        continue
+                except OSError:
+                    pass
+                dst.unlink(missing_ok=True)
+            try:
+                os.symlink(src, dst)
+            except OSError:
+                shutil.copy2(src, dst)
+        return out
+    except OSError:
+        return PLAYER_FONTS
+
+
 def design_args(path=str):
     """The hub's player controls and their fonts (Decision 52), when
     Settings → mpv has them on. `path` turns a file into what the flag may
@@ -556,12 +665,32 @@ def design_args(path=str):
     thumb_script = path(PLAYER_THUMB_LUA) if thumb_mode != "off" and PLAYER_THUMB_LUA.exists() else None
     if thumb_script:
         scripts.append(thumb_script)
-    fonts = path(PLAYER_FONTS)
-    out = [*(f"--script={x}" for x in scripts if x), *([f"--osd-fonts-dir={fonts}"] if fonts else [])]
+    fonts_dir = path(_osd_fonts_dir())
+    out = [*(f"--script={x}" for x in scripts if x), *([f"--osd-fonts-dir={fonts_dir}"] if fonts_dir else [])]
     if thumb_script:
         out.extend((f"--script-opts-append=animehub_thumb-mode={thumb_mode}",
                     "--script-opts-append=thumbfast-spawn_first=no"))
     return out
+
+
+_MOUSE_CHOICE_KEYS = ("mpv_click", "mpv_click_windowed", "mpv_double", "mpv_right", "mpv_right_double", "mpv_wheel")
+
+
+def mouse_args(path=str):
+    """Load player-mouse.lua independently when mpv_design is not 'on' so
+    'Plain mpv' (design='off') and customized 'My config' (design='own') keep
+    configured mouse/key settings while an untouched 'My config' (all 'own'
+    with no moved keys) still leaves input.conf alone (Decision 74)."""
+    mode = settings.mpv_mode("mpv_design")
+    if mode == "on" or not PLAYER_MOUSE_LUA.exists():
+        return []
+    if mode == "own":
+        has_mouse = any(settings.mpv_choice(k) != "own" for k in _MOUSE_CHOICE_KEYS)
+        has_keys = bool(settings.key_overrides() or settings.key2_overrides())
+        if not (has_mouse or has_keys):
+            return []
+    script = path(PLAYER_MOUSE_LUA)
+    return [f"--script={script}"] if script else []
 
 
 def easy_read_args(path=str):
@@ -574,22 +703,22 @@ def easy_read_args(path=str):
     if not script:
         return []
     er = settings.easy_read_prefs()
-    out = [f"--script={script}"]
-    if er["on"]:
-        out.extend((
-            "--script-opts-append=animehub_easyread-on=yes",
-            f"--script-opts-append=animehub_easyread-anchors={er['anchors']}",
-            f"--script-opts-append=animehub_easyread-dim={'yes' if er['dim'] else 'no'}",
-            f"--script-opts-append=animehub_easyread-font={er['font']}",
-            f"--script-opts-append=animehub_easyread-tracking={er['tracking']}",
-            f"--script-opts-append=animehub_easyread-contrast={'yes' if er['contrast'] else 'no'}",
-        ))
-        # When mpv_design is off, design_args() doesn't pass --osd-fonts-dir,
-        # so pass bundled PLAYER_FONTS here when Easy-read uses Lexend/Atkinson.
-        if settings.mpv_mode("mpv_design") != "on" and er["font"] in ("lexend", "atkinson"):
-            fdir = path(PLAYER_FONTS)
-            if fdir:
-                out.append(f"--osd-fonts-dir={fdir}")
+    out = [
+        f"--script={script}",
+        f"--script-opts-append=animehub_easyread-on={'yes' if er['on'] else 'no'}",
+        f"--script-opts-append=animehub_easyread-anchors={er['anchors']}",
+        f"--script-opts-append=animehub_easyread-dim={'yes' if er['dim'] else 'no'}",
+        f"--script-opts-append=animehub_easyread-font={er['font']}",
+        f"--script-opts-append=animehub_easyread-tracking={er['tracking']}",
+        f"--script-opts-append=animehub_easyread-contrast={'yes' if er['contrast'] else 'no'}",
+    ]
+    # When mpv_design is not 'on', design_args() doesn't pass --osd-fonts-dir,
+    # so pass OSD fonts here so live toggling to Lexend/Atkinson (or keeping a
+    # custom uploaded font) works without restarting mpv.
+    if settings.mpv_mode("mpv_design") != "on":
+        fdir = path(_osd_fonts_dir())
+        if fdir:
+            out.append(f"--osd-fonts-dir={fdir}")
     return out
 
 
@@ -634,12 +763,12 @@ def episode_menu(ep_id):
         e = next((x for x in page["entries"] if x["id"] == at[0]), None)
         if e:
             hide = settings.automation_enabled("hide_spoilers")
-            def keep(x):
-                return not (hide and x["id"] != ep_id and _unseen(x))
+            def keep(x, pid):
+                return not (hide and pid != ep_id and x["id"] != ep_id and _unseen(x))
             picks = ((x, *slot_play(e, x, ep_id)) for x in e["slots"])
             return [{"id": pid, "number": x["number"], "watched": bool(x.get("watched")),
-                     "title": x.get("title") if keep(x) else None,
-                     "online": online, "thumb": x.get("thumb") if keep(x) else None}
+                     "title": x.get("title") if keep(x, pid) else None,
+                     "online": online, "thumb": x.get("thumb") if keep(x, pid) else None}
                     for x, pid, online in picks if pid]
     s, ep = library.episode_by_id(ep_id)
     sea = next((x for x in s["seasons"] if any(e["id"] == ep_id for e in x["episodes"])), None) if ep else None
@@ -797,27 +926,32 @@ def _picked_episode(sock_path, menu):
     return picked if picked in (menu or ()) else None
 
 
-def _chain_to(ep_id, nxt, version):
+def _chain_to(ep_id, nxt, version, expected_gen=None):
     """Start nxt ({"id", "source", ...}) after ep_id, asking first where a
     click on Play would: a file going online, or AniSkip without a VPN."""
+    if expected_gen is not None and play_gen() != expected_gen:
+        return
     if nxt["source"] == "online" and not ep_id.startswith("stream:"):
         _next_prompt.update(id=nxt["id"], label=nxt.get("label"), show=nxt.get("show"),
                             kind="online", ts=time.time())
     elif nxt["id"]:
         carry_aniskip(ep_id, nxt["id"])
         if aniskip_question(nxt["id"]):
+            if expected_gen is not None and play_gen() != expected_gen:
+                return
             # No VPN and nobody answered yet: wait and ask, as above.
             _next_prompt.update(id=nxt["id"], label=nxt.get("label"), show=nxt.get("show"),
                                 kind="aniskip", ts=time.time())
         else:
             # Nobody clicked, so nobody sees start_play's answer: a failure
             # (file gone, ani-cli or AniList unreachable) goes to /api/now.
-            r = start_play(nxt["id"], version)
+            kw = {"expected_gen": expected_gen} if expected_gen is not None else {}
+            r = start_play(nxt["id"], version, **kw)
             if isinstance(r, dict) and r.get("error"):
                 _record_session_error(nxt["id"], r["error"])
 
 
-def autoplay_next(ep_id, version=0):
+def autoplay_next(ep_id, version=0, expected_gen=None):
     """Chain into the episode after ep_id, carrying the chosen file version
     (TODO 24): the same index into the next episode's parallel file list
     keeps the user's picked variant instead of resetting to the first one;
@@ -826,7 +960,12 @@ def autoplay_next(ep_id, version=0):
     chaining into an online episode waits for the user (next-episode
     prompt)."""
     try:
-        _chain_to(ep_id, next_up(ep_id), version)
+        if expected_gen is not None and play_gen() != expected_gen:
+            return
+        nxt = next_up(ep_id)
+        if expected_gen is not None and play_gen() != expected_gen:
+            return
+        _chain_to(ep_id, nxt, version, expected_gen=expected_gen)
     except Exception as e:
         print(f"Autoplay: {e}", file=sys.stderr, flush=True)
 
@@ -973,11 +1112,27 @@ def _remove_ipc_files(sock_path):
 # Automatic reconnect when an online stream cuts off mid-episode (premature
 # HLS EOF or stream error). Bounded so a genuinely broken stream never loops.
 PREMATURE_LEFT = 15.0
+PREMATURE_LONG_LEFT = 90.0
 RECONNECT_REWIND = 3.0
 RECONNECT_MAX = 2
 RECONNECT_MIN_GAP = 30.0
 RECONNECT_COOLDOWN = 60.0
 _reconnect = {"ep_id": None, "pos": 0.0, "count": 0, "ts": 0.0, "in_flight": False}
+
+
+def _classify_eof(last_time, duration, eof):
+    """Resolve (dur, pos, left, premature) from the last polled position and
+    skip-credits.lua's end-file marker. Long videos (e.g. movies) dropping with
+    more than PREMATURE_LONG_LEFT remaining still count as premature even past 90%."""
+    dur = duration
+    if eof and not dur and isinstance(eof.get("dur"), (int, float)) and eof["dur"] > 0:
+        dur = float(eof["dur"])
+    pos = last_time
+    if eof and isinstance(eof.get("pos"), (int, float)) and eof["pos"] > pos and (not dur or eof["pos"] <= dur + 1):
+        pos = min(float(eof["pos"]), dur) if dur else float(eof["pos"])
+    left = (dur - pos) if dur and dur > pos else 0.0
+    premature = bool(dur and (left > PREMATURE_LONG_LEFT or (pos / dur < 0.9 and left > PREMATURE_LEFT)))
+    return dur, pos, left, premature
 
 
 def _note_manual_start(ep_id):
@@ -1024,18 +1179,13 @@ def _take_reconnect(ep_id, pos):
         return True
 
 
-def _handle_premature_exit(ep_id, last_time, duration, rc, seen, eof):
+def _handle_premature_exit(ep_id, last_time, duration, rc, seen, eof, expected_gen=None):
     """Handle an episode ending mid-way without the user quitting: auto-reconnect
     once (when VPN allows) on a dropped online stream, else surface a clear error."""
+    if expected_gen is not None and play_gen() != expected_gen:
+        return
     if eof:
-        dur = duration
-        if not dur and isinstance(eof.get("dur"), (int, float)) and eof["dur"] > 0:
-            dur = float(eof["dur"])
-        pos = last_time
-        if isinstance(eof.get("pos"), (int, float)) and eof["pos"] > pos and (not dur or eof["pos"] <= dur + 1):
-            pos = min(float(eof["pos"]), dur) if dur else float(eof["pos"])
-        left = (dur - pos) if dur and dur > pos else 0.0
-        premature = bool(dur and pos / dur < 0.9 and left > PREMATURE_LEFT)
+        dur, pos, left, premature = _classify_eof(last_time, duration, eof)
         if premature or (eof["reason"] == "error" and seen):
             left_note = f" with {_fmt_left(left)} left" if left > 0 else ""
             if ep_id.startswith("stream:"):
@@ -1044,15 +1194,19 @@ def _handle_premature_exit(ep_id, last_time, duration, rc, seen, eof):
                         ep_id, f"The stream cut off{left_note} — VPN is off, so AnimeHub didn't reconnect.",
                     )
                     return
+                if expected_gen is not None and play_gen() != expected_gen:
+                    return
                 if _take_reconnect(ep_id, pos):
                     util.log("stream %s cut off at %d/%ds (%s) — reconnecting" % (ep_id, int(pos), int(dur), eof["reason"]))
+                    resume_pos = max(0.0, pos - RECONNECT_REWIND)
                     if dur > 0:
-                        save_position(ep_id, max(0.0, pos - RECONNECT_REWIND), dur)
+                        save_position(ep_id, resume_pos, dur)
                     streaming._session_notice.update(msg="Stream cut off — reconnecting…", ts=time.time())
                     with _active_lock:
                         _reconnect["in_flight"] = True
                     try:
-                        r = streaming.start_stream(ep_id, cold=True)
+                        kw = {"expected_gen": expected_gen} if expected_gen is not None else {}
+                        r = streaming.start_stream(ep_id, cold=True, start=resume_pos, **kw)
                     finally:
                         with _active_lock:
                             _reconnect["in_flight"] = False
@@ -1093,6 +1247,9 @@ def _watch(proc, ep_id, sock_path, startup, failure):
         if entry is not None and entry.get("proc") is proc:
             entry["custom_subs"] = custom_subs
             video_path = _local_video_path(ep_id, entry.get("version", 0))
+            my_gen = entry.get("gen", _play_gen)
+        else:
+            my_gen = _play_gen
     deadline = time.time() + startup
     connected = False
     while time.time() < deadline and proc.poll() is None:
@@ -1264,8 +1421,10 @@ def _watch(proc, ep_id, sock_path, startup, failure):
     # replacement owns tracking now, and this session must have no effects
     # at all (the old bug: a retired watcher marked the episode watched at
     # its own 80 % and overwrote the new session's position).
-    retired = rc == -signal.SIGTERM or getattr(proc, "hub_retired", False)
-    if connected and not seen and not retired and rc not in (0, 4) and _owns_session(ep_id, proc):
+    with _active_lock:
+        retired = rc == -signal.SIGTERM or getattr(proc, "hub_retired", False)
+        owns_now = _active.get(ep_id, {}).get("proc") is proc
+    if connected and not seen and not retired and rc not in (0, 4) and owns_now:
         # mpv opened its socket, then failed before playing (a bad file, a
         # stream link that died): the same explanation, or the stream's
         # retry, as when it died before the socket. Exit 0 is the user
@@ -1274,47 +1433,63 @@ def _watch(proc, ep_id, sock_path, startup, failure):
                                            f"(exit code {rc}). See mpv-stderr.log in the data dir.")
         if msg:
             _record_session_error(ep_id, msg)
-    # "Done with this episode": the last position we saw was within ~3s of
-    # the end (the poll runs every 2s, so a natural EOF — or a seek to the
-    # end — always qualifies), or the skip-credits marker (hotkey quit).
-    # The old >=90% rule still marks watched for manual quits that get far
-    # enough into the episode.
+    # "Done with this episode": the last position we saw (or skip-credits.lua's
+    # exact EOF position, which handles 2x-4x speed where a 2s poll sits >3s
+    # before EOF) was within ~3s of the end, or the skip-credits marker (hotkey
+    # quit). A premature cutoff or stream error skips finish_episode so we
+    # never falsely mark watched, sync AniList, or fire a completion popup.
     marker = system.ipc_marker(sock_path)
     with _active_lock:
+        retired = retired or getattr(proc, "hub_retired", False)
         entry = _active.get(ep_id, {})
         menu, show = (entry.get("menu"), entry.get("show_title")) if entry.get("proc") is proc else (None, None)
     picked = None if retired else _picked_episode(sock_path, menu)
     eof = None if retired else _eof_marker(sock_path)
     settings.remember_volume(last_volume)
-    done = (duration and duration - last_time <= 3) or marker.exists()
-    if not retired:
+    eof_dur, eof_pos, _, premature_eof = _classify_eof(last_time, duration, eof)
+    premature_exit = bool(
+        not retired and not picked and not marker.exists()
+        and eof and (premature_eof or (eof["reason"] == "error" and seen))
+    )
+    if not retired and not premature_exit and eof and eof["reason"] == "eof" and eof_dur and eof_dur - eof_pos <= 3:
+        if not duration:
+            duration = eof_dur
+        last_time = max(last_time, eof_pos)
+    done = False if premature_exit else bool((duration and duration - last_time <= 3) or marker.exists())
+    if not retired and not premature_exit:
         finish_episode(ep_id, last_time, duration, done)
         if done or (duration and last_time / duration >= 0.9):
             clear_thumb_cache(ep_id)
         from . import peersync  # here: peersync reaches player through library
         peersync.touched()  # a paired phone hears of it at once (Decision 99)
-    autoplay = False
     owned = False
     version = 0
     with _active_lock:
         # A same-episode replay inserts a fresh entry under the same id while
         # this watcher is winding down; only remove our own generation.
+        retired = retired or getattr(proc, "hub_retired", False)
         entry = _active.get(ep_id, {})
+        stop_after = False
         if entry.get("proc") is proc:
             owned = True
             version = entry.get("version", 0)
+            stop_after = bool(entry.get("stop_after"))
+            my_gen = entry.get("gen", my_gen)
             _active.pop(ep_id, None)
-            autoplay = not _active and bool(done) and not retired and not entry.get("stop_after")
-    if picked and not _active:
+        idle = not _active and _play_gen == my_gen
+        do_picked = bool(picked) and not retired and idle
+        do_autoplay = owned and bool(done) and not retired and not stop_after and idle
+        do_premature = owned and not retired and not done and not picked and idle
+    if do_picked:
         try:
             _chain_to(ep_id, {"id": picked, "source": "online" if menu[picked]["online"] else "local", "show": show,
-                              "label": f'E{menu[picked]["number"]}'}, version)
+                              "label": f'E{menu[picked]["number"]}'}, version, expected_gen=my_gen)
         except Exception as e:
             print(f"Episode pick: {e}", file=sys.stderr, flush=True)
-    elif autoplay:
-        autoplay_next(ep_id, version)
-    elif owned and not retired and not done and not picked and not _active:
-        _handle_premature_exit(ep_id, last_time, duration, rc, seen, eof)
+    elif do_autoplay:
+        autoplay_next(ep_id, version, expected_gen=my_gen)
+    elif do_premature:
+        _handle_premature_exit(ep_id, last_time, duration, rc, seen, eof, expected_gen=my_gen)
     _remove_ipc_files(sock_path)
 
 
@@ -1432,11 +1607,13 @@ def resume_seconds(ep_id, from_start=False):
     return 0
 
 
-def start_args(ep_id, from_start=False, handoff=None):
-    """resume_args, or the spot the other language takes over at."""
-    if not handoff:
-        return resume_args(ep_id, from_start)
-    return [f"--start={max(0.0, handoff['start']):.2f}", *(["--fullscreen"] if handoff.get("fullscreen") else [])]
+def start_args(ep_id, from_start=False, handoff=None, start=None):
+    """resume_args, or the spot the other language (or reconnect) takes over at."""
+    if handoff:
+        return [f"--start={max(0.0, handoff['start']):.2f}", *(["--fullscreen"] if handoff.get("fullscreen") else [])]
+    if start is not None:
+        return [f"--start={max(0.0, float(start)):.2f}"]
+    return resume_args(ep_id, from_start)
 
 
 def retire_session(proc, handoff=None):
@@ -1444,17 +1621,21 @@ def retire_session(proc, handoff=None):
     an ani-cli session exits with its own code, not -SIGTERM — then stop
     its whole process group. The player a Sub/Dub switch replaces stays on
     screen, paused, until the new one plays (switch_audio)."""
-    proc.hub_retired = True
-    if handoff and handoff.get("old") is proc:
-        proc.hub_handoff = True
-        return
+    with _active_lock:
+        proc.hub_retired = True
+        if handoff and handoff.get("old") is proc:
+            proc.hub_handoff = True
+            return
     anicli.stop_process_group(proc)
 
 
-def start_play(ep_id, version=0, from_start=False, handoff=None):
+def start_play(ep_id, version=0, from_start=False, handoff=None, expected_gen=None):
+    if expected_gen is not None and play_gen() != expected_gen:
+        return {"ok": False, "aborted": True}
     dismiss_next_prompt()  # playing anything answers the prompt
     if ep_id.startswith("stream:"):
-        return streaming.start_stream(ep_id, from_start=from_start)
+        kw = {"expected_gen": expected_gen} if expected_gen is not None else {}
+        return streaming.start_stream(ep_id, from_start=from_start, **kw)
     _note_manual_start(ep_id)
     s, ep = library.episode_by_id(ep_id)
     if not ep:
@@ -1474,10 +1655,14 @@ def start_play(ep_id, version=0, from_start=False, handoff=None):
         args.append(f"--script={SKIP_CREDITS_LUA}")
     args += easy_read_args()
     args += design_args()
+    args += mouse_args()
     # One serialized transition (TODO 24): supersede → spawn → register.
     # Without the lock, concurrent play requests spawn two live mpv
     # processes and a watcher can reach auto-next mid-replacement.
     with _launch_lock:
+        if expected_gen is not None and play_gen() != expected_gen:
+            return {"ok": False, "aborted": True}
+        my_gen = _bump_play_gen()
         with _active_lock:
             old = next(iter(_active.values()), None)
         if old:
@@ -1517,7 +1702,7 @@ def start_play(ep_id, version=0, from_start=False, handoff=None):
             _active.clear()
             _active[ep_id] = {"proc": proc, "ep_id": ep_id, "show_title": s["title"],
                               "label": streaming.session_label(sea, ep), "percent": 0, "version": version,
-                              "loading": True}
+                              "loading": True, "gen": my_gen}
     threading.Thread(target=watch_process, args=(proc, ep_id, sock), daemon=True).start()
     return {"ok": True}
 
@@ -1614,11 +1799,12 @@ def _switch(ep_id, proc, sock, want):
         if not _switch_wanted(ep_id, proc, want):
             return
         live = {}
-        for prop in ("time-pos", "fullscreen"):
+        for prop in ("time-pos", "fullscreen", "pause"):
             live[prop] = (mpv_ipc(sock, ["get_property", prop]) or {}).get("data")
         if not isinstance(live["time-pos"], (int, float)):
             _tell_switch(sock, "failed", "The player didn't say where it is — try again.")
             return
+        was_paused = live["pause"] is True
         start = max(0.0, live["time-pos"] - SWITCH_REWIND)
         handoff = {"slot": slot, "start": start, "fullscreen": live["fullscreen"] is True, "old": proc}
         with _active_lock:  # what this player gets back if the other language fails
@@ -1636,18 +1822,24 @@ def _switch(ep_id, proc, sock, want):
         if r.get("error"):
             if _owns_session(ep_id, proc):  # still the one playing: it carries on
                 proc.hub_retired = proc.hub_handoff = False
-                mpv_ipc(sock, ["set_property", "pause", False])
+                if not was_paused:
+                    mpv_ipc(sock, ["set_property", "pause", False])
             _tell_switch(sock, "failed", r["error"])
             return
-        if _await_takeover(ep_id, proc, saved) == "kept":
+        outcome = _await_takeover(ep_id, proc, saved)
+        if outcome == "kept":
             # The other language ended or never played: this one plays on.
             kept = SWITCH_WORDS["sub" if want == "dub" else "dub"]
             text = f"Couldn't switch to the {words} — kept the {kept} playing."
-            mpv_ipc(sock, ["set_property", "pause", False])
+            if not was_paused:
+                mpv_ipc(sock, ["set_property", "pause", False])
             _tell_switch(sock, "failed", text)
             streaming._session_notice.update(msg=text, ts=time.time())
-        elif online:
-            streaming.relist(streaming.stream_media_id(ep_id))
+        elif online and outcome == "played":
+            mid = streaming.stream_media_id(ep_id)
+            if mid:
+                streaming.stream_set_mode(mid, want)
+                streaming.relist(mid)
     except Exception as exc:
         util.log("sub/dub switch failed: %s" % exc)
         _tell_switch(sock, "failed", f"Couldn't switch to the {words}.")
@@ -1721,7 +1913,7 @@ def _restore(ep_id, old, new, saved):
                 new.hub_retired = True
             old.hub_retired = old.hub_handoff = False
             _active.clear()
-            _active[ep_id] = dict(saved, switch=None, loading=False)
+            _active[ep_id] = dict(saved, switch=None, loading=False, gen=_play_gen)
             if _session_error["ep_id"] == ep_id:  # the new run's failure is no failure of what plays
                 _session_error.update(ep_id=None, error=None, ts=0.0)
         if new is not None and new.poll() is None:

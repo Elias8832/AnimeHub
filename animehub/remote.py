@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import socket
+import socketserver
 import threading
 import time
 from urllib.parse import quote
@@ -34,7 +35,8 @@ BLOCKED = ("/api/browse", "/api/library-root", "/api/library-extra", "/api/adopt
            "/api/auth/mal/start", "/api/auth/mal/paste", "/auth/mal/callback", "/api/auth/use", "/api/remote", "/api/anicli-get", "/api/anicli-check", "/api/anicli-upgrade", "/api/tools-install", "/api/update-check", "/api/update-install", "/api/update-restart",
            "/api/fonts/import", "/api/fonts/add", "/api/fonts/delete", "/api/fonts/system",
            "/api/subtitles/upload", "/api/subtitles/batch-stage", "/api/subtitles/batch-commit",
-           "/api/subtitles/remove", "/api/subtitles/undo",
+           "/api/subtitles/remove", "/api/subtitles/undo", "/api/subtitles/profile",
+           "/api/player/profile", "/api/reconcile", "/api/outbox",
            "/api/peer")
 # What the pairing page itself needs before a phone is paired.
 OPEN = ("/pair", "/api/remote/pair", "/style.css", "/manifest.webmanifest", "/icon.svg", "/icon-180.png", "/icon-192.png", "/icon-512.png")
@@ -43,6 +45,13 @@ _lock = threading.Lock()
 _code = {"code": None, "until": 0.0, "tries": 0}
 _listener = {"server": None, "error": None}
 _seen = {}
+# At most this many connections on the Wi-Fi listener at once: each holds a
+# thread (and a socket) for up to a minute, so a device that opens many and
+# sends nothing would otherwise use up the PC's threads. One more is turned
+# away with a 503; the phone's page and player ask again.
+MAX_CONNECTIONS = 64
+_slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+BUSY = b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 
 
 def enabled():
@@ -247,8 +256,12 @@ def device_of(cookie_header_value):
         r = c.execute("SELECT id FROM remote_devices WHERE token_hash=?", (h,)).fetchone()
     if not r:
         return None
-    if time.time() - _seen.get(r[0], 0) > SEEN_EVERY:
-        _seen[r[0]] = time.time()
+    now = time.time()
+    with _lock:
+        due = now - _seen.get(r[0], 0) > SEEN_EVERY
+        if due:
+            _seen[r[0]] = now
+    if due:
         with database.db() as c:
             c.execute("UPDATE remote_devices SET last_seen=? WHERE id=?", (util.utc_stamp(), r[0]))
     return r[0]
@@ -262,7 +275,10 @@ def devices():
 
 def remove(device_id):
     with database.db() as c:
-        return c.execute("DELETE FROM remote_devices WHERE id=?", (device_id,)).rowcount > 0
+        gone = c.execute("DELETE FROM remote_devices WHERE id=?", (device_id,)).rowcount > 0
+    with _lock:
+        _seen.pop(device_id, None)
+    return gone
 
 
 def allowed(route, device):
@@ -274,20 +290,59 @@ def allowed(route, device):
 
 # --- the listener ---------------------------------------------------------
 
+def _bounded_server_class():
+    """The hub's server class, holding at most MAX_CONNECTIONS connections
+    (each its own thread) at once; one more gets a 503 and is closed."""
+    base = system.http_server_class()
+
+    class Bounded(base):
+        slots = _slots  # the one each request takes and gives back
+
+        def server_bind(self):
+            # HTTPServer's own asks DNS for 0.0.0.0's full name (getfqdn),
+            # which took seconds here; nothing reads that name.
+            socketserver.TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
+
+        def process_request(self, request, client_address):
+            if not self.slots.acquire(blocking=False):
+                try:
+                    request.sendall(BUSY)
+                except OSError:
+                    pass
+                self.shutdown_request(request)
+                return
+            try:
+                super().process_request(request, client_address)
+            except BaseException:
+                self.slots.release()  # no thread started: give the slot back
+                raise
+
+        def process_request_thread(self, request, client_address):
+            try:
+                super().process_request_thread(request, client_address)
+            finally:
+                self.slots.release()
+
+    return Bounded
+
+
 def start(handler):
     """Open the Wi-Fi listener (all addresses, config.REMOTE_PORT)."""
     with _lock:
         if _listener["server"]:
             return True
         try:
-            srv = system.http_server_class()(("0.0.0.0", config.REMOTE_PORT), handler)
+            srv = _bounded_server_class()(("0.0.0.0", config.REMOTE_PORT), handler)
         except OSError as e:
             _listener["error"] = f"Port {config.REMOTE_PORT} is taken ({e.strerror or e}). Set another \"remote_port\" in the config file."
             util.log("phone remote: " + _listener["error"])
             return False
         srv.daemon_threads = True
         _listener.update(server=srv, error=None)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+        # Started under the lock: a stop() right after start() always finds
+        # serve_forever on its way, so its shutdown() returns.
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
     return True
 
 
@@ -324,10 +379,13 @@ def payload():
     on = enabled()
     addr = address() if on else None
     code = code_info() if on else None
-    out = {"on": on, "listening": bool(_listener["server"]), "error": _listener["error"] if on else None,
+    with _lock:
+        listening = bool(_listener["server"])
+        error = _listener["error"]
+    out = {"on": on, "listening": listening, "error": error if on else None,
            "address": addr, "port": config.REMOTE_PORT, "devices": devices(), "code": None,
            "firewall": None, "vpn": None}
-    if on and addr and _listener["server"]:
+    if on and addr and listening:
         out["firewall"] = firewall_status()
         # A VPN's kill switch can drop the home network too (Proton's
         # "Allow LAN" off): named only while a code is up, as a maybe.

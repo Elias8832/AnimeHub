@@ -7,6 +7,8 @@ import json
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -99,7 +101,9 @@ class Pairing(unittest.TestCase):
         self.assertFalse(remote.allowed("/", None))
         self.assertTrue(remote.allowed("/api/now", 1))
         self.assertTrue(remote.allowed("/api/control", 1))
-        for r in ("/api/browse", "/api/library-root", "/api/auth/logout", "/api/remote", "/api/open-folder"):
+        for r in ("/api/browse", "/api/library-root", "/api/auth/logout", "/api/remote", "/api/open-folder",
+                  "/api/subtitles/profile", "/api/player/profile", "/api/reconcile", "/api/reconcile/apply",
+                  "/api/outbox", "/api/outbox/flush"):
             self.assertFalse(remote.allowed(r, 1), r)
 
     def test_home_address_beats_vpn_and_tailscale(self):
@@ -178,6 +182,87 @@ class Listener(unittest.TestCase):
         self.assertEqual(self.req("GET", "/api/remote", cookie=cookie)[0], 403)
         self.assertEqual(self.req("POST", "/api/remote", {"on": False}, cookie=cookie)[0], 403)
         self.assertEqual(self.req("POST", "/api/auth/logout", {}, cookie=cookie)[0], 403)
+        for route in ("/api/subtitles/profile", "/api/player/profile", "/api/reconcile", "/api/reconcile/apply",
+                      "/api/outbox", "/api/outbox/flush"):
+            self.assertEqual(self.req("POST", route, {}, cookie=cookie)[0], 403, route)
+
+    def test_remote_settings_block_pc_keys_and_redact_paths(self):
+        code = remote.new_code()
+        _, h, _ = self.req("GET", f"/pair?c={code}")
+        cookie = h["Set-Cookie"].split(";")[0]
+
+        # GET /api/settings redacts PC-local filesystem paths.
+        st, _, body = self.req("GET", "/api/settings", cookie=cookie)
+        self.assertEqual(st, 200)
+        got = json.loads(body)
+        self.assertIsNone(got["library_root"])
+        self.assertIsNone(got["data_dir"])
+        self.assertIsNone(got["config_path"])
+        for extra in got["library_extra"]:
+            self.assertIsNone(extra["path"])
+        for k, v in got["tools"].items():
+            if v is not None:
+                self.assertEqual(v, k)
+                self.assertNotIn("/", v)
+                self.assertNotIn("\\", v)
+        self.assertIsInstance(got["upscale"]["found"], bool)
+        self.assertIsNone(got["lengths"]["tool"])
+
+        # PC-only settings are rejected with 400.
+        for bad in (
+            {"keep_running": True},
+            {"start_at_login": True},
+            {"upscale_banners": True},
+            {"upscale_style": "anime"},
+            {"update_check": True},
+            {"update_vpn_only": False},
+            {"update_channel": "unstable"},
+            {"vpn_warn": False},
+            {"aniskip_vpn_warn": False},
+            {"measure_lengths": False},
+            {"mpv_keys": {}},
+            {"mpv_keys2": {}},
+            {"mpv_cache": "unlimited"},
+            {"mpv_thumb": "off"},
+            {"mpv_design": "off"},
+            {"mpv_look": "minimal"},
+        ):
+            self.assertEqual(self.req("POST", "/api/settings", bad, cookie=cookie)[0], 400, bad)
+
+        # Phone-safe settings still work and their response stays redacted.
+        for ok in (
+            {"hide_spoilers": True},
+            {"hide_spoilers": False},
+            {"phone_play_both": False},
+            {"mpv_sub_easy_read": "on"},
+            {"mpv_sub_easy_read": "off"},
+            {"mpv_sub_er_anchors": "bigger"},
+            {"tour_done": True},
+            {"play_tip_done": True},
+        ):
+            st, _, raw = self.req("POST", "/api/settings", ok, cookie=cookie)
+            self.assertEqual(st, 200, ok)
+            resp = json.loads(raw)
+            self.assertIsNone(resp["data_dir"])
+            self.assertIsNone(resp["config_path"])
+            self.assertIsNone(resp["library_root"])
+
+    def test_remote_subtitles_update_allows_delay_but_blocks_label(self):
+        from animehub import subtitles
+        sub = subtitles.add_subtitle(subtitles.aid_slot(4242, 1), "ep1.srt",
+                                     b"1\n00:00:01,000 --> 00:00:02,000\nHi\n")
+        self.addCleanup(subtitles.remove_ids, [sub["id"]])
+        code = remote.new_code()
+        _, h, _ = self.req("GET", f"/pair?c={code}")
+        cookie = h["Set-Cookie"].split(";")[0]
+
+        st, _, _ = self.req("POST", "/api/subtitles/update", {"id": sub["id"], "label": "Hacked"}, cookie=cookie)
+        self.assertEqual(st, 403)
+        self.assertEqual(subtitles.get(sub["id"])["label"], sub["label"])
+
+        st, _, raw = self.req("POST", "/api/subtitles/update", {"id": sub["id"], "delay": 1.25}, cookie=cookie)
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(raw)["subtitle"]["delay"], 1.25)
 
     def test_android_qr_link_offers_the_app_first(self):
         """One QR for both: an Android browser gets "Open in the app" or
@@ -320,3 +405,69 @@ class Controls(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewFixes(unittest.TestCase):
+    """M4, M5, L16, L17: the Wi-Fi door under load and odd input."""
+
+    def setUp(self):
+        forget()
+        self.addCleanup(forget)
+        with patch.object(config, "REMOTE_PORT", 0):
+            self.assertTrue(remote.start(server.RemoteHandler))
+        self.port = remote._listener["server"].server_address[1]
+
+    def raw(self, method, path, body=b"", headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.request(method, path, body=body or None, headers={"Host": "192.168.1.20:8790", **(headers or {})})
+        r = c.getresponse()
+        out = (r.status, r.read())
+        c.close()
+        return out
+
+    def cookie(self):
+        token = remote.pair(remote.new_code(), "Android")
+        return f"{remote.COOKIE}={token}"
+
+    def test_pairing_with_bad_utf8_is_a_400(self):
+        st, body = self.raw("POST", "/api/remote/pair", b'{"code": "\xff\xfe"}',
+                            {"Content-Type": "application/json"})
+        self.assertEqual(st, 400)
+        self.assertIn(b"Wrong or expired code", body)
+
+    def test_a_phone_gets_no_internals_in_a_500(self):
+        cookie = self.cookie()
+        with patch.object(server.library, "full_library", side_effect=RuntimeError("/home/secret/path")):
+            st, body = self.raw("GET", "/api/library", headers={"Cookie": cookie})
+        self.assertEqual(st, 500)
+        self.assertEqual(json.loads(body), {"error": "Internal server error"})
+
+    def test_too_many_connections_get_a_503(self):
+        sem = threading.BoundedSemaphore(1)
+        sem.acquire()  # the one slot is taken
+        with patch.object(remote._listener["server"], "slots", sem):
+            self.assertEqual(self.raw("GET", "/pair")[0], 503)
+            sem.release()
+            self.assertEqual(self.raw("GET", "/pair")[0], 200)
+            # The answer can arrive just before its thread gives the slot back.
+            deadline = time.time() + 5
+            while not sem.acquire(blocking=False):
+                self.assertLess(time.time(), deadline, "the finished request gave its slot back")
+                time.sleep(0.01)
+
+    def test_removing_a_phone_forgets_when_it_was_seen(self):
+        token = remote.pair(remote.new_code(), "Android")
+        dev = remote.device_of(f"{remote.COOKIE}={token}")
+        self.assertIn(dev, remote._seen)
+        remote.remove(dev)
+        self.assertNotIn(dev, remote._seen)
+
+    def test_stop_right_after_start_returns(self):
+        remote.stop()
+        with patch.object(config, "REMOTE_PORT", 0):
+            for _ in range(3):
+                self.assertTrue(remote.start(server.RemoteHandler))
+                t = threading.Thread(target=remote.stop, daemon=True)
+                t.start()
+                t.join(5)
+                self.assertFalse(t.is_alive())

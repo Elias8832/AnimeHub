@@ -17,9 +17,9 @@ from datetime import datetime, timezone
 
 from . import database
 
-REF_RE = re.compile(r"^(aid:[0-9]+|sid:.+)$")
-COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
-ICON_RE = re.compile(r"^[a-z0-9-]{1,32}$")
+REF_RE = re.compile(r"(aid:[0-9]+|sid:.+)")
+COLOR_RE = re.compile(r"#[0-9a-fA-F]{6}")
+ICON_RE = re.compile(r"[a-z0-9-]{1,32}")
 NAME_MAX, NOTE_MAX = 60, 140
 HEADS, VIEWS = ("banner", "cover"), ("posters", "list")  # the first is the default
 
@@ -54,10 +54,12 @@ def _name(raw):
 
 def _looks(body):
     """The optional fields of an edit, checked: {column: value}."""
+    if not isinstance(body, dict):
+        raise PlaylistError("A playlist's looks must be an object.")
     out = {}
     if "color" in body:
         v = body["color"]
-        if v not in (None, "") and not (isinstance(v, str) and COLOR_RE.match(v)):
+        if v not in (None, "") and not (isinstance(v, str) and COLOR_RE.fullmatch(v)):
             raise PlaylistError("A colour is #rrggbb.")
         out["color"] = v or None
     if "note" in body:
@@ -70,7 +72,7 @@ def _looks(body):
         out["note"] = v
     if "icon" in body:
         v = body["icon"]
-        if v not in (None, "") and not (isinstance(v, str) and ICON_RE.match(v)):
+        if v not in (None, "") and not (isinstance(v, str) and ICON_RE.fullmatch(v)):
             raise PlaylistError("That isn't an icon.")
         out["icon"] = v or ""
     for key in ("pinned", "dim"):
@@ -107,7 +109,7 @@ def _refs(c, pid):
 
 
 def _ref(raw):
-    if not isinstance(raw, str) or not REF_RE.match(raw):
+    if not isinstance(raw, str) or not REF_RE.fullmatch(raw):
         raise PlaylistError("That show can't go on a playlist.")
     return raw
 
@@ -141,6 +143,8 @@ def create(name, item=None, looks=None, items=(), at=None):
     looks = _looks(looks or {})
     if item is not None:
         items = [item]
+    if not isinstance(items, (list, tuple)):
+        raise PlaylistError("A playlist's shows must be a list.")
     rows = [_item(x) for x in items]
     if at is not None:
         _int(at, "at")

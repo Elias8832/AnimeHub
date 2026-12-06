@@ -94,6 +94,54 @@ local want_time = nil
 local want_cached_range = nil -- { start, stop } when hovered time is in mpv's RAM cache
 local want_disk_jpg = nil     -- saved JPEG path from a prior session (Tier 2)
 local inflight_bucket = nil
+local inflight_since = 0
+local inflight_is_net = false
+local INFLIGHT_LOCAL_TIMEOUT = 2.0
+local INFLIGHT_NET_TIMEOUT = 10.0
+
+local function set_inflight(bucket, is_net)
+    inflight_bucket = bucket
+    inflight_since = mp.get_time()
+    inflight_is_net = is_net == true
+end
+
+local function clear_inflight()
+    inflight_bucket = nil
+    inflight_since = 0
+    inflight_is_net = false
+end
+
+local function sweep_stale_files()
+    if not utils.readdir then return end
+    local files = utils.readdir(TMP, "files")
+    if type(files) ~= "table" then return end
+    local has_proc = (not IS_WIN) and utils.file_info("/proc/self/stat") ~= nil
+    local now_wall = os.time()
+    local pid_alive = {}
+    for _, name in ipairs(files) do
+        local pid_str = name:match("^ah%-thumb%-(%d+)%-")
+        if pid_str and pid_str ~= PID then
+            local full = TMP .. SEP .. name
+            local remove = false
+            if has_proc then
+                local alive = pid_alive[pid_str]
+                if alive == nil then
+                    alive = utils.file_info("/proc/" .. pid_str .. "/stat") ~= nil
+                    pid_alive[pid_str] = alive
+                end
+                remove = not alive
+            else
+                local fi = utils.file_info(full)
+                if fi and fi.mtime and (now_wall - fi.mtime) > 6 * 3600 then
+                    remove = true
+                end
+            end
+            if remove then
+                os.remove(full)
+            end
+        end
+    end
+end
 
 local dump_busy = false
 local dump_pending = false
@@ -472,6 +520,8 @@ local function quit_helper(h)
 end
 
 local function stop_all_helpers()
+    gen = gen + 1
+    base_prefix = nil
     if done_timer then done_timer:kill() end
     if debounce_timer then debounce_timer:kill() end
     if prespawn_timer then prespawn_timer:kill() end
@@ -485,7 +535,7 @@ local function stop_all_helpers()
     quit_helper(net_h)
     local_h = nil
     net_h = nil
-    inflight_bucket = nil
+    clear_inflight()
     dump_busy = false
     dump_pending = false
     loading_remote = false
@@ -666,7 +716,7 @@ local function spawn_helper(kind, start_t, init_bucket)
 
     h.spawned = true
     if kind == "net" then net_h = h else local_h = h end
-    if init_bucket then inflight_bucket = init_bucket end
+    if init_bucket then set_inflight(init_bucket, kind == "net") end
     local my_gen = gen
 
     h.handle = mp.command_native_async({
@@ -680,8 +730,14 @@ local function spawn_helper(kind, start_t, init_bucket)
         -- (avoids leaving stray `-out` files if it was mid-write on shutdown/resize).
         remove_helper_files(h)
         if my_gen ~= gen then return end
-        if kind == "net" and net_h == h then net_h = nil end
-        if kind ~= "net" and local_h == h then local_h = nil end
+        if kind == "net" and net_h == h then
+            net_h = nil
+            if inflight_is_net then clear_inflight() end
+        end
+        if kind ~= "net" and local_h == h then
+            local_h = nil
+            if not inflight_is_net then clear_inflight() end
+        end
         local status = type(res) == "table" and res.status or -1
         if (not ok or (status ~= 0 and status ~= -2)) and not h.produced then
             if tonemapped and allow_tonemap then
@@ -711,6 +767,18 @@ end
 
 local dispatch_seek
 
+local function check_inflight_timeout()
+    if inflight_bucket == nil then return false end
+    local limit = inflight_is_net and INFLIGHT_NET_TIMEOUT or INFLIGHT_LOCAL_TIMEOUT
+    if mp.get_time() - inflight_since >= limit then
+        local was_net = inflight_is_net
+        clear_inflight()
+        if was_net then set_loading(false) end
+        return true
+    end
+    return false
+end
+
 local function request_net_seek(t, bucket)
     if net_spawn_failed then
         set_loading(false)
@@ -721,9 +789,13 @@ local function request_net_seek(t, bucket)
         spawn_helper("net", t, bucket)
         return
     end
-    if inflight_bucket == bucket then return end
+    check_inflight_timeout()
+    if inflight_bucket == bucket then
+        if done_timer and not done_timer:is_enabled() then done_timer:resume() end
+        return
+    end
     seq = seq + 1
-    inflight_bucket = bucket
+    set_inflight(bucket, true)
     local dest = bucket_path(bucket)
     track_file(dest)
     write_atomic(net_h.cmd_path, string.format("seek\t%d\t%.3f\t%d\t%s\n", seq, t, bucket, dest))
@@ -763,12 +835,15 @@ local function request_cache_slice(t, bucket, range)
     local h = local_h
 
     mp.command_native_async({ "dump-cache", d_start, d_stop, slice_path }, function(ok)
+        if my_gen ~= gen then
+            os.remove(slice_path)
+            return
+        end
         dump_busy = false
-        if my_gen ~= gen then return end
         local fi = ok and utils.file_info(slice_path) or nil
         if fi and fi.size and fi.size > 0 and h and h.spawned then
             seq = seq + 1
-            inflight_bucket = bucket
+            set_inflight(bucket, false)
             local dest = bucket_path(bucket)
             track_file(dest)
             write_atomic(h.cmd_path, string.format("load\t%d\t%d\t%s\t%s\n", seq, bucket, dest, slice_path))
@@ -798,9 +873,13 @@ local function request_disk_jpg(jpg_path, bucket, t)
         request_net_seek(t, bucket)
         return
     end
-    if inflight_bucket == bucket then return end
+    check_inflight_timeout()
+    if inflight_bucket == bucket then
+        if done_timer and not done_timer:is_enabled() then done_timer:resume() end
+        return
+    end
     seq = seq + 1
-    inflight_bucket = bucket
+    set_inflight(bucket, false)
     local dest = bucket_path(bucket)
     track_file(dest)
     write_atomic(local_h.cmd_path, string.format("load\t%d\t%d\t%s\t%s\n", seq, bucket, dest, jpg_path))
@@ -811,6 +890,7 @@ end
 
 dispatch_seek = function()
     if disabled or not showing or want_bucket == nil or want_time == nil then return end
+    check_inflight_timeout()
     if cache[want_bucket] and utils.file_info(cache[want_bucket]) then
         cache_touch(want_bucket)
         shown_bucket = want_bucket
@@ -832,9 +912,12 @@ dispatch_seek = function()
         spawn_helper("file", want_time, want_bucket)
         return
     end
-    if inflight_bucket == want_bucket then return end
+    if inflight_bucket == want_bucket then
+        if done_timer and not done_timer:is_enabled() then done_timer:resume() end
+        return
+    end
     seq = seq + 1
-    inflight_bucket = want_bucket
+    set_inflight(want_bucket, false)
     local dest = bucket_path(want_bucket)
     track_file(dest)
     write_atomic(local_h.cmd_path, string.format("seek\t%d\t%.3f\t%d\t%s\n", seq, want_time, want_bucket, dest))
@@ -858,7 +941,7 @@ local function check_helper_done(h)
     local b = tonumber(b_str)
     if b and dest and utils.file_info(dest) then
         h.produced = true
-        if inflight_bucket == b then inflight_bucket = nil end
+        if inflight_bucket == b then clear_inflight() end
         cache_put(b, dest)
         if showing then
             local fast = (not is_network()) or (h.kind == "slice")
@@ -875,6 +958,7 @@ end
 local function poll_done()
     check_helper_done(local_h)
     check_helper_done(net_h)
+    check_inflight_timeout()
     local any_spawned = (local_h and local_h.spawned) or (net_h and net_h.spawned)
     if not showing and inflight_bucket == nil then
         done_timer:kill()
@@ -927,6 +1011,9 @@ local function on_thumb(time_str, rx, ry)
     want_cached_range = cached_range
     want_disk_jpg = disk_jpg
 
+    -- Pick up any frame that finished while done_timer was paused by on_clear().
+    check_helper_done(local_h)
+    check_helper_done(net_h)
     local cached = cache[bucket]
     if cached and utils.file_info(cached) then
         debounce_timer:kill()
@@ -964,11 +1051,9 @@ local function on_clear()
     want_cached_range = nil
     want_disk_jpg = nil
     debounce_timer:kill()
+    done_timer:kill()
     loading_remote = false
     remove_overlay()
-    if inflight_bucket == nil then
-        done_timer:kill()
-    end
 end
 
 -- Background watched-part snapshots (online episodes only): every `disk_step` s
@@ -996,9 +1081,9 @@ local function snap_tick()
     if not range then return end
 
     snap_busy = true
-    local my_gen = gen
     local dir = disk_dir
     local slice_path = ensure_base_prefix() .. "-snap.mkv"
+    local my_gen = gen
     local part_jpg = dir .. SEP .. "t" .. tostring(target) .. ".part.jpg"
     local final_jpg = dir .. SEP .. "t" .. tostring(target) .. ".jpg"
     track_file(slice_path)
@@ -1013,7 +1098,6 @@ local function snap_tick()
     mp.command_native_async({ "dump-cache", d_start, d_stop, slice_path }, function(ok)
         if my_gen ~= gen then
             os.remove(slice_path)
-            snap_busy = false
             return
         end
         local fi = ok and utils.file_info(slice_path) or nil
@@ -1041,13 +1125,17 @@ local function snap_tick()
             playback_only = true,
             args = args,
         }, function(enc_ok, res)
-            snap_handle = nil
-            snap_busy = false
             os.remove(slice_path)
             created_files[slice_path] = nil
             created_files[part_jpg] = nil
+            if my_gen ~= gen then
+                os.remove(part_jpg)
+                return
+            end
+            snap_handle = nil
+            snap_busy = false
             local jfi = enc_ok and utils.file_info(part_jpg) or nil
-            if my_gen == gen and jfi and jfi.size and jfi.size > 0 then
+            if jfi and jfi.size and jfi.size > 0 then
                 if move_file(part_jpg, final_jpg) then
                     disk_slots[target] = final_jpg
                 else
@@ -1086,14 +1174,13 @@ local function refresh_state(force_broadcast)
     disabled = compute_disabled()
 
     if disabled then
-        if local_h or net_h then stop_all_helpers() end
+        if local_h or net_h or next(cache) or overlay_active then stop_all_helpers() end
         if force_broadcast or not was_disabled then broadcast_info() end
         return
     end
 
-    if resized and (local_h or net_h) then
+    if resized then
         stop_all_helpers()
-        base_prefix = nil
     end
 
     if force_broadcast or resized or was_disabled then
@@ -1171,6 +1258,8 @@ mp.register_event("start-file", function()
         disk_slots = {}
     end
 end)
+
+sweep_stale_files()
 
 if opts.disk_dir ~= "" then
     index_disk_cache(opts.disk_dir)

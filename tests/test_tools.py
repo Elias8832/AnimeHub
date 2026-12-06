@@ -107,6 +107,19 @@ class Install(unittest.TestCase):
         self.assertIn("no space", tools._job["error"])
         self.assertEqual([s["state"] for s in tools._job["steps"]], ["failed", "wait", "wait", "wait"])
 
+    def test_an_unexpected_error_never_leaves_it_working(self):
+        with mock.patch.object(tools, "can", return_value=True), \
+             mock.patch.object(tools, "have", side_effect=lambda s: s in ("scoop", "extras")), \
+             mock.patch.object(system, "scoop_script", return_value="scoop.ps1"), \
+             mock.patch.object(system, "powershell", return_value="powershell.exe"), \
+             mock.patch.object(system, "refresh_path", side_effect=KeyError("odd")):
+            with mock.patch.object(tools, "_run", return_value=""):
+                tools.install()
+                wait_done()
+        self.assertEqual(tools._job["state"], "failed")
+        self.assertIn("Git for Windows didn't install", tools._job["error"])
+        self.assertEqual(tools._job["steps"][0]["state"], "failed")
+
     def test_scoops_installer_is_looked_at_before_it_runs(self):
         class Reply:
             def __init__(self, body): self.body = body
@@ -118,6 +131,9 @@ class Install(unittest.TestCase):
             with mock.patch.object(tools, "urlopen", return_value=Reply(b"<html>blocked</html>")):
                 self.assertRaises(ValueError, tools._command, "scoop")
             with mock.patch.object(tools, "urlopen", side_effect=OSError):
+                self.assertRaises(ValueError, tools._command, "scoop")
+            from http.client import IncompleteRead
+            with mock.patch.object(tools, "urlopen", side_effect=IncompleteRead(b"")):
                 self.assertRaises(ValueError, tools._command, "scoop")
             with mock.patch.object(tools, "urlopen", return_value=Reply(b"# Scoop installer\nWrite-Host hi")), \
                  mock.patch.object(system, "is_admin", return_value=True):

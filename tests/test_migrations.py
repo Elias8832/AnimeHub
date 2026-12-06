@@ -133,6 +133,38 @@ class MigrationTests(unittest.TestCase):
         database.init_db()
         self.assertEqual(list(Path(self.directory.name).glob("hub.db.backup-*")), [])
 
+    def test_init_db_sets_wal_once(self):
+        database.init_db()
+        with support.sqlite(self.db_path) as c:
+            self.assertEqual(c.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+
+    def test_failed_migration_rolls_back_its_ddl(self):
+        """A migration step that raises halfway leaves neither its DDL nor
+        a bumped user_version behind (BEGIN IMMEDIATE + ROLLBACK)."""
+        def broken(c):
+            c.execute("CREATE TABLE half_done(x)")
+            raise RuntimeError("boom")
+        steps = database.MIGRATIONS[:5] + [broken]
+        with patch.object(database, "MIGRATIONS", steps):
+            with self.assertRaises(RuntimeError):
+                database.init_db()
+        with support.sqlite(self.db_path) as c:
+            version = c.execute("PRAGMA user_version").fetchone()[0]
+            half = c.execute("SELECT 1 FROM sqlite_master WHERE name='half_done'").fetchone()
+        self.assertEqual(version, 5)
+        self.assertIsNone(half)
+
+    def test_write_db_holds_the_write_lock(self):
+        database.init_db()
+        import sqlite3
+        with database.write_db():
+            other = sqlite3.connect(self.db_path, timeout=0)
+            try:
+                with self.assertRaises(sqlite3.OperationalError):
+                    other.execute("BEGIN IMMEDIATE")
+            finally:
+                other.close()
+
 
 class CatalogCacheTests(unittest.TestCase):
     def setUp(self):

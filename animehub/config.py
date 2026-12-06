@@ -146,7 +146,9 @@ def read_config(path=None):
             warn("port", "an integer in 1–65535")
     if raw.get("remote_port") not in (None, ""):
         p = raw["remote_port"]
-        if isinstance(p, int) and not isinstance(p, bool) and 1 <= p <= 65535:
+        if isinstance(p, int) and not isinstance(p, bool) and 1 <= p <= 65535 and p == cfg["port"]:
+            warn("remote_port", "a port other than the hub's own (%d)" % cfg["port"])
+        elif isinstance(p, int) and not isinstance(p, bool) and 1 <= p <= 65535:
             cfg["remote_port"] = p
         else:
             warn("remote_port", "an integer in 1–65535")
@@ -225,6 +227,12 @@ def read_config(path=None):
 config = SimpleNamespace()
 
 
+def remote_port_for(port):
+    """The phone remote's default port: the next one up, or the one below
+    for 65535 (wrapping round to port 1 would need root)."""
+    return port + 1 if port < 65535 else port - 1
+
+
 def apply_config(cfg):
     """Bind the config to the `config` values everything else reads.
     Re-derives the per-user paths from data_dir so a relocated data dir
@@ -241,7 +249,7 @@ def apply_config(cfg):
     config.PORT = cfg["port"]
     config.WINDOW = cfg["window"]
     config.REMOTE_HOSTS = tuple(cfg.get("remote_hosts") or ())
-    config.REMOTE_PORT = cfg.get("remote_port") or (cfg["port"] % 65535) + 1
+    config.REMOTE_PORT = cfg.get("remote_port") or remote_port_for(cfg["port"])
     config.ANILIST_CACHE = config.DATA / "anilist_cache.json"
     # OAuth token lives with the other per-user state — outside the repo
     # (Decision 20 / READINESS A5); permissions tightened on every write.

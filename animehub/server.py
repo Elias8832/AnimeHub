@@ -48,9 +48,14 @@ def open_show_folder(show_id):
 def file_name(route):
     """The file a picture or font address names: its last part only (no
     path walking), or None. Never one with ":": on Windows "D:x" joined to
-    a folder is a file on drive D: (Decision 41)."""
+    a folder is a file on drive D: (Decision 41). Never "." or "..", nor
+    one with a backslash (a path separator on Windows)."""
+    if not route or "\\" in route:
+        return None
     name = os.path.basename(route)
-    return name if name and ":" not in name else None
+    if not name or name in (".", "..") or ":" in name:
+        return None
+    return name
 
 
 def open_in_browser(url):
@@ -222,6 +227,47 @@ def _no_constant(name):
 SYNC_SOON = ("/api/watched", "/api/bulk-watched", "/api/entry-watched", "/api/playlists", "/api/entry", "/api/reset",
              "/api/continue-hide", "/api/rewatch")
 
+# Settings a paired Wi-Fi phone may not change: PC lifecycle, background jobs,
+# updates, VPN security guards, and PC mpv player/design/cache/key settings.
+REMOTE_BLOCKED_SETTINGS = frozenset({
+    "keep_running", "start_at_login",
+    "upscale_banners", "upscale_style",
+    "update_check", "update_vpn_only", "update_channel", "update_asked",
+    "vpn_warn", "aniskip_vpn_warn",
+    "measure_lengths",
+    "mpv_keys", "mpv_keys2", "mpv_look", "mpv_marks", "mpv_sub_sdh",
+    *settings.MPV_OPTIONS,
+    "mpv_start_volume", "mpv_skip_seconds",
+    "mpv_click", "mpv_click_windowed", "mpv_double", "mpv_wheel",
+    "mpv_right", "mpv_right_double", "mpv_priority",
+    "mpv_loaded", "mpv_thumb", "mpv_cache",
+    "mpv_alang", "mpv_slang",
+    "mpv_sub_font", "mpv_sub_size", "mpv_sub_bold", "mpv_sub_color",
+    "mpv_sub_outline", "mpv_sub_outline_color", "mpv_sub_blur",
+    "mpv_sub_spacing", "mpv_sub_back", "mpv_sub_pos", "mpv_sub_styled",
+})
+
+
+def _remote_settings_payload(data):
+    """Redact PC-local filesystem paths from /api/settings for paired Wi-Fi phones."""
+    out = dict(data)
+    out["library_root"] = None
+    out["library_extra"] = [{"id": e["id"], "path": None, "state": e["state"]}
+                            for e in (data.get("library_extra") or ())]
+    out["data_dir"] = None
+    out["config_path"] = None
+    if isinstance(data.get("tools"), dict):
+        out["tools"] = {k: (k if v else None) for k, v in data["tools"].items()}
+    if isinstance(data.get("upscale"), dict):
+        up = dict(data["upscale"])
+        up["found"] = bool(up.get("found"))
+        out["upscale"] = up
+    if isinstance(data.get("lengths"), dict):
+        ln = dict(data["lengths"])
+        ln["tool"] = None
+        out["lengths"] = ln
+    return out
+
 
 class Handler(BaseHTTPRequestHandler):
     # The paired phone a request on the Wi-Fi listener comes from
@@ -235,6 +281,16 @@ class Handler(BaseHTTPRequestHandler):
 
     # Whether this request's answer has begun (see _guarded).
     _answered = False
+    # A connection that sends nothing (or stops reading) lets its thread go
+    # after a minute instead of holding it for good.
+    timeout = 60
+
+    def _settings_response(self, **extra):
+        payload = settings.settings_payload()
+        if self.remote_device is not None:
+            payload = _remote_settings_payload(payload)
+        return {**extra, **payload, "phone": self.remote_device is not None or system.ANDROID,
+                "fonts": fonts.all_fonts()}
 
     def send_response(self, code, message=None):
         self._answered = True
@@ -256,8 +312,12 @@ class Handler(BaseHTTPRequestHandler):
             util.log("%s %s failed: %r" % (self.command, urlparse(self.path).path, e))
             traceback.print_exc()
             if not self._answered:
+                # A paired phone gets no internals; the PC page and the log
+                # keep the whole story.
+                msg = ("Internal server error" if self.remote_device is not None
+                       else "Something went wrong in the hub: %s" % e)
                 try:
-                    self.send_json({"error": "Something went wrong in the hub: %s" % e}, 500)
+                    self.send_json({"error": msg}, 500)
                 except OSError:
                     pass
             self.close_connection = True
@@ -603,7 +663,7 @@ class Handler(BaseHTTPRequestHandler):
             # TODO 260 (additive): the Browse tab — AniList's public catalog,
             # read on demand, kept in memory a few minutes only.
             try:
-                self.send_json(catalog.catalog(parse_qs(urlparse(self.path).query)))
+                self.send_json(catalog.catalog(qs))
             except ValueError as e:
                 self._bad(str(e))
             except Exception as e:
@@ -620,9 +680,8 @@ class Handler(BaseHTTPRequestHandler):
             # TODO 15: the settings surface's read side (Decision 5) —
             # toggles + running config + detected tools, never the token.
             # additive (Decision 43): on a paired phone, Settings hides what
-            # a phone can't change.
-            self.send_json({**settings.settings_payload(), "phone": self.remote_device is not None or system.ANDROID,
-                            "fonts": fonts.all_fonts()})  # additive (TODO 122)
+            # a phone can't change and redacts PC-local filesystem paths.
+            self.send_json(self._settings_response())
         elif route == "/api/browse":
             # Decision 32: the library folder picker walks one level at a time.
             try:
@@ -657,7 +716,10 @@ class Handler(BaseHTTPRequestHandler):
             phone_now = phoneplay.now()
             # Additive (TODO 263): a paired device (the Android app) finds the
             # playing episode in its own library by its AniList slot.
-            cur = next(iter(list(player._active)), None) if self.remote_device is not None else None
+            cur = None
+            if self.remote_device is not None:
+                with player._active_lock:
+                    cur = next(iter(player._active), None)
             extra = (cur, peersync.now_extra(cur)) if cur else None
             # Additive (Decision 75): the lists' stamp and, while they are
             # read, how far — the page reloads itself when they arrive.
@@ -774,7 +836,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": "AniList has no such entry"}, 404)
             else:
                 self.send_json(about)
-        elif route.startswith(("/img/", "/epimgs/", "/icons/", "/fonts/")) and not file_name(route):
+        elif route.startswith(("/img/", "/epimg/", "/icons/", "/fonts/")) and not file_name(route):
             self.send_error(404)  # a Windows drive name (Decision 41)
         elif route.startswith("/img/"):
             self.send_art(config.POSTERS / file_name(route))
@@ -858,7 +920,7 @@ class Handler(BaseHTTPRequestHandler):
         elif route == "/api/sync/wait":
             # Additive (Decision 99): held until this PC changes something the
             # app should sync, or ~15 s pass. ?since=<mark from the last answer>.
-            since = (parse_qs(urlparse(self.path).query).get("since") or [""])[0]
+            since = (qs.get("since") or [""])[0]
             self.send_json(peersync.wait_payload(since[:64]))
         elif route == "/api/peer":
             # Settings → PC in the Android app (Decision 91).
@@ -1085,8 +1147,8 @@ class Handler(BaseHTTPRequestHandler):
                 if key in body and not isinstance(body[key], bool):
                     self._bad("'%s' must be a boolean" % key)
                     return
-            # They change the PC and can stop the server under the phone (Decision 51).
-            if self.remote_device is not None and ("keep_running" in body or "start_at_login" in body):
+            # PC-only lifecycle, security, update, worker, and mpv settings stay on the PC (Decision 51).
+            if self.remote_device is not None and any(k in REMOTE_BLOCKED_SETTINGS for k in body):
                 self._bad("This can only be changed on the PC.")
                 return
             for key, allowed in choices.items():
@@ -1152,8 +1214,7 @@ class Handler(BaseHTTPRequestHandler):
                     settings.set_automation(key, body[key])
                     if key == "measure_lengths" and body[key]:
                         lengths.turned_on()
-            self.send_json({"ok": True, **settings.settings_payload(), "phone": self.remote_device is not None or system.ANDROID,
-                            "fonts": fonts.all_fonts()})
+            self.send_json(self._settings_response(ok=True))
         elif route in ("/api/subtitles/profile", "/api/player/profile"):
             # Built-in presets + user-saved profiles: the subtitle look (TODO 290)
             # and Settings → Player (TODO 296).
@@ -1164,8 +1225,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if route == "/api/subtitles/profile" and body.get("op") in ("apply", "reset"):
                 player.sync_easy_read()
-            self.send_json({"ok": True, **settings.settings_payload(), "phone": self.remote_device is not None or system.ANDROID,
-                            "fonts": fonts.all_fonts()})
+            self.send_json(self._settings_response(ok=True))
         elif route == "/api/phone/play":
             # The phone plays a file itself (Decision 71).
             if self._fields(body, strings=("id",), opt_ints=("version",)):
@@ -1531,8 +1591,12 @@ class Handler(BaseHTTPRequestHandler):
             except subtitles.SubtitleError as e:
                 self.send_json({"error": str(e)}, 400)
         elif route == "/api/subtitles/update":
+            if self.remote_device is not None and body.get("label") is not None:
+                self.send_json({"error": "Only subtitle timing can be changed from a phone."}, 403)
+                return
             try:
-                sub = subtitles.update_subtitle(body.get("id"), label=body.get("label"), delay=body.get("delay"))
+                lbl = None if self.remote_device is not None else body.get("label")
+                sub = subtitles.update_subtitle(body.get("id"), label=lbl, delay=body.get("delay"))
                 self.send_json({"ok": True, "subtitle": sub})
             except subtitles.SubtitleError as e:
                 self.send_json({"error": str(e)}, 400)
@@ -1790,6 +1854,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def _entry_post(self, body, patch, fav, ref, cpatch):
+        if "score" in cpatch:
+            cur_prefs = dict((library.curation_get(ref) or {}).get("prefs") or {})
+            cur_prefs["score_format"] = "POINT_10" if anilist.service() == "mal" else (anilist._score_format() or "POINT_10")
+            cpatch = {**cpatch, "prefs": cur_prefs}
         library.curation_set(ref, cpatch)
         fav_result = None
         if anilist.account_present():
@@ -2062,8 +2130,8 @@ class RemoteHandler(Handler):
             return
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
-        except json.JSONDecodeError:
-            body = None
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+            body = None  # not JSON, or not UTF-8: a wrong code, never a 500
         token = remote.pair(body.get("code"), self.headers.get("User-Agent")) if isinstance(body, dict) else None
         if token:
             self.paired(token)

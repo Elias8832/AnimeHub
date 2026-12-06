@@ -198,5 +198,18 @@ class Answers(unittest.TestCase):
         self.assertEqual(req.call_args.args[0]["variables"]["search"], "frieren")
 
 
+    def test_relevance_and_popularity_are_cached_apart(self):
+        m1 = {**M, "id": 1, "popularity": 300000}
+        m2 = {**M, "id": 2, "popularity": 50000}
+        hits = [([2, 1, ["b"], "TV", 2023, 24, "B"], 0.1), ([1, 5, ["a"], "TV", 2023, 13, "A"], 0.9)]
+        reply = {"data": {"Page": {"pageInfo": {"hasNextPage": False}, "media": [m1, m2]}}}
+        with mock.patch.object(catalog.titles, "search", return_value=hits), \
+             mock.patch.object(catalog.anilist, "anilist_request", return_value=reply) as req:
+            rel = catalog.catalog({"list": ["all"], "q": ["x"], "sort": ["relevance"]})
+            pop = catalog.catalog({"list": ["all"], "q": ["x"], "sort": ["popularity"]})
+        self.assertEqual([x["id"] for x in rel["items"]], [2, 1])  # closest first
+        self.assertEqual([x["id"] for x in pop["items"]], [1, 2])  # AniList's order
+        self.assertEqual(req.call_count, 2)
+
 if __name__ == "__main__":
     unittest.main()

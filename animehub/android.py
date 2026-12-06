@@ -13,6 +13,7 @@ Its spots elsewhere check system.ANDROID; tests swap `transport` for a
 fake Termux that runs the job with the local bash."""
 
 import base64
+import binascii
 import os
 import re
 import shlex
@@ -20,6 +21,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 
 from .config import config
@@ -58,14 +60,20 @@ def _java_transport(script, timeout):
     from java import jclass  # Chaquopy, only inside the app
     bridge = jclass(BRIDGE_CLASS)
     rid = bridge.run(script)
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        r = bridge.result(rid)
-        if r is not None:
-            out, err, rc, msg = (str(x) for x in r)
-            return int(rc), out, err, msg
-        time.sleep(0.1)
-    return -1, "", "", "Termux did not answer within %d s" % timeout
+    got = False
+    try:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            r = bridge.result(rid)
+            if r is not None:
+                got = True
+                out, err, rc, msg = (str(x) for x in r)
+                return int(rc), out, err, msg
+            time.sleep(0.1)
+        return -1, "", "", "Termux did not answer within %d s" % timeout
+    finally:
+        if not got:
+            bridge.drop(rid)
 
 
 # (script, timeout) → (exit code, stdout, stderr, Termux's error text).
@@ -114,19 +122,28 @@ def _ours(value):
     return False
 
 
+_ENV_KEY_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
+_READONLY_SCRIPTS = frozenset({"anicli-menu.sh", "anicli-mpv-phone.sh"})
+
+
 def job_script(args, env, want_stdout):
     """The bash script one ani-cli run becomes, and [(local path, name)]
     of the files to bring back."""
     lines = ['T=$(mktemp -d "${TMPDIR:-/tmp}/animehub.XXXXXX") || exit 97', 'cd "$T"']
     files = []
+    idx = 0
     for k, v in env.items():
         if not (k.startswith("ANI_CLI_") or k.startswith("HUB_ANICLI_") or k == "TERM"):
             continue  # the app's own environment means nothing in Termux
+        if not _ENV_KEY_RE.match(k):
+            continue
         if not _ours(v):
             lines.append("export %s=%s" % (k, _q(v)))
             continue
         # Keep the file's name: ani-cli picks its player by it (*mpv*).
-        name = "%d-%s" % (len(files) + 1, os.path.basename(str(v)))
+        idx += 1
+        base = os.path.basename(str(v))
+        name = "%d-%s" % (idx, base)
         try:
             data = Path(v).read_bytes() if Path(v).is_file() else b""
         except OSError:
@@ -135,14 +152,16 @@ def job_script(args, env, want_stdout):
             data = re.sub(rb"\A#!/bin/sh\b", b"#!" + TERMUX_SH.encode(), data)
             lines.append("printf %%s %s | base64 -d > %s && chmod +x %s" % (
                 _q(base64.b64encode(data).decode()), _q(name), _q(name)))
-        files.append((str(v), name))
+        if base not in _READONLY_SCRIPTS:
+            files.append((str(v), name))
         lines.append('export %s="$T/"%s' % (k, _q(name)))
     lines.append('command -v ani-cli >/dev/null || { echo "@@NOANICLI"; cd /; rm -rf "$T"; exit 0; }')
     lines.append('ani-cli %s </dev/null >"$T/@stdout" 2>"$T/@stderr"; echo "@@RC $?"'
                  % " ".join(_q(a) for a in args))
     back = files + ([(None, "@stdout")] if want_stdout else []) + [(None, "@stderr")]
     for _, name in back:
-        lines.append('if [ -e %s ]; then echo "@@FILE %s"; base64 -w0 %s; echo; fi' % (_q(name), name, _q(name)))
+        lines.append('if [ -e %s ]; then echo %s; base64 -w0 %s; echo; fi' % (
+            _q(name), _q("@@FILE " + name), _q(name)))
     lines.append('cd /; rm -rf "$T"')
     return "\n".join(lines), files
 
@@ -150,8 +169,12 @@ def job_script(args, env, want_stdout):
 def parse_job(out):
     """(ani-cli's exit code or None, {name: bytes}, ani-cli missing)."""
     m = re.search(r"^@@RC (-?\d+)$", out, re.M)
-    files = {name: base64.b64decode(b64)
-             for name, b64 in re.findall(r"^@@FILE (\S+)\n([A-Za-z0-9+/=]*)$", out, re.M)}
+    files = {}
+    for name, b64 in re.findall(r"^@@FILE (\S+)\n([A-Za-z0-9+/=]*)$", out, re.M):
+        try:
+            files[name] = base64.b64decode(b64, validate=True)
+        except (binascii.Error, ValueError):
+            pass
     return (int(m[1]) if m else None), files, "@@NOANICLI" in out
 
 
@@ -195,9 +218,13 @@ class TermuxRun:
         code, files, missing = parse_job(out)
         for local, name in self._files:
             if name in files:
-                tmp = local + ".termux"
-                Path(tmp).write_bytes(files[name])
-                os.replace(tmp, local)
+                tmp = f"{local}.{uuid.uuid4().hex}.tmp"
+                try:
+                    Path(tmp).write_bytes(files[name])
+                    os.replace(tmp, local)
+                except BaseException:
+                    Path(tmp).unlink(missing_ok=True)
+                    raise
         self._out = files.get("@stdout", b"")
         self._err = files.get("@stderr", b"")
         problem = NO_ANICLI if missing else termux_error(msg, err) if code is None else ""

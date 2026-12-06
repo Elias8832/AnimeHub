@@ -302,6 +302,33 @@ class ResumeThresholdTests(unittest.TestCase):
         # 576 s -> 9 min 36 s
         self.assert_resume(9, 36)
 
+    def test_mouse_args_independent_of_design_and_respects_own_config(self):
+        """M9: player-mouse.lua loads for Plain mpv (design='off') and customized
+        My config (design='own'), while untouched My config leaves input.conf alone."""
+        from animehub import settings, streaming
+        self.addCleanup(settings.PLAYER_PROFILES.apply, "animehub")
+
+        # Anime Hub default (design='on'): design_args loads mouse; mouse_args avoids duplicating it.
+        settings.PLAYER_PROFILES.apply("animehub")
+        self.assertTrue(any("player-mouse.lua" in f for f in player.design_args()))
+        self.assertEqual(player.mouse_args(), [])
+
+        # Plain mpv (design='off'): design_args is empty, mouse_args loads player-mouse.lua (local + stream).
+        settings.PLAYER_PROFILES.apply("mpv")
+        self.assertEqual(player.design_args(), [])
+        self.assertTrue(any("player-mouse.lua" in f for f in player.mouse_args()))
+        self.assertTrue(any("player-mouse.lua" in f for f in streaming.player_flags("stream:1:1", "/tmp/s")))
+
+        # Pure My config (design='own', all mouse 'own', no moved keys): leaves input.conf untouched (Decision 74).
+        settings.PLAYER_PROFILES.apply("own")
+        self.assertEqual(player.design_args(), [])
+        self.assertEqual(player.mouse_args(), [])
+
+        # My config with a moved key (or non-'own' click): loads player-mouse.lua.
+        settings.set_player_keys({"easy_read": "e"})
+        self.assertTrue(any("player-mouse.lua" in f for f in player.mouse_args()))
+        self.assertTrue(any("player-mouse.lua" in f for f in streaming.player_flags("stream:1:1", "/tmp/s")))
+
 
 if __name__ == "__main__":
     unittest.main()

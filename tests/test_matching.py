@@ -137,5 +137,34 @@ class PickCandidateTests(unittest.TestCase):
         self.assertEqual(m1["id"], m2["id"])
 
 
+
+class SequelHopTests(unittest.TestCase):
+    def test_an_unreadable_sequel_keeps_the_last_season(self):
+        """Season 3 on disk: S1 matched, S2's id known but AniList didn't
+        answer for it — the matcher keeps S1 instead of crashing on None."""
+        from unittest import mock
+        s1 = media(1, "Show", "Show", "TV", 12)
+        three = show("Show", seasons=[{"key": 3, "season": 3, "label": "Season 3", "episodes": [{"id": "e"}] * 12}])
+        with mock.patch.object(metadata, "search_candidates", return_value=["Show"]), \
+             mock.patch.object(metadata, "fetch_media_candidates", return_value=[s1]), \
+             mock.patch.object(metadata, "pick_candidate", return_value=s1), \
+             mock.patch.object(metadata, "sequel_id", return_value=2), \
+             mock.patch.object(metadata, "fetch_media_full", return_value=None), \
+             mock.patch.object(metadata.time, "sleep"):
+            self.assertEqual(metadata.resolve_match(three)["id"], 1)
+
+    def test_sequels_are_followed_per_season(self):
+        from unittest import mock
+        chain = {1: media(1, "Show", fmt="TV", episodes=12), 2: media(2, "Show 2", fmt="TV", episodes=12),
+                 3: media(3, "Show 3", fmt="TV", episodes=12)}
+        three = show("Show", seasons=[{"key": 3, "season": 3, "label": "Season 3", "episodes": [{"id": "e"}] * 12}])
+        with mock.patch.object(metadata, "search_candidates", return_value=["Show"]), \
+             mock.patch.object(metadata, "fetch_media_candidates", return_value=[chain[1]]), \
+             mock.patch.object(metadata, "pick_candidate", return_value=chain[1]), \
+             mock.patch.object(metadata, "sequel_id", side_effect=lambda i: i + 1), \
+             mock.patch.object(metadata, "fetch_media_full", side_effect=lambda id: chain.get(id)), \
+             mock.patch.object(metadata.time, "sleep"):
+            self.assertEqual(metadata.resolve_match(three)["id"], 3)
+
 if __name__ == "__main__":
     unittest.main()

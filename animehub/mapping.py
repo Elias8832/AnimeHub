@@ -32,7 +32,8 @@ def season_key(sea):
 
 
 def _edges(m):
-    return ((m or {}).get("relations") or {}).get("edges") or []
+    return [e for e in (((m or {}).get("relations") or {}).get("edges") or [])
+            if isinstance(e, dict) and isinstance(e.get("node"), dict) and e["node"].get("id") is not None]
 
 
 def main_line(anchor_id, entries):
@@ -108,9 +109,18 @@ def map_numbered_seasons(show, line):
             break
         # A folder that starts past Season 1 (the rest on another drive,
         # Decision 42, or not downloaded): start at the entry whose title
-        # names this season — only when one does, never by guessing.
+        # names this season — only when one does, never by guessing. If the
+        # anchor itself is the first season (no prequel in the line) and
+        # nothing names this season, leave it unmapped rather than mapping
+        # Season 2 onto Season 1.
         if not pos and (sea.get("season") or 0) > 1:
-            pos = next((j for j, m in enumerate(line) if names_season(m, sea["label"])), 0)
+            hit = next((j for j, m in enumerate(line) if names_season(m, sea["label"])), None)
+            if hit is not None:
+                pos = hit
+            elif len(line) > 1 and not any(
+                e.get("relationType") == "PREQUEL" for e in _edges(line[0])
+            ):
+                break
         # AniList's air order can interleave a side arc (Owarimonogatari S1
         # → Tsukimonogatari → Owarimonogatari Second Season): when an entry
         # close ahead names this season and the next one doesn't, the
@@ -189,18 +199,28 @@ def map_folder(show, anchor_id, entries, pins=None):
     return {k: v for k, v in out.items() if v}
 
 
+def extra_episode_slack(total):
+    """Extra integer-episode tolerance shared with streaming._count_fits:
+    providers sometimes list a recap/OVA past an entry's AniList total."""
+    return max(1, round(total * 0.1)) if total else 0
+
+
 def release_units(s):
     """The one place a folder's episodes become entries: one unit per
     entry, {"media_id", "eps": [(episode, the entry's own number)],
     "seasons": [season index], "total": the entry's episode count or None},
     in season order. Reads the ranges merge_db attached
     (`season["releases"]`). Episodes outside every range (specials numbered
-    0, unmapped seasons) belong to no unit, so nothing is ever synced for
-    them. Progress sync, completion, reconcile, AniList watched marks and
-    library counts all read this instead of counting seasons."""
+    0, unmapped seasons, or extra provider episodes beyond a known total
+    within streaming._count_fits' slack) belong to no unit, so nothing is
+    ever synced for them. Progress sync, completion, reconcile, AniList
+    watched marks and library counts all read this instead of counting
+    seasons."""
     units = {}
     for i, sea in enumerate(s.get("seasons") or []):
         ranges = sea.get("releases") or []
+        matched = []
+        by_range = {}
         for ep in sea["episodes"]:
             n = ep.get("number")
             if not isinstance(n, int) or isinstance(n, bool) or n < 1:
@@ -209,9 +229,24 @@ def release_units(s):
                       if r["first_ep"] <= n and (r["last_ep"] is None or n <= r["last_ep"])), None)
             if not r or n + r["offset"] < 1:
                 continue
+            ep_num = n + r["offset"]
+            matched.append((ep, r, ep_num))
+            by_range.setdefault(id(r), []).append((ep, ep_num))
+        cap_ranges = set()
+        for r in ranges:
+            total = r.get("total")
+            if r["last_ep"] is None and total:
+                items = by_range.get(id(r), ())
+                over = [(ep, en) for ep, en in items if en > total]
+                if (over and len(items) <= total + extra_episode_slack(total)
+                        and all(isinstance(ep.get("id"), str) and ep["id"].startswith("stream:") for ep, _ in over)):
+                    cap_ranges.add(id(r))
+        for ep, r, ep_num in matched:
+            if id(r) in cap_ranges and ep_num > r["total"]:
+                continue
             u = units.setdefault(r["id"], {"media_id": r["id"], "eps": [], "seasons": [], "total": None})
             u["total"] = u["total"] or r.get("total")
-            u["eps"].append((ep, n + r["offset"]))
+            u["eps"].append((ep, ep_num))
             if i not in u["seasons"]:
                 u["seasons"].append(i)
     return list(units.values())
@@ -222,7 +257,7 @@ def unit_fits(unit, total):
     total rules out more files, or higher numbers, than the entry has (a
     wrong mapping never pushes a too-big count). An unknown total (airing)
     can't rule anything out (Decision 21)."""
-    if not total:
+    if not total or not unit["eps"]:
         return True
     return len(unit["eps"]) <= total and max(n for _, n in unit["eps"]) <= total
 
