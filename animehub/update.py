@@ -555,9 +555,10 @@ def _unpack(archive, stage):
         names = []
         for i in z.infolist():
             n = i.filename
+            raw = getattr(i, "orig_filename", n)
             check = n[:-1] if i.is_dir() and n.endswith("/") else n
             parts = check.split("/")
-            if not n.startswith(TOP) or "\\" in n or ":" in n or ".." in parts or "" in parts:
+            if not n.startswith(TOP) or "\\" in n or "\\" in raw or ":" in n or ".." in parts or "" in parts:
                 raise ValueError
             if not i.is_dir():
                 names.append(n)
