@@ -99,6 +99,36 @@ class Worker(unittest.TestCase):
         self.assertEqual(lengths.payload()["state"], "off")
 
 
+    def test_switched_off_during_playback_measures_nothing_more(self):
+        """Playback held the worker; switching off meanwhile means the file
+        it waited on isn't measured once playback ends."""
+        playing = [True]
+
+        def stop_while_playing(*a):
+            settings.set_automation("measure_lengths", False)
+            playing[0] = False
+        with patch.object(lengths, "_playing", side_effect=lambda: playing[0]), \
+             patch.object(lengths.time, "sleep", side_effect=stop_while_playing), \
+             patch.object(lengths, "measure", return_value=1440.0) as m:
+            lengths._work()
+        m.assert_not_called()
+
+    def test_load_reads_the_database_once_when_threads_race(self):
+        lengths._loaded["db"] = None
+        reads, real = [], database.db
+
+        def counted():
+            reads.append(1)
+            return real()
+        with patch.object(lengths.database, "db", side_effect=counted):
+            threads = [threading.Thread(target=lengths._load) for _ in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(5)
+        self.assertEqual(len(reads), 1)
+
+
 class Slots(unittest.TestCase):
     def test_a_show_page_slot_carries_its_files_length(self):
         ep = {"id": "e1", "files": [{"path": "a/E01.mkv", "label": "default"}], "length": 1420.0,

@@ -23,7 +23,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
-from . import database, system, util
+from . import database, system
 from .config import config
 
 AUTH_URL = "https://myanimelist.net/v1/oauth2/authorize"
@@ -541,9 +541,9 @@ EXTRAS_QUERY = """query($id:Int){Media(id:$id,type:ANIME){ id idMal format episo
  nextAiringEpisode{ airingAt episode timeUntilAiring } studios(isMain:true){ nodes{ name } } }}"""
 
 
-def entry_state(media_id):
-    """The editing panel's state (anilist_entry_state's shape): the list
-    entry from MAL, the read-only extras from AniList's public data."""
+def _extras(media_id):
+    """AniList's public data for the panel's read-only extras, or None (no
+    such show). Raises the transient error when AniList can't be asked."""
     from . import anilist
     try:
         m = ((anilist.anilist_request({"query": EXTRAS_QUERY, "variables": {"id": media_id}})
@@ -554,10 +554,17 @@ def entry_state(media_id):
         raise _transient("AniList unreachable (HTTP %d)" % e.code, status=e.code)
     except (URLError, OSError, TimeoutError) as e:
         raise _transient("AniList unreachable: %s" % e)
+    if m and m.get("idMal") is not None:
+        database.cache_put("idmal:%d" % media_id, {"idMal": m.get("idMal")})
+    return m or None
+
+
+def entry_state(media_id):
+    """The editing panel's state (anilist_entry_state's shape): the list
+    entry from MAL, the read-only extras from AniList's public data."""
+    m = _extras(media_id)
     if not m:
         return None
-    if m.get("idMal") is not None:
-        database.cache_put("idmal:%d" % media_id, {"idMal": m.get("idMal")})
     ls = {}
     if m.get("idMal"):
         ls = (api("GET", "/anime/%d" % m["idMal"], {"fields": ENTRY_FIELDS}) or {}).get("my_list_status") or {}
@@ -625,11 +632,33 @@ def entry_save(media_id, patch):
     mal = mal_id_of(media_id)
     if not mal:
         raise ValueError("This show isn't on MyAnimeList, so it can't be saved there")
-    if form:
-        ls = api("PATCH", "/anime/%d/my_list_status" % mal, form=form)
-        if not isinstance(ls, dict):
-            return {"error": "MyAnimeList did not confirm the change"}
-    anilist.forget_entry_state(media_id)
-    fresh = anilist.anilist_entry_state(media_id)
+    if not form:
+        anilist.forget_entry_state(media_id)
+        fresh = anilist.anilist_entry_state(media_id)
+        anilist.list_cache_apply(media_id, fresh)
+        return fresh
+    ls = api("PATCH", "/anime/%d/my_list_status" % mal, form=form)
+    if not isinstance(ls, dict):
+        return {"error": "MyAnimeList did not confirm the change"}
+    # The write is committed: MAL's answer is the new entry. The extras
+    # come from the stored read, else AniList when it answers; AniList
+    # busy or down never turns a saved change into a failed one.
+    key = anilist._state_key(media_id)
+    was = database.cache_get_ts(key)
+    was = was[0] if was and isinstance(was[0], dict) and was[0].get("service") == "mal" else None
+    m = None
+    if not was:
+        try:
+            m = _extras(media_id)
+        except (anilist.AniListTransientError, OSError):
+            m = None  # the panel's next read fills them in
+    fresh = _state(dict(m or {}, id=media_id, idMal=(m or {}).get("idMal") or mal), ls)
+    if was:
+        fresh.update({k: was[k] for k in EXTRA_KEYS if k in was})
+    database.cache_put(key, fresh)
     anilist.list_cache_apply(media_id, fresh)
     return fresh
+
+
+# The panel's read-only parts, kept from the stored read after a save.
+EXTRA_KEYS = ("format", "episodes", "popularity", "favourites", "studios", "next_episode")

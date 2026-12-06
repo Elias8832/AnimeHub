@@ -37,9 +37,15 @@ WAIT_SH = r"""#!/bin/sh
 if [ -e "$HUB_ANICLI_GO.ahead" ] && [ ! -e "$HUB_ANICLI_GO" ]; then
     : >"$HUB_ANICLI_GO.started" 2>/dev/null
     if [ ! -e "$HUB_ANICLI_GO" ]; then
-        while IFS= read -r flag; do
-            set -- "$flag" "$@"
+        orig=$#
+        while IFS= read -r flag || [ -n "$flag" ]; do
+            set -- "$@" "$flag"
         done <"$HUB_ANICLI_GO.ahead"
+        while [ "$orig" -gt 0 ]; do
+            a=$1; shift
+            set -- "$@" "$a"
+            orig=$((orig - 1))
+        done
         exec "$HUB_ANICLI_MPV" "$@"
     fi
 fi
@@ -51,9 +57,15 @@ while [ ! -e "$HUB_ANICLI_GO" ]; do
     [ -d "${HUB_ANICLI_GO%/*}" ] || exit 0
     sleep 0.1
 done
-while IFS= read -r flag; do
-    set -- "$flag" "$@"
+orig=$#
+while IFS= read -r flag || [ -n "$flag" ]; do
+    set -- "$@" "$flag"
 done <"$HUB_ANICLI_GO"
+while [ "$orig" -gt 0 ]; do
+    a=$1; shift
+    set -- "$@" "$a"
+    orig=$((orig - 1))
+done
 exec "$HUB_ANICLI_MPV" "$@"
 """
 AHEAD_LUA = r"""-- Written by Anime Hub (hub.py), regenerated on demand, edits are lost.
@@ -102,6 +114,7 @@ AHEAD = 30  # seconds of the episode mpv may read before the click (his mpv.conf
 SHOW_WAIT = 10  # a click while mpv is still starting: how long the click waits for its socket
 
 _lock = threading.Lock()
+_sweep_lock = threading.Lock()
 _slot = None
 _want = None
 _timer = None
@@ -228,11 +241,12 @@ def spawn(key, link, token, mode, sock, mpv_env, ahead=None):
     exe, script = system.find_program("mpv"), wait_script()
     if not exe or not script:
         return None
-    if not _swept:
-        _swept = True
-        shutil.rmtree(config.DATA / "prepared", ignore_errors=True)
-    folder = config.DATA / "prepared" / uuid.uuid4().hex
-    folder.mkdir(parents=True)
+    with _sweep_lock:
+        if not _swept:
+            _swept = True
+            shutil.rmtree(config.DATA / "prepared", ignore_errors=True)
+        folder = config.DATA / "prepared" / uuid.uuid4().hex
+        folder.mkdir(parents=True)
     if ahead is not None:
         hidden = ["--pause", "--force-window=no", f"--script={hub_file('anicli-mpv-ahead.lua', AHEAD_LUA)}",
                   f"--script-opts-append=animehub-ahead-dir={folder}",

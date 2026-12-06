@@ -157,6 +157,45 @@ class Copies(unittest.TestCase):
         self.assertEqual(sorted(artsize.folder().iterdir()), [second])
         self.assertFalse(other.exists())
 
+    def test_racing_asks_run_mpv_once_and_leave_no_lock(self):
+        """Many threads asking for the same copy share one lock: mpv runs
+        once, and the lock entry goes when the last of them leaves."""
+        gate, fake = threading.Event(), FakeMpv()
+
+        def slow(cmd, **kw):
+            gate.wait(5)
+            return fake(cmd, **kw)
+        self.run_with(slow)
+        banner = self.posters / "a.banner.jpg"
+        banner.write_bytes(real(7600, 1600))
+        got = []
+        threads = [threading.Thread(target=lambda: got.append(artsize.pick(banner, 2400))) for _ in range(4)]
+        for t in threads:
+            t.start()
+        gate.set()
+        for t in threads:
+            t.join(10)
+        self.assertEqual(len(fake.runs), 1)
+        self.assertEqual(len(set(got)), 1)
+        self.assertEqual(artsize._locks, {})
+
+    def test_a_raising_make_leaves_no_lock(self):
+        banner = self.posters / "a.banner.jpg"
+        banner.write_bytes(real(7600, 1600))
+        with patch.object(artsize, "_make", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                artsize.pick(banner, 2400)
+        self.assertEqual(artsize._locks, {})
+
+    def test_each_run_writes_its_own_part_file(self):
+        mpv = self.run_with(FakeMpv())
+        for name in ("a.banner.jpg", "b.banner.jpg"):
+            (self.posters / name).write_bytes(real(7600, 1600))
+            artsize.pick(self.posters / name, 2400)
+        parts = [next(a[4:] for a in cmd if a.startswith("--o=")) for cmd in mpv.runs]
+        self.assertTrue(all(p.endswith(".part.jpg") for p in parts))
+        self.assertEqual(len({Path(p).name.split(".")[-3] for p in parts}), 2)  # a uuid each
+
     def test_clear_removes_every_copy(self):
         self.run_with(FakeMpv())
         banner = self.posters / "a.banner.jpg"

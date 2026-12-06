@@ -16,6 +16,8 @@ import os
 import shutil
 import subprocess
 import threading
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import system, upscale
@@ -27,7 +29,7 @@ TIERS = (2400, 3840)
 
 _dims = {}       # (path, mtime_ns, size) -> (width, is_png) or None
 _failed = set()  # copies mpv could not make: the full picture until a restart
-_locks = {}
+_locks = {}      # out name -> [lock, users]; dropped when the last user leaves
 _guard = threading.Lock()
 _slots = threading.Semaphore(2)  # a page asks for many at once: two mpv runs at a time
 _swept = []
@@ -53,18 +55,44 @@ def tier_of(cookie_header):
     return None
 
 
+@contextmanager
+def file_lock(locks, guard, name):
+    """One lock per copy, shared by every thread making that copy. The
+    entry counts its users and goes when the last one leaves (also after a
+    failed or raising _make), so a waiting thread never ends up with a
+    fresh lock of its own while another still runs mpv for the same file.
+    Shared with alpics, which keeps its own `locks`/`guard`."""
+    with guard:
+        entry = locks.get(name)
+        if entry is None:
+            entry = locks[name] = [threading.Lock(), 0]
+        entry[1] += 1
+    try:
+        with entry[0]:
+            yield
+    finally:
+        with guard:
+            entry[1] -= 1
+            if entry[1] <= 0 and locks.get(name) is entry:
+                del locks[name]
+
+
 def _info(path, st):
     key = (str(path), st.st_mtime_ns, st.st_size)
-    if key not in _dims:
-        try:
-            data = system.read_bytes(path)
-        except OSError:
-            return None
-        dims = upscale.image_dimensions(data)
-        _dims[key] = (dims[0], data[:8] == b"\x89PNG\r\n\x1a\n") if dims else None
+    with _guard:
+        if key in _dims:
+            return _dims[key]
+    try:
+        data = system.read_bytes(path)
+    except OSError:
+        return None
+    dims = upscale.image_dimensions(data)
+    info = (dims[0], data[:8] == b"\x89PNG\r\n\x1a\n") if dims else None
+    with _guard:
         if len(_dims) > 4000:
             _dims.clear()
-    return _dims[key]
+        _dims[key] = info
+    return info
 
 
 # Part of every copy's name: raise it when the way copies are made changes,
@@ -96,18 +124,20 @@ def pick(path, tier):
     out = folder() / f"{path.name[:-4] if path.name.endswith('.jpg') else path.name}.{target or width}.{_stamp(st)}.jpg"
     if out.is_file():
         return out
-    if out.name in _failed or not system.find_program("mpv"):
-        return path
     with _guard:
-        lock = _locks.setdefault(out.name, threading.Lock())
-    with lock, _slots:
+        failed = out.name in _failed
+    if failed or not system.find_program("mpv"):
+        return path
+    with file_lock(_locks, _guard, out.name), _slots:
         if not out.is_file() and not _make(path, out, target, width):
-            _failed.add(out.name)
+            with _guard:
+                _failed.add(out.name)
             return path
     with _guard:
-        _locks.pop(out.name, None)
-    if not _swept:
-        _swept.append(1)
+        start = not _swept
+        if start:
+            _swept.append(1)
+    if start:
         threading.Thread(target=sweep, daemon=True).start()
     return out
 
@@ -117,7 +147,8 @@ def _make(src, out, target, width):
     if not exe:
         return False
     out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_name(out.name[:-4] + ".part.jpg")  # mpv picks the format by the ending
+    # A name of its own per run (mpv picks the format by the ending).
+    tmp = out.with_name(f"{out.name[:-4]}.{uuid.uuid4().hex[:12]}.part.jpg")
     # Full-range output: without it the JPEG comes out darker than the
     # picture (and mpv's JPEG encoder refuses some pictures outright).
     # 4:4:4 at about quality 94: full colour detail, where 4:2:0 at 86

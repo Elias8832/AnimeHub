@@ -81,6 +81,39 @@ class States(unittest.TestCase):
         json.loads(recommend._cache_path().read_text(encoding="utf-8"))
 
 
+class Accounts(unittest.TestCase):
+    def setUp(self):
+        recommend._cache_path().unlink(missing_ok=True)
+        self.addCleanup(lambda: recommend._cache_path().unlink(missing_ok=True))
+        self.addCleanup(setattr, recommend, "_failed_at", 0.0)
+
+    def test_another_accounts_picks_are_not_served(self):
+        recommend._write_cache({"key": "old", "ts": time.time(), "account_id": 111,
+                                "items": [{"id": 30, "title": "Theirs"}]})
+        with mock.patch.object(recommend.anilist, "load_anilist_username", return_value="me"), \
+             mock.patch.object(recommend.anilist, "account_id", return_value=222), \
+             mock.patch.object(recommend.anilist, "anilist_cache_stale", return_value=LISTS), \
+             mock.patch.object(recommend, "_start") as start:
+            self.assertEqual(recommend.recommendations(), {"state": "loading", "items": []})
+        self.assertEqual(start.call_args.args[2], 222)
+
+    def test_the_build_records_its_account(self):
+        answer = {"data": {"s0": {"recommendations": {"nodes": [rec(20, "New", 100)]}}}}
+        with mock.patch.object(recommend.anilist, "anilist_request", return_value=answer):
+            recommend._build([{"id": 1, "score": 9}], "k", 222)
+        self.assertEqual(recommend._read_cache()["account_id"], 222)
+
+    def test_a_failed_build_waits_before_asking_again(self):
+        with mock.patch.object(recommend.anilist, "load_anilist_username", return_value="me"), \
+             mock.patch.object(recommend.anilist, "anilist_cache_stale", return_value=LISTS), \
+             mock.patch.object(recommend.anilist, "anilist_request", side_effect=OSError("down")) as req, \
+             mock.patch.object(recommend.threading, "Thread") as th:
+            th.return_value.start.side_effect = lambda: recommend._build(*th.call_args.kwargs["args"])
+            for _ in range(4):
+                self.assertEqual(recommend.recommendations()["state"], "loading")
+        self.assertEqual(req.call_count, 1)
+
+
 class DownloadProgress(unittest.TestCase):
     def test_size_and_time_left(self):
         from animehub import anicli

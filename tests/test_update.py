@@ -49,7 +49,7 @@ class Versions(unittest.TestCase):
         self.assertGreater(update.number("v0.4"), update.number("v0.25"))
 
     def test_odd_tags_are_no_version(self):
-        for tag in ("nightly", "v0.5-rc1", "", None):
+        for tag in ("nightly", "v0.5-rc1", "v0.5\n", "", None):
             self.assertIsNone(update.number(tag))
 
     def test_picks_the_newest_this_copy_can_use(self):
@@ -264,6 +264,17 @@ class Replacing(unittest.TestCase):
         self.assertEqual(self.app.read_bytes(), ELF)
         self.assertTrue(os.access(self.app, os.X_OK))
         self.assertEqual(self.left(), [self.app.name])
+
+    def test_small_network_chunks_still_accumulate_full_header(self):
+        class TinyChunks(Reply):
+            def read(self, n=-1):
+                return super().read(min(n, 3) if n and n > 0 else 3)
+
+        found = {"download": update.DOWNLOADS + "x", "sha256": hashlib.sha256(ELF).hexdigest()}
+        with mock.patch.object(update, "urlopen", return_value=TinyChunks(ELF)):
+            update._replace(found, self.app)
+        self.assertEqual(update._job["state"], "done")
+        self.assertEqual(self.app.read_bytes(), ELF)
 
     def test_a_wrong_checksum_changes_nothing(self):
         self.assertEqual(self.run_with(ELF, sha="0" * 64)["state"], "failed")
@@ -542,6 +553,20 @@ class WindowsZip(unittest.TestCase):
             update._swap_zip({"download": "x", "sha256": hashlib.sha256(b"<html>").hexdigest()}, self.root)
         self.assertEqual(update._job["state"], "failed")
         self.assertUntouched()
+
+    def test_malicious_directory_entries_in_zip_are_rejected(self):
+        for bad_dir in ("../evil/", "AnimeHub/../../evil/", "AnimeHub\\evil/", "AnimeHub/C:/", "AnimeHub//app/"):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr(bad_dir, b"")
+                for name, data in NEW.items():
+                    z.writestr("AnimeHub/" + name, data)
+            body = buf.getvalue()
+            found = {"download": update.DOWNLOADS + "x", "sha256": hashlib.sha256(body).hexdigest()}
+            with mock.patch.object(update, "urlopen", return_value=Reply(body)):
+                update._swap_zip(found, self.root)
+            self.assertIn("didn't look right", update._job["error"], bad_dir)
+            self.assertUntouched()
 
     def test_a_file_windows_holds_puts_everything_back(self):
         real, calls = update._move, []

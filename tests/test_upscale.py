@@ -426,5 +426,26 @@ class Switch(unittest.TestCase):
         self.assertFalse(config.UPSCALE_BANNERS)
 
 
+
+class ArtStamps(unittest.TestCase):
+    def test_changes_from_many_threads_all_count(self):
+        import threading as th
+        from pathlib import Path as P
+        folder = P(tempfile.mkdtemp(dir=support.TMP))
+        files = []
+        for i in range(8):
+            f = folder / ("%d.banner.jpg" % i)
+            f.write_bytes(b"x")
+            files.append(f)
+        before = upscale.art["stamp"]
+        threads = [th.Thread(target=lambda f=f: [upscale._changed(f) for _ in range(50)]) for f in files]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(10)
+        self.assertEqual(upscale.art["stamp"] - before, 400)
+        got = upscale.art_payload()
+        self.assertTrue(all(f.name in got["changed"] for f in files))
+
 if __name__ == "__main__":
     unittest.main()

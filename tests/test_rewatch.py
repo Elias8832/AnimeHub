@@ -210,6 +210,53 @@ class RewatchBackendTests(unittest.TestCase):
         self.assertIsNone(r3["rewatch"])
         self.assertIsNone(progress.rewatch_get("aid:140960"))
 
+    def test_malformed_stream_ids_have_no_rewatch_ref(self):
+        for bad in ("stream:140960", "stream:abc:1", "stream:140960:", "stream:", "stream"):
+            self.assertIsNone(progress.rewatch_ref_for_episode(bad), bad)
+        self.assertEqual(progress.rewatch_ref_for_episode("stream:140960:2"), ("aid:140960", 2))
+
+    def test_marking_the_last_episode_watched_ends_the_rewatch(self):
+        progress.rewatch_start("aid:140960")
+        progress.set_watched("stream:140960:1", True)
+        progress.set_watched("stream:140960:2", True)
+        self.assertEqual(progress.rewatch_get("aid:140960")["done"], [1, 2])
+        progress.set_watched("stream:140960:3", True)
+        self.assertIsNone(progress.rewatch_get("aid:140960"))
+        self.assertIsNotNone(progress.rewatch_get("aid:158927"))  # chained, like playback
+
+    def test_bulk_marks_a_matched_shows_entry_rewatch(self):
+        """A matched folder's rewatch runs under aid:<entry>; a season mark
+        goes into that run and keeps the watched facts."""
+        eps = [{"id": "f%d" % i, "number": i, "watched": 1} for i in (1, 2, 3)]
+        show = {"id": "folder", "title": "SPY", "seasons": [{"episodes": eps}]}
+        unit = {"media_id": 140960}
+        progress.rewatch_start("aid:140960")
+        with mock.patch.object(library, "media_by_id", return_value=show), \
+             mock.patch.object(progress.mapping, "unit_of_episode",
+                               side_effect=lambda s, eid: (unit, int(eid[1:]))), \
+             mock.patch.object(progress, "rewatch_maybe_complete") as done, \
+             mock.patch.object(progress, "anilist_track_show") as track:
+            r = progress.bulk_watched("folder", season=0, ids=["f1", "f2"])
+        self.assertEqual(r, {"ok": True, "episodes": 2, "watched": True, "synced": None})
+        self.assertEqual(progress.rewatch_get("aid:140960")["done"], [1, 2])
+        done.assert_called_once_with("f2")
+        track.assert_not_called()  # the run is the record, not a new watch
+        with database.db() as c:
+            self.assertIsNone(c.execute("SELECT 1 FROM episodes WHERE id LIKE 'f%'").fetchone())
+
+    def test_bulk_unwatch_of_a_season_ends_the_entry_rewatch(self):
+        eps = [{"id": "f%d" % i, "number": i, "watched": 1} for i in (1, 2)]
+        show = {"id": "folder", "title": "SPY", "seasons": [{"episodes": eps}]}
+        progress.rewatch_start("aid:140960")
+        with mock.patch.object(library, "media_by_id", return_value=show), \
+             mock.patch.object(progress.mapping, "unit_of_episode",
+                               side_effect=lambda s, eid: ({"media_id": 140960}, int(eid[1:]))):
+            r = progress.bulk_watched("folder", season=0, watched=False)
+        self.assertEqual(r["episodes"], 2)
+        self.assertIsNone(progress.rewatch_get("aid:140960"))
+        with database.db() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM episodes WHERE id LIKE 'f%' AND watched=0").fetchone()[0], 2)
+
     def test_peersync_merges_active_and_ended_rewatches(self):
         mine = {
             "aid:140960": {"started_at": "2026-11-20 10:00:00", "done": [1, 2], "updated_at": "2026-11-20 11:00:00"},

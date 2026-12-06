@@ -153,6 +153,43 @@ class StorageBatchAndUndo(unittest.TestCase):
         subtitles.undo_remove(tok)
         self.assertEqual(len(subtitles.list_for_entry(999)), 3)
 
+    def test_zip_bomb_with_spoofed_header_size_is_rejected(self):
+        # Build a valid compressed zip whose decompressed size exceeds MAX_SUB_BYTES,
+        # then forge the header's uncompressed size field to 16 bytes so trusting
+        # info.file_size would bypass the limit.
+        buf = io.BytesIO()
+        payload = b"A" * 2048
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("01.srt", payload)
+        raw_zip = bytearray(buf.getvalue())
+        orig_le = len(payload).to_bytes(4, "little")
+        spoof_le = (16).to_bytes(4, "little")
+        # Patch uncompressed size in both local header and central directory
+        pos = 0
+        patched = 0
+        while True:
+            idx = raw_zip.find(orig_le, pos)
+            if idx == -1:
+                break
+            raw_zip[idx:idx + 4] = spoof_le
+            patched += 1
+            pos = idx + 4
+        self.assertGreaterEqual(patched, 2)
+        with mock.patch.object(subtitles, "MAX_SUB_BYTES", 1024), \
+                mock.patch.object(subtitles, "MAX_BATCH_BYTES", 4096):
+            with self.assertRaises(subtitles.SubtitleError):
+                subtitles._extract_files([{"name": "bomb.zip", "data": _b64(bytes(raw_zip))}])
+
+    def test_zip_batch_total_bytes_enforced_on_actual_stream(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("01.srt", b"A" * 600)
+            zf.writestr("02.srt", b"B" * 600)
+        with mock.patch.object(subtitles, "MAX_SUB_BYTES", 800), \
+                mock.patch.object(subtitles, "MAX_BATCH_BYTES", 1000):
+            with self.assertRaises(subtitles.SubtitleError):
+                subtitles._extract_files([{"name": "batch.zip", "data": _b64(buf.getvalue())}])
+
 
 class MpvPlaybackAndDragDrop(unittest.TestCase):
     def setUp(self):
@@ -316,6 +353,62 @@ class ParityAndHttpApi(unittest.TestCase):
         self.assertIn("/api/subtitles/upload", remote.BLOCKED)
         self.assertIn("/api/subtitles/remove", remote.BLOCKED)
         self.assertNotIn("/api/subtitles/update", remote.BLOCKED)
+
+
+class ReviewFixes(unittest.TestCase):
+    """M7: files go only after the rows; a batch imports once."""
+
+    def setUp(self):
+        _fresh_db()
+
+    def add(self, n):
+        return subtitles.add_subtitle(subtitles.aid_slot(777, n), "x%d.srt" % n, SAMPLE_SRT.replace("Hello", "Hi %d" % n).encode())
+
+    def test_a_failed_delete_leaves_the_files(self):
+        s1 = self.add(1)
+        with database.db() as c:
+            c.execute("CREATE TRIGGER no_delete BEFORE DELETE ON custom_subtitles BEGIN SELECT RAISE(ABORT, 'locked'); END")
+        try:
+            with self.assertRaises(Exception):
+                subtitles.remove_ids([s1["id"]])
+        finally:
+            with database.db() as c:
+                c.execute("DROP TRIGGER no_delete")
+        self.assertTrue(subtitles.file_path(s1["id"]).is_file())
+        self.assertIsNotNone(subtitles.get(s1["id"]))
+
+    def test_many_ids_go_in_chunks(self):
+        subs = [self.add(n) for n in range(1, 6)]
+        with mock.patch.object(subtitles, "ID_CHUNK", 2):
+            removed, tok = subtitles.remove_ids([s["id"] for s in subs] + ["nope%d" % i for i in range(3)])
+        self.assertEqual(len(removed), 5)
+        self.assertEqual(subtitles.list_for_entry(777), [])
+        self.assertFalse(any((subtitles.sub_dir() / ("%s.srt" % s["id"])).exists() for s in subs))
+        self.assertEqual(len(subtitles.undo_remove(tok)), 5)
+
+    def test_a_batch_commits_once(self):
+        stage = subtitles.stage_batch([{"name": "01.srt", "data": _b64(SAMPLE_SRT)}])
+        picks = [{"idx": 0, "slot": subtitles.aid_slot(778, 1)}]
+        self.assertEqual(len(subtitles.commit_batch(stage["token"], picks)), 1)
+        with self.assertRaises(subtitles.SubtitleError) as e:
+            subtitles.commit_batch(stage["token"], picks)  # a double click
+        self.assertIn("expired", str(e.exception))
+        self.assertEqual(len(subtitles.list_for_entry(778)), 1)
+
+    def test_a_batch_with_no_valid_pick_can_be_sent_again(self):
+        stage = subtitles.stage_batch([{"name": "01.srt", "data": _b64(SAMPLE_SRT)}])
+        with self.assertRaises(subtitles.SubtitleError) as e:
+            subtitles.commit_batch(stage["token"], [{"idx": 0, "slot": "bad slot"}])
+        self.assertIn("No valid", str(e.exception))
+        added = subtitles.commit_batch(stage["token"], [{"idx": 0, "slot": subtitles.aid_slot(779, 1)}])
+        self.assertEqual(len(added), 1)
+
+    def test_files_are_written_with_the_patient_replace(self):
+        with mock.patch.object(subtitles.system, "replace", wraps=subtitles.system.replace) as rep:
+            s1 = self.add(1)
+            _, tok = subtitles.remove_ids([s1["id"]])
+            subtitles.undo_remove(tok)
+        self.assertEqual(rep.call_count, 2)
 
 
 if __name__ == "__main__":

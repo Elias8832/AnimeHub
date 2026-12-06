@@ -683,10 +683,15 @@ const fontGet = (role) => { const v = lsGet("font_" + role, "default"); return t
 const fontStack = (role, v) => v.startsWith("u:") ? `"${userFam(v.slice(2))}", ${role === "title" ? '"Barlow Condensed", ' : ""}"Hanken Grotesk", sans-serif` : FONTS[role].find(([k]) => k === v)?.[2] || "";
 /* One family per added font: its regular file up to weight 500, its bold
    file (when it came with one) from 600; a variable font covers them all. */
+/* A font file's address inside url("…"): quotes, brackets, backslashes and
+   line breaks are percent-encoded so it can never close the rule (M21). */
+const cssUrlStr = (u) => String(u || "").replace(/["'()\\\s<>{}]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"));
+/* A family name inside a CSS string or a style attribute: no quote, escape, rule or tag characters. */
+const cssFam = (n) => String(n || "").replace(/["\\;{}<>\r\n]/g, "");
 const fontFace = (f, digits) => {
   const fam = userFam(f.id) + (digits ? "-n" : ""), only = digits ? ";unicode-range:U+0030-0039" : "";
-  return `@font-face{font-family:"${fam}";src:url("${f.url || userFontUrl(f.id)}");font-display:swap${f.variable ? ";font-weight:100 900" : f.bold ? ";font-weight:100 500" : ""}${only}}`
-    + (f.bold ? `@font-face{font-family:"${fam}";src:url("${f.bold}");font-weight:600 900;font-display:swap${only}}` : "");
+  return `@font-face{font-family:"${fam}";src:url("${cssUrlStr(f.url || userFontUrl(f.id))}");font-display:swap${f.variable ? ";font-weight:100 900" : f.bold ? ";font-weight:100 500" : ""}${only}}`
+    + (f.bold ? `@font-face{font-family:"${fam}";src:url("${cssUrlStr(f.bold)}");font-weight:600 900;font-display:swap${only}}` : "");
 };
 /* The added fonts as last seen, so the first paint knows their bold files before Settings loads. */
 const fontList = () => S.settings?.fonts || lsGet("fontList", []);
@@ -736,7 +741,6 @@ function isPlayingShow(id) {
 /* Home (Decision 38): an overview, one section per row with room —
    headline + a one-line summary, the up-next show as one big card (its art
    inside), continue watching, this week's airings, ready to start. */
-const kbH = (k) => `<kbd class="kb">${k}</kbd>`;
 const homeThumb = (sea, ep) => { const t = sea?.thumbs; return !t ? null : Array.isArray(t) ? t[ep.number - 1] || null : t[String(ep.number)] || null; };
 const safeThumb = (sea, ep) => (spoils(ep) ? null : homeThumb(sea, ep));
 /* One tick per episode of the season: seen · partly seen · on disk · online. */
@@ -1607,7 +1611,7 @@ const plCount = (n) => `${n} show${n === 1 ? "" : "s"}`;
 /* The Playlists tab (Elias, from his drawing: "whichever the mouse hovers over
    gets a bit bigger and the others shrink", like Netflix): one wide row per
    playlist, its shows as panels side by side that fill the row. */
-const plColor = (p) => p.color || "rgba(255,255,255,.32)";
+const plColor = (p) => /^#[0-9a-f]{3,8}$/i.test(String(p.color || "")) ? p.color : "rgba(255,255,255,.32)"; // never anything that could end the style (M21)
 const plIcon = (p, c = "") => (p.icon && LUCIDE[p.icon] ? `<span class="plico${c ? " " + c : ""}">${lu(p.icon)}</span>` : "");
 /* One playlist = one box of fixed size (Elias's drawing, 2026-11-03): its first
    three shows side by side inside it, the first wide; hovered, a show takes the
@@ -1806,7 +1810,7 @@ function plMenuRows(all, ref, q, just) {
   const ql = q.trim().toLowerCase(), hits = ql ? all.filter((p) => p.name.toLowerCase().includes(ql)) : all;
   const rows = hits.map((p) => {
     const on = plHolds(p, ref), now = on && just === p.id;
-    return `<button class="mi plmi${on ? " on" : ""}${now ? " just" : ""}" style="--plc:${esc(plColor(p))};--plk:${esc(p.color || "#ecebe8")}" data-a="pltoggle" data-v="${p.id}" role="menuitemcheckbox" aria-checked="${on}"><span class="plmt">${p.icon && LUCIDE[p.icon] ? lu(p.icon) : ico("list")}</span><span class="ml"><b>${ql ? hl(p.name, q.trim()) : esc(p.name)}</b><small>${now ? "<i>Added · </i>" : ""}${plCount(p.items.length)}</small></span><span class="plmc">${ico("check")}</span></button>`;
+    return `<button class="mi plmi${on ? " on" : ""}${now ? " just" : ""}" style="--plc:${esc(plColor(p))};--plk:${esc(/^#[0-9a-f]{3,8}$/i.test(String(p.color || "")) ? p.color : "#ecebe8")}" data-a="pltoggle" data-v="${p.id}" role="menuitemcheckbox" aria-checked="${on}"><span class="plmt">${p.icon && LUCIDE[p.icon] ? lu(p.icon) : ico("list")}</span><span class="ml"><b>${ql ? hl(p.name, q.trim()) : esc(p.name)}</b><small>${now ? "<i>Added · </i>" : ""}${plCount(p.items.length)}</small></span><span class="plmc">${ico("check")}</span></button>`;
   });
   if (ql && !all.some((p) => p.name.trim().toLowerCase() === ql)) rows.push(`<button class="mi plmk" data-a="plmake"><span class="plmt">${ico("plus")}</span><span class="ml">Make “${esc(q.trim())}” and add</span><kbd class="kb">↵</kbd></button>`);
   const on = all.filter((p) => plHolds(p, ref)).length;
@@ -3776,8 +3780,10 @@ function frCm(id, x0, y0, targetEl = null) {
   const title = hasTitle ? x.title : movie ? (e.label || p?.title || "Movie") : `Episode ${String(x.number).padStart(2, "0")}`;
   const head = cmHead({ eyebrow, title, fact, art, kind: "still", pos, pct, spoil: !!(x.thumb && spoils(x)) });
   const pcDl = dlWhere() === "pc", dlId = x.online?.id || `stream:${e.id}:${x.number}`;
+  /* The PC downloads only what is out: the same episodes as the page's Download on PC (M21). */
+  const pcOk = e.slots.some((s) => s.online) ? !!x.online : x.number <= (e.aired || 0);
   const rows = cmItems({ id: x.id, ep: x, files, verId: x.local?.id, online, onlineId: x.online?.id, dlId, mode, other, local: !!x.local, playable: playableSlot(e, x),
-    watched: slotDone(e, x), dl: pcDl ? !dlJob(dlId) : (online && !x.local && !dlJob(x.online.id)), fix: !!S.data.stream_ready && !!x.online });
+    watched: slotDone(e, x), dl: pcDl ? pcOk && !dlJob(dlId) : (online && !x.local && !dlJob(x.online.id)), fix: !!S.data.stream_ready && !!x.online });
   m.innerHTML = cmWrap(head, rows);
   cmShow(m, x0, y0, targetEl, cmAccent(e.color || p?.color || ""));
   return true;
@@ -4471,7 +4477,6 @@ let pickTouch = false; // set while Settings builds on a phone
 const onoff = (key, label, on, off) => pick(label, "advset", key, [["on", "On"], ["off", "Off"]], on ? "on" : "off", { off });
 /* A row whose value is something to do (Rescan, Connect…): it sits where a value would. */
 const pkdo = (html) => `<span class="pk pkdo">${html}</span>`;
-const tgl = (key, label, on, off) => `<button class="switch" role="switch" aria-checked="${!!on}" aria-label="${esc(label)}" data-a="adv" data-v="${key}" ${off ? "disabled" : ""}></button>`;
 /* Something wrong, said in amber beside a row's title (no pill), the why on the line under it. */
 const swarn = (w) => `<span class="swarn">${w}</span>`;
 /* A found version by name: "v0.5" or "Build 312" (Unstable, Decision 76). */
@@ -4612,9 +4617,21 @@ function setHero() {
   const s = nextUpInfo()?.s || lastShow(), art = s && (s.banner || s.poster);
   return art ? `<i class="shero" style="background-image:${esc(cssUrl(art))}" aria-hidden="true"></i>` : '<i class="shero none" aria-hidden="true"></i>';
 }
+let setRetryT = null;
 function settPage() {
   const s = S.settings;
-  if (!s) { loadSettings().then(() => S.view === "settings" && render(true)); return '<div class="wrap page"><p class="empty">Could not reach the hub — retrying…</p></div>'; }
+  if (!s) {
+    if (!setRetryT) {
+      setRetryT = setTimeout(async () => {
+        setRetryT = null;
+        if (S.view !== "settings" || S.settings) return;
+        const ok = await loadSettings();
+        if (S.view === "settings" && ok) render(true);
+        else if (S.view === "settings") setRetryT = setTimeout(() => { setRetryT = null; if (S.view === "settings" && !S.settings) render(true); }, 3000);
+      }, 0);
+    }
+    return '<div class="wrap page"><p class="empty">Could not reach the hub — retrying…</p></div>';
+  }
   /* Settings (Decision 38, regrouped in 61): one section at a time; every setting can be found from the box on top. */
   const tabs = SET_TABS.filter(([k]) => k !== "phone" || !s.phone || s.android) // a paired phone can't change the remote (Decision 43)
     .map((t) => s.android && t[0] === "phone" ? ["phone", "PC sync", t[2]] : t); // the app syncs with a PC there (Decision 91)
@@ -4719,7 +4736,7 @@ function fontListRows() {
   if (!rows.length) return `<div class="dim">No font called “${esc(m.q)}”.</div>`;
   return rows.map((f) => {
     const on = have.has(famKey(f.family)), busy = m.busy === f.family;
-    return `<button class="frow${on ? " on" : ""}" data-a="fontadd" data-v="${esc(f.family)}" ${on || busy ? "disabled" : ""}><span class="fn" style="font-family:&quot;${esc(f.family)}&quot;, var(--ui)">${esc(f.family)}</span><i class="fline" aria-hidden="true"></i><small>${busy ? dotTxt("adding…", "live") : on ? dotTxt("Added") : `${f.styles > 1 ? `<em>${f.styles} styles</em>` : ""}<b>Add</b>`}</small></button>`;
+    return `<button class="frow${on ? " on" : ""}" data-a="fontadd" data-v="${esc(f.family)}" ${on || busy ? "disabled" : ""}><span class="fn" style="font-family:&quot;${esc(cssFam(f.family))}&quot;, var(--ui)">${esc(f.family)}</span><i class="fline" aria-hidden="true"></i><small>${busy ? dotTxt("adding…", "live") : on ? dotTxt("Added") : `${f.styles > 1 ? `<em>${f.styles} styles</em>` : ""}<b>Add</b>`}</small></button>`;
   }).join("");
 }
 async function fontPickOpen() {
@@ -4835,9 +4852,9 @@ function hkGroup(m) {
     ${list.map(row).join("")}</div>`).join("");
 }
 function hkSave(over, note) {
-  api("/api/settings", { mpv_keys: over[0], mpv_keys2: over[1] }).then((r) => {
+  setPost({ mpv_keys: over[0], mpv_keys2: over[1] }).then((r) => {
     if (!r || r.error) return toast(r?.error || "Could not save — is the hub running?");
-    S.settings = r; if (S.view === "settings") render(true);
+    if (S.view === "settings") render(true);
     if (note) toast(note);
   }).catch(() => toast("Could not save — is the hub running?"));
 }
@@ -5106,9 +5123,9 @@ function subPopClose(commit = false) {
   const pop = $("#subpop");
   if (pop) { pop.classList.remove("open"); pop.hidden = true; pop.innerHTML = ""; }
   if (commit && st.val !== st.orig) {
-    api("/api/settings", { [st.key]: st.val }).then((r) => {
+    setPost({ [st.key]: st.val }).then((r) => {
       if (!r || r.error) return toast(r?.error || "Could not save — is the hub running?");
-      S.settings = r; if (S.view === "settings") render(true);
+      if (S.view === "settings") render(true);
     }).catch(() => toast("Could not save — is the hub running?"));
   } else if (S.view === "settings") {
     render(true); // restore preview and select value on cancel
@@ -5233,9 +5250,9 @@ const PROFILES = {
   player: { url: "/api/player/profile", what: "player", list: () => PLAYER_PRESET_LIST, reset: "Player settings reset to" },
 };
 function profileRun(kind, body, msg) {
-  api(PROFILES[kind].url, body).then((r) => {
+  setPost(body, PROFILES[kind].url).then((r) => {
     if (!r || r.error) return toast(r?.error || "Could not save — is the hub running?");
-    S.settings = r; if (S.view === "settings") render(true);
+    if (S.view === "settings") render(true);
     if (msg) toast(msg);
   }).catch(() => toast("Could not save — is the hub running?"));
 }
@@ -5354,7 +5371,7 @@ const bgRows = (s) => srow("Keep running after closing", "Closing the window lea
   + srow("Start at login", "The server starts when you log in, with no window. Quit it from the tray.", onoff("start_at_login", "Start at login", s.start_at_login));
 function phoneGroup() {
   const r = S.remote;
-  if (!r) { api("/api/remote").then((x) => { S.remote = x; if (S.view === "settings") render(true); }).catch(() => {}); return '<div class="group"><h3>Phone remote</h3><p class="sub">Loading…</p></div>'; }
+  if (!r) { if (!phoneGroup.busy) { phoneGroup.busy = true; api("/api/remote").then((x) => { S.remote = x; if (S.view === "settings") render(true); }).catch(() => {}).finally(() => { phoneGroup.busy = false; }); } return '<div class="group"><h3>Phone remote</h3><p class="sub">Loading…</p></div>'; }
   const when = (t) => t ? new Date(t.replace(" ", "T") + (/[zZ+]/.test(t) ? "" : "Z")).toLocaleDateString() : "";
   const code = r.code, mins = code ? Math.max(1, Math.ceil(code.left / 60)) : 0;
   if (code && !phoneGroup.t) phoneGroup.t = setTimeout(phoneWatch, 3000);
@@ -5383,7 +5400,7 @@ function phoneGroup() {
 const syncAgo = (t) => { if (!t) return ""; const m = Math.round((Date.now() - new Date(t.replace(" ", "T") + "Z")) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(t.replace(" ", "T") + "Z").toLocaleDateString(); };
 function syncGroup() {
   const p = S.peer;
-  if (!p) { api("/api/peer").then((x) => { S.peer = x; if (S.view === "settings") render(true); }).catch(() => {}); return '<div class="group"><h3>Sync with your PC</h3><p class="sub">Loading…</p></div>'; }
+  if (!p) { if (!syncGroup.busy) { syncGroup.busy = true; api("/api/peer").then((x) => { S.peer = x; if (S.view === "settings") render(true); }).catch(() => {}).finally(() => { syncGroup.busy = false; }); } return '<div class="group"><h3>Sync with your PC</h3><p class="sub">Loading…</p></div>'; }
   if (!p.paired) return `<div class="group"><h3>Sync with your PC</h3><p class="sub">Sync your watching and playlists, or pair for PC controls.</p>
     ${srow("1. On the PC", "Settings → Phone → Pair a phone.", "")}
     ${srow("2. Here", "Scan its QR code with the camera and pick Open in the app, or type the address and code.", `<div class="row peerform"><input id="peeraddr" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="192.168.1.20:8788" aria-label="The PC's address" value="${esc(S.peerAddr || "")}"><input id="peercode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000" aria-label="Pairing code" value="${esc(S.peerCode || "")}"><button class="btn pri" data-a="peerpair"${S.peerBusy ? " disabled" : ""}>${S.peerBusy ? "Pairing…" : "Pair"}</button></div>`, "wide")}
@@ -5647,7 +5664,21 @@ function extraGroup(s) {
   return `<div class="group"><h3>Extra folders</h3><p class="sub">Their shows join your library. Downloads go where a show already is.</p>${rows}
     ${srow("Add a folder", xs.length ? "Another folder with anime." : "No extra folders yet.", `<div class="path">${libPath("extra", {})}${dirBtn("extra")}</div>`, "wide")}${DirPick("extra")}</div>`;
 }
-let setSeq = 0;
+let setSeq = 0, setWrite = 0, setWritten = 0;
+/* Every save goes through here (M21): sending one outdates a loadSettings()
+   still in flight (it read the state before the save), and its answer is
+   the newest state unless a later save already answered. */
+function applySettings(r, ticket) {
+  ++setSeq;
+  if (!r || r.error) return false;
+  if (ticket != null) { if (ticket < setWritten) return false; setWritten = ticket; }
+  S.settings = r;
+  return true;
+}
+function setPost(body, url = "/api/settings") {
+  const t = ++setWrite; ++setSeq;
+  return api(url, body).then((r) => { applySettings(r, t); return r; });
+}
 async function loadSettings() {
   const seq = ++setSeq;
   const was = aniState(), wasSig = `${was.has}|${was.broken}|${was.st.version || ""}|${was.upd?.version || ""}`;
@@ -6186,7 +6217,7 @@ function AniUpDlg() {
     scoop: "Runs Scoop in the background (scoop update ani-cli). No admin rights needed.",
     termux: "Runs pkg update && pkg install ani-cli inside Termux.",
   }[st.upgrade_method] || (st.upgrade_cmd ? "Run this command, then click Check again." : "Update ani-cli through your package manager, then click Check again.");
-  const stChip = done ? dotTxt("Ready", "ok") : a.busy ? dotTxt("Updating…", "live") : a.broken ? dotTxt(a.old ? "Too old" : "Update needed", "warn") : want ? dotTxt(`${want} is out`, "ok") : dotTxt("Found", "ok");
+  const stChip = done ? dotTxt("Ready", "ok") : a.busy ? dotTxt("Updating…", "live") : a.broken ? dotTxt(a.old ? "Too old" : "Update needed", "warn") : want ? dotTxt(`${esc(want)} is out`, "ok") : dotTxt("Found", "ok");
   const errTxt = (j.state === "failed" && j.error) ? j.error : (!done && m.err && !a.broken ? m.err : "");
   const showCmd = !done && !a.remote && st.upgrade_cmd && (!a.can || j.state === "failed" || st.upgrade_method === "termux");
   const cmdBox = showCmd ? `<div class="tcmd"><code>${esc(st.upgrade_cmd)}</code><button class="btn sm" data-a="copy" data-v="${esc(st.upgrade_cmd)}">Copy</button></div>` : "";
@@ -6216,7 +6247,6 @@ function SkpDlg() {
 }
 /* A shield with a line through it: no VPN (the "More episodes are out" tile, TODO 183). */
 const SHIELD_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19.7 14a7 7 0 0 0 .3-2V6l-8-3-3.2 1.2"/><path d="M4.7 4.7 4 5v6c0 6 8 10 8 10a20 20 0 0 0 5.4-4.6"/><path d="m2 2 20 20"/></svg>';
-const SHIELD = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/><path d="M12 8v4M12 15.5v.01"/></svg>';
 /* The VPN as a Settings row: amber while the hub waits for one, green once it's up. */
 const vpnRow = (v = S.data?.vpn, pts = []) => v?.active ? srow("VPN", v.iface ? `Through ${esc(v.iface)}.` : "", pkdo(dotTxt("On")))
   : srow("VPN", "", pkdo(dotTxt("Off", "live"))) + vpnList([...pts, "Turn a VPN on to start automatically"]);
@@ -6303,13 +6333,16 @@ function keysSheet() {
     <div class="kcol" style="--i:1">${keyGroup("everywhere", KEYS_ALL)}${keyGroup("in a menu or list", KEYS_MENU)}</div>
     <div class="kcol" style="--i:2">${keysPlayer()}</div></div></div>`;
 }
-let keysLast = "", keysT = 0;
+let keysLast = "", keysT = 0, keysFrom = null;
 function paintKeys() {
   const box = $("#keys"), on = S.menu === "keys";
   if (on && !S.settings) loadSettings(); // repaints the nav (and this) when it lands
   clearTimeout(keysT);
   if (!on) {
     if (!box.firstChild) return;
+    /* Focus goes back where it was, unless the key that closed it (/, a tab) moved it on (M21). */
+    const back = keysFrom; keysFrom = null;
+    if (back?.isConnected && (box.contains(document.activeElement) || document.activeElement === document.body)) try { back.focus({ preventScroll: true }); } catch {}
     box.classList.add("leave"); keysLast = "";
     keysT = setTimeout(() => { box.classList.remove("leave", "in"); box.innerHTML = ""; }, 180);
     return;
@@ -6318,7 +6351,10 @@ function paintKeys() {
   if (html === keysLast && !box.classList.contains("leave")) return;
   const opening = !box.firstChild || box.classList.contains("leave");
   box.classList.remove("leave"); box.innerHTML = html; keysLast = html;
-  if (opening) { box.classList.remove("in"); void box.offsetWidth; box.classList.add("in"); }
+  if (opening) {
+    box.classList.remove("in"); void box.offsetWidth; box.classList.add("in");
+    if (!box.contains(document.activeElement)) { keysFrom = document.activeElement; try { box.focus({ preventScroll: true }); } catch {} } // a modal sheet: focus moves in
+  }
 }
 /* The search results alone. Typing and AniList's answers redraw only
    these: the whole bar (paintNav) measured the page twice per letter,
@@ -7763,13 +7799,13 @@ function tourSave(body, apply) {
   const was = S.settings, n = ++tourSeq;
   S.settings = { ...was, mpv: { ...(was?.mpv || {}) } }; apply(S.settings.mpv); paintModal();
   const fail = (msg) => { if (n !== tourSeq) return; S.settings = was; paintModal(); toast(msg || "Could not save — is the hub running?"); };
-  api("/api/settings", body).then((r) => {
+  setPost(body).then((r) => {
     if (!r || r.error) return fail(r?.error);
-    if (n === tourSeq && S.modal?.t === "tour") { S.settings = r; paintModal(); }
+    if (n === tourSeq && S.modal?.t === "tour") paintModal();
   }).catch(() => fail());
 }
 function finishTour(skipped) {
-  api("/api/settings", { tour_done: true }).catch(() => {});
+  setPost({ tour_done: true }).catch(() => {});
   if (S.settings) S.settings.tour_done = true;
   closeModal();
   if (!skipped) nav("library");
@@ -7785,6 +7821,7 @@ function maybeTour() {
   openModal({ t: "tour" });
 }
 async function openExternal(url) {
+  if (!/^https?:\/\//i.test(String(url || ""))) return; // web addresses only, never javascript: or file: (M21)
   if (S.settings?.android) { location.href = url; return; } // the app hands other sites to the phone's browser (Decision 88)
   try { const r = await api("/api/open", { url }); if (!r.ok) throw 0; } catch { window.open(url, "_blank", "noopener"); }
 }
@@ -8453,16 +8490,18 @@ function loadLine(t, label, row) {
 }
 /* Polls change the line in place, so the bar slides on instead of restarting. */
 function loadPatch(el, t) {
-  const bar = el.querySelector(".libbar"), now = el.querySelector(".lnow");
-  el.querySelector(".lt").textContent = t.what;
-  el.querySelector(".lc").textContent = t.count;
-  el.querySelector(".ll").title = t.tip;
+  const bar = el.querySelector(".lbar"), now = el.querySelector(".lnow");
+  const lt = el.querySelector(".lt"), lc = el.querySelector(".lc"), ll = el.querySelector(".ll");
+  if (lt) lt.textContent = t.what;
+  if (lc) lc.textContent = t.count;
+  if (ll) ll.title = t.tip;
   if (now) { now.textContent = t.now; now.title = t.now; }
+  if (!bar) return;
   bar.classList.toggle("ind", t.pct == null);
   bar.setAttribute("aria-label", t.tip);
   if (t.pct == null) bar.removeAttribute("aria-valuenow");
   else for (const [k, v] of [["aria-valuenow", t.pct], ["aria-valuemin", 0], ["aria-valuemax", 100]]) bar.setAttribute(k, v);
-  bar.firstElementChild.style.width = (t.pct ?? 35) + "%";
+  if (bar.firstElementChild) bar.firstElementChild.style.width = (t.pct ?? 35) + "%";
 }
 function listsWatch(l) {
   const was = S.lists;
@@ -8659,6 +8698,7 @@ async function phonePlay(id, version = 0, fromStart = false, mode, skipOk, rewat
   const online = id.startsWith("stream:"), ctx = findEpContext(id);
   const what = ctx ? `${ctx.s.title} · ${epCode(ctx.sea, ctx.ep)}` : "the episode";
   PP.eps = null; // the list's ticks and "playing now" change with every episode
+  const tok = PP.tok = (PP.tok || 0) + 1;
   Object.assign(PP, { id, version, ended: false, segs: [], skipped: new Set(), next: null, closing: false, hls: null, triedHls: false, subDelay: 0 });
   clearInterval(PP.cd); clearInterval(PP.tick);
   let el = $("#pp");
@@ -8699,7 +8739,7 @@ async function phonePlay(id, version = 0, fromStart = false, mode, skipOk, rewat
   if (skipOk !== undefined) body.aniskip = skipOk;
   if (rewatch) body.rewatch = true;
   const r = await api("/api/phone/play", body).catch(() => ({ error: "Could not reach the hub." }));
-  if (PP.id !== id || ppVideo() !== v) return; // closed or replaced meanwhile
+  if (PP.tok !== tok || PP.id !== id || PP.closing || ppVideo() !== v) return; // closed or replaced meanwhile
   if (r.error) {
     if (r.anicli_update) { ppClose(false, true); return openAniUp({ err: r.error, retryLabel: "Play now", retry: () => phonePlay(id, version, fromStart, mode, skipOk, rewatch) }); }
     toast(r.error, "err"); return ppClose(false, true);
@@ -8713,6 +8753,7 @@ async function phonePlay(id, version = 0, fromStart = false, mode, skipOk, rewat
 async function ppLoad(id, version, r) {
   const el = $("#pp"), v = ppVideo(), online = id.startsWith("stream:");
   if (!el || !v) return;
+  const tok = PP.tok = (PP.tok || 0) + 1;
   PP.ac?.abort();
   ppTeardown();
   if (v.currentSrc) { v.pause(); v.querySelectorAll("track").forEach((t) => t.remove()); v.removeAttribute("src"); v.load(); }
@@ -8722,10 +8763,11 @@ async function ppLoad(id, version, r) {
   el.querySelector(".pp-t b").textContent = r.show; el.querySelector(".pp-t span").textContent = r.label;
   const ac = PP.ac = new AbortController(), on = (ev, fn, o) => v.addEventListener(ev, fn, { signal: ac.signal, ...o });
   on("loadedmetadata", () => {
+    if (PP.tok !== tok) return;
     el.classList.remove("wait");
     if (r.start && r.start < v.duration - 3) v.currentTime = r.start;
     v.defaultPlaybackRate = v.playbackRate = ppSpeed();
-    api(`/api/phone/skips?id=${encodeURIComponent(id)}&d=${v.duration}&v=${version}`).then((x) => { if (PP.id === id) { PP.segs = x.segments || []; ppMarks(); } }).catch(() => {});
+    api(`/api/phone/skips?id=${encodeURIComponent(id)}&d=${v.duration}&v=${version}`).then((x) => { if (PP.tok === tok && PP.id === id) { PP.segs = x.segments || []; ppMarks(); } }).catch(() => {});
   }, { once: true });
   on("timeupdate", () => { ppSkipCheck(); ppPaintTime(); });
   on("durationchange", () => { ppPaintTime(); ppMarks(); });
@@ -8734,8 +8776,8 @@ async function ppLoad(id, version, r) {
   on("playing", () => { ppPaintPlay(); ppShowBar(); }); // really started: the controls' 3 s count from here
   on("ended", () => { if (!PP.ended) ppReport({ ended: true }); });
   on("error", () => {
-    if (PP.id !== id || PP.closing) return;
-    if (online && !PP.triedHls) return ppSource(v, r, true); // not what its address said: try it as HLS
+    if (PP.tok !== tok || PP.id !== id || PP.closing) return;
+    if (online && !PP.triedHls) return ppSource(v, r, true, tok); // not what its address said: try it as HLS
     el.classList.remove("wait");
     toast(online ? "This phone couldn't play the episode." : "This phone can't play this file.", "err");
   });
@@ -8747,12 +8789,13 @@ async function ppLoad(id, version, r) {
   PP.subDelay = tracks[0]?.delay || 0;
   PP.easyRead = easyReadCfg(r.easy_read || S.settings?.mpv);
   ppEasyReadClasses();
-  for (const [i, t] of tracks.entries()) v.insertAdjacentHTML("beforeend", `<track kind="subtitles" srclang="${esc(t.lang || "en")}" label="${esc(t.label || ("Subtitles " + (i + 1)))}" src="${esc(t.url)}"${i ? "" : " default"}>`);
-  for (const tr of v.querySelectorAll("track")) tr.addEventListener("load", () => { ppSubDelay(0); ppEasyRead(tr.track); ppLift(true); }, { signal: ac.signal });
   v.textTracks?.addEventListener?.("addtrack", (e) => { if (e.track) e.track.addEventListener("cuechange", () => ppEasyRead(e.track), { signal: ac.signal }); }, { signal: ac.signal });
-  ppEpsLoad().then(() => ppSkipCheck());
+  for (const [i, t] of tracks.entries()) v.insertAdjacentHTML("beforeend", `<track kind="subtitles" srclang="${esc(t.lang || "en")}" label="${esc(t.label || ("Subtitles " + (i + 1)))}" src="${esc(t.url)}"${i ? "" : " default"}>`);
+  for (const tr of v.querySelectorAll("track")) tr.addEventListener("load", () => { ppSubDelay(0, tr.track); ppEasyRead(tr.track); ppLift(true); }, { signal: ac.signal });
+  ppEpsLoad().then(() => { if (PP.tok === tok) ppSkipCheck(); });
   el.classList.toggle("fill", !!lsGet("ppFill", false));
-  if (!(await ppSource(v, r, false))) return; // closed or replaced while hls.js loaded
+  if (!(await ppSource(v, r, false, tok))) return; // closed or replaced while hls.js loaded
+  if (PP.tok !== tok) return;
   v.play().catch(() => ppShowBar());
   clearInterval(PP.tick);
   PP.tick = setInterval(() => { const x = ppVideo(); if (x && !x.paused) ppReport({}); }, 5000);
@@ -8763,14 +8806,14 @@ let hlsLoad = null;
 const ppLoadHls = () => hlsLoad || (hlsLoad = new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = "/hls.light.min.js"; sc.onload = ok; sc.onerror = () => { hlsLoad = null; no(); }; document.head.appendChild(sc); }));
 /* False when the player was closed or moved to another episode meanwhile:
    nothing is attached to it then. */
-async function ppSource(v, r, forceHls) {
+async function ppSource(v, r, forceHls, tok = PP.tok) {
   /* hls.js wherever it runs (Android): sites dress the pieces up as other
      files, which it doesn't mind; else the phone's own HLS (iPhone). */
   const id = PP.id;
   if (r.hls || forceHls) {
     PP.triedHls = true;
     try { await ppLoadHls(); } catch {}
-    if (PP.id !== id || PP.r !== r || PP.closing || ppVideo() !== v) return false;
+    if (PP.tok !== tok || PP.id !== id || PP.r !== r || PP.closing || ppVideo() !== v) return false;
     if (window.Hls?.isSupported()) {
       const h = PP.hls = new Hls({ maxBufferLength: 60 });
       h.on(Hls.Events.ERROR, (_, d) => { if (d.fatal && PP.hls === h) { toast("This phone couldn't play the episode.", "err"); h.destroy(); PP.hls = null; $("#pp")?.classList.remove("wait"); } });
@@ -8798,10 +8841,13 @@ function ppMarks() {
   const d = v && isFinite(v.duration) ? v.duration : 0;
   box.innerHTML = d ? PP.segs.map((x) => `<i class="${x.kind}" style="left:${(x.start / d * 100).toFixed(3)}%;width:${(Math.max(0, x.end - x.start) / d * 100).toFixed(3)}%"></i>`).join("") : "";
 }
-/* Subtitle timing: every line moves by the same amount (+ = later). */
-function ppSubDelay(delta) {
+/* Subtitle timing: every line on the active track moves by the same amount (+ = later). */
+function ppSubDelay(delta, onlyTrack) {
   PP.subDelay = Math.round(((PP.subDelay || 0) + delta) * 100) / 100;
-  for (const t of ppVideo()?.textTracks || []) for (const c of t.cues || []) {
+  const v = ppVideo(); if (!v?.textTracks) return;
+  const list = onlyTrack ? [onlyTrack]
+    : (PP.subIdx >= 0 && v.textTracks[PP.subIdx] ? [v.textTracks[PP.subIdx]] : [...v.textTracks]);
+  for (const t of list) for (const c of t.cues || []) {
     if (c._o == null) { c._o = c.startTime; c._e = c.endTime; }
     c.startTime = Math.max(0, c._o + PP.subDelay); c.endTime = Math.max(0, c._e + PP.subDelay);
   }
@@ -8820,13 +8866,16 @@ function ppEasyReadClasses() {
 function ppEasyRead(onlyTrack) {
   const er = easyReadCfg(PP.easyRead), v = ppVideo();
   const anchors = er.on ? er.anchors : "off", dim = er.on && er.dim && anchors !== "off";
+  const erKey = `${anchors}|${dim ? 1 : 0}`;
   ppEasyReadClasses();
   const list = onlyTrack ? [onlyTrack] : [...(v?.textTracks || [])];
   for (const t of list) {
     let touched = false;
     for (const c of t.cues || []) {
       if (c._raw === undefined) c._raw = c.text;
+      if (c._erKey === erKey) continue;
       const want = easyReadVtt(c._raw, anchors, dim);
+      c._erKey = erKey;
       if (c.text !== want) { c.text = want; touched = true; }
     }
     if (touched) for (const c of [...(t.activeCues || [])]) { t.removeCue(c); t.addCue(c); }
@@ -9004,7 +9053,7 @@ function ppGo(id, version = 0) {
 /* Sub/Dub (Decision 70 on the phone): pause at once, find the other
    language, carry on 5 s back; nothing found = it plays on as it was. */
 async function ppSwitch(want) {
-  const v = ppVideo(), r = PP.r, id = PP.id;
+  const v = ppVideo(), r = PP.r, id = PP.id, tok = PP.tok;
   if (!v || !r?.audio || r.audio.current === want || PP.switching) return;
   const at = Math.max(0, (v.currentTime || 0) - 5), was = !v.paused;
   const body = id.startsWith("stream:") ? { id, mode: want, at, switch: true } : { id, version: (r.versions || []).indexOf(want), at };
@@ -9013,7 +9062,7 @@ async function ppSwitch(want) {
   toast(want === "dub" ? "Loading the English dub…" : "Loading the Japanese audio…", "busy");
   const nr = await api("/api/phone/play", body).catch(() => ({ error: "Could not reach the hub." }));
   PP.switching = false;
-  if (PP.id !== id) return;
+  if (PP.tok !== tok || PP.id !== id || PP.closing) return;
   if (nr.error) { toast(nr.error, "err"); if (was) v.play().catch(() => {}); return; }
   toastDone(); ppNoteDone();
   ppLoad(id, body.version || 0, nr);
@@ -9157,12 +9206,12 @@ function ppFull(on = true) {
 const ppPt = (t) => PP.turned ? { x: t.clientY, y: innerWidth - t.clientX } : { x: t.clientX, y: t.clientY };
 const ppHasAppTurn = () => typeof window.AnimeHubApp?.setOrientation === "function";
 function ppRotate() {
-  const el = $("#pp"); if (!el) return;
+  const el = $("#pp"), tok = PP.tok; if (!el || !PP.id || PP.closing) return;
   const want = (innerWidth > innerHeight) !== !!PP.turned ? "portrait" : "landscape";
   ppMenu(null); ppPanel(null);
   el.classList.add("turning"); clearTimeout(PP.turnT);
-  PP.turnT = setTimeout(() => { el.classList.remove("turning"); ppShowBar(); }, 450); // the controls fade out while it turns
-  const css = () => ppTurn((innerWidth > innerHeight) !== (want === "landscape"));
+  PP.turnT = setTimeout(() => { if (!PP.id || PP.closing) return; el.classList.remove("turning"); ppShowBar(); }, 450); // the controls fade out while it turns
+  const css = () => { if (!PP.id || PP.closing || PP.tok !== tok) return; ppTurn((innerWidth > innerHeight) !== (want === "landscape")); };
   if (ppHasAppTurn()) { ppTurn(false); try { return window.AnimeHubApp.setOrientation(want); } catch {} }
   if (document.fullscreenElement && screen.orientation?.lock) { ppTurn(false); return screen.orientation.lock(want).catch(css); }
   css();
@@ -9245,8 +9294,12 @@ function ppClose(fromBack, quiet) {
   const v = ppVideo();
   if (!quiet && PP.id && v && !PP.ended) ppReport({ stop: true });
   PP.closing = true;
+  PP.tok = (PP.tok || 0) + 1;
   PP.ac?.abort(); ppSleep(null); PP.panel = null;
   clearInterval(PP.tick); clearInterval(PP.cd);
+  for (const k of ["hideT", "menuT", "pickT", "sheetT", "turnT", "unlT", "subSaveT"]) { clearTimeout(PP[k]); PP[k] = null; }
+  clearTimeout(PP.tap?.timer); PP.tap = {};
+  clearTimeout(ppNote.t); ppNote.t = null;
   ppTeardown();
   if (v) { v.pause(); v.removeAttribute("src"); v.load(); }
   PP.id = null; PP.menu = null; PP.vland = undefined;
@@ -9390,10 +9443,9 @@ async function upCheck(tell) {
   if (tell) toast(r.error || (r.found ? `${upName(r.found)} is out` : r.anicli ? `ani-cli ${r.anicli.version} is out` : "You have the latest version"), r.error ? "err" : undefined);
 }
 async function setToggle(key, on) {
-  const r = await api("/api/settings", { [key]: on }).catch(() => null);
+  const r = await setPost({ [key]: on }).catch(() => null);
   /* The switch moved on click; a failed save repaints it back. */
   if (!r || r.error) { toast(r?.error || "Could not save — is the hub running?"); if (S.view === "settings") render(true); if (S.modal?.t === "tour") paintModal(); if (S.menu === "sr") paintNav(); return; }
-  S.settings = r;
   if (key === "hide_spoilers" && S.data) S.data.hide_spoilers = on;
   if (key === "update_check" && on) upCheck(false);
   if (S.view === "settings") render(true);
@@ -9655,17 +9707,21 @@ const A = {
   },
   dlcancel: (v) => {
     const pc = dlWhere() === "pc";
-    api(pc ? "/api/peer" : "/api/download/cancel", pc ? { op: "download_cancel", id: +v } : { id: +v }).then(() => { if (pc) pcPoll(); pollSoon(200); }).catch(() => {});
+    api(pc ? "/api/peer" : "/api/download/cancel", pc ? { op: "download_cancel", id: +v } : { id: +v }).then((r) => {
+      if (r?.error) toast(r.error, "err");
+      if (pc) pcPoll(); pollSoon(200);
+    }).catch(() => toast(pc ? "Could not reach the PC" : "Could not reach the hub — is it running?", "err"));
   },
   dlclear: () => {
     const pc = dlWhere() === "pc";
-    api(pc ? "/api/peer" : "/api/download/clear", pc ? { op: "download_clear" } : {}).then(() => {
+    api(pc ? "/api/peer" : "/api/download/clear", pc ? { op: "download_clear" } : {}).then((r) => {
+      if (!r || r.error) return toast(r?.error || "Could not clear the list", "err"); // finished ones stay until the server dropped them
       const keep = (j) => j.status === "running" || j.status === "queued";
       if (pc) S.pcDl = S.pcDl.filter(keep); else S.dl = S.dl.filter(keep);
       paintNav();
-    }).catch(() => {});
+    }).catch(() => toast(pc ? "Could not reach the PC" : "Could not reach the hub — is it running?", "err"));
   },
-  tipgo: () => { const go = S.modal?.go; S.settings.play_tip_done = true; api("/api/settings", { play_tip_done: true }).catch(() => {}); closeModal(); go?.(); },
+  tipgo: () => { const go = S.modal?.go; S.settings.play_tip_done = true; setPost({ play_tip_done: true }).catch(() => {}); closeModal(); go?.(); },
   hkset: (v) => { S.hkWait = S.hkWait === v ? null : v; render(true); },
   hkclear: (v) => { const [a, n] = hkSlot(v), over = hkMoved(); hkPut(over, a, n, ""); hkSave(over); },
   subbg: (v) => {
@@ -9689,9 +9745,9 @@ const A = {
   },
   spref: (v, t) => {
     if (v === "__custom__") return t.dataset.k === "mpv_sub_size" ? subSizePick(t) : subColorPick(t.dataset.k, t);
-    api("/api/settings", { [t.dataset.k]: v }).then((r) => {
+    setPost({ [t.dataset.k]: v }).then((r) => {
       if (!r || r.error) return toast(r?.error || "Could not save — is the hub running?");
-      S.settings = r; if (S.view === "settings") render(true);
+      if (S.view === "settings") render(true);
       if (t.dataset.k === "update_channel" && r.update?.check) upCheck(false);
     }).catch(() => toast("Could not save — is the hub running?"));
   },
@@ -9897,7 +9953,7 @@ const A = {
     PP.easyRead = er;
     if (S.settings?.mpv) S.settings.mpv.sub_easy_read = val;
     ppEasyRead();
-    api("/api/settings", { mpv_sub_easy_read: val }).then((r) => { if (r && !r.error) S.settings = r; }).catch(() => {});
+    setPost({ mpv_sub_easy_read: val }).catch(() => {});
     if (PP.menu) ppMenu(PP.menu); // stays open so Word starts can expand/collapse cleanly
   },
   ppeasya: (val, t) => {
@@ -9906,7 +9962,7 @@ const A = {
     PP.easyRead = er;
     if (S.settings?.mpv) S.settings.mpv.sub_er_anchors = val;
     ppEasyRead();
-    api("/api/settings", { mpv_sub_er_anchors: val }).then((r) => { if (r && !r.error) S.settings = r; }).catch(() => {});
+    setPost({ mpv_sub_er_anchors: val }).catch(() => {});
     ppPicked(t);
   },
   subep: (v) => subOpenEp(v),
@@ -10261,8 +10317,7 @@ const A = {
   upask: async (v) => {
     const on = v !== "0";
     closeModal();
-    const r = await api("/api/settings", { update_check: on, update_vpn_only: v === "vpn", update_asked: true }).catch(() => null);
-    if (r && !r.error) S.settings = r;
+    await setPost({ update_check: on, update_vpn_only: v === "vpn", update_asked: true }).catch(() => null);
     if (on) upCheck(false);
   },
   upcheck: () => upCheck(true),
@@ -10398,9 +10453,9 @@ const A = {
     S.termuxBusy = false; S.modal ? paintModal() : render(true);
   },
   tourup: (v) => {
-    api("/api/settings", v === "off" ? { upscale_banners: false } : { upscale_banners: true, upscale_style: v }).then((r) => {
+    setPost(v === "off" ? { upscale_banners: false } : { upscale_banners: true, upscale_style: v }).then((r) => {
       if (!r || r.error) return toast(r?.error || "Could not save — is the hub running?");
-      S.settings = r; if (S.modal?.t === "tour") paintModal();
+      if (S.modal?.t === "tour") paintModal();
     }).catch(() => toast("Could not save — is the hub running?"));
   },
   tourlook: (v) => tourSave(v === "own" ? { mpv_design: "own" } : { mpv_design: "on", mpv_look: v }, (m) => { m.design = v === "own" ? "own" : "on"; if (v !== "own") m.look = v; }),
@@ -10415,7 +10470,7 @@ const A = {
      dialog never re-nags), then hand off to the connect dialog. Found by
      Elias: choosing connect on page 2 skipped page 3 entirely — the old
      handoff closed the tour before the summary ever showed. */
-  tourconnect: (v) => { api("/api/settings", { tour_done: true }).catch(() => {}); if (S.settings) S.settings.tour_done = true; closeModal(); openModal({ t: v === "mal" ? "mal" : "ani" }); },
+  tourconnect: (v) => { setPost({ tour_done: true }).catch(() => {}); if (S.settings) S.settings.tour_done = true; closeModal(); openModal({ t: v === "mal" ? "mal" : "ani" }); },
   recset: (v, t) => { S.rec.pick[t.dataset.k || t.dataset.m] = v; paintModal(); },
   recall: (v) => { for (const k of Object.keys(S.rec.pick)) S.rec.pick[k] = v; paintModal(); },
   recmark: (v) => { S.rec.mark = v === "1"; paintModal(); }, // ‹ On / Off › (TODO 226; was a switch)
@@ -10502,7 +10557,10 @@ const A = {
   frahead: (v) => { const e = frEntry(); if (e) frMark(e, JSON.parse(v), true); },
   /* Opening a playlist is a step back can undo (Elias: back quit the Library):
      it gets its own history entry, and ‹ Playlists goes back through it. */
-  plgo: (v) => { navKeep(); const swap = !!plCurrent(); S.lib.pl = +v; S.plq = ""; S.plJust2 = null; saveLib(); S.fadeNext = true; render(true); plSlide("plin"); scrollTo(0, 0); history[swap ? "replaceState" : "pushState"]({ ...navSnap(), inApp: true, plStep: true }, "", navUrl()); }, // from one playlist to another (the side list): back still leads to the overview
+  plgo: (v) => { navKeep(); const swap = !!plCurrent(); S.lib.pl = +v; S.plq = ""; S.plJust2 = null; saveLib(); S.fadeNext = true; render(true); plSlide("plin"); scrollTo(0, 0);
+    /* From inside a layer (the playlist menu): the playlist takes the layer's entry, like pushNav, so the menu's close can't step back off it (M21). */
+    const inOv = !!history.state?.ov; if (inOv) OV.length = 0;
+    history[swap || inOv ? "replaceState" : "pushState"]({ ...navSnap(), inApp: true, plStep: true }, "", navUrl()); }, // from one playlist to another (the side list): back still leads to the overview
   plback: () => {
     if (history.state?.plStep && history.state.pl === S.lib.pl) return history.back(); // the list we came from, scrolled where it was
     S.lib.pl = null; S.plq = ""; S.plJust2 = null; saveLib(); S.fadeNext = true; render(true); plSlide("plout"); navKeep();
@@ -11497,12 +11555,26 @@ document.addEventListener("keydown", (e) => {
     }
     if (e.key === "Escape") { e.preventDefault(); const t = S.modal.t; t === "tour" ? finishTour(true) : t === "rec" ? recDone() : t === "done" ? A.dnskip() : closeModal(); }
     else if (e.key === "Tab") {
-      const f = $$("#modal :is(button,select,input):not(:disabled)"), i = f.indexOf(document.activeElement);
+      const f = $$("#modal :is(button,select,input:not([hidden]):not([type=hidden]),textarea,a[href]):not(:disabled)"), i = f.indexOf(document.activeElement);
+      if (!f.length) { e.preventDefault(); return; }
       if (e.shiftKey && i <= 0) { f[f.length - 1].focus(); e.preventDefault(); } else if (!e.shiftKey && i === f.length - 1) { f[0].focus(); e.preventDefault(); }
     } else if (e.key === "Enter" && document.activeElement.id === "tok") { e.preventDefault(); $("[data-a=anitoken]")?.click(); }
     else if (e.key === "Enter" && document.activeElement.id === "libpath-tour") { e.preventDefault(); A.dirbrowse(null, document.activeElement); }
     else if (e.key === "Enter" && document.activeElement.id === "slq") { e.preventDefault(); A.slsearch(); }
     else if (S.modal.t === "match" && !inInput && !e.ctrlKey && !e.altKey && !e.metaKey && /^[1-9]$/.test(e.key)) { const b = $$("#modal .moth")[+e.key - 1]; if (b) { e.preventDefault(); b.click(); } }
+    return;
+  }
+  /* The phone player covers the whole page: no page key acts behind it; Esc closes it (M21). */
+  if (PP.id && !PP.closing && $("#pp")) {
+    if (e.key === "Escape" && !inInput) { e.preventDefault(); if (PP.menu || PP.panel) { ppMenu(null); ppPanel(null); } else ppClose(false); }
+    return;
+  }
+  /* The keys sheet is modal too: Tab stays inside it. */
+  if (S.menu === "keys" && e.key === "Tab") {
+    const box = $("#keys"), f = $$("#keys :is(button,a[href],[tabindex]:not([tabindex='-1'])):not(:disabled)"), i = f.indexOf(document.activeElement);
+    e.preventDefault();
+    if (!f.length) { box.focus({ preventScroll: true }); return; }
+    (e.shiftKey ? f[i <= 0 ? f.length - 1 : i - 1] : f[i < 0 || i === f.length - 1 ? 0 : i + 1]).focus();
     return;
   }
   if (e.key === "Enter" && /^libpath-(settings|extra)$/.test(document.activeElement.id)) { e.preventDefault(); A.dirbrowse(null, document.activeElement); return; }
@@ -11514,6 +11586,9 @@ document.addEventListener("keydown", (e) => {
     if (tab && e.key !== "0") { e.preventDefault(); nav(tab[0]); return; }
     if (e.key === ",") { e.preventDefault(); A.go("settings"); return; }
     if (e.key === "?") { e.preventDefault(); S.menu = S.menu === "keys" ? null : "keys"; paintNav(); return; }
+  }
+  /* Page keys (o, e, d, ⇧W, ↵) never act on the page hidden behind the keys sheet (Decision 84). */
+  if (!inInput && !e.ctrlKey && !e.altKey && !e.metaKey && S.menu !== "keys") {
     /* The show page's keys (no hints on its buttons since Decision 66; ? lists them): E edit, D download, ⇧W mark all, ↵ play. */
     if (S.view === "home") {
       const b = e.key === "o" ? $('#app .upn[data-a="open"]') : e.key === "Enter" && fIdx < 0 && !document.activeElement.closest?.("#app [data-a]") ? $('#app .upn [data-a="play"]') : null;
@@ -11564,6 +11639,9 @@ function ovOpen(name, close) {
 function ovClosed(name) {
   const k = OV.findIndex((o) => o.name === name);
   if (k < 0) return;
+  /* Only the top layer owns the current entry: one under another just leaves
+     the list, so its close never steps back off the layer above it (M21). */
+  if (k !== OV.length - 1) { ovDrop(name); return; }
   OV.splice(k, 1); ovLeaving.add(name);
   setTimeout(() => { if (ovLeaving.delete(name)) { ovSkip++; history.back(); } }, 0);
 }
@@ -12233,15 +12311,17 @@ navSeeded = true;
 
 /* ---------- boot ---------- */
 aniStatusRefresh();
+/* A hand-typed or cut-off #show= link never stops the boot (L12). */
+const hashDec = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
 const hashShow = location.hash.match(/^#show=(.+)$/), hashFr = location.hash.match(/^#f=(\d+)$/), hashView = location.hash.match(/^#(library|browse|history|stats|settings|week)$/);
 applyLook(); // index.html already did; this drops an unknown saved value
 applyZoom(); // before first paint, so the UI never flashes at 100 %
 reload().then(() => {
   if (!S.data) return;
   if (hashFr) { S.view = "fr"; S.fr = { eid: +hashFr[1], page: null, err: null }; S.navIn = true; render(); frLoad(+hashFr[1]); return; }
-  const hashRel = hashShow && decodeURIComponent(hashShow[1]).match(/^aid:(\d+)$/);
+  const hashRel = hashShow && hashDec(hashShow[1]).match(/^aid:(\d+)$/);
   if (hashRel) { openFranchise(+hashRel[1]); return; } // an old #show=aid:<id> link
-  if (hashShow && showById(decodeURIComponent(hashShow[1]))) { S.showId = decodeURIComponent(hashShow[1]); S.view = "show"; const s = showById(S.showId), t = pickTarget(s); S.seasonIdx = t ? Math.max(0, s.seasons.indexOf(t.sea)) : 0; S.navIn = true; render(); }
+  if (hashShow && showById(hashDec(hashShow[1]))) { S.showId = hashDec(hashShow[1]); S.view = "show"; const s = showById(S.showId), t = pickTarget(s); S.seasonIdx = t ? Math.max(0, s.seasons.indexOf(t.sea)) : 0; S.navIn = true; render(); }
   else if (hashView) { S.view = hashView[1]; S.navIn = true; render(); history.replaceState(navSnap(), "", navUrl()); }
 }).then(pollNow).then(loadSettings).then(maybeTour).then(maybeAskUpdates);
 

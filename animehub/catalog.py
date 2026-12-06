@@ -185,6 +185,9 @@ def page(spec, n=1, now=None):
     if lst == "top" and (n - 1) * PER_PAGE >= TOP:
         return {"items": [], "page": n, "has_next": False}
     key = ("page",) + tuple(sorted((k, tuple(x) if isinstance(x, list) else x) for k, x in v.items()))
+    # Relevance and popularity ask AniList the same thing; only the local
+    # ranking differs, so it is part of the key (else one serves the other).
+    key += (("rank", tuple(sorted(rank_by.items())) if rank_by is not None else None),)
     def build():
         p = _ask(PAGE, v).get("Page") or {}
         items = [item(m) for m in p.get("media") or []]

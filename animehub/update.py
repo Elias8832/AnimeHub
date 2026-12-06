@@ -38,7 +38,7 @@ MAX_LIST = 2_000_000
 MAX_APP = 200_000_000
 NO_VPN = "No VPN is on. Turn one on, or switch off Only with a VPN."
 UA = {"User-Agent": "anime-hub/%s" % VERSION}
-TAG = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?$")
+TAG = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?\Z")
 CHANNELS = ("stable", "unstable")
 UNSTABLE = "unstable"
 # The rolling release's notes end with this line, written by CI last.
@@ -438,7 +438,8 @@ def _fetch(found, path, share=99):
     with urlopen(Request(found["download"], headers=UA), timeout=30) as r, open(path, "wb") as out:
         size = int(r.headers.get("Content-Length") or 0)
         for chunk in iter(lambda: r.read(1 << 16), b""):
-            head = head or chunk[:16]
+            if len(head) < 16:
+                head += chunk[:16 - len(head)]
             done += len(chunk)
             if done > MAX_APP:
                 raise ValueError
@@ -510,7 +511,7 @@ def _apk(found):
         error = "The download failed, so nothing changed."
     except Exception as e:  # Android's installer refused
         error = f"Android couldn't start the install: {e}"
-    if error:
+    finally:
         path.unlink(missing_ok=True)
     with _lock:
         _job.update(state="failed" if error else "done", percent=0 if error else 100, error=error,
@@ -551,11 +552,15 @@ def _unpack(archive, stage):
     """The zip into stage, after a look at every name: one AnimeHub\\ folder
     holding the exe, Python and the hub, and nothing that climbs out."""
     with zipfile.ZipFile(archive) as z:
-        names = [i.filename for i in z.infolist() if not i.is_dir()]
-        for n in names:
-            parts = n.split("/")
-            if not n.startswith(TOP) or "\\" in n or ":" in n or ".." in parts or "" in parts[1:]:
+        names = []
+        for i in z.infolist():
+            n = i.filename
+            check = n[:-1] if i.is_dir() and n.endswith("/") else n
+            parts = check.split("/")
+            if not n.startswith(TOP) or "\\" in n or ":" in n or ".." in parts or "" in parts:
                 raise ValueError
+            if not i.is_dir():
+                names.append(n)
         for need in ("AnimeHub.exe", "app/hub.py", "app/animehub/update.py", "python/python.exe"):
             if TOP + need not in names:
                 raise ValueError

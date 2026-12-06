@@ -290,7 +290,12 @@ def local_media_candidates(title):
     if not hits:
         return hits
     score = {row[0]: sc for row, sc in hits}
-    cards = {mid: database.cache_get(_card_key(mid), EPISODE_META_TTL) for mid in score}
+    # One connection for every card (a connection per key costs seconds on Windows).
+    stored, now = database.cache_get_ts_many(_card_key(mid) for mid in score), time.time()
+    cards = {}
+    for mid in score:
+        got = stored.get(_card_key(mid))
+        cards[mid] = got[0] if got and now - got[1] < EPISODE_META_TTL else None
     missing = [mid for mid, c in cards.items() if c is None]
     if missing:
         data = anilist.anilist_request({"query": "query($ids:[Int]){Page(perPage:50){media(id_in:$ids,type:ANIME){"
@@ -314,6 +319,11 @@ def sequel_id(media_id):
     return None
 
 
+# Largest picture fetched (upscaled banners are ~3 MB; AniList's are far
+# smaller): a bigger answer is dropped without reading it all.
+IMAGE_MAX = 25 * 1024 * 1024
+
+
 def _fetch_image(url):
     """The picture behind `url`, or None. Only real images (jpg/png/gif/
     webp): a poisoned or spoofed source must never be able to drop
@@ -323,9 +333,17 @@ def _fetch_image(url):
     try:
         req = Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) anime-hub/1.0"})
         with urlopen(req, timeout=30) as r:
-            body = r.read()
+            try:
+                size = int(r.headers.get("Content-Length") or 0)
+            except (TypeError, ValueError, AttributeError):
+                size = 0
+            if size > IMAGE_MAX:
+                return None
+            body = r.read(IMAGE_MAX + 1)
     except Exception:
         return None
+    if body and len(body) > IMAGE_MAX:
+        return None  # a picture this big is not artwork; never hold more
     if not body or (body[:3] != b"\xff\xd8\xff" and body[:4] not in (b"\x89PNG", b"GIF8", b"RIFF")):
         return None
     return body
@@ -559,7 +577,10 @@ def resolve_match(show, override=None):
             nxt = sequel_id(m["id"])
             if not nxt:
                 break
-            m = fetch_media_full(id=nxt)
+            nxt_m = fetch_media_full(id=nxt)
+            if not nxt_m:
+                break  # the sequel couldn't be read: keep the last season found
+            m = nxt_m
             time.sleep(2)
     return m
 

@@ -3,6 +3,7 @@ Windows port). The rest of the hub asks these helpers instead of checking
 sys.platform itself; on Linux every helper does what the code did before."""
 
 import errno
+import hashlib
 import json
 import os
 import re
@@ -516,10 +517,21 @@ def app_browsers(names):
 def folder_name(name):
     """A show's title as one folder name. Windows also refuses < > : " \\ | ? *
     (a lot of titles have a colon), and a trailing dot or space vanishes
-    from the name, so the path no longer finds the folder."""
+    from the name, so the path no longer finds the folder. A device name
+    (CON, NUL, COM1, "aux.txt", …) is no folder there at all, so it gets a
+    leading "_"; "." and ".." (anywhere) would be the folder itself or its
+    parent, so they become "_"."""
     if WINDOWS:
-        return re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", name).rstrip(" .")
-    return re.sub(r"[/\x00]", " ", name)
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", name).rstrip(" .")
+        if name.split(".", 1)[0].rstrip(" ").upper() in WINDOWS_DEVICE_NAMES:
+            name = "_" + name
+    else:
+        name = re.sub(r"[/\x00]", " ", name)
+    return "_" if name in (".", "..") else name
+
+
+WINDOWS_DEVICE_NAMES = frozenset(["CON", "PRN", "AUX", "NUL"] + ["COM%d" % i for i in range(1, 10)]
+                                 + ["LPT%d" % i for i in range(1, 10)])
 
 
 def pictures_dir():
@@ -597,7 +609,10 @@ def space_free_path(path):
         short = buf.value if 0 < n < len(buf) else ""
         return short if short and not bad.search(short) else None
     run = os.environ.get("XDG_RUNTIME_DIR")
-    link = Path(run or "") / ("anime-hub-" + Path(path).name)
+    # The whole path's hash keeps two same-named files apart; the name's own
+    # spaces become "_" (the extension stays: mpv reads .lua by it).
+    tag = hashlib.sha1(path.encode("utf-8", "surrogateescape")).hexdigest()[:10]
+    link = Path(run or "") / ("anime-hub-%s-%s" % (tag, bad.sub("_", Path(path).name)))
     if not run or bad.search(str(link)):
         return None
     try:
@@ -720,7 +735,7 @@ def powershell():
     if not WINDOWS:
         return None
     builtin = Path(os.environ.get("SYSTEMROOT") or r"C:\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-    return shutil.which("powershell.exe") or (str(builtin) if builtin.is_file() else None)
+    return str(builtin) if builtin.is_file() else shutil.which("powershell.exe")
 
 
 def is_admin():

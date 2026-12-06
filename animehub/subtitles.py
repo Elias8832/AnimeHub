@@ -11,7 +11,6 @@ import base64
 import binascii
 import hashlib
 import io
-import os
 import re
 import secrets
 import threading
@@ -19,7 +18,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import database, util
+from . import database, system, util
 from .config import config
 
 SUB_EXTS = (".srt", ".ass", ".ssa", ".vtt")
@@ -465,7 +464,7 @@ def add_subtitle(slot, filename, raw_bytes, label=None, lang=None, source="uploa
         dest = folder / fname
         tmp = folder / f".{fname}.tmp"
         tmp.write_bytes(utf8)
-        os.replace(tmp, dest)
+        system.replace(tmp, dest)
         now = util.utc_stamp()
         c.execute(
             "INSERT INTO custom_subtitles(id, slot, label, lang, ext, file, sha256, delay, source, created) "
@@ -541,28 +540,40 @@ def _stash_undo(entries):
     return tok
 
 
+ID_CHUNK = 400
+
+
 def remove_ids(sub_ids):
     """Remove one or more custom subtitles by id. Returns (removed_records, undo_token)."""
     ids = [i for i in dict.fromkeys(sub_ids) if isinstance(i, str) and i]
     if not ids:
         return [], None
-    marks = ",".join("?" for _ in ids)
     stash = []
     removed = []
     with database.db() as c:
-        rows = c.execute(
-            f"SELECT id, slot, label, lang, ext, file, sha256, delay, source, created "
-            f"FROM custom_subtitles WHERE id IN ({marks})",
-            ids,
-        ).fetchall()
-        for r in rows:
-            p = sub_dir() / r[5]
-            raw = p.read_bytes() if p.is_file() else b""
-            stash.append((r, raw))
-            removed.append({"id": r[0], "slot": r[1], "file": r[5], "path": p, "label": r[2]})
-            p.unlink(missing_ok=True)
-        if rows:
-            c.execute(f"DELETE FROM custom_subtitles WHERE id IN ({marks})", ids)
+        # In chunks: older SQLite builds take at most 999 "?" per statement.
+        for at in range(0, len(ids), ID_CHUNK):
+            part = ids[at:at + ID_CHUNK]
+            marks = ",".join("?" for _ in part)
+            rows = c.execute(
+                f"SELECT id, slot, label, lang, ext, file, sha256, delay, source, created "
+                f"FROM custom_subtitles WHERE id IN ({marks})",
+                part,
+            ).fetchall()
+            for r in rows:
+                p = sub_dir() / r[5]
+                raw = p.read_bytes() if p.is_file() else b""
+                stash.append((r, raw))
+                removed.append({"id": r[0], "slot": r[1], "file": r[5], "path": p, "label": r[2]})
+            if rows:
+                c.execute(f"DELETE FROM custom_subtitles WHERE id IN ({marks})", part)
+    # The files go only once the rows are gone for good: a failed delete
+    # (database locked, disk full) leaves every subtitle as it was.
+    for x in removed:
+        try:
+            x["path"].unlink(missing_ok=True)
+        except OSError as e:
+            util.log("subtitle file %s stays: %s" % (x["file"], e))
     return removed, _stash_undo(stash)
 
 
@@ -594,7 +605,7 @@ def undo_remove(token):
                 dest = folder / fname
                 tmp = folder / f".{fname}.tmp"
                 tmp.write_bytes(raw)
-                os.replace(tmp, dest)
+                system.replace(tmp, dest)
             c.execute(
                 "INSERT OR REPLACE INTO custom_subtitles(id, slot, label, lang, ext, file, sha256, delay, source, created) "
                 "VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -672,9 +683,15 @@ def _extract_files(file_specs):
                         continue
                     if len(out) >= MAX_BATCH_FILES:
                         raise SubtitleError(f"Too many subtitle files in one batch (max {MAX_BATCH_FILES}).")
-                    if info.file_size > MAX_SUB_BYTES or total_bytes + info.file_size > MAX_BATCH_BYTES:
+                    remaining = max(0, MAX_BATCH_BYTES - total_bytes)
+                    read_limit = min(MAX_SUB_BYTES, remaining)
+                    try:
+                        with zf.open(info) as f:
+                            chunk = f.read(read_limit + 1)
+                    except (zipfile.BadZipFile, RuntimeError) as e:
+                        raise SubtitleError(f"Could not read {base} from {name}.") from e
+                    if len(chunk) > MAX_SUB_BYTES or total_bytes + len(chunk) > MAX_BATCH_BYTES:
                         raise SubtitleError("Batch is too large (max 24 MB uncompressed).")
-                    chunk = zf.read(info)
                     total_bytes += len(chunk)
                     out.append((base, chunk))
         elif ext in SUB_EXTS:
@@ -725,13 +742,15 @@ def commit_batch(token, picks):
         raise SubtitleError("Missing batch token.")
     if not isinstance(picks, list) or not picks:
         raise SubtitleError("Select at least one matched episode to add.")
+    # Taken out at once: a second commit of the same batch (a double
+    # click, two tabs) finds it gone instead of importing it twice.
     with _lock:
         _prune_stashes()
-        box = _staged.get(token)
+        box = _staged.pop(token, None)
     if not box:
         raise SubtitleError("Batch preview expired — drop the files again.")
     by_idx = {x["idx"]: x for x in box["items"]}
-    added = []
+    todo = []
     for p in picks:
         if not isinstance(p, dict):
             continue
@@ -739,20 +758,16 @@ def commit_batch(token, picks):
         slot = p.get("slot")
         if not item or item.get("error") or not valid_slot(slot):
             continue
-        label = p.get("label") or item["label"]
-        added.append(add_subtitle(slot, item["name"], item["raw"], label=label, lang=item["lang"], source="batch"))
-    with _lock:
-        _staged.pop(token, None)
-    if not added:
+        todo.append((item, slot, p.get("label") or item["label"]))
+    if not todo:
+        with _lock:
+            _staged.setdefault(token, box)  # nothing imported: the preview may be fixed and sent again
         raise SubtitleError("No valid subtitles were selected.")
-    return added
+    return [add_subtitle(slot, item["name"], item["raw"], label=label, lang=item["lang"], source="batch")
+            for item, slot, label in todo]
 
 
 # --- mpv drag-and-drop auto-capture ----------------------------------------
-
-def _norm_path(p):
-    return os.path.normcase(os.path.normpath(str(p)))
-
 
 def capture_mpv_external(ep_id, external_path, title=None, lang=None, video_path=None):
     """Auto-save a subtitle file the user dragged into mpv. Ignores URLs,

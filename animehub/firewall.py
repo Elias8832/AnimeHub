@@ -86,11 +86,18 @@ def _ufw_verdict(rules, port, iface, net):
         if dev and dev.group(1) != iface:
             continue
         src = re.search(r"-s (\S+)", line)
-        if src and net is not None:
+        if src:
+            # Only a rule that covers the whole home network speaks for every
+            # phone on it: an allow for one address (192.168.2.31/32) leaves
+            # the others to later rules. Home network unknown: no -s rule
+            # can be said to cover it.
+            if net is None:
+                continue
             try:
-                if not ipaddress.ip_network(src.group(1), strict=False).overlaps(net):
-                    continue
+                src_net = ipaddress.ip_network(src.group(1), strict=False)
             except ValueError:
+                continue
+            if src_net.version != net.version or not net.subnet_of(src_net):
                 continue
         target = re.search(r"-j (\S+)", line)
         target = target.group(1) if target else ""
@@ -165,7 +172,7 @@ def _firewalld_open(listing, port):
     for p in fields.get("ports", "").split():
         num, _, proto = p.partition("/")
         lo, _, hi = num.partition("-")
-        if proto == "tcp" and lo.isdigit() and int(lo) <= port <= int(hi or lo):
+        if proto == "tcp" and lo.isdigit() and (not hi or hi.isdigit()) and int(lo) <= port <= int(hi or lo):
             return True
     if fields.get("rich rules"):
         return None
@@ -270,13 +277,20 @@ def _quote(s):
     return "'" + str(s).replace("'", "''") + "'"
 
 
+def _ps_b64(s):
+    """Pass arbitrary strings into PowerShell via UTF-8 Base64 so no ASCII or
+    Unicode quote characters (like ‘ ’ ‚ ‛) can break out of string literals."""
+    b64 = base64.b64encode(str(s).encode("utf-8")).decode("ascii")
+    return f"[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{b64}'))"
+
+
 def _win_allow_script(port, exe):
     """The admin part: switch off this Python's inbound block rules (Windows
     made them when its "Allow access?" was dismissed; block beats allow),
     then one rule for the port, only from the home network and Tailscale."""
     return f"""$ErrorActionPreference = 'Stop'
 $f = New-Object -ComObject HNetCfg.FwPolicy2
-$exe = {_quote(exe)}
+$exe = {_ps_b64(exe)}
 foreach ($r in @($f.Rules)) {{ if ($r.Direction -eq 1 -and $r.Action -eq 0 -and $r.ApplicationName -and $r.ApplicationName -ieq $exe) {{ $r.Enabled = $false }} }}
 foreach ($r in @($f.Rules)) {{ if ($r.Name -eq {_quote(RULE_NAME)}) {{ $f.Rules.Remove($r.Name) }} }}
 $n = New-Object -ComObject HNetCfg.FWRule
@@ -298,8 +312,11 @@ def allow(port):
     done, else what went wrong (in words for Settings)."""
     if not system.WINDOWS:
         return "Run the command shown in Settings."
+    shell = system.powershell()
     inner = base64.b64encode(_win_allow_script(port, sys.executable).encode("utf-16-le")).decode()
-    outer = ("try { $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -WindowStyle Hidden "
+    shell_expr = _ps_b64(shell) if shell else "'powershell.exe'"
+    outer = (f"$sh = {shell_expr}; "
+             "try { $p = Start-Process -FilePath $sh -Verb RunAs -Wait -PassThru -WindowStyle Hidden "
              f"-ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand','{inner}'; exit $p.ExitCode }} "
              "catch { exit 1223 }")
     r = _ps(outer, timeout=300)

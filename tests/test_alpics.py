@@ -15,7 +15,7 @@ from unittest.mock import patch
 from tests import support
 from tests.test_upscale import png, real
 from tests.test_web import APP
-from animehub import alpics, server
+from animehub import alpics, metadata, server
 from animehub.config import config
 
 REL = "media/anime/cover/large/bx13125-2EDZb8ahshQc.png"
@@ -221,3 +221,33 @@ class Payload(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FetchCap(unittest.TestCase):
+    """metadata._fetch_image never holds more than IMAGE_MAX bytes."""
+
+    def answer(self, body, length=None):
+        class R:
+            headers = {"Content-Length": str(length)} if length is not None else {}
+
+            def read(self, n=-1):
+                return body if n < 0 else body[:n]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        return patch.object(metadata, "urlopen", return_value=R())
+
+    def test_a_normal_picture_comes_through(self):
+        with self.answer(b"\x89PNG" + b"x" * 100):
+            self.assertTrue(metadata._fetch_image("https://example/a.png"))
+
+    def test_too_big_is_dropped(self):
+        with patch.object(metadata, "IMAGE_MAX", 50):
+            with self.answer(b"\x89PNG" + b"x" * 100):
+                self.assertIsNone(metadata._fetch_image("https://example/a.png"))
+            with self.answer(b"\x89PNG", length=10 ** 9):
+                self.assertIsNone(metadata._fetch_image("https://example/a.png"))
+

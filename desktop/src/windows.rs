@@ -6,7 +6,7 @@ use std::process::Child;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows_sys::Win32::Foundation::{
-    GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM,
+    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
@@ -14,14 +14,14 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
 };
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
-use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW, MessageBoxW, PostMessageW,
+    DispatchMessageW, EnumWindows, GetCursorPos, GetMessageW, GetWindowThreadProcessId, LoadIconW, MessageBoxW, PostMessageW,
     PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenu,
     TranslateMessage, IDI_APPLICATION, MB_ICONERROR, MB_OK, MF_STRING, MSG, TPM_NONOTIFY,
     TPM_RETURNCMD, WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
@@ -56,7 +56,11 @@ impl Leash {
                 &info as *const _ as *const std::ffi::c_void,
                 std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
             );
-            (ok != 0).then_some(Leash(job))
+            if ok == 0 {
+                CloseHandle(job);
+                return None;
+            }
+            Some(Leash(job))
         }
     }
 
@@ -69,15 +73,64 @@ impl Leash {
     }
 }
 
+fn mutex_name(port: u16) -> Vec<u16> {
+    wide(&format!("Local\\AnimeHubDesktop-{port}"))
+}
+
 /// True for the first wrapper of this Windows session on this port (another
-/// port is another app — see wrapper_profile). The mutex handle is never
-/// closed, so it lives exactly as long as this process (like flock).
+/// port is another app — see wrapper_profile). The first one never closes
+/// its mutex handle, so the mutex lives exactly as long as that process
+/// (like flock). A later launch closes its own handle at once, so the
+/// mutex says only whether the first one still runs (owner_alive).
 pub fn first_instance(port: u16) -> bool {
     unsafe {
-        let name = wide(&format!("Local\\AnimeHubDesktop-{port}"));
+        let name = mutex_name(port);
         let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
-        !handle.is_null() && GetLastError() != ERROR_ALREADY_EXISTS
+        if handle.is_null() {
+            return false;
+        }
+        let first = GetLastError() != ERROR_ALREADY_EXISTS;
+        if !first {
+            CloseHandle(handle);
+        }
+        first
     }
+}
+
+/// Does the first wrapper on this port (the one that owns the hub) still
+/// run? Its mutex exists exactly as long as it does.
+pub fn owner_alive(port: u16) -> bool {
+    unsafe {
+        let name = mutex_name(port);
+        let handle = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr());
+        if handle.is_null() {
+            return false;
+        }
+        CloseHandle(handle);
+        true
+    }
+}
+
+/// Asks every top-level window of process `pid` to close (WM_CLOSE, as the
+/// close button does). False when it has none.
+pub fn close_windows_of(pid: u32) -> bool {
+    struct Search {
+        pid: u32,
+        found: bool,
+    }
+    unsafe extern "system" fn each(window: HWND, lparam: LPARAM) -> windows_sys::core::BOOL {
+        let search = &mut *(lparam as *mut Search);
+        let mut owner = 0u32;
+        GetWindowThreadProcessId(window, &mut owner);
+        if owner == search.pid {
+            PostMessageW(window, WM_CLOSE, 0, 0);
+            search.found = true;
+        }
+        1
+    }
+    let mut search = Search { pid, found: false };
+    unsafe { EnumWindows(Some(each), &mut search as *mut Search as LPARAM) };
+    search.found
 }
 
 /// Local wall-clock time for the logs: "2026-10-25 22:05:26.123".

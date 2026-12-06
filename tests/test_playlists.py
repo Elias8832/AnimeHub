@@ -36,6 +36,20 @@ class Storage(unittest.TestCase):
             playlists.create("x", {"ref": "nonsense", "title": "t"})
         self.assertEqual(playlists.all_playlists(), [])
 
+    def test_checks_match_the_whole_value(self):
+        for ref in ("aid:1\n", "sid:x\n", "aid:1x"):
+            with self.assertRaises(playlists.PlaylistError):
+                playlists.create("x", {"ref": ref, "title": "t"})
+        for looks in ({"color": "#aabbcc\n"}, {"icon": "star\n"}, ["color"], "red"):
+            with self.assertRaises(playlists.PlaylistError):
+                playlists.create("x", looks=looks)
+        for items in (3, {"ref": "aid:1", "title": "t"}, "aid:1"):
+            with self.assertRaises(playlists.PlaylistError):
+                playlists.create("x", items=items)
+        with self.assertRaises(playlists.PlaylistError):
+            playlists.edit(playlists.create("y"), {"color": "#aabbcc\n"})
+        self.assertEqual([p["name"] for p in playlists.all_playlists()], ["y"])
+
     def test_a_name_is_needed(self):
         for bad in ("", "   ", None, 3, "x" * 61):
             with self.assertRaises(playlists.PlaylistError):

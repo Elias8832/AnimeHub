@@ -53,6 +53,27 @@ class Schedule(unittest.TestCase):
         self.assertEqual(out["items"], [{"id": 1, "ep": 5, "at": 100}, {"id": 2, "date": "2027-04-03"}])
         self.assertEqual(req.call_count, 2)
 
+    def test_another_accounts_calendar_is_not_served(self):
+        schedule._write({"key": schedule._key([1, 2]), "ts": __import__("time").time(),
+                         "account_id": 111, "items": [{"id": 9, "ep": 1, "at": 1}]})
+        with mock.patch.object(schedule.anilist, "load_anilist_username", return_value="me"), \
+             mock.patch.object(schedule.anilist, "account_id", return_value=222), \
+             mock.patch.object(schedule.anilist, "anilist_cache_stale", return_value=LISTS), \
+             mock.patch.object(schedule, "_start") as start:
+            self.assertEqual(schedule.schedule(), {"state": "loading", "items": []})
+        start.assert_called_once_with([1, 2], schedule._key([1, 2]), 222)
+
+    def test_a_failed_build_waits_before_asking_again(self):
+        self.addCleanup(setattr, schedule, "_failed_at", 0.0)
+        with mock.patch.object(schedule.anilist, "load_anilist_username", return_value="me"), \
+             mock.patch.object(schedule.anilist, "anilist_cache_stale", return_value=LISTS), \
+             mock.patch.object(schedule.anilist, "anilist_request", side_effect=OSError("down")) as req, \
+             mock.patch.object(schedule.threading, "Thread") as th:
+            th.return_value.start.side_effect = lambda: schedule._build(*th.call_args.kwargs["args"])
+            for _ in range(5):
+                self.assertEqual(schedule.schedule()["state"], "loading")
+        self.assertEqual(req.call_count, 1)
+
     def test_no_account(self):
         with mock.patch.object(schedule.anilist, "load_anilist_username", return_value=None):
             self.assertEqual(schedule.schedule(), {"state": "none", "items": []})

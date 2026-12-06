@@ -370,7 +370,7 @@ class WeekSection(unittest.TestCase):
 
     def test_keys_sheet(self):
         """? opens a full-screen keys sheet (Decision 84): this page first, then everywhere, then the player."""
-        self.assertIn('<div id="keys" role="dialog" aria-label="Keys"></div>', HTML)
+        self.assertIn('<div id="keys" role="dialog" aria-modal="true" aria-label="Keys" tabindex="-1"></div>', HTML)
         self.assertIn("#keys{position:fixed;inset:0;", CSS)
         self.assertIn('keyGroup(`here · ${esc(where)}`, here, " acc")', APP)
         # this page's keys come from the buttons really on screen, not a fixed list
@@ -867,7 +867,7 @@ class Polish(unittest.TestCase):
     def test_a_tour_pick_shows_before_it_saves(self):
         """The outline moves on click; a failed save puts the old pick back."""
         fn = APP[APP.index("function tourSave("):APP.index("function finishTour(")]
-        self.assertLess(fn.index("apply(S.settings.mpv); paintModal();"), fn.index('api("/api/settings", body)'))
+        self.assertLess(fn.index("apply(S.settings.mpv); paintModal();"), fn.index("setPost(body)"))
         self.assertIn("S.settings = was; paintModal();", fn)
         self.assertIn('t.setAttribute("aria-checked", String(on)); setToggle(v, on);', APP)
 
@@ -1793,7 +1793,7 @@ class PlayerKeysTwoSlotsUI(unittest.TestCase):
         self.assertEqual(set(settings.PLAYER_KEYS2), set(settings.PLAYER_KEYS))
         self.assertIn('data-a="hkclear"', APP)
         self.assertNotIn('data-a="hkreset', APP)  # no per-key undo or Reset all keys: the profile resets
-        self.assertIn("api(\"/api/settings\", { mpv_keys: over[0], mpv_keys2: over[1] })", APP)
+        self.assertIn("setPost({ mpv_keys: over[0], mpv_keys2: over[1] })", APP)
         self.assertIn(".hkx{position:absolute;", CSS)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
@@ -1870,3 +1870,117 @@ return {{ broken, opt, ok }};""")
         self.assertIn("ani-cli 5.2.1 is out", out["opt"]["chip"])
         self.assertFalse(out["ok"]["state"]["need"])
         self.assertEqual(out["ok"]["chip"], "")
+
+
+def node_js(js):
+    """Run a small script under node (fed on stdin) and parse its JSON output."""
+    out = subprocess.run(["node", "-"], input=js, capture_output=True, text=True, encoding="utf-8", timeout=20)
+    if out.returncode:
+        raise AssertionError(out.stderr)
+    return json.loads(out.stdout)
+
+
+class AppReviewFrontendFixes(unittest.TestCase):
+    """The app review's M21 / L11-L13 frontend findings stay fixed."""
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_font_rules_cannot_be_broken_out_of(self):
+        code = APP[APP.index("const userFam = "):APP.index("/* The added fonts as last seen")]
+        out = node_js(code + """
+const evil = { id: "x", url: 'a.ttf");}body{color:red}/*', bold: "b.ttf\\")\\n}</style><script>" };
+console.log(JSON.stringify({ css: fontFace(evil), plain: fontFace({ id: "My Font.ttf", url: "/user-fonts/My Font.ttf" }), fam: cssFam('Evil";}<b>\\\\x') }));""")
+        self.assertEqual(out["css"].count("{"), 2)  # two @font-face rules and nothing else
+        self.assertEqual(out["css"].count("}"), 2)
+        self.assertNotIn("</style", out["css"])
+        self.assertIn('src:url("/user-fonts/My%20Font.ttf")', out["plain"])
+        self.assertEqual(out["fam"], "Evilbx")
+        self.assertIn('style="font-family:&quot;${esc(cssFam(f.family))}&quot;, var(--ui)"', APP)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_playlist_colour_is_a_hex_colour_or_the_default(self):
+        line = re.search(r"const plColor = .*", APP).group(0)
+        out = node_js(line + '\nconsole.log(JSON.stringify([plColor({ color: "#a1b2c3" }), plColor({ color: "red;background:url(x)" }), plColor({})]));')
+        self.assertEqual(out, ["#a1b2c3", "rgba(255,255,255,.32)", "rgba(255,255,255,.32)"])
+        self.assertNotIn('--plk:${esc(p.color || "#ecebe8")}', APP)
+
+    def test_injection_sinks_are_escaped(self):
+        self.assertIn('want ? dotTxt(`${esc(want)} is out`, "ok")', APP)
+        guard = APP[APP.index("async function openExternal(url) {"):][:260]
+        self.assertIn(r'if (!/^https?:\/\//i.test(String(url || ""))) return;', guard)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_closing_a_lower_layer_never_pops_the_one_above(self):
+        code = APP[APP.index("const OV = [];"):APP.index("/* Swipe down to close")]
+        out = node_js("""
+let backs = 0;
+const history = { pushState() {}, back() { backs++; } };
+const navSnap = () => ({}), location = { href: "" };
+const setTimeout = (f) => f();
+""" + code + """
+ovOpen("cm", () => {}); ovOpen("modal", () => {});
+ovClosed("cm");
+const mid = { backs, names: OV.map((o) => o.name) };
+ovClosed("modal");
+console.log(JSON.stringify({ mid, end: { backs, names: OV.map((o) => o.name) } }));""")
+        self.assertEqual(out["mid"], {"backs": 0, "names": ["modal"]})
+        self.assertEqual(out["end"], {"backs": 1, "names": []})
+        # a playlist opened from the playlist menu takes the menu's entry, like pushNav
+        self.assertIn("const inOv = !!history.state?.ov; if (inOv) OV.length = 0;", APP)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_a_late_settings_answer_never_undoes_a_newer_one(self):
+        code = APP[APP.index("let setSeq = 0"):APP.index("async function loadSettings()")]
+        out = node_js("""
+const S = { settings: { v: 0 } }, pend = [];
+const api = (url, body) => new Promise((res) => pend.push(() => res({ v: body.v })));
+""" + code + """
+(async () => {
+  const a = setPost({ v: 1 }), b = setPost({ v: 2 });
+  const readSeq = setSeq; // a loadSettings() started now is outdated by any later save
+  pend[1](); await b; pend[0](); await a;
+  const third = setPost({ v: 3 }); const outdated = readSeq !== setSeq; pend[2](); await third;
+  const err = applySettings({ error: "nope" });
+  console.log(JSON.stringify({ v: S.settings.v, outdated, err }));
+})();""")
+        self.assertEqual(out, {"v": 3, "outdated": True, "err": False})
+        # every save goes through it: no stray S.settings = r left
+        self.assertEqual(re.findall(r"S\.settings = r\b", APP), ["S.settings = r"])  # only inside applySettings
+        self.assertNotIn('api("/api/settings"', APP)  # saves go through setPost
+        self.assertIn("if (!phoneGroup.busy) { phoneGroup.busy = true; api(\"/api/remote\")", APP)
+        self.assertIn("if (!syncGroup.busy) { syncGroup.busy = true; api(\"/api/peer\")", APP)
+
+    def test_keys_sheet_and_phone_player_are_modal_for_keys(self):
+        self.assertIn('<div id="keys" role="dialog" aria-modal="true" aria-label="Keys" tabindex="-1"></div>', HTML)
+        self.assertIn("#keys:focus{outline:none}", CSS)
+        self.assertIn('if (S.menu === "keys" && e.key === "Tab") {', APP)
+        self.assertIn('if (!inInput && !e.ctrlKey && !e.altKey && !e.metaKey && S.menu !== "keys") {', APP)
+        handler = APP[APP.index('if (PP.id && !PP.closing && $("#pp")) {'):]
+        self.assertLess(handler.index("return;"), handler.index('if (e.key === "/" && !inInput) { e.preventDefault(); openSearch(); return; }'))
+        self.assertIn('$$("#modal :is(button,select,input:not([hidden]):not([type=hidden]),textarea,a[href]):not(:disabled)")', APP)
+        self.assertIn("if (!f.length) { e.preventDefault(); return; }", APP)
+        # number keys and / still jump away from the sheet (Decision 84): they sit before the guard
+        keys = APP[APP.index("const tab = TABS[+e.key - 1];"):]
+        self.assertLess(keys.index('if (e.key === "?")'), keys.index('S.menu !== "keys") {'))
+
+    def test_pc_downloads_only_offer_aired_episodes_and_report_errors(self):
+        self.assertIn("const pcOk = e.slots.some((s) => s.online) ? !!x.online : x.number <= (e.aired || 0);", APP)
+        self.assertIn("dl: pcDl ? pcOk && !dlJob(dlId) :", APP)
+        clear = APP[APP.index("  dlclear: () => {"):APP.index("  tipgo:")]
+        self.assertLess(clear.index("if (!r || r.error) return toast("), clear.index("S.pcDl = S.pcDl.filter(keep)"))
+        self.assertNotIn(".catch(() => {})", clear)
+        cancel = APP[APP.index("  dlcancel: (v) => {"):APP.index("  dlclear:")]
+        self.assertIn('if (r?.error) toast(r.error, "err");', cancel)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_a_broken_show_hash_never_stops_the_boot(self):
+        line = re.search(r"const hashDec = .*", APP).group(0)
+        out = node_js(line + '\nconsole.log(JSON.stringify([hashDec("%E0%A4%A"), hashDec("Blue%20Box")]));')
+        self.assertEqual(out, ["%E0%A4%A", "Blue Box"])
+        self.assertNotIn("decodeURIComponent(hashShow[1])", APP)
+
+    def test_no_dashed_rules_and_no_dead_code(self):
+        self.assertNotIn("dashed", re.sub(r"/\*.*?\*/", "", CSS, flags=re.S))
+        for gone in ("const kbH = ", "const tgl = ", "const SHIELD = "):
+            self.assertNotIn(gone, APP)
+        for gone in (".cbg", ".plcapm", ".ddcap", ".aright", ".lkcard"):
+            self.assertNotIn(gone, CSS)
