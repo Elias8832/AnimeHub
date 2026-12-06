@@ -1735,6 +1735,27 @@ class SubtitleSettingsUI(unittest.TestCase):
         self.assertIn(".subprev .sp-bgs{", CSS)
         self.assertIn('data-a="subbg"', APP)
         self.assertIn('g.querySelectorAll(".sub,.pairbox,.dirpick,.subprev")', APP)
+        self.assertIn('foldRow("sub_extra", "Outline, spacing &amp; position"', fn)
+
+    def test_settings_collapsible_sections_everywhere_they_belong(self):
+        for call in (
+            'foldRow("er", "Easy-read subtitles"',
+            'foldRow("sub_extra", "Outline, spacing &amp; position"',
+            'foldRow("mouse", "Mouse on the picture"',
+            'foldRow("recap", "Season reminder"',
+            'foldRow("fonts", "Fonts"',
+            'foldRow("extra", "Extra folders"',
+            'foldRow("upscale", title',
+            'foldRow("tools", "Tools"',
+            'foldRow("files", "Files &amp; server"',
+            'foldRow(key, esc(h)',
+        ):
+            self.assertIn(call, APP)
+        self.assertIn('const f = r?.closest?.(".er-fold");', APP)
+        self.assertIn('foldSet("recap", true, true)', APP)
+        self.assertIn('foldSet("upscale", true, true)', APP)
+        self.assertIn('foldSet("er", true, true)', APP)
+        self.assertIn(".fold-stat{", CSS)
 
 
 class PlayerProfilesUI(unittest.TestCase):

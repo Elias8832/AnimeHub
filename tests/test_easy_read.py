@@ -534,11 +534,17 @@ Dialogue: 0,0:00:00.00,0:00:03.00,TopLeft,,0,0,0,,{\\alpha&HFF&}Hidden{\\alpha&H
 
 class EasyReadFrontendTests(unittest.TestCase):
     def test_ui_wiring_expandable_settings_phone_and_mpv_panels(self):
-        fn = APP[APP.index("function easyReadRows("):APP.index("function skipGroup(")]
+        fn = APP[APP.index("const ER_DESC ="):APP.index("function skipGroup(")]
         for row in ('"Easy-read subtitles"', '"Word starts"', '"Softer word tails"',
                     '"Readability font"', '"Letter spacing"', '"Calm contrast"'):
             self.assertIn(f"srow({row},", fn)
-        self.assertIn('<div class="er-sub">', fn)
+        self.assertIn('foldRow("er", "Easy-read subtitles"', fn)
+        self.assertIn('<div class="er-sub">', APP)
+        self.assertIn('data-a="foldtog"', APP)
+        self.assertIn('class="er-fold', APP)
+        self.assertIn('aria-controls="${id}"', APP)
+        self.assertIn("foldtog:", APP)
+        self.assertIn("foldSet(", APP)
         self.assertIn('["lexend", "Lexend"', fn)
         self.assertIn('["atkinson", "Atkinson Hyperlegible"', fn)
         self.assertIn('["easyread", "Easy read"]', APP)
@@ -556,6 +562,8 @@ class EasyReadFrontendTests(unittest.TestCase):
         self.assertIn('font-family:"Atkinson Hyperlegible"', CSS)
         self.assertIn(".subprev .sp-line .er-tail{opacity:.78}", CSS)
         self.assertIn(".er-sub{", CSS)
+        self.assertIn(".er-fold{", CSS)
+        self.assertIn(".er-fold.open{", CSS)
         self.assertIn("#pp.er-contrast video::cue{", CSS)
         for lua_name in ("player-soft.lua", "player-deck.lua"):
             src = (ROOT / "mpv" / lua_name).read_text(encoding="utf-8")
@@ -563,6 +571,51 @@ class EasyReadFrontendTests(unittest.TestCase):
             self.assertIn('title = "Word starts"', src)
             self.assertIn("anime-hub-easyread", src)
             self.assertIn("user-data/anime-hub/easyread", src)
+
+    @unittest.skipUnless(NODE, "node not installed")
+    def test_js_easy_read_collapsible_menu_and_summary(self):
+        fold_snip = APP[APP.index("const foldOpen ="):APP.index("/* Something wrong,")]
+        cfg_snip = APP[APP.index("const SUB_ER_ANCHORS ="):APP.index("const SUB_ER_TRACKING =") + 120]
+        cfg_snip = cfg_snip[:cfg_snip.index("\n", cfg_snip.index("const SUB_ER_TRACKING =")) + 1]
+        er_cfg = APP[APP.index("function easyReadCfg("):APP.index("function easyReadWord(")]
+        er_rows = APP[APP.index("const ER_DESC ="):APP.index("function subExtraSummary(")]
+        out = run_js(f"""
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({{ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }}[c]));
+const ico = (k) => `<svg data-i="${{k}}"></svg>`;
+const srow = (t, desc, ctl, cls) => `<div class="srow${{cls ? " " + cls : ""}}"><b>${{t}}</b><p>${{desc}}</p>${{ctl}}</div>`;
+const pick = (_l, _a, k, _o, cur) => `<select data-k="${{k}}" data-v="${{cur}}"></select>`;
+const mpick = (m, k, l, o) => pick(l, "spref", "mpv_" + k, o, m[k]);
+const SUB_ONOFF = [["off", "Off"], ["on", "On"]];
+const S = {{ folds: {{}}, foldFresh: null }};
+const lsSet = () => {{}};
+{fold_snip}
+{cfg_snip}
+{er_cfg}
+{er_rows}
+const onCfg = {{ sub_easy_read: "on", sub_er_anchors: "bigger", sub_er_dim: "on", sub_er_font: "lexend", sub_er_tracking: "wide", sub_er_contrast: "off" }};
+const offHtml = easyReadRows({{ ...onCfg, sub_easy_read: "off" }});
+const defaultOnHtml = easyReadRows(onCfg);
+S.folds.er = true;
+const openHtml = easyReadRows(onCfg);
+S.folds.er = false;
+const minHtml = easyReadRows(onCfg);
+const allOffSummary = easyReadSummary(easyReadCfg({{ sub_easy_read: "on", sub_er_anchors: "off", sub_er_dim: "on", sub_er_font: "keep", sub_er_tracking: "off", sub_er_contrast: "off" }}));
+console.log(JSON.stringify({{ offHtml, defaultOnHtml, openHtml, minHtml, allOffSummary }}));
+""")
+        d = json.loads(out)
+        self.assertNotIn("er-tog", d["offHtml"])
+        self.assertNotIn("er-fold", d["offHtml"])
+        self.assertIn('aria-expanded="false"', d["defaultOnHtml"])
+        self.assertIn('data-a="foldtog" data-v="er"', d["openHtml"])
+        self.assertIn('aria-expanded="true"', d["openHtml"])
+        self.assertIn('class="er-fold open"', d["openHtml"])
+        self.assertNotIn("inert", d["openHtml"])
+        self.assertIn("Applies live.", d["openHtml"])
+        self.assertIn('aria-expanded="false"', d["minHtml"])
+        self.assertIn('class="er-fold" id="fold-er" data-fk="er" aria-hidden="true" inert', d["minHtml"])
+        self.assertIn("Bigger first letter · Softer tails · Lexend · Wide spacing", d["minHtml"])
+        self.assertIn('data-k="mpv_sub_easy_read" data-v="on"', d["minHtml"])
+        self.assertEqual(d["allOffSummary"], "All options off")
 
     @unittest.skipUnless(NODE, "node not installed")
     def test_js_easy_read_html_vtt_and_expandable_render(self):

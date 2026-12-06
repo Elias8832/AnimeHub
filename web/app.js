@@ -10,7 +10,7 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } ca
 const S = {
   data: null, view: "home", showId: null, seasonIdx: 0, showBack: "home", cat: null,
   q: "", menu: null, alres: null, alq: null, alBusy: false,
-  ani: null, settings: null, setQ: "", alData: null, modal: null, entry: null,
+  ani: null, settings: null, setQ: "", folds: (() => { const f = lsGet("setFolds", {}); return f && typeof f === "object" ? f : {}; })(), alData: null, modal: null, entry: null,
   lib: (({ year, score, average, genres, air, ...l }) => ({ tab: null, src: "all", fmt: "all", sort: "updated", group: "all", ...l,
          air: air === "FINISHED_AIRING" ? "FINISHED" : air || "all", genres: Array.isArray(genres) ? genres : [],
          year: Array.isArray(year) ? year : "all", score: Array.isArray(score) ? score : "all", average: Array.isArray(average) ? average : "all" }))(lsGet("hubLib", {})),
@@ -4477,6 +4477,16 @@ let pickTouch = false; // set while Settings builds on a phone
 const onoff = (key, label, on, off) => pick(label, "advset", key, [["on", "On"], ["off", "Off"]], on ? "on" : "off", { off });
 /* A row whose value is something to do (Rescan, Connect…): it sits where a value would. */
 const pkdo = (html) => `<span class="pk pkdo">${html}</span>`;
+/* Collapsible settings rows: persisted per key, collapsed by default, auto-opened by search. */
+const foldOpen = (k, def = false) => (k in S.folds ? !!S.folds[k] : !!def);
+function foldSet(k, open, fresh = false) { S.folds[k] = !!open; lsSet("setFolds", S.folds); if (fresh) S.foldFresh = k; }
+const foldStat = (html, cls = "") => `<span class="pk pkdo fold-ctl"><span class="fold-stat${cls ? " " + cls : ""}">${html}</span></span>`;
+function foldRow(key, title, { desc = "", summary = "", ctl = "", body = "", open = foldOpen(key), cls = "" } = {}) {
+  const id = "fold-" + key, fresh = S.foldFresh === key ? (S.foldFresh = null, " fresh") : "";
+  const head = `<button type="button" class="er-tog" data-a="foldtog" data-v="${esc(key)}" aria-expanded="${open}" aria-controls="${id}" title="${open ? "Hide options" : "Show options"}">${title}<span class="er-chev" aria-hidden="true">${ico("chevr")}</span></button>`;
+  return srow(head, open ? desc : (summary || desc), ctl, `er-head${open ? " open" : ""}${cls ? " " + cls : ""}`)
+    + `<div class="er-fold${open ? " open" : ""}${fresh}" id="${id}" data-fk="${esc(key)}"${open ? "" : ' aria-hidden="true" inert'}><div class="er-fold-in"><div class="er-sub">${body}</div></div></div>`;
+}
 /* Something wrong, said in amber beside a row's title (no pill), the why on the line under it. */
 const swarn = (w) => `<span class="swarn">${w}</span>`;
 /* A found version by name: "v0.5" or "Build 312" (Unstable, Decision 76). */
@@ -4533,8 +4543,7 @@ function setSections(s) {
       + srow("Film grain", "A light texture over the background.", lookSeg("grain", [["on", "On"], ["off", "Off"]], "Film grain"))
       + srow("Motion", motionLine(), lookSeg("motion", [["full", "Full"], ["calm", "Calm"], ["off", "Off"], ["always", "Always"]], "Motion"))),
     library: s.android && !s.files_ok ? g("Your files", filesAsk()) + g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow()) : g("Folders", srow("Library folder", `${esc(stateTxt[s.scan?.state] || "")} ${s.scan?.state === "unconfigured" ? "Choose the folder that holds your anime." : "Browse to pick another one."}${changed ? " The configured folder differs from the indexed one — connect it to pick your shows back up." : ""}`,
-      `<div class="path">${libPath("settings", s)}${dirBtn("settings")}<button class="btn" data-a="rescan">Rescan</button>${changed ? '<button class="btn pri" data-a="adopt">Connect folder</button>' : ""}</div>`, "wide") + DirPick("settings") + (s.android ? "" : lengthRow(s)))
-      + (s.library_root ? extraGroup(s) : "")
+      `<div class="path">${libPath("settings", s)}${dirBtn("settings")}<button class="btn" data-a="rescan">Rescan</button>${changed ? '<button class="btn pri" data-a="adopt">Connect folder</button>' : ""}</div>`, "wide") + DirPick("settings") + (s.android ? "" : lengthRow(s)) + (s.library_root ? extraGroup(s) : ""))
       + g("Shows", srow("Hide spoilers", `Unstarted episodes show no title and a blurred picture.${s.android ? "" : " Also in mpv's list."}`, onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + (s.android ? "" : upscaleRow(s)) + plFanRow()),
     privacy: privacyGroup(s),
     anilist: accountGroup(ani) + `<div class="group adv2${off ? " dis" : ""}"><h3>While you watch</h3>${off ? '<p class="sub">Connect an account to use these.</p>' : ""}
@@ -4544,10 +4553,35 @@ function setSections(s) {
     data: s.android ? g("Updates", updateRows(s)) + g("About", srow("Data folder", `<code>${esc(s.data_dir)}</code>`, ""))
       + g("Help", srow("First-run tour", "Walk through your account and Termux again.", pkdo('<button class="btn" data-a="tour">Replay tour</button>')))
     : g("Updates", updateRows(s)) + (s.background_ok ? g("When you close the window", bgRows(s)) : "")
-      + g("Tools", `${toolsBox(s)}${toolRow("mpv", s.tools?.mpv, "Required for playback — install mpv.")}${toolRow("ani-cli", s.tools?.["ani-cli"] && s.tools["ani-cli"] + (s.stream?.version ? " · " + s.stream.version : ""), "Optional — lets you watch and download episodes you don't have.", aniState(s).need && !aniState(s).remote ? `<button class="btn sm" data-a="aniopen">Update</button>` : "", aniState(s).broken ? "warn" : null)}${toolRow("upscayl", s.tools?.upscayl, "Optional — makes banners sharper (Settings → Library).")}`)
-      + g("Files", `${srow("Config file", `<code>${esc(s.config_path)}</code>`, "")}${srow("Data folder", `<code>${esc(s.data_dir)}</code>`, "")}${srow("Server", `Port ${esc(String(s.port))} · window mode “${esc(s.window)}”.`, "")}`)
+      + g("Tools & files", toolsFold(s) + filesFold(s))
       + g("Help", (isPhone() ? "" : srow("Keys", "Every shortcut. Press ? anywhere for this list.", pkdo('<button class="btn" data-a="menu" data-v="keys">Show keys</button>'))) + srow("First-run tour", "Walk through the library folder and your account again.", pkdo('<button class="btn" data-a="tour">Replay tour</button>'))),
   };
+}
+function toolsFold(s) {
+  const t = s.tools || {}, a = aniState(s), box = toolsBox(s);
+  const found = [t.mpv && "mpv", t["ani-cli"] && ("ani-cli" + (s.stream?.version ? " " + s.stream.version : "")), t.upscayl && "upscayl"].filter(Boolean);
+  const attn = !t.mpv || a.need || a.broken || !!box;
+  const stat = !t.mpv ? foldStat(dotTxt("mpv missing", "warn"))
+    : a.broken ? foldStat(dotTxt("Update needed", "warn"))
+    : a.upd ? foldStat(`<span class="supd">${esc(a.upd.version)} is out</span>`)
+    : foldStat(`${found.length} of 3 found`);
+  const body = `${box}${toolRow("mpv", t.mpv, "Required for playback — install mpv.")}${toolRow("ani-cli", t["ani-cli"] && t["ani-cli"] + (s.stream?.version ? " · " + s.stream.version : ""), "Optional — lets you watch and download episodes you don't have.", a.need && !a.remote ? `<button class="btn sm" data-a="aniopen">Update</button>` : "", a.broken ? "warn" : null)}${toolRow("upscayl", t.upscayl, "Optional — makes banners sharper (Settings → Library).")}`;
+  return foldRow("tools", "Tools", {
+    desc: "External tools Anime Hub uses for playback, online episodes and banner upscaling.",
+    summary: found.length ? esc(found.join(" · ")) : "No tools found",
+    ctl: stat,
+    open: foldOpen("tools", attn),
+    body,
+  });
+}
+function filesFold(s) {
+  const body = `${srow("Config file", `<code>${esc(s.config_path)}</code>`, "")}${srow("Data folder", `<code>${esc(s.data_dir)}</code>`, "")}${srow("Server", `Port ${esc(String(s.port))} · window mode “${esc(s.window)}”.`, "")}`;
+  return foldRow("files", "Files &amp; server", {
+    desc: "Config file, data folder and local server details.",
+    summary: `Port ${esc(String(s.port))} · window mode “${esc(s.window)}”`,
+    ctl: foldStat("3 items"),
+    body,
+  });
 }
 /* Settings → Account (Decision 75): AniList and MyAnimeList can both stay
    logged in; "Lists from" picks the one in use, the other is paused. */
@@ -4586,12 +4620,32 @@ function setResults(s, tabs) {
     box.innerHTML = sec[k] || "";
     for (const g of [...box.querySelectorAll(".group")]) {
       const h = g.querySelector("h3"), name = h?.textContent || "", rows = [...g.querySelectorAll(".srow")];
-      if (setHit(words, `${label} ${name} ${setWords(name)}`)) { /* keep it all */ }
+      if (setHit(words, `${label} ${name} ${setWords(name)}`)) {
+        g.querySelectorAll(".er-head").forEach((hd) => {
+          const t = hd.querySelector("b")?.textContent || "", f = hd.nextElementSibling;
+          if (f?.classList.contains("er-fold") && setHit(words, `${hd.textContent} ${setWords(t)}`)) {
+            f.classList.add("open"); f.removeAttribute("aria-hidden"); f.removeAttribute("inert");
+            hd.classList.add("open"); hd.querySelector(".er-tog")?.setAttribute("aria-expanded", "true");
+          }
+        });
+      }
       else if (rows.length) {
-        const keep = rows.filter((r) => { const t = r.querySelector("b")?.textContent || ""; return setHit(words, `${r.textContent} ${setWords(t)}`); });
-        if (!keep.length) { g.remove(); continue; }
-        rows.filter((r) => !keep.includes(r)).forEach((r) => r.remove());
+        const keep = new Set(rows.filter((r) => { const t = r.querySelector("b")?.textContent || ""; return setHit(words, `${r.textContent} ${setWords(t)}`); }));
+        for (const r of [...keep]) {
+          const f = r.classList.contains("er-head") && r.nextElementSibling?.classList.contains("er-fold") ? r.nextElementSibling : null;
+          if (f) f.querySelectorAll(".srow").forEach((c) => keep.add(c));
+        }
+        if (!keep.size) { g.remove(); continue; }
+        rows.filter((r) => !keep.has(r)).forEach((r) => r.remove());
         g.querySelectorAll(".sub,.pairbox,.dirpick,.subprev").forEach((x) => x.remove());
+        g.querySelectorAll(".er-fold").forEach((f) => {
+          if (!f.querySelector(".srow")) f.remove();
+          else {
+            f.classList.add("open"); f.removeAttribute("aria-hidden"); f.removeAttribute("inert");
+            const hd = f.previousElementSibling;
+            if (hd?.classList.contains("er-head")) { hd.classList.add("open"); hd.querySelector(".er-tog")?.setAttribute("aria-expanded", "true"); }
+          }
+        });
       } else if (!setHit(words, g.textContent)) { g.remove(); continue; }
       if (h && name !== label) h.innerHTML = `<small>${esc(label)}</small>${esc(name)}`;
       else if (h) h.textContent = label;
@@ -4677,8 +4731,16 @@ function upscaleRow(s) {
     upscaleRow.t = 0;
     if (S.view === "settings") loadSettings().then(() => S.view === "settings" && render(true));
   }, 4000);
-  return srow(`Sharper banners${u.state === "broken" ? swarn("Stopped") : ""}`, txt, (missing ? pkdo(UPSCAYL_BTN) : "") + onoff("upscale_banners", "Sharper banners", u.on, missing && !u.on))
-    + srow("Banner look", "Digital art is crisper and takes about 3× longer.", pick("Banner look", "spref", "upscale_style", [["natural", "Natural"], ["digital", "Digital art"]], u.style, { off: !u.on }));
+  const title = `Sharper banners${u.state === "broken" ? swarn("Stopped") : ""}`;
+  const ctl = (missing ? pkdo(UPSCAYL_BTN) : "") + onoff("upscale_banners", "Sharper banners", u.on, missing && !u.on);
+  if (!u.on) return srow(title, txt, ctl);
+  const styleLbl = u.style === "digital" ? "Digital art" : "Natural";
+  return foldRow("upscale", title, {
+    desc: txt,
+    summary: `${txt} Look: ${styleLbl}.`,
+    ctl,
+    body: srow("Banner look", "Digital art is crisper and takes about 3× longer.", pick("Banner look", "spref", "upscale_style", [["natural", "Natural"], ["digital", "Digital art"]], u.style)),
+  });
 }
 /* Playlist stacks on hover (Decision 64): four ways to open, each card shows
    its own open stack, drawn with banners from your library. */
@@ -4713,10 +4775,27 @@ function fontRows(s) {
   };
   const list = mine.map((f) => `<span class="chip fchip">${esc(f.name)}<button class="fx" data-a="fontdel" data-v="${esc(f.id)}" aria-label="Remove ${esc(f.name)}">${ico("close")}</button></span>`).join("");
   const add = s.phone ? "" : `<button class="btn fimp" data-a="fontpick">${ico("plus")}Add a font</button>`;
-  return row("text", "Text font", "Everything you read.")
+  const fontLabel = (role) => {
+    const cur = fontGet(role);
+    if (cur.startsWith("u:")) return mine.find((f) => "u:" + f.id === cur)?.name || cur.slice(2);
+    return FONTS[role]?.find(([v]) => v === cur)?.[1] || cur;
+  };
+  const body = row("text", "Text font", "Everything you read.")
     + row("title", "Title font", "Show names and big headings.")
     + row("num", "Numbers", "The digits in text. Big numbers use the title font.")
     + (add || list ? srow("Your fonts", mine.length ? "Added fonts show up in every font list." : "Use any font that's on this PC.", mine.length ? `<span class="fmine">${list}${add}</span>` : pkdo(add), mine.length ? "wide" : "") : "");
+  const count = add || list ? 4 : 3;
+  const tF = fontGet("text"), hF = fontGet("title"), nF = fontGet("num");
+  const allDef = tF === "default" && hF === "default" && nF === "default";
+  const parts = allDef
+    ? ["Default (Hanken Grotesk · Barlow Condensed)", ...(mine.length ? [`${mine.length} added`] : [])]
+    : [`Text: ${fontLabel("text")}`, `Titles: ${fontLabel("title")}`, ...(nF !== "default" ? [`Numbers: ${fontLabel("num")}`] : []), ...(mine.length ? [`${mine.length} added`] : [])];
+  return foldRow("fonts", "Fonts", {
+    desc: "Text, title and number typefaces across the app.",
+    summary: esc(parts.join(" · ")),
+    ctl: foldStat(`${count} settings`),
+    body,
+  });
 }
 /* Add a font (TODO 122): every font installed on the PC, each name set
    in its own letters; a click copies it into the hub. A file still works. */
@@ -4847,9 +4926,32 @@ function hkGroup(m) {
     const ctl = `<span class="hk hk2">${slot(a, 1, label)}${slot(a, 2, label)}</span>`;
     return srow(esc(label), HK_HELP[a] || "", ctl);
   };
+  const d1 = m.key_defaults || {}, d2 = m.key2_defaults || {};
+  const waitAct = S.hkWait ? hkSlot(S.hkWait)[0] : null;
   const note = `Click a key, then press the new one: a key, middle click or a mouse side button. Esc cancels. ${m.priority === "settings" ? "These win over your input.conf." : "A key in your input.conf still wins."}`;
-  return HK_GROUPS.map(([h, list], i) => `<div class="group"><h3>Keys · ${h}</h3>${i ? "" : `<p class="sub">${note}</p>`}
-    ${list.map(row).join("")}</div>`).join("");
+  const groups = HK_GROUPS.map(([h, list]) => {
+    const key = "keys_" + h.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    let custom = 0;
+    const shown = [];
+    for (const [a] of list) {
+      const k1 = m.keys[a] || "", k2 = k2s[a] || "";
+      if (k1 !== (d1[a] || "") || k2 !== (d2[a] || "")) custom++;
+      if (k1) shown.push(hkShow(k1));
+    }
+    const sum = h === "Jump to a point" && list.slice(1).every(([a], i) => (m.keys[a] || "") === String(i + 1))
+      ? [m.keys.start ? hkShow(m.keys.start) : "", "1–9"].filter(Boolean).join(" · ")
+      : shown.length ? shown.slice(0, 5).join(" · ") + (shown.length > 5 ? ` · +${shown.length - 5}` : "") : (h === "Episode" ? "Enter (built-in)" : "No keys set");
+    const stat = custom ? `${list.length} keys · ${custom} custom` : `${list.length} keys`;
+    const hasWait = waitAct && list.some(([a]) => a === waitAct);
+    return foldRow(key, esc(h), {
+      desc: "",
+      summary: esc(sum),
+      ctl: foldStat(stat),
+      open: hasWait || foldOpen(key),
+      body: list.map(row).join(""),
+    });
+  }).join("");
+  return `<div class="group"><h3>Keys</h3><p class="sub">${note}</p>${groups}</div>`;
 }
 function hkSave(over, note) {
   setPost({ mpv_keys: over[0], mpv_keys2: over[1] }).then((r) => {
@@ -4919,11 +5021,40 @@ function playerGroup(s) {
   const m = s.mpv || {}, hub = m.design === "on";
   const w = playWhere();
   const here = awayDevice() && (!S.settings?.android || S.pcPaired) ? `<div class="group"><h3>On this phone</h3>${srow("Play button", `Where episodes play when you tap Play here.${s.android ? "" : " Online ones come through the PC."}`, pick("Play button", "playwhere", null, [["", "Ask"], ["phone", "This phone"], ["pc", "The PC"]], w || ""))}</div>` : "";
-  const rc = `<div class="group"><h3>Before a new season</h3>
-    ${srow("Season reminder", "When you start a new season, see how the last one ended: its last episode, recaps and characters.", onoff("recap_ask", "Season reminder", s.recap_ask !== false))}
-    ${srow("Remind me after", "Only if you finished the last season at least this long ago.", pick("Remind me after", "spref", "recap_after", [["1", "1 month"], ["2", "2 months"], ["3", "3 months"], ["6", "6 months"], ["12", "1 year"]], s.recap_after || "2", { off: s.recap_ask === false }))}</div>`;
+  const rcOn = s.recap_ask !== false, rcOpts = [["1", "1 month"], ["2", "2 months"], ["3", "3 months"], ["6", "6 months"], ["12", "1 year"]];
+  const rcCur = s.recap_after || "2", rcLbl = rcOpts.find(([v]) => v === rcCur)?.[1] || "2 months";
+  const rcDesc = "When you start a new season, see how the last one ended: its last episode, recaps and characters.";
+  const rcCtl = onoff("recap_ask", "Season reminder", rcOn);
+  const rcRow = rcOn ? foldRow("recap", "Season reminder", {
+    desc: rcDesc,
+    summary: `Remind after ${rcLbl} · shows how the last season ended.`,
+    ctl: rcCtl,
+    body: srow("Remind me after", "Only if you finished the last season at least this long ago.", pick("Remind me after", "spref", "recap_after", rcOpts, rcCur)),
+  }) : srow("Season reminder", rcDesc, rcCtl);
+  const rc = `<div class="group"><h3>Before a new season</h3>${rcRow}</div>`;
   if (s.android) return here + rc; // the Android app has no mpv (Decision 88); paired, Play may start on the PC (TODO 263)
   const pf = profileRow("player", m);
+  const wheelOpts = [["own", "My config"], ["volume", "Volume"], ["seek", "Skip"]];
+  const mLbl = (k, opts = CLICKS) => opts.find(([v]) => v === m[k])?.[1];
+  const mParts = [
+    m.click && m.click !== "own" && `Click: ${mLbl("click")}`,
+    m.double && m.double !== "own" && `Double: ${mLbl("double")}`,
+    m.right && m.right !== "own" && `Right: ${mLbl("right")}`,
+    m.wheel && m.wheel !== "own" && `Wheel: ${mLbl("wheel", wheelOpts)}`,
+  ].filter(Boolean);
+  const mouseBody = `${srow("Who wins", "When your input.conf sets the same button or key as the mouse and Keys choices here.", mpick(m, "priority", "Who wins", [["config", "My input.conf"], ["settings", "These settings"]]))}
+    ${srow("Click (fullscreen)", "", mpick(m, "click", "Click in fullscreen", CLICKS))}
+    ${srow("Click (windowed)", "My config or Nothing lets you drag the window by the picture.", mpick(m, "click_windowed", "Click when windowed", CLICKS))}
+    ${srow("Double-click", "", mpick(m, "double", "Double-click on the picture", CLICKS))}
+    ${srow("Right click", "Menu: subtitles, audio, episodes and more.", mpick(m, "right", "Right click on the picture", CLICKS))}
+    ${srow("Right double-click", "", mpick(m, "right_double", "Right double-click on the picture", CLICKS))}
+    ${srow("Scroll wheel", "", mpick(m, "wheel", "Scroll wheel", wheelOpts))}`;
+  const mouseRow = hub ? foldRow("mouse", "Mouse on the picture", {
+    desc: "Click, double-click, right click and scroll wheel actions.",
+    summary: esc(mParts.length ? mParts.join(" · ") : "Using your mpv.conf"),
+    ctl: foldStat("7 settings"),
+    body: mouseBody,
+  }) : "";
   return `${here}<div class="group"><h3>Player profile</h3><p class="sub">Switches everything below but the season reminder.${pf.reset}</p>
     ${pf.row}</div>
     <div class="group"><h3>When an episode starts</h3><p class="sub">Your mpv.conf always loads. A choice here wins over it; My config leaves it to your file.</p>
@@ -4935,16 +5066,8 @@ function playerGroup(s) {
     ${srow("Smooth controls while playing", "Stops the controls lagging while a video plays.", mpvSeg(m, "smooth", "Smooth controls while playing"))}
     ${hub ? srow("Loaded part on the seek bar", "A lighter stretch shows how much mpv has loaded.", mpick(m, "loaded", "Loaded part on the seek bar", [["on", "On"], ["off", "Off"]])) : ""}
     ${hub ? srow("Seek bar preview", "Show a thumbnail when hovering the seek bar. Online previews fetch a frame over the network.", mpick(m, "thumb", "Seek bar preview", [["all", "All episodes"], ["local", "On disk only"], ["off", "Off"]])) : ""}
-    ${hub ? srow("Skip length", "For the skip buttons, keys and scroll wheel.", mpick(m, "skip_seconds", "Skip length", [["5", "5 s"], ["10", "10 s"], ["15", "15 s"], ["30", "30 s"]])) : ""}</div>
-    ${hub ? `<div class="group"><h3>Mouse on the picture</h3>
-    ${srow("Who wins", "When your input.conf sets the same button or key as the mouse and Keys choices here.", mpick(m, "priority", "Who wins", [["config", "My input.conf"], ["settings", "These settings"]]))}
-    ${srow("Click (fullscreen)", "", mpick(m, "click", "Click in fullscreen", CLICKS))}
-    ${srow("Click (windowed)", "My config or Nothing lets you drag the window by the picture.", mpick(m, "click_windowed", "Click when windowed", CLICKS))}
-    ${srow("Double-click", "", mpick(m, "double", "Double-click on the picture", CLICKS))}
-    ${srow("Right click", "Menu: subtitles, audio, episodes and more.", mpick(m, "right", "Right click on the picture", CLICKS))}
-    ${srow("Right double-click", "", mpick(m, "right_double", "Right double-click on the picture", CLICKS))}
-    ${srow("Scroll wheel", "", mpick(m, "wheel", "Scroll wheel", [["own", "My config"], ["volume", "Volume"], ["seek", "Skip"]]))}
-    ${rc}${m.keys && !pickTouch ? hkGroup(m) : ""}` : rc}`;
+    ${hub ? srow("Skip length", "For the skip buttons, keys and scroll wheel.", mpick(m, "skip_seconds", "Skip length", [["5", "5 s"], ["10", "10 s"], ["15", "15 s"], ["30", "30 s"]])) : ""}${mouseRow}</div>
+    ${hub ? `${rc}${m.keys && !pickTouch ? hkGroup(m) : ""}` : rc}`;
 }
 const PLAYER_PRESET_LIST = [["own", "My config"], ["animehub", "Anime Hub"], ["youtube", "YouTube"], ["netflix", "Netflix"], ["prime", "Prime Video"], ["vlc", "VLC"], ["mpv", "Plain mpv"]];
 const SUB_LOOK_KEYS = ["sub_styled", "sub_font", "sub_size", "sub_bold", "sub_color", "sub_outline", "sub_outline_color", "sub_blur", "sub_spacing", "sub_back", "sub_pos", "sub_easy_read", "sub_er_anchors", "sub_er_dim", "sub_er_font", "sub_er_tracking", "sub_er_contrast"];
@@ -5250,8 +5373,10 @@ const PROFILES = {
   player: { url: "/api/player/profile", what: "player", list: () => PLAYER_PRESET_LIST, reset: "Player settings reset to" },
 };
 function profileRun(kind, body, msg) {
+  const wasEr = kind === "sub" && S.settings?.mpv?.sub_easy_read === "on";
   setPost(body, PROFILES[kind].url).then((r) => {
     if (!r || r.error) return toast(r?.error || "Could not save — is the hub running?");
+    if (kind === "sub" && !wasEr && r.mpv?.sub_easy_read === "on") foldSet("er", true, true);
     if (S.view === "settings") render(true);
     if (msg) toast(msg);
   }).catch(() => toast("Could not save — is the hub running?"));
@@ -5307,17 +5432,50 @@ function profileSavePop(kind, sel) {
     document.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopImmediatePropagation(); subPopClose(false); } }, { ...sig, capture: true });
   }, 0);
 }
+const ER_DESC = "Readability font, spacing, calm contrast and word-start anchors. Applies live.";
+function easyReadSummary(er) {
+  const parts = [];
+  if (er.anchors !== "off") {
+    const a = SUB_ER_ANCHORS.find(([v]) => v === er.anchors)?.[1];
+    if (a) parts.push(a);
+    if (er.dim) parts.push("Softer tails");
+  }
+  if (er.font !== "keep") {
+    const f = SUB_ER_FONTS.find(([v]) => v === er.font)?.[1];
+    if (f) parts.push(f);
+  }
+  if (er.tracking !== "off") {
+    const t = SUB_ER_TRACKING.find(([v]) => v === er.tracking)?.[1];
+    if (t) parts.push(t + " spacing");
+  }
+  if (er.contrast) parts.push("Calm contrast");
+  return parts.length ? parts.join(" · ") : "All options off";
+}
 function easyReadRows(m) {
   const er = easyReadCfg(m);
-  const master = srow("Easy-read subtitles", "Readability font, spacing, calm contrast and word-start anchors. Applies live.", mpick(m, "sub_easy_read", "Easy-read subtitles", SUB_ONOFF));
-  if (!er.on) return master;
-  return `${master}<div class="er-sub">
-    ${srow("Word starts", "Emphasises the opening letter(s) of each word to anchor your eyes.", mpick(m, "sub_er_anchors", "Word starts", SUB_ER_ANCHORS))}
+  const ctl = mpick(m, "sub_easy_read", "Easy-read subtitles", SUB_ONOFF);
+  if (!er.on) return srow("Easy-read subtitles", ER_DESC, ctl);
+  return foldRow("er", "Easy-read subtitles", {
+    desc: ER_DESC,
+    summary: esc(easyReadSummary(er)),
+    ctl,
+    body: `${srow("Word starts", "Emphasises the opening letter(s) of each word to anchor your eyes.", mpick(m, "sub_er_anchors", "Word starts", SUB_ER_ANCHORS))}
     ${er.anchors !== "off" ? srow("Softer word tails", "Dims the rest of each word slightly so word starts guide the eye calmly.", mpick(m, "sub_er_dim", "Softer word tails", SUB_ONOFF)) : ""}
     ${srow("Readability font", "Lexend reduces visual crowding; Atkinson makes I / l / 1 unmistakably distinct.", pick("Readability font", "spref", "mpv_sub_er_font", SUB_ER_FONTS, er.font, { cls: "pkfont" }))}
     ${srow("Letter spacing", "Extra breathing room between letters on fast lines.", mpick(m, "sub_er_tracking", "Letter spacing", SUB_ER_TRACKING))}
-    ${srow("Calm contrast", "Warm off-white text on a soft dark box so bright scenes never wash out dialogue.", mpick(m, "sub_er_contrast", "Calm contrast", SUB_ONOFF))}
-  </div>`;
+    ${srow("Calm contrast", "Warm off-white text on a soft dark box so bright scenes never wash out dialogue.", mpick(m, "sub_er_contrast", "Calm contrast", SUB_ONOFF))}`,
+  });
+}
+function subExtraSummary(m) {
+  const lbl = (k, opts) => { const v = m[k]; return !v || v === "own" ? "" : (isHexCol(v) ? v.toUpperCase() : opts.find(([x]) => x === v)?.[1] || ""); };
+  const ps = [];
+  const ol = lbl("sub_outline", SUB_OUTLINES); if (ol) ps.push(ol === "None" ? "No outline" : `${ol} outline`);
+  const oc = lbl("sub_outline_color", SUB_OUTLINE_COLORS); if (oc && m.sub_outline !== "none") ps.push(oc);
+  const bl = lbl("sub_blur", SUB_BLURS); if (bl && bl !== "Sharp" && m.sub_outline !== "none") ps.push(`${bl} edge`);
+  const sp = lbl("sub_spacing", SUB_SPACINGS); if (sp) ps.push(`${sp} lines`);
+  const bk = lbl("sub_back", SUB_BACKS); if (bk && bk !== "None") ps.push(bk);
+  const po = lbl("sub_pos", SUB_POS); if (po) ps.push(po);
+  return ps.length ? ps.join(" · ") : "Using your mpv.conf";
 }
 function subsGroup(s) {
   const m = s.mpv || {}, st = s.stream || {}, mine = s.fonts || [];
@@ -5345,12 +5503,17 @@ function subsGroup(s) {
     ${srow("Size", styled === "scale" ? "Scales styled and plain subtitles alike." : "", pick("Subtitle size", "spref", "mpv_sub_size", sizeOpts, curSize))}
     ${srow("Bold", "", mpick(m, "sub_bold", "Bold subtitles", [["own", "My config"], ["on", "On"], ["off", "Off"]]))}
     ${srow("Colour", "", subColorCtl(m, "sub_color", "Subtitle colour", SUB_COLORS))}
-    ${srow("Outline", "", mpick(m, "sub_outline", "Subtitle outline", SUB_OUTLINES))}
+    ${foldRow("sub_extra", "Outline, spacing &amp; position", {
+      desc: "Outline width, colour, edge softness, line spacing, background and vertical height.",
+      summary: esc(subExtraSummary(m)),
+      ctl: foldStat("6 settings"),
+      body: `${srow("Outline", "", mpick(m, "sub_outline", "Subtitle outline", SUB_OUTLINES))}
     ${srow("Outline colour", "", subColorCtl(m, "sub_outline_color", "Outline colour", SUB_OUTLINE_COLORS))}
     ${srow("Edge softness", "Softens sharp outlines so text blends into the picture.", mpick(m, "sub_blur", "Edge softness", SUB_BLURS))}
     ${srow("Line spacing", "Gap between two-line subtitles.", mpick(m, "sub_spacing", "Line spacing", SUB_SPACINGS))}
     ${srow("Background", "Drop shadow or shaded box behind the text.", mpick(m, "sub_back", "Subtitle background", SUB_BACKS))}
-    ${srow("Position", "How high subtitles sit on the picture.", mpick(m, "sub_pos", "Subtitle position", SUB_POS))}</div>`}`;
+    ${srow("Position", "How high subtitles sit on the picture.", mpick(m, "sub_pos", "Subtitle position", SUB_POS))}`,
+    })}</div>`}`;
 }
 function skipGroup(s) {
   const sk = s.skip || {};
@@ -5659,10 +5822,19 @@ async function extraRemove(id) {
 }
 function extraGroup(s) {
   const xs = s.library_extra || [], name = (p) => p.split(/[\\/]/).filter(Boolean).pop() || p;
+  const miss = xs.some((x) => x.state === "missing");
   const rows = xs.map((x) => srow(esc(name(x.path)) + (x.state === "missing" ? swarn("Not reachable") : ""), `<code>${esc(x.path)}</code>`,
     pkdo(`<button class="btn" data-a="xremove" data-v="${x.id}">Remove</button>`))).join("");
-  return `<div class="group"><h3>Extra folders</h3><p class="sub">Their shows join your library. Downloads go where a show already is.</p>${rows}
-    ${srow("Add a folder", xs.length ? "Another folder with anime." : "No extra folders yet.", `<div class="path">${libPath("extra", {})}${dirBtn("extra")}</div>`, "wide")}${DirPick("extra")}</div>`;
+  const body = `${rows}${srow("Add a folder", xs.length ? "Another folder with anime." : "No extra folders yet.", `<div class="path">${libPath("extra", {})}${dirBtn("extra")}</div>`, "wide")}${DirPick("extra")}`;
+  const stat = miss ? foldStat(dotTxt("Not reachable", "warn")) : foldStat(xs.length ? `${xs.length} ${xs.length === 1 ? "folder" : "folders"}` : "None added");
+  const sum = xs.length ? esc(xs.map((x) => name(x.path)).join(" · ")) : "Add another drive or folder to join your library.";
+  return foldRow("extra", "Extra folders", {
+    desc: "Their shows join your library. Downloads go where a show already is.",
+    summary: sum,
+    ctl: stat,
+    open: foldOpen("extra", miss) || S.dirPick?.for === "extra",
+    body,
+  });
 }
 let setSeq = 0, setWrite = 0, setWritten = 0;
 /* Every save goes through here (M21): sending one outdates a loadSettings()
@@ -8243,7 +8415,17 @@ function render(inPlace = false) {
   strips(); artDim();
   setEnter();
   if (fresh && app.classList.contains("nav-in") && (S.view === "history" || S.view === "stats")) jCount();
-  if (S.view === "settings" && S.setFlash) { const t = S.setFlash; S.setFlash = null; const r = $$("#app .srow").find((x) => x.querySelector("b")?.textContent.startsWith(t)); if (r) { r.scrollIntoView({ block: "center" }); r.classList.add("flash"); } }
+  if (S.view === "settings" && S.setFlash) {
+    const t = S.setFlash; S.setFlash = null;
+    let r = $$("#app .srow").find((x) => x.querySelector("b")?.textContent.startsWith(t));
+    const f = r?.closest?.(".er-fold");
+    if (f && !f.classList.contains("open") && f.dataset.fk) {
+      foldSet(f.dataset.fk, true);
+      morphHTML(app, Sett());
+      r = $$("#app .srow").find((x) => x.querySelector("b")?.textContent.startsWith(t));
+    }
+    if (r) { r.scrollIntoView({ block: "center" }); r.classList.add("flash"); }
+  }
   /* The strip opens on the next episode, with the one before it in view — whole tiles, never a cut one. */
   if (fresh && (S.view === "fr" || S.view === "show")) { const st = $("#app .eps.strip"), t = st?.querySelector(".ep.resume"), b = t?.previousElementSibling; if (st && t) st.scrollLeft = b ? b.offsetLeft - st.firstElementChild.offsetLeft : 0; }
   const t = S.view === "show" ? showById(S.showId)?.title : S.view === "fr" ? S.fr?.page?.title || frEntry()?.title : VIEW_TITLE[S.view];
@@ -9443,9 +9625,12 @@ async function upCheck(tell) {
   if (tell) toast(r.error || (r.found ? `${upName(r.found)} is out` : r.anicli ? `ani-cli ${r.anicli.version} is out` : "You have the latest version"), r.error ? "err" : undefined);
 }
 async function setToggle(key, on) {
+  const wasOn = key === "recap_ask" ? S.settings?.recap_ask !== false : key === "upscale_banners" ? !!S.settings?.upscale?.on : false;
   const r = await setPost({ [key]: on }).catch(() => null);
   /* The switch moved on click; a failed save repaints it back. */
   if (!r || r.error) { toast(r?.error || "Could not save — is the hub running?"); if (S.view === "settings") render(true); if (S.modal?.t === "tour") paintModal(); if (S.menu === "sr") paintNav(); return; }
+  if (on && !wasOn && key === "recap_ask") foldSet("recap", true, true);
+  if (on && !wasOn && key === "upscale_banners") foldSet("upscale", true, true);
   if (key === "hide_spoilers" && S.data) S.data.hide_spoilers = on;
   if (key === "update_check" && on) upCheck(false);
   if (S.view === "settings") render(true);
@@ -9743,10 +9928,18 @@ const A = {
     const P = profileState(kind);
     profileRun(kind, { op: "reset" }, `${PROFILES[kind].reset} ${P.name(P.def)}`);
   },
+  foldtog: (v, t) => {
+    if (!v) return;
+    const cur = t?.getAttribute?.("aria-expanded") === "true";
+    foldSet(v, !cur);
+    if (S.view === "settings") render(true);
+  },
   spref: (v, t) => {
     if (v === "__custom__") return t.dataset.k === "mpv_sub_size" ? subSizePick(t) : subColorPick(t.dataset.k, t);
+    const wasEr = t.dataset.k === "mpv_sub_easy_read" && S.settings?.mpv?.sub_easy_read === "on";
     setPost({ [t.dataset.k]: v }).then((r) => {
       if (!r || r.error) return toast(r?.error || "Could not save — is the hub running?");
+      if (t.dataset.k === "mpv_sub_easy_read" && v === "on" && !wasEr) foldSet("er", true, true);
       if (S.view === "settings") render(true);
       if (t.dataset.k === "update_channel" && r.update?.check) upCheck(false);
     }).catch(() => toast("Could not save — is the hub running?"));
@@ -11052,6 +11245,12 @@ document.addEventListener("click", (e) => {
   if (ddToggledFl && e.target.closest?.("label.fl") === ddToggledFl) { ddToggledFl = null; e.preventDefault(); return; }
   const b = e.target.closest?.("#ddm button");
   if (b && !b.disabled) { ddPick(b.dataset.i, b); return; }
+  const erRow = !ddSel && e.target.closest?.(".set2 .srow.er-head");
+  if (erRow && !e.target.closest("button,a,input,label,textarea,.pk:not(.fold-ctl)")) {
+    const b = erRow.querySelector(".er-tog");
+    if (b) A.foldtog(b.dataset.v, b);
+    return;
+  }
   /* Settings on a phone: the whole row is the target. A switch flips, a list opens. */
   const row = !ddSel && e.target.closest?.(".set2 .srow:has(.pksw,.pklist)");
   if (row && !e.target.closest("button,a,input,label,textarea")) {

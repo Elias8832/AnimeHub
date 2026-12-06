@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests import support
-from animehub import anilist, database, library, player, progress, server, settings, sync
+from animehub import anilist, database, library, player, progress, server, settings, streaming, sync
 from animehub.config import config, CONFIG, apply_config
 
 
@@ -621,6 +621,7 @@ class OutboxRouteTests(unittest.TestCase):
                    "percent": 42}
         vpn = {"active": False, "iface": None, "known": True}
         with mock.patch.dict(player._active, {"e1": session}, clear=True), \
+                mock.patch.dict(streaming._session_notice, {"msg": None, "ts": 0.0}), \
                 mock.patch.object(settings, "vpn_status", return_value=vpn):
             code, body = self.request("GET", "/api/now")
         with database.db() as c:
