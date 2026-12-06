@@ -2054,8 +2054,25 @@ body.srch #pal{display:grid}
 .subprev .sp-line .er-bold{font-weight:700}
 .subprev .sp-line .er-both{font-size:1.26em;font-weight:700}
 .subprev .sp-line .er-tail{opacity:.78}
-.er-sub{margin:2px 0 8px 6px;padding-left:18px;border-left:1px solid rgba(255,255,255,.12);animation:fin .22s var(--ease) both}
-.set2:where(.phone,.pset) .settings .er-sub{margin:8px 0 0;padding-left:0;border-left:0}
+.er-tog{display:inline-flex;align-items:center;gap:6px;padding:3px 6px 3px 0;margin:-3px 0;border-radius:9px;font:inherit;color:inherit;text-align:left;cursor:pointer;transition:color .18s}
+.er-tog:active:not(:disabled){transform:none}
+.er-tog:focus-visible{outline:none;box-shadow:0 0 0 2px var(--accent-hi)}
+.er-chev{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:7px;color:rgba(243,243,241,.62);transition:transform .22s var(--ease),color .18s,background .18s}
+.er-chev .ico{width:15px;height:15px}
+.er-head.open .er-chev{transform:rotate(90deg)}
+.er-tog:active:not(:disabled) .er-chev{transform:scale(.88)}
+.er-head.open .er-tog:active:not(:disabled) .er-chev{transform:rotate(90deg) scale(.88)}
+.er-head:hover .er-chev{color:var(--ink);background:rgba(255,255,255,.07)}
+.er-head .er-tog:hover .er-chev,.er-head:has(.fold-ctl):hover .er-chev{color:var(--accent);background:rgba(255,255,255,.12)}
+.er-head>div:first-child>p,.er-head:has(.fold-ctl){cursor:pointer}
+.fold-stat{font:400 13.5px var(--ui);color:var(--mute);white-space:nowrap;transition:color .18s}
+.er-head:hover .fold-stat{color:var(--ink-2)}
+.er-fold{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .26s var(--ease),opacity .2s var(--ease)}
+.er-fold.open{grid-template-rows:1fr;opacity:1}
+.er-fold-in{min-height:0;overflow:hidden;margin:0 -10px;padding:0 10px}
+.er-fold.fresh{animation:erOpen .24s var(--ease) both}
+@keyframes erOpen{from{grid-template-rows:0fr;opacity:0}to{grid-template-rows:1fr;opacity:1}}
+.er-sub{margin:2px 0 8px 6px;padding-left:18px;border-left:1px solid rgba(255,255,255,.12)}
 #pp video::cue(c.er-big){font-size:1.26em}
 #pp video::cue(c.er-bold){font-weight:700}
 #pp video::cue(c.er-both){font-size:1.26em;font-weight:700}
@@ -4131,6 +4148,13 @@ body.pp-open #modal{z-index:70}
   .set2:where(.phone,.pset) .settings .srow:not(.srow+.srow){border-top-left-radius:22px;border-top-right-radius:22px}
   .set2:where(.phone,.pset) .settings .srow:not(:has(+.srow)){border-bottom-left-radius:22px;border-bottom-right-radius:22px}
   .set2:where(.phone,.pset) .settings .srow+.srow{margin-top:1px}
+  .set2:where(.phone,.pset) .settings .er-fold-in{margin:0;padding:0}
+  .set2:where(.phone,.pset) .settings .er-sub{margin:8px 0;padding-left:0;border-left:0}
+  .set2:where(.phone,.pset) .settings .er-fold:last-child .er-sub{margin-bottom:0}
+  .set2:where(.phone,.pset) .settings .srow.er-head:has(+.er-fold:not(.open)):has(+.er-fold+.srow){border-bottom-left-radius:0;border-bottom-right-radius:0}
+  .set2:where(.phone,.pset) .settings .er-fold:not(.open)+.srow{margin-top:1px;border-top-left-radius:0;border-top-right-radius:0}
+  .set2:where(.phone,.pset) .settings .srow.er-head:has(.fold-ctl):active{background:rgba(40,41,47,.92)}
+  .set2:where(.phone,.pset) .fold-stat{font-size:13px}
   .set2:where(.phone,.pset) .settings .srow>div:first-child{display:block;min-width:0}
   .set2:where(.phone,.pset) .settings .srow>div:first-child>b{display:block;font:500 16px/1.3 var(--ui);color:var(--ink)}
   .set2:where(.phone,.pset) .settings .srow>div:first-child>p{margin:2px 0 0;max-width:none;font-size:12.5px;line-height:1.4;color:#a3a3a8}
