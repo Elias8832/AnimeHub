@@ -5,7 +5,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -16,7 +19,8 @@ public class TermuxBridge {
     static final String PERMISSION = "com.termux.permission.RUN_COMMAND";
     static Context ctx;
     static final AtomicInteger next = new AtomicInteger(1);
-    static final ConcurrentHashMap<Integer, String[]> results = new ConcurrentHashMap<>();
+    static final Set<Integer> pending = new HashSet<>();
+    static final Map<Integer, String[]> results = new HashMap<>();
 
     static boolean termuxInstalled() {
         try {
@@ -36,10 +40,11 @@ public class TermuxBridge {
         int id = next.incrementAndGet();
         if (!termuxInstalled()) { fail(id, "no-termux"); return id; }
         if (!allowed()) { fail(id, "no-permission"); return id; }
+        synchronized (results) { pending.add(id); }
         try {
             Intent back = new Intent(ctx, TermuxResult.class).putExtra("id", id);
-            PendingIntent pi = PendingIntent.getService(ctx, id, back,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+            PendingIntent pi = PendingIntent.getBroadcast(ctx, id, back,
+                    PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_MUTABLE);
             Intent i = new Intent("com.termux.RUN_COMMAND");
             i.setClassName("com.termux", "com.termux.app.RunCommandService");
             i.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
@@ -58,17 +63,33 @@ public class TermuxBridge {
 
     /** {stdout, stderr, exit code, Termux's error text} once answered, else null. */
     public static String[] result(int id) {
-        return results.remove(id);
+        synchronized (results) {
+            return results.remove(id);
+        }
+    }
+
+    /** Forget a timed-out or abandoned request so late replies cannot leak in results. */
+    public static void drop(int id) {
+        synchronized (results) {
+            pending.remove(id);
+            results.remove(id);
+        }
     }
 
     static void fail(int id, String why) {
-        results.put(id, new String[]{"", "", "-1", why});
+        synchronized (results) {
+            pending.remove(id);
+            results.put(id, new String[]{"", "", "-1", why});
+        }
     }
 
     static void answer(int id, Bundle r) {
-        if (r == null) { fail(id, "Termux sent no result"); return; }
-        String msg = r.getString("errmsg", "");
-        results.put(id, new String[]{r.getString("stdout", ""), r.getString("stderr", ""),
-                String.valueOf(r.getInt("exitCode", -1)), msg == null ? "" : msg});
+        synchronized (results) {
+            if (!pending.remove(id)) return;
+            if (r == null) { results.put(id, new String[]{"", "", "-1", "Termux sent no result"}); return; }
+            String msg = r.getString("errmsg", "");
+            results.put(id, new String[]{r.getString("stdout", ""), r.getString("stderr", ""),
+                    String.valueOf(r.getInt("exitCode", -1)), msg == null ? "" : msg});
+        }
     }
 }

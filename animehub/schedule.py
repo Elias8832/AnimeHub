@@ -29,6 +29,10 @@ id startDate{year month day} } } }"""
 
 _lock = threading.Lock()
 _building = False
+_failed_at = 0.0
+# After a failed build, no new one for this long: every page poll would
+# otherwise ask AniList again straight away.
+COOLDOWN = 60
 
 
 def _cache_path():
@@ -78,8 +82,8 @@ def _read():
 
 
 @anilist.background_work
-def _build(ids, key):
-    global _building
+def _build(ids, key, account=None):
+    global _building, _failed_at
     try:
         airings, starts, after = [], [], int(time.time()) - BACK
         for i in range(0, len(ids), CHUNK):
@@ -90,21 +94,23 @@ def _build(ids, key):
                 if not (got.get("pageInfo") or {}).get("hasNextPage"):
                     break
             starts += _ask(STARTS, {"ids": part}).get("media") or []
-        _write({"key": key, "ts": time.time(), "items": merge(airings, starts)})
+        _write({"key": key, "ts": time.time(), "account_id": account, "items": merge(airings, starts)})
+        _failed_at = 0.0
     except Exception as e:
+        _failed_at = time.time()
         util.log("Airing calendar not built: %s" % e)
     finally:
         with _lock:
             _building = False
 
 
-def _start(ids, key):
+def _start(ids, key, account=None):
     global _building
     with _lock:
-        if _building:
+        if _building or time.time() - _failed_at < COOLDOWN:
             return
         _building = True
-    threading.Thread(target=_build, args=(ids, key), daemon=True).start()
+    threading.Thread(target=_build, args=(ids, key, account), daemon=True).start()
 
 
 def schedule():
@@ -119,9 +125,11 @@ def schedule():
     ids = shows(data)
     if not ids:
         return {"state": "none", "items": []}
-    key, cached = _key(ids), _read()
+    key, cached, account = _key(ids), _read(), anilist.account_id()
+    if cached and cached.get("account_id") != account:
+        cached = None  # another account's calendar: never shown to this one
     if not (cached and cached.get("key") == key and time.time() - cached.get("ts", 0) < TTL):
-        _start(ids, key)
+        _start(ids, key, account)
     if not cached:
         return {"state": "loading", "items": []}
     return {"state": "ready", "items": cached.get("items") or []}

@@ -1,12 +1,14 @@
 #!/bin/sh
 # Install the anime-hub desktop wrapper for the current user:
 #   ~/.local/bin/anime-hub                       — the wrapper binary
-#   ~/.local/share/icons/hicolor/.../anime-hub.png — app icon
-#   ~/.local/share/applications/anime-hub.desktop  — launcher entry
-#   ~/.config/anime-hub/hub.path                   — pointer to this repo's hub.py
+#   $XDG_DATA_HOME/icons/hicolor/.../anime-hub.png — app icon
+#   $XDG_DATA_HOME/applications/anime-hub.desktop  — launcher entry
+#   $XDG_CONFIG_HOME/anime-hub/hub.path            — pointer to this repo's hub.py
 #                                                    (lets the wrapper find the hub
 #                                                    after the binary is copied out
 #                                                    of the repo, e.g. on a laptop)
+# (XDG_DATA_HOME defaults to ~/.local/share, XDG_CONFIG_HOME to ~/.config —
+# the folders the wrapper and animehub/config.py read.)
 # After this, "Anime Hub" shows up in the app launcher / dock and closing
 # the window quits the whole app (the hub child included — the wrapper
 # keeps it on a kernel leash via PR_SET_PDEATHSIG), unless Settings → Phone
@@ -17,9 +19,13 @@
 set -e
 cd "$(dirname "$0")"
 
+# Relative XDG paths are invalid per the spec; the wrapper ignores them too.
+case "${XDG_DATA_HOME:-}" in /*) DATA="$XDG_DATA_HOME" ;; *) DATA="$HOME/.local/share" ;; esac
+case "${XDG_CONFIG_HOME:-}" in /*) CONFIG="$XDG_CONFIG_HOME" ;; *) CONFIG="$HOME/.config" ;; esac
+
 BIN="$HOME/.local/bin"
-APP="$HOME/.local/share/applications"
-ICON="$HOME/.local/share/icons/hicolor/256x256/apps"
+APP="$DATA/applications"
+ICON="$DATA/icons/hicolor/256x256/apps"
 
 mkdir -p "$BIN" "$APP" "$ICON"
 cp target/release/anime-hub-desktop "$BIN/anime-hub"
@@ -32,8 +38,8 @@ REPO="$(cd .. && pwd)"
 if [ ! -f "$REPO/hub.py" ]; then
   echo "warning: hub.py not found next to install.sh ($REPO); skipping hub.path" >&2
 else
-  mkdir -p "$HOME/.config/anime-hub"
-  printf '%s\n' "$REPO/hub.py" > "$HOME/.config/anime-hub/hub.path"
+  mkdir -p "$CONFIG/anime-hub"
+  printf '%s\n' "$REPO/hub.py" > "$CONFIG/anime-hub/hub.path"
 fi
 
 # The window's class, for docks and window rules: the wrapper runs native

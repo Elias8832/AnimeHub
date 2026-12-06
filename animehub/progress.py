@@ -141,9 +141,12 @@ def rewatch_ref_for_episode(ep_id):
     an AniList entry, else ("sid:<show_id>", ep_id) for an unmatched folder."""
     if isinstance(ep_id, str) and ep_id.startswith("stream:"):
         mid = streaming.stream_media_id(ep_id)
-        if mid:
-            token = ep_id.split(":", 2)[2]
-            return f"aid:{mid}", streaming._stream_num(token)
+        parts = ep_id.split(":", 2)
+        if mid and len(parts) == 3 and parts[2]:
+            try:
+                return f"aid:{mid}", streaming._stream_num(parts[2])
+            except (IndexError, ValueError, TypeError):
+                return None
         return None
     s, ep = library.episode_by_id(ep_id)
     if s and ep:
@@ -485,6 +488,13 @@ def bulk_watched(show_id, season=None, watched=True, ids=None):
     eps = [ep for sea in targets for ep in sea["episodes"] if pick is None or ep["id"] in pick]
     rw_ref = f"sid:{show_id}"
     rw = rewatch_get(rw_ref)
+    count = len(eps)
+    if not rw:
+        rest = _bulk_aid_rewatches(s, eps, pick, watched)
+        if rest is not None:
+            eps = rest
+            if not eps:
+                return {"ok": True, "episodes": count, "watched": bool(watched), "synced": None}
     if rw and (pick is not None or watched):
         with database.db() as c:
             for ep in eps:
@@ -514,8 +524,43 @@ def bulk_watched(show_id, season=None, watched=True, ids=None):
             synced = anilist_track_show(streaming.trackable(s), manual=True, only={ep["id"] for ep in eps})
         except Exception as exc:
             util.log("bulk sync failed: %s" % exc)
-    return {"ok": True, "episodes": len(eps), "watched": bool(watched),
+    return {"ok": True, "episodes": count, "watched": bool(watched),
             "synced": synced}
+
+
+def _bulk_aid_rewatches(s, eps, pick, watched):
+    """bulk_watched for a matched show: its rewatches run per entry
+    ("aid:<id>", as playback records them), not per folder. Episodes of an
+    entry with an active run are marked in the run (watched facts stay);
+    an unwatch of a whole season ends the run, as for a folder. Returns the
+    episodes left for the ordinary mark, or None when no run is active."""
+    track = streaming.trackable(s)
+    runs = {}
+    for ep in eps:
+        unit, n = mapping.unit_of_episode(track, ep["id"])
+        if unit and n is not None:
+            runs.setdefault(f"aid:{unit['media_id']}", []).append((ep, n))
+    active = {ref: items for ref, items in runs.items() if rewatch_get(ref)}
+    if not active:
+        return None
+    if pick is None and not watched:
+        for ref in active:
+            rewatch_end(ref)
+        return eps
+    in_run = set()
+    for ref, items in active.items():
+        with database.db() as c:
+            for ep, _ in items:
+                c.execute("UPDATE episodes SET position=0 WHERE id=?", (ep["id"],))
+        rewatch_mark(ref, [n for _, n in items], watched)
+        in_run.update(ep["id"] for ep, _ in items)
+        if watched:
+            last = max(items, key=lambda x: x[1])[0]["id"]
+            try:
+                rewatch_maybe_complete(last)
+            except Exception as exc:
+                util.log("rewatch completion failed: %s" % exc)
+    return [ep for ep in eps if ep["id"] not in in_run]
 
 
 def completion_for_episode(ep_id):
@@ -551,6 +596,12 @@ def set_watched(eid, watched):
         with database.db() as c:
             c.execute("UPDATE episodes SET position=0 WHERE id=?", (eid,))
         rewatch_mark(info[0], [info[1]], bool(watched))
+        if watched:
+            # A mark that finishes the run ends it, as finishing playback does.
+            try:
+                rewatch_maybe_complete(eid)
+            except Exception as exc:
+                util.log("rewatch completion failed: %s" % exc)
         return
     with database.db() as c:
         c.execute("INSERT INTO episodes(id,watched) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET watched=excluded.watched, position=0",

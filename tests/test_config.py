@@ -58,6 +58,21 @@ class ReadConfigTests(unittest.TestCase):
         self.assertEqual(cfg["port"], 9000)
         self.assertEqual(warnings, [])
 
+    def test_remote_port_never_wraps_to_port_1(self):
+        from animehub.config import remote_port_for
+        self.assertEqual(remote_port_for(8787), 8788)
+        self.assertEqual(remote_port_for(65535), 65534)
+
+    def test_remote_port_equal_to_port_is_refused(self):
+        p = write_config(self.tmp, {"port": 9000, "remote_port": 9000})
+        cfg, warnings, _ = read_config(p)
+        self.assertIsNone(cfg["remote_port"])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("'remote_port'", warnings[0])
+        p = write_config(self.tmp, {"port": 9000, "remote_port": 9002})
+        cfg, warnings, _ = read_config(p)
+        self.assertEqual((cfg["remote_port"], warnings), (9002, []))
+
     def test_open_browser_parsing(self):
         p = write_config(self.tmp, {"open_browser": False})
         _, warnings, _ = read_config(p)

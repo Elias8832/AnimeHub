@@ -61,6 +61,45 @@ class Storage(unittest.TestCase):
         self.assertEqual(fonts.all_fonts(), [])
 
 
+class Races(unittest.TestCase):
+    def setUp(self):
+        clear()
+
+    def test_a_short_format_4_cmap_is_no_letters(self):
+        import io
+        import struct
+        # cmap header: one subtable (3,1) at offset 12; format 4 with length 6.
+        cmap = struct.pack(">HHHHI", 0, 1, 3, 1, 12) + struct.pack(">HHH", 4, 6, 0)
+        self.assertFalse(fonts._has_letters(io.BytesIO(cmap), 0))
+
+    def test_a_font_deleted_meanwhile_doesnt_fail(self):
+        f = fonts.import_font("x.ttf", b64(TTF))
+        p = fonts.font_path(f["id"])
+        real_open = open
+
+        def gone(path, *a, **kw):
+            if str(path) == str(p):
+                raise FileNotFoundError(path)
+            return real_open(path, *a, **kw)
+        with mock.patch("builtins.open", gone):
+            self.assertIsNone(fonts.sub_font_info(f["id"]))
+            self.assertEqual(fonts._entry(p)["id"], f["id"])
+
+    def test_saves_leave_no_part_files(self):
+        fonts.import_font("a.woff2", b64(WOFF2))
+        self.assertEqual([x.name for x in fonts.font_dir().iterdir() if "part" in x.name], [])
+
+    def test_delete_a_name_with_glob_signs(self):
+        d = fonts.font_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "A[1].woff2").write_bytes(WOFF2)
+        (d / ("A[1]" + fonts.BOLD + ".woff2")).write_bytes(WOFF2)
+        (d / ("A1" + fonts.BOLD + ".woff2")).write_bytes(WOFF2)
+        fonts.delete_font("A[1].woff2")
+        self.assertEqual(sorted(x.name for x in d.iterdir()), ["A1" + fonts.BOLD + ".woff2"])
+        (d / ("A1" + fonts.BOLD + ".woff2")).unlink()
+
+
 class Installed(unittest.TestCase):
     """The fonts on this PC, faked with the app's own TTFs in a folder."""
     def setUp(self):

@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import signal
 import subprocess
 import threading
 from pathlib import Path
@@ -16,6 +17,8 @@ from .config import config
 _dl_cv = threading.Condition()
 _downloads = []
 _dl_state = {"seq": 0, "worker": None}
+# Seconds a cancelled download gets to stop on SIGTERM before it is killed.
+CANCEL_GRACE = 5.0
 
 
 def stream_download_dir(link, scan):
@@ -86,8 +89,24 @@ def download_cancel(job_id):
         elif job["status"] == "running":
             job["cancel"] = True
             if job.get("proc"):
-                anicli.stop_process_group(job["proc"])
+                _dl_stop(job, job["proc"])
     return {"ok": True}
+
+
+def _dl_stop(job, proc):
+    """Ask the run to stop (SIGTERM to its group); one that is still going
+    after CANCEL_GRACE is killed, so _dl_fetch's read never waits forever
+    on a yt-dlp/ffmpeg that ignores the polite signal."""
+    anicli.stop_process_group(proc)
+
+    def force():
+        with _dl_cv:
+            still = job.get("proc") is proc
+        if still:
+            anicli.stop_process_group(proc, getattr(signal, "SIGKILL", signal.SIGTERM))
+    timer = threading.Timer(CANCEL_GRACE, force)
+    timer.daemon = True
+    timer.start()
 
 
 def download_clear():
@@ -114,9 +133,15 @@ def _dl_loop():
                 job.update(status="failed", error=str(e))
 
 
+def _dl_video(n, token):
+    """Whether `n` is the episode's video file, in any video format."""
+    base, ext = os.path.splitext(n)
+    return ext.lower() in library.VIDEO_EXTS and base.endswith(f" Episode {token}")
+
+
 def _dl_has_file(dest, token):
     try:
-        return any(n.endswith(f" Episode {token}.mp4") for n in os.listdir(dest))
+        return any(_dl_video(n, token) for n in os.listdir(dest))
     except OSError:
         return False
 
@@ -126,16 +151,28 @@ def _dl_mark_dub(dest, token):
     dub its own version of the episode (scan reads "(...)" as a version
     label) and keeps a later sub download from overwriting it."""
     for n in os.listdir(dest):
-        if n.endswith(f" Episode {token}.mp4"):
-            target = dest / (n[:-4] + " (Dub).mp4")
+        if _dl_video(n, token):
+            base, ext = os.path.splitext(n)
+            target = dest / (base + " (Dub)" + ext)
             if not target.exists():
                 os.replace(dest / n, target)
+                # Its subtitle goes along, or it would sit beside no video.
+                sub, sub_target = dest / (base + ".vtt"), dest / (base + " (Dub).vtt")
+                if sub.is_file() and not sub_target.exists():
+                    try:
+                        os.replace(sub, sub_target)
+                    except OSError:
+                        pass
             return
 
 
 def _dl_pieces(n, stem):
-    """yt-dlp's own unfinished pieces of an episode: .part, its fragments, .ytdl."""
-    return stem + ".mp4.part" in n or n.endswith(stem + ".mp4.ytdl")
+    """yt-dlp's own unfinished pieces of an episode: .part, its fragments,
+    .ytdl, also of adaptive formats (`Episode 1.f137.mp4.part`)."""
+    if stem + "." not in n:
+        return False
+    parts = n.split(stem + ".", 1)[1].split(".")
+    return parts[-1] == "ytdl" or any(p == "part" or p.startswith("part-Frag") for p in parts)
 
 
 def _dl_sweep(dest, token):
@@ -165,7 +202,7 @@ def _dl_cleanup(dest, token, had_file, created):
         return
     for n in names:
         if (_dl_pieces(n, stem) or n.endswith(stem + ".vtt")
-                or (not had_file and n.endswith(stem + ".mp4"))):
+                or (not had_file and _dl_video(n, token))):
             try:
                 (dest / n).unlink()
             except OSError:
@@ -209,7 +246,7 @@ def _dl_fetch(job, link, dest, had_file, created, rematched=False):
     with _dl_cv:
         job["proc"] = proc
         if job.get("cancel"):
-            anicli.stop_process_group(proc)
+            _dl_stop(job, proc)
     tail, buf = [], b""
     try:
         while True:

@@ -9,9 +9,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Sync with the PC over the home network itself (Decision 91). A VPN on the
@@ -22,9 +25,12 @@ import java.util.List;
  * the hub tries the normal way.
  */
 public class Lan {
+    static final int MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
+
     /** The Wi-Fi or Ethernet network under any VPN, or null. */
     static Network home() {
-        ConnectivityManager cm = NetCheck.ctx.getSystemService(ConnectivityManager.class);
+        ConnectivityManager cm = NetCheck.ctx == null ? null : NetCheck.ctx.getSystemService(ConnectivityManager.class);
+        if (cm == null) return null;
         for (Network n : cm.getAllNetworks()) {
             NetworkCapabilities caps = cm.getNetworkCapabilities(n);
             if (caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue;
@@ -32,6 +38,14 @@ public class Lan {
                     || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return n;
         }
         return null;
+    }
+
+    /** True only for RFC1918 private, link-local, or IPv6 ULA (fc00::/7) addresses. */
+    static boolean isHomeAddress(InetAddress a) {
+        if (a == null || a.isLoopbackAddress() || a.isAnyLocalAddress() || a.isMulticastAddress()) return false;
+        if (a.isSiteLocalAddress() || a.isLinkLocalAddress()) return true;
+        byte[] b = a.getAddress();
+        return b.length == 16 && (b[0] & 0xfe) == 0xfc;
     }
 
     /** Whether a VPN is up that the home network sits under. */
@@ -42,12 +56,26 @@ public class Lan {
     /**
      * One request to the PC over the home network: {status, body, Set-Cookie
      * lines joined by "\n"}. body null: a GET. Throws when there is no home
-     * network or the VPN won't let the app past it.
+     * network, the destination is not on the home network, or the VPN won't
+     * let the app past it.
      */
     public static String[] call(String url, String body, String cookie, String agent, int timeoutMs) throws IOException {
         Network n = home();
         if (n == null) throw new IOException("no Wi-Fi");
-        HttpURLConnection c = (HttpURLConnection) n.openConnection(new URL(url));
+        URL target = new URL(url);
+        String scheme = target.getProtocol();
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+            throw new IOException("not a home network address");
+        }
+        String host = target.getHost();
+        if (host == null || host.isEmpty()) throw new IOException("not a home network address");
+        if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length() - 1);
+        InetAddress[] addrs = n.getAllByName(host);
+        if (addrs == null || addrs.length == 0) throw new IOException("not a home network address");
+        for (InetAddress a : addrs) {
+            if (!isHomeAddress(a)) throw new IOException("not a home network address");
+        }
+        HttpURLConnection c = (HttpURLConnection) n.openConnection(target);
         try {
             c.setConnectTimeout(timeoutMs);
             c.setReadTimeout(timeoutMs);
@@ -69,12 +97,25 @@ public class Lan {
             if (in != null) {
                 try (InputStream i = in) {
                     byte[] buf = new byte[65536];
-                    for (int k; (k = i.read(buf)) > 0; ) got.write(buf, 0, k);
+                    int total = 0;
+                    for (int k; (k = i.read(buf)) > 0; ) {
+                        total += k;
+                        if (total > MAX_RESPONSE_BYTES) throw new IOException("response too large");
+                        got.write(buf, 0, k);
+                    }
                 }
             }
-            List<String> cookies = c.getHeaderFields().get("Set-Cookie");
+            List<String> cookies = new ArrayList<>();
+            Map<String, List<String>> headers = c.getHeaderFields();
+            if (headers != null) {
+                for (Map.Entry<String, List<String>> e : headers.entrySet()) {
+                    if ("Set-Cookie".equalsIgnoreCase(e.getKey()) && e.getValue() != null) {
+                        cookies.addAll(e.getValue());
+                    }
+                }
+            }
             return new String[]{String.valueOf(status), got.toString("UTF-8"),
-                    cookies == null ? "" : String.join("\n", cookies)};
+                    String.join("\n", cookies)};
         } finally {
             c.disconnect();
         }

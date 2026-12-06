@@ -173,9 +173,16 @@ class EasyReadSettingsAndFlags(unittest.TestCase):
 
         settings.set_setting("mpv_design", "off")
         settings.set_setting("mpv_sub_easy_read", "off")
+        settings.set_setting("mpv_sub_er_anchors", "bold")
+        settings.set_setting("mpv_sub_er_font", "atkinson")
         local_off = player.easy_read_args()
         self.assertTrue(any(f.startswith("--script=") and "sub-easyread.lua" in f for f in local_off))
-        self.assertFalse(any("animehub_easyread-on=" in f for f in local_off))
+        # H14: always emit initial Easy-read opts (with on=no) + --osd-fonts-dir when design != 'on'
+        # so live toggling preserves saved prefs and bundled fonts work immediately.
+        self.assertIn("--script-opts-append=animehub_easyread-on=no", local_off)
+        self.assertIn("--script-opts-append=animehub_easyread-anchors=bold", local_off)
+        self.assertIn("--script-opts-append=animehub_easyread-font=atkinson", local_off)
+        self.assertTrue(any(f.startswith("--osd-fonts-dir=") for f in local_off))
 
         settings.set_setting("mpv_sub_easy_read", "on")
         settings.set_setting("mpv_sub_er_anchors", "both")
@@ -189,7 +196,6 @@ class EasyReadSettingsAndFlags(unittest.TestCase):
             "--script-opts-append=animehub_easyread-tracking=wide",
         ):
             self.assertIn(expected, local_on)
-        # With mpv_design off and bundled readability font on, --osd-fonts-dir is still passed.
         self.assertTrue(any(f.startswith("--osd-fonts-dir=") for f in local_on))
 
         stream_flags = streaming.player_flags("stream:1:1", "/tmp/test.sock")
@@ -197,6 +203,25 @@ class EasyReadSettingsAndFlags(unittest.TestCase):
         self.assertIn("--script-opts-append=animehub_easyread-on=yes", stream_flags)
         self.assertIn("--script-opts-append=animehub_easyread-font=atkinson", stream_flags)
         self.assertTrue(all(" " not in f for f in stream_flags))
+
+    def test_custom_uploaded_font_available_in_osd_fonts_dir(self):
+        """H14: when a custom uploaded subtitle font (u:...) is active,
+        --osd-fonts-dir exposes both bundled fonts and the uploaded font file."""
+        from animehub import fonts
+        ttf = fonts.font_dir() / "Demo_EasyRead.ttf"
+        ttf.parent.mkdir(parents=True, exist_ok=True)
+        ttf.write_bytes(b"\x00\x01\x00\x00" + b"\x00" * 16)
+        self.addCleanup(ttf.unlink, missing_ok=True)
+        self.addCleanup(settings.set_setting, "mpv_sub_font", "own")
+        self.addCleanup(settings.set_setting, "mpv_design", "on")
+        settings.set_setting("mpv_sub_font", "u:Demo_EasyRead.ttf")
+        settings.set_setting("mpv_design", "off")
+        args = player.easy_read_args()
+        fdir_flag = next((f for f in args if f.startswith("--osd-fonts-dir=")), None)
+        self.assertIsNotNone(fdir_flag)
+        fdir = Path(fdir_flag.split("=", 1)[1])
+        self.assertTrue((fdir / "Demo_EasyRead.ttf").exists())
+        self.assertTrue((fdir / "Lexend-Regular.ttf").exists())
 
     def test_sync_easy_read_pushes_ipc_json(self):
         self.addCleanup(settings.apply_sub_profile, "own")
@@ -403,6 +428,108 @@ end)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(log.read_text(encoding="utf-8").splitlines(),
                              ["start=false", "cycled=false", "off=false"])
+
+    def test_rapid_toggle_preserves_user_visibility_and_single_render_per_cue(self):
+        """H14 + M13: rapid off->on toggle does not misread mpv's async sub-visibility
+        event as a user 'v' press; a single cue only updates the overlay once."""
+        vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nHello rapid toggle world.\n"
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            sub = p / "sample.vtt"
+            sub.write_text(vtt, encoding="utf-8")
+            log = p / "log.txt"
+            wrap = p / "wrap.lua"
+            lua_src = (ROOT / "mpv" / "sub-easyread.lua").as_posix()
+            wrap.write_text(f"""
+local mp = require("mp")
+local updates = 0
+local last_data = ""
+local orig_create = mp.create_osd_overlay
+mp.create_osd_overlay = function(fmt)
+    local o = orig_create(fmt)
+    return setmetatable({{}}, {{
+        __index = function(_, k)
+            if k == "update" then
+                return function()
+                    if o.data and o.data ~= "" then
+                        updates = updates + 1
+                        last_data = o.data
+                    end
+                    return o:update()
+                end
+            elseif k == "remove" then
+                return function()
+                    last_data = ""
+                    return o:remove()
+                end
+            end
+            return o[k]
+        end,
+        __newindex = function(_, k, v) o[k] = v end,
+    }})
+end
+dofile({lua_src!r})
+local init_updates = 0
+mp.add_timeout(0.35, function()
+    init_updates = updates
+    -- Rapid off -> on before async sub-visibility=true arrives.
+    mp.commandv("script-message", "anime-hub-easyread", '{{"on":false}}')
+    mp.commandv("script-message", "anime-hub-easyread", '{{"on":true}}')
+end)
+mp.add_timeout(0.75, function()
+    local f = io.open({log.as_posix()!r}, "w")
+    f:write("init_updates=" .. tostring(init_updates) .. "\\n")
+    f:write("visible_after_rapid=" .. tostring(last_data ~= "") .. "\\n")
+    f:write("native_vis=" .. tostring(mp.get_property_bool("sub-visibility")) .. "\\n")
+    f:close()
+    mp.command("quit")
+end)
+""", encoding="utf-8")
+            r = subprocess.run([
+                MPV, "--no-config", "--vo=null", "--ao=null", "--keep-open=yes",
+                f"--sub-file={sub}",
+                f"--script={wrap}",
+                "--script-opts-append=animehub_easyread-on=yes",
+                "av://lavfi:color=c=black:s=640x360:d=3",
+            ], capture_output=True, text=True, timeout=15)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            lines = dict(ln.split("=", 1) for ln in log.read_text(encoding="utf-8").splitlines())
+            self.assertEqual(lines["init_updates"], "1")
+            self.assertEqual(lines["visible_after_rapid"], "true")
+            self.assertEqual(lines["native_vis"], "false")
+
+    def test_m13_dialogue_no_conflicting_an_and_transparent_alpha_preserved(self):
+        """M13: dialogue style_to_tags omits conflicting \\an so outer \\an holds;
+        inline transparent alpha ({\\alpha&HFF&}) is not made visible by dim=yes."""
+        ass = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: TopLeft,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,7,20,20,24,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:03.00,TopLeft,,0,0,0,,{\\alpha&HFF&}Hidden{\\alpha&H00&}Visible
+"""
+        out = self._run_capture(
+            ass, ".ass",
+            {"on": "yes", "anchors": "bigger", "dim": "yes", "font": "lexend", "tracking": "off", "contrast": "no"},
+            extra_args=("--sub-ass-override=no",),
+        )
+        dialogue_line = [ln for ln in out.splitlines() if "isible" in ln][0]
+        # Outer wrapper uses \an8; inner style tags must NOT re-emit \an7.
+        self.assertTrue(dialogue_line.startswith("{\\an8\\pos("), dialogue_line)
+        self.assertNotIn("\\an7", dialogue_line)
+        # Text inside {\alpha&HFF&}...{\alpha&H00&} must not get a \1a override.
+        hidden_part = dialogue_line.split("{\\alpha&HFF&}", 1)[1].split("{\\alpha&H00&}", 1)[0]
+        self.assertNotIn("\\1a", hidden_part)
+        # Text after {\alpha&H00&} still receives dimmed tails.
+        visible_part = dialogue_line.split("{\\alpha&H00&}", 1)[1]
+        self.assertIn("\\1a&H00&", visible_part)
+        self.assertIn("\\1a&H38&", visible_part)
 
 
 class EasyReadFrontendTests(unittest.TestCase):

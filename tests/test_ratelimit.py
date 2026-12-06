@@ -95,6 +95,18 @@ class Shared(unittest.TestCase):
             anilist.anilist_request({"query": "{x}"})
         self.assertEqual(json.loads(self.file.read_text())["ext"][0], 27)
 
+    def test_normal_90_limit_does_not_falsely_lock_out(self):
+        now = time.time()
+        anilist._anilist_try(self.fg, now)
+        anilist._anilist_saw(headers(X_RateLimit_Limit=90, X_RateLimit_Remaining=60), now)
+        self.assertEqual(json.loads(self.file.read_text())["ext"][0], 0)
+        self.assertEqual(anilist._anilist_try(self.fg, now), 0)
+
+    def test_clock_setback_on_fg_does_not_block_background(self):
+        now = time.time()
+        self.file.write_text(json.dumps({"t": [], "fg": now + 3600, "pause": 0.0, "ext": [0, 0.0]}))
+        self.assertEqual(anilist._anilist_try(self.bg, now, background=True), 0)
+
     def test_a_damaged_record_starts_over(self):
         for junk in ("{not json", "[1, 2]", '{"t": "x", "fg": [], "pause": null, "ext": 5}'):
             self.file.write_text(junk)

@@ -520,6 +520,26 @@ class Edits(Base):
         self.assertEqual(patch_call[2], {"num_watched_episodes": ["4"]})
         self.assertEqual(st["entry"]["progress"], 4)
 
+    def test_anilist_down_never_fails_a_saved_change(self):
+        """The MAL write is committed; AniList busy (429) afterwards only
+        costs the read-only extras, never the save."""
+        busy = anilist.AniListTransientError("rate limited", status=429)
+        database.cache_put("idmal:101", {"idMal": 1})  # known before the save
+        with mock.patch.object(anilist, "anilist_request", side_effect=busy):
+            st = anilist.anilist_entry_save(101, {"progress": 5})
+        self.assertEqual(self.mal.status[1]["num_episodes_watched"], 5)
+        self.assertEqual((st["service"], st["mal_id"], st["entry"]["progress"]), ("mal", 1, 5))
+        self.assertEqual(st["entry"]["status"], "CURRENT")
+        self.assertEqual(database.cache_get_ts("entry-state:v1:mal:101")[0]["entry"]["progress"], 5)
+
+    def test_a_save_keeps_the_stored_extras_and_skips_anilist(self):
+        anilist.anilist_entry_state(101)  # the panel read it before
+        asked = []
+        with mock.patch.object(anilist, "anilist_request", side_effect=lambda *a, **k: asked.append(1)):
+            st = anilist.anilist_entry_save(101, {"progress": 6})
+        self.assertEqual(asked, [])
+        self.assertEqual((st["studios"], st["entry"]["progress"]), (["Studio"], 6))
+
     def test_a_show_without_a_mal_id_is_refused(self):
         CATALOG[9] = media(109, None, "Only on AniList")
         self.addCleanup(CATALOG.pop, 9)

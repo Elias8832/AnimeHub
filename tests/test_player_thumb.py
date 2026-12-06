@@ -152,6 +152,8 @@ local function emit_msg(name, ...)
     for _, fn in ipairs(messages[name] or {}) do fn(...) end
 end
 
+local defer_dumps = false
+local deferred_dumps = {}
 _G.mp = {
     get_time = function() return now end,
     get_script_name = function() return "player_thumb" end,
@@ -201,7 +203,11 @@ _G.mp = {
             dumps[#dumps + 1] = { start = cmd[2], stop = cmd[3], path = cmd[4] }
             local f = io.open(cmd[4], "wb")
             if f then f:write("MKVSLICE"); f:close() end
-            if cb then cb(true, {}) end
+            if defer_dumps then
+                deferred_dumps[#deferred_dumps + 1] = { path = cmd[4], cb = cb }
+            elseif cb then
+                cb(true, {})
+            end
             return
         end
         if type(cmd) == "table" and (cmd[1] == "overlay-add" or cmd[1] == "overlay-remove") then
@@ -286,6 +292,9 @@ end
 
 if scenario == "local_mode_on_network" then
     opt_overrides.mode = "local"
+elseif scenario == "sweeps_stale_dead_pid_files" then
+    local f1 = io.open(tmp_dir .. "/ah-thumb-999999999-1-b10.bgra", "wb"); f1:write("STALE"); f1:close()
+    local f2 = io.open(tmp_dir .. "/ah-thumb-424242-1-b10.bgra", "wb"); f2:write("MINE"); f2:close()
 end
 
 dofile(script_path)
@@ -555,6 +564,84 @@ elseif scenario == "background_snapshot_while_playing" then
         had_mjpeg_encode = enc_sp ~= nil,
         saved_t20 = io.open(tmp_dir .. "/t20.jpg", "rb") ~= nil,
     }))
+
+elseif scenario == "inflight_timeout_and_on_clear_kills_done" then
+    sync_props()
+    emit_event("file-loaded")
+    advance(0.3)
+    local cmd_p = find_helper_paths(subprocesses[1].args)
+    emit_msg("thumb", "100", "300", "900")
+    advance(0.05)
+    local cf1 = io.open(cmd_p, "rb"); local cmd1 = cf1 and cf1:read("*a") or ""; if cf1 then cf1:close() end
+    -- on_clear kills done_timer even while inflight_bucket is still set.
+    emit_msg("clear")
+    local done_alive_after_clear = false
+    for _, t in ipairs(timers) do
+        if t.periodic and t.timeout < 0.05 and t.alive then done_alive_after_clear = true end
+    end
+    -- Advance past 2s local timeout without helper writing done; re-hovering 100 must re-dispatch!
+    advance(2.2)
+    emit_msg("thumb", "100", "300", "900")
+    advance(0.05)
+    local cf2 = io.open(cmd_p, "rb"); local cmd2 = cf2 and cf2:read("*a") or ""; if cf2 then cf2:close() end
+    emit_event("shutdown")
+    print(to_json({
+        done_alive_after_clear = done_alive_after_clear,
+        first_sent = cmd1:find("^seek\t%d+\t100%.000\t100\t") ~= nil,
+        retried_after_timeout = cmd2 ~= cmd1 and cmd2:find("^seek\t%d+\t100%.000\t100\t") ~= nil,
+    }))
+
+elseif scenario == "resize_clears_cache_after_helper_idle_exit" then
+    sync_props()
+    emit_event("file-loaded")
+    advance(0.3)
+    local _, done_p, _, root = find_helper_paths(subprocesses[1].args)
+    emit_msg("thumb", "50", "300", "900")
+    advance(0.05)
+    local dest50 = root .. "-b50.bgra"
+    local df = io.open(dest50, "wb"); df:write("OLDSTRIDE"); df:close()
+    local dn = io.open(done_p, "wb"); dn:write("2\t50\t" .. dest50 .. "\n"); dn:close()
+    advance(0.05)
+    emit_msg("clear")
+    -- Helper exits due to idle timeout -> local_h becomes nil, cache still has dest50.
+    subprocesses[1].cb(true, { status = 0 })
+    local existed_before_resize = io.open(dest50, "rb") ~= nil
+    -- Resize window -> cache MUST be cleared unconditionally even with local_h == nil.
+    set_prop("osd-dimensions", { w = 1280, h = 720 })
+    local existed_after_resize = io.open(dest50, "rb") ~= nil
+    emit_event("shutdown")
+    print(to_json({
+        existed_before_resize = existed_before_resize,
+        existed_after_resize = existed_after_resize,
+    }))
+
+elseif scenario == "stop_all_helpers_bumps_gen_for_inflight_dump" then
+    defer_dumps = true
+    props.path = "https://cdn.example/stream/master"
+    props["demuxer-via-network"] = true
+    props["demuxer-cache-state"] = { ["seekable-ranges"] = { { start = 0, ["end"] = 600 } } }
+    sync_props()
+    emit_event("file-loaded")
+    advance(0.3)
+    local cmd_p = find_helper_paths(subprocesses[1].args)
+    emit_msg("thumb", "120", "300", "900")
+    advance(0.05)
+    local stale_dump = deferred_dumps[1]
+    -- Resize calls stop_all_helpers(), which bumps gen BEFORE stale dump-cache callback runs.
+    set_prop("osd-dimensions", { w = 1280, h = 720 })
+    stale_dump.cb(true, {})
+    local cf = io.open(cmd_p, "rb"); local cmd_text = cf and cf:read("*a") or ""; if cf then cf:close() end
+    emit_event("shutdown")
+    print(to_json({
+        stale_slice_removed = io.open(stale_dump.path, "rb") == nil,
+        stale_load_ignored = cmd_text:find("^load\t") == nil,
+    }))
+
+elseif scenario == "sweeps_stale_dead_pid_files" then
+    print(to_json({
+        dead_removed = io.open(tmp_dir .. "/ah-thumb-999999999-1-b10.bgra", "rb") == nil,
+        own_kept = io.open(tmp_dir .. "/ah-thumb-424242-1-b10.bgra", "rb") ~= nil,
+    }))
 end
 """
 
@@ -801,6 +888,27 @@ class PlayerThumbLuaTests(unittest.TestCase):
                 r4 = self.run_look(script, "thumbfast_fallback_when_no_hub")
                 self.assertEqual(r4["player_thumb"], 0)
                 self.assertGreater(r4["thumbfast"], 0)
+
+    def test_h15_inflight_timeout_and_on_clear_kills_done_timer(self):
+        res = self.run_thumb("inflight_timeout_and_on_clear_kills_done")
+        self.assertFalse(res["done_alive_after_clear"])
+        self.assertTrue(res["first_sent"])
+        self.assertTrue(res["retried_after_timeout"])
+
+    def test_h15_resize_clears_cache_even_after_helper_idle_exit(self):
+        res = self.run_thumb("resize_clears_cache_after_helper_idle_exit")
+        self.assertTrue(res["existed_before_resize"])
+        self.assertFalse(res["existed_after_resize"])
+
+    def test_h15_stop_all_helpers_bumps_gen_for_inflight_dump(self):
+        res = self.run_thumb("stop_all_helpers_bumps_gen_for_inflight_dump")
+        self.assertTrue(res["stale_slice_removed"])
+        self.assertTrue(res["stale_load_ignored"])
+
+    def test_h15_sweeps_stale_dead_pid_files_on_startup(self):
+        res = self.run_thumb("sweeps_stale_dead_pid_files")
+        self.assertTrue(res["dead_removed"])
+        self.assertTrue(res["own_kept"])
 
 
 class RealPlayerThumbEndToEnd(unittest.TestCase):

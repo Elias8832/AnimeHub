@@ -27,7 +27,8 @@ import java.nio.file.Files;
 /** The whole app: start the hub (Python) and show it. Decision 88. */
 public class MainActivity extends Activity {
     static final String TAG = "AnimeHub";
-    static String hub;  // http://127.0.0.1:<the app's own port>/
+    static volatile String hub;  // http://127.0.0.1:<the app's own port>/
+    static volatile MainActivity active;
     /** This start's secret: the hub answers only requests that carry it (a cookie only this WebView has). */
     static final String KEY = newKey();
 
@@ -40,6 +41,7 @@ public class MainActivity extends Activity {
     }
     WebView web;
     android.widget.FrameLayout root;
+    Bundle pendingWebState;
     boolean fullscreen;
     String lastCutout = "";
 
@@ -49,20 +51,31 @@ public class MainActivity extends Activity {
         NetCheck.ctx = getApplicationContext();
         Updater.ctx = getApplicationContext();
         web = new WebView(this);
-        web.getSettings().setJavaScriptEnabled(true);
-        web.getSettings().setDomStorageEnabled(true);
-        web.getSettings().setMediaPlaybackRequiresUserGesture(false);
+        android.webkit.WebSettings ws = web.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setMediaPlaybackRequiresUserGesture(false);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
         web.setWebViewClient(new Links());
         web.addJavascriptInterface(new Page(), "AnimeHubApp");
         web.setBackgroundColor(0xff101114);
         if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
             WebView.setWebContentsDebuggingEnabled(true);  // test builds only: chrome://inspect
         setContentView(fitted(web));
-        if (state != null) web.restoreState(state);
-        else web.loadData("<body style='background:#101114'></body>", "text/html", "utf-8");
+        if (state != null && hub != null) {
+            web.restoreState(state);
+        } else {
+            pendingWebState = state;
+            web.loadData("<body style='background:#101114'></body>", "text/html", "utf-8");
+        }
         if (TermuxBridge.termuxInstalled() && !TermuxBridge.allowed())
             requestPermissions(new String[]{TermuxBridge.PERMISSION}, 1);
-        pairLink(getIntent());
+        Intent launch = getIntent();
+        if (state == null && launch != null
+                && (launch.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+            pairLink(launch);
+        }
         new Thread(this::startHub, "hub-start").start();
     }
 
@@ -83,15 +96,22 @@ public class MainActivity extends Activity {
         Uri u = intent == null ? null : intent.getData();
         if (u == null || !"animehub".equals(u.getScheme()) || !"pair".equals(u.getHost())) return;
         String a = u.getQueryParameter("a"), c = u.getQueryParameter("c");
+        intent.setData(null);
         if (a == null || c == null) return;
         pending = new String[]{a, c};
-        String at = web.getUrl();
-        if (hub != null && at != null && at.startsWith(hub)) handOver();
+        if (onHubPage()) handOver();
+    }
+
+    boolean onHubPage() {
+        String h = hub;
+        if (isDestroyed() || isFinishing() || h == null || web == null) return false;
+        String u = web.getUrl();
+        return u != null && u.startsWith(h);
     }
 
     /** Hand a pending pair link to the page, once its script is there. */
     void handOver() {
-        if (pending == null) return;
+        if (pending == null || web == null || isDestroyed() || isFinishing()) return;
         String js = "(function t(n){if(window.hubPairLink)hubPairLink(" + org.json.JSONObject.quote(pending[0]) + ","
                 + org.json.JSONObject.quote(pending[1]) + ");else if(n<100)setTimeout(function(){t(n+1)},100)})(0)";
         pending = null;
@@ -101,7 +121,11 @@ public class MainActivity extends Activity {
     /** Termux allowed: read its ani-cli now and reload, so the page sees online episodes at once. */
     @Override public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         if (results.length == 0 || results[0] != android.content.pm.PackageManager.PERMISSION_GRANTED) return;
-        if (code == 2) { web.evaluateJavascript("window.hubFilesBack && hubFilesBack()", null); return; }  // Android 8–10
+        if (code == 2) {
+            if (web != null && !isDestroyed() && !isFinishing())
+                web.evaluateJavascript("window.hubFilesBack && hubFilesBack()", null);  // Android 8–10
+            return;
+        }
         new Thread(() -> {
             try {
                 // Give up after 2 min (a first start unpacks the hub first): it didn't start.
@@ -114,7 +138,9 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 Log.e(TAG, "ani-cli check after the permission failed", e);
             }
-            runOnUiThread(() -> web.reload());
+            runOnUiThread(() -> {
+                if (!isDestroyed() && !isFinishing() && web != null) web.reload();
+            });
         }, "termux-allowed").start();
     }
 
@@ -134,19 +160,23 @@ public class MainActivity extends Activity {
         }
 
         @Override public void onPageFinished(WebView v, String url) {
-            if (hub != null && url != null && url.startsWith(hub)) handOver();
+            String h = hub;
+            if (h != null && url != null && url.startsWith(h)) handOver();
         }
 
         @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
             Uri u = req.getUrl();
-            String host = u.getHost() == null ? "" : u.getHost();
-            if (hub != null && u.toString().startsWith(hub)) {
+            String scheme = u.getScheme() == null ? "" : u.getScheme();
+            String host = u.getHost() == null ? "" : u.getHost().toLowerCase(java.util.Locale.ROOT);
+            String h = hub;
+            if (h != null && u.toString().startsWith(h)) {
                 signingIn = false;
                 return false;
             }
-            if ((host.equals("localhost") || host.equals("127.0.0.1")) && u.getPort() == 8787
-                    && u.getPath() != null && u.getPath().startsWith("/auth/") && hub != null) {
-                String back = hub + u.getPath().substring(1)
+            if ("http".equalsIgnoreCase(scheme)
+                    && (host.equals("localhost") || host.equals("127.0.0.1")) && u.getPort() == 8787
+                    && u.getPath() != null && u.getPath().startsWith("/auth/") && h != null) {
+                String back = h + u.getPath().substring(1)
                         + (u.getEncodedQuery() != null ? "?" + u.getEncodedQuery() : "")
                         + (u.getEncodedFragment() != null ? "#" + u.getEncodedFragment() : "");
                 signingIn = false;
@@ -156,9 +186,14 @@ public class MainActivity extends Activity {
             // AniList's and MyAnimeList's sign-in stays here until it comes back,
             // including the login page their sign-in address redirects to at once.
             String path = u.getPath() == null ? "" : u.getPath();
-            boolean account = site(host, "anilist.co") || site(host, "myanimelist.net");
+            boolean account = "https".equalsIgnoreCase(scheme)
+                    && (site(host, "anilist.co") || site(host, "myanimelist.net"));
             if (account && (path.startsWith("/api/v2/oauth") || path.startsWith("/v1/oauth2"))) signingIn = true;
             if (account && signingIn) return false;
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                Log.w(TAG, "blocked non-http external link: " + scheme);
+                return true;
+            }
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, u));
             } catch (Exception e) {
@@ -178,11 +213,31 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        active = this;
         if (fullscreen) applyFullscreen();
         if (askedFiles) {
             askedFiles = false;
-            web.evaluateJavascript("window.hubFilesBack && hubFilesBack()", null);  // keeps the tour's page
+            if (web != null) web.evaluateJavascript("window.hubFilesBack && hubFilesBack()", null);  // keeps the tour's page
         }
+    }
+
+    @Override protected void onPause() {
+        if (active == this) active = null;
+        super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        if (active == this) active = null;
+        if (root != null && web != null) root.removeView(web);
+        if (web != null) {
+            web.stopLoading();
+            web.removeJavascriptInterface("AnimeHubApp");
+            web.setWebViewClient(new WebViewClient());
+            web.destroy();
+            web = null;
+        }
+        root = null;
+        super.onDestroy();
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -195,13 +250,19 @@ public class MainActivity extends Activity {
         /** Your own anime files: Android's "All files access" screen (11+), or the plain read prompt. */
         @JavascriptInterface public void askFiles() {
             runOnUiThread(() -> {
+                if (!onHubPage()) return;
                 if (android.os.Build.VERSION.SDK_INT >= 30) {
                     askedFiles = true;
                     try {
                         startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                                 Uri.parse("package:" + getPackageName())));
                     } catch (Exception e) {
-                        startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                        try {
+                            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                        } catch (Exception e2) {
+                            askedFiles = false;
+                            Log.e(TAG, "cannot open all-files-access settings", e2);
+                        }
                     }
                 } else {
                     requestPermissions(new String[]{"android.permission.READ_EXTERNAL_STORAGE"}, 2);
@@ -212,6 +273,7 @@ public class MainActivity extends Activity {
         /** Ask for the Termux permission when it is missing (Settings or the tour's "Check again"). */
         @JavascriptInterface public void askTermux() {
             runOnUiThread(() -> {
+                if (!onHubPage()) return;
                 if (TermuxBridge.termuxInstalled() && !TermuxBridge.allowed())
                     requestPermissions(new String[]{TermuxBridge.PERMISSION}, 1);
             });
@@ -219,7 +281,10 @@ public class MainActivity extends Activity {
 
         /** Full-screen player: hide or restore Android's status and navigation bars. */
         @JavascriptInterface public void setFullscreen(boolean on) {
-            runOnUiThread(() -> MainActivity.this.setFullscreen(on));
+            runOnUiThread(() -> {
+                if (!onHubPage()) return;
+                MainActivity.this.setFullscreen(on);
+            });
         }
 
         /**
@@ -230,7 +295,10 @@ public class MainActivity extends Activity {
             int o = "landscape".equals(how) ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     : "portrait".equals(how) ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                     : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
-            runOnUiThread(() -> setRequestedOrientation(o));
+            runOnUiThread(() -> {
+                if (!onHubPage()) return;
+                setRequestedOrientation(o);
+            });
         }
     }
 
@@ -279,6 +347,7 @@ public class MainActivity extends Activity {
 
     /** Pass the display cutout insets to the full-screen player's controls without shrinking the video. */
     void pushCutout(int l, int t, int r, int b) {
+        if (web == null || isDestroyed() || isFinishing()) return;
         float d = getResources().getDisplayMetrics().density;
         if (d <= 0) d = 1f;
         int dl = Math.round(l / d), dt = Math.round(t / d), dr = Math.round(r / d), db = Math.round(b / d);
@@ -338,45 +407,84 @@ public class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        web.saveState(out);
+        if (pendingWebState != null) out.putAll(pendingWebState);
+        else if (web != null) web.saveState(out);
     }
 
     @Override public void onBackPressed() {
-        if (web.canGoBack()) web.goBack();  // the page keeps its own history (pushNav)
+        if (web != null && web.canGoBack()) web.goBack();  // the page keeps its own history (pushNav)
         else super.onBackPressed();
+    }
+
+    void showStartError(String detail) {
+        String safe = detail == null ? "" : detail
+                .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        String html = "<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                + "<body style='margin:0;background:#101114;color:#e6e8ec;font:16px/1.5 sans-serif;"
+                + "display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;box-sizing:border-box'>"
+                + "<div style='max-width:420px'>"
+                + "<div style='font-size:20px;font-weight:500;margin-bottom:8px'>AnimeHub couldn't start</div>"
+                + "<div style='color:#9aa1ad;margin-bottom:16px'>Close the app and open it again.</div>"
+                + (safe.isEmpty() ? "" : "<div style='color:#7d8594;font-size:13px;word-break:break-word'>" + safe + "</div>")
+                + "</div></body>";
+        runOnUiThread(() -> {
+            if (isDestroyed() || isFinishing() || web == null) return;
+            web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
+        });
     }
 
     void startHub() {
         try {
+            boolean startedHere = false;
             synchronized (MainActivity.class) {
                 if (hub == null) {
                     File code = unpack();
                     if (!Python.isStarted()) Python.start(new AndroidPlatform(this));
                     int port = Python.getInstance().getModule("animehub_start")
                             .callAttr("run", code.getPath(), getFilesDir().getPath(), KEY).toInt();
-                    hub = "http://127.0.0.1:" + port + "/";
+                    String url = "http://127.0.0.1:" + port + "/";
                     android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
-                    cm.setCookie(hub, "animehub_app=" + KEY + "; Path=/; HttpOnly; SameSite=Strict");
+                    cm.setCookie(url, "animehub_app=" + KEY + "; Path=/; HttpOnly; SameSite=Strict");
                     cm.flush();
+                    hub = url;
+                    startedHere = true;
                 }
             }
             for (int i = 0; i < 400; i++) {
                 if (up()) {
-                    runOnUiThread(() -> { String u = web.getUrl(); if (u == null || !u.startsWith(hub)) web.loadUrl(hub); });
+                    final boolean reload = startedHere;
+                    final String target = hub;
+                    runOnUiThread(() -> {
+                        if (isDestroyed() || isFinishing() || web == null) return;
+                        if (pendingWebState != null) {
+                            web.restoreState(pendingWebState);
+                            pendingWebState = null;
+                        }
+                        String u = web.getUrl();
+                        if (u == null || !u.startsWith(target)) {
+                            web.loadUrl(target);
+                        } else if (reload) {
+                            web.reload();
+                        }
+                    });
                     return;
                 }
                 Thread.sleep(100);
             }
             Log.e(TAG, "the hub did not start within 40 s");
+            showStartError("The local hub did not respond within 40 seconds.");
         } catch (Exception e) {
             Log.e(TAG, "the hub could not start", e);
+            showStartError(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
         }
     }
 
     static boolean up() {
+        String h = hub;
+        if (h == null) return false;
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL(hub).openConnection();
+            c = (HttpURLConnection) new URL(h).openConnection();
             c.setConnectTimeout(300);
             c.setReadTimeout(2000);
             c.setRequestProperty("Cookie", "animehub_app=" + KEY);

@@ -38,6 +38,13 @@ class Reads(unittest.TestCase):
         with mock.patch.object(journal.anilist, "load_anilist_username", return_value=None):
             self.assertEqual(journal.journal()["state"], "none")
 
+    def test_mal_active_does_not_read_paused_anilist(self):
+        with mock.patch.object(journal.anilist, "service", return_value="mal"), \
+             mock.patch.object(journal.anilist, "load_anilist_username", return_value="paused_user"), \
+             mock.patch.object(journal, "_start") as start:
+            self.assertEqual(journal.journal()["state"], "none")
+        start.assert_not_called()
+
     def test_first_read_copies_the_log_then_answers_from_it(self):
         pages = {1: [act(5, 500), act(4, 400)]}
         def request(payload):

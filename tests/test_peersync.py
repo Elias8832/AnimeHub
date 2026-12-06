@@ -101,10 +101,15 @@ class Merge(unittest.TestCase):
         self.assertEqual(peersync.merge_episodes({"1:2": self.B}, {}, {"1:2": self.B}), {"1:2": self.B})
 
     def test_addresses(self):
-        for raw in ("192.168.1.20:8789", " http://192.168.1.20:8789/ ", "HTTP://192.168.1.20:8789"):
+        for raw in ("192.168.1.20:8789", " http://192.168.1.20:8789/ ", "HTTP://192.168.1.20:8789",
+                    "http://192.168.1.20:8789/pair?c=123456"):
             self.assertEqual(peersync.normal_address(raw), "http://192.168.1.20:8789")
-        for raw in ("", "192.168.1.20", "http://:80", 5):
-            with self.assertRaises(peersync.SyncError):
+        self.assertEqual(peersync.normal_address("127.0.0.1:8789"), "http://127.0.0.1:8789")
+        for raw in ("", "192.168.1.20", "http://:80", 5,
+                    "file:///etc/passwd", "ftp://192.168.1.20:21",
+                    "169.254.169.254:80", "http://169.254.169.254:80/",
+                    "[fe80::1]:8789", "0.0.0.0:8789"):
+            with self.assertRaises(peersync.SyncError, msg=str(raw)):
                 peersync.normal_address(raw)
 
     def test_apply_shape_is_checked(self):
@@ -1127,6 +1132,210 @@ class Pairing(unittest.TestCase):
         with self.assertRaises(peersync.SyncError) as e:
             peersync.sync_once()
         self.assertIn("Can't reach the PC", str(e.exception))
+
+    def test_plain_refuses_redirects_and_caps_response_size(self):
+        from http.server import BaseHTTPRequestHandler
+        from animehub import system
+        captured_cookies = []
+
+        class Target(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                captured_cookies.append(self.headers.get("Cookie"))
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+        target_srv = system.http_server_class()(("127.0.0.1", 0), Target)
+        threading.Thread(target=target_srv.serve_forever, daemon=True).start()
+        self.addCleanup(target_srv.server_close)
+        self.addCleanup(target_srv.shutdown)
+        target_url = f"http://127.0.0.1:{target_srv.server_address[1]}/steal"
+
+        class Redirector(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                if self.path == "/redir":
+                    self.send_response(302)
+                    self.send_header("Location", target_url)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if self.path == "/huge":
+                    body = b"x" * 2048
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+
+        redir_srv = system.http_server_class()(("127.0.0.1", 0), Redirector)
+        threading.Thread(target=redir_srv.serve_forever, daemon=True).start()
+        self.addCleanup(redir_srv.server_close)
+        self.addCleanup(redir_srv.shutdown)
+        base = f"http://127.0.0.1:{redir_srv.server_address[1]}"
+
+        with self.assertRaises(OSError):
+            peersync._plain(base + "/redir", None, {"Cookie": "animehub_remote=secret-token"})
+        self.assertEqual(captured_cookies, [])
+
+        with patch.object(peersync, "MAX_SYNC_BYTES", 512):
+            with self.assertRaises(OSError):
+                peersync._plain(base + "/huge", None, {})
+
+
+class SyncValidationAndRaces(unittest.TestCase):
+    def setUp(self):
+        fresh()
+        paired()
+
+    def test_rogue_facts_payload_is_rejected(self):
+        base = {"version": peersync.VERSION, "name": "pc", "episodes": {}, "every_slot": True,
+                "playlists": {"lists": {}, "gone": {}}, "curation": {}}
+        bad_payloads = [
+            {**base, "episodes": {"bad-slot": [True, 0.0, 100.0, None]}},
+            {**base, "episodes": {"5:1": [True, -5.0, 100.0, None]}},
+            {**base, "playlists": {"lists": {"not-a-uid": {"name": "x", "changed": "", "items": []}}, "gone": {}}},
+            {**base, "playlists": {"lists": {"0123456789abcdef": {"name": "x", "changed": "2026-11-12 10:00:00",
+                                                                   "items": [{"ref": "sid:local", "title": "x"}]}}, "gone": {}}},
+            {**base, "curation": {"sid:local": {"updated_at": "2026-11-12 10:00:00", "status": "CURRENT"}}},
+        ]
+        for payload in bad_payloads:
+            with device(APP_DB), patch.object(peersync, "_call", lambda *a, _p=payload: (_p, [])):
+                with self.assertRaises(peersync.SyncError):
+                    peersync.sync_once()
+        with device(APP_DB), database.db() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM curation").fetchone()[0], 0)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM playlists").fetchone()[0], 0)
+
+    def test_forget_during_inflight_sync_aborts_local_writes(self):
+        ep(PC_DB, "stream:5:1", 1, 0, 1420, "2026-11-10 20:00:00")
+
+        def racing_call(address, path, token=None, body=None):
+            res = fake_call(address, path, token, body)
+            if path == "/api/sync/facts":
+                with device(APP_DB):
+                    peersync.forget()
+            return res
+
+        with device(APP_DB), patch.object(peersync, "_call", racing_call):
+            out = peersync.sync_once()
+        self.assertEqual(out, {"pulled": 0, "pushed": 0})
+        self.assertIsNone(row(APP_DB, "stream:5:1"))
+        with device(APP_DB):
+            self.assertIsNone(peersync.peer())
+
+    def test_set_sync_off_during_inflight_apply_aborts_local_writes(self):
+        ep(PC_DB, "stream:5:1", 1, 0, 1420, "2026-11-10 20:00:00")
+        ep(APP_DB, "stream:9:1", 1, 0, 1400, "2026-11-11 08:00:00")
+
+        def racing_call(address, path, token=None, body=None):
+            res = fake_call(address, path, token, body)
+            if path == "/api/sync/apply":
+                with device(APP_DB):
+                    peersync.set_sync(False)
+            return res
+
+        with device(APP_DB), patch.object(peersync, "_call", racing_call):
+            out = peersync.sync_once()
+        self.assertEqual(out, {"pulled": 0, "pushed": 0})
+        self.assertIsNone(row(APP_DB, "stream:5:1"))
+        with device(APP_DB):
+            self.assertFalse(peersync.peer()["sync"])
+            self.assertIsNone(peersync.peer()["snapshot"])
+
+
+class ReviewFixes(unittest.TestCase):
+    """L15: strict keys, the slot cache, the PC poll's lock, the watch's wakes."""
+
+    class Stop(BaseException):
+        pass
+
+    def test_keys_with_a_trailing_newline_are_refused(self):
+        for rx, good in ((peersync.AID_RE, "aid:5"), (peersync.SLOT_RE, "5:1"), (peersync.UID_RE, "0123456789abcdef")):
+            self.assertTrue(rx.match(good))
+            self.assertIsNone(rx.match(good + "\n"), rx.pattern)
+        self.assertTrue(peersync.check_hidden({"hidden": {"5\n": "2026-01-01"}, "shown": {}}))
+        self.assertFalse(peersync.check_hidden({"hidden": {"5": "2026-01-01"}, "shown": {}}))
+        self.assertIsNotNone(peersync.check_apply({"episodes": {"5:1\n": [peersync.EMPTY, peersync.EMPTY]}}))
+        self.assertIsNotNone(peersync.check_apply({"drop_curation": ["aid:5\n"]}))
+
+    def test_slots_are_asked_again_after_a_while(self):
+        peersync.forget_slots()
+        self.addCleanup(peersync.forget_slots)
+        with patch.object(peersync, "_stream_slot", side_effect=["5:1", "6:1"]) as ask:
+            self.assertEqual(peersync.slot_of("stream:5:1"), "5:1")
+            self.assertEqual(peersync.slot_of("stream:5:1"), "5:1")  # remembered
+            self.assertEqual(ask.call_count, 1)
+            with patch.object(peersync.time, "time", return_value=time.time() + peersync.SLOT_TTL + 1):
+                self.assertEqual(peersync.slot_of("stream:5:1"), "6:1")  # a new match
+        self.assertEqual(ask.call_count, 2)
+
+    def test_the_pc_poll_holds_no_lock_while_it_asks(self):
+        held = []
+
+        def call(address, path, token=None, body=None, timeout=None):
+            held.append(peersync._pc_lock.locked())
+            return {"playing": False}, None
+        with patch.object(peersync, "peer", return_value={"address": "http://pc:1", "token": "t"}), \
+                patch.object(peersync, "_call", call):
+            peersync._pc_stale()
+            self.assertEqual(peersync.pc_now(), {"now": None, "paired": True})
+            peersync.pc_now()  # within the second: the same answer, not asked again
+        self.assertEqual(held, [False])
+
+    def test_a_button_during_the_poll_keeps_the_answer_stale(self):
+        def call(address, path, token=None, body=None, timeout=None):
+            peersync._pc_stale()  # pc_control, while the PC is being asked
+            return {"playing": False}, None
+        with patch.object(peersync, "peer", return_value={"address": "http://pc:1", "token": "t"}), \
+                patch.object(peersync, "_call", call):
+            peersync._pc_stale()
+            peersync.pc_now()
+        self.assertEqual(peersync._pc["at"], 0.0)
+
+    def test_going_away_during_a_wait_syncs_nothing(self):
+        soons = []
+        answers = ["b-1", "b-2"]
+
+        def call(address, path, token=None, body=None):
+            if not answers:
+                raise self.Stop()
+            a = answers.pop(0)
+            if a == "b-2":
+                peersync._watch["away"] = True  # the page went to the back meanwhile
+            return {"mark": a}, None
+
+        class Wake:
+            def wait(self, t=None):
+                raise ReviewFixes.Stop()
+
+            def clear(self):
+                pass
+
+            def set(self):
+                pass
+        with patch.dict(peersync._watch, {"away": False, "wake": Wake()}), \
+                patch.object(peersync, "_call", call), patch.object(peersync, "soon", lambda d=None: soons.append(d)), \
+                patch.object(peersync, "peer", lambda: {"address": "http://pc:1", "token": "t"}):
+            with self.assertRaises(self.Stop):
+                peersync.watch()
+        self.assertEqual(soons, [])
+
+    def test_a_wake_that_comes_after_a_timeout_is_kept(self):
+        ev = threading.Event()
+        peersync._nap(ev, 0.01)  # timed out
+        ev.set()
+        peersync._nap(ev, 0.01)  # fired: consumed
+        self.assertFalse(ev.is_set())
+        with patch.object(ev, "wait", side_effect=lambda t: ev.set() or False):
+            peersync._nap(ev, 0.01)  # set just as the wait timed out
+        self.assertTrue(ev.is_set(), "the set() is not lost")
 
 
 if __name__ == "__main__":

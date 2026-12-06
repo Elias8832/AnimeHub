@@ -54,10 +54,13 @@ def outbox_defer(show_id, eps, manual):
     """TODO 59: watched episodes of a folder whose seasons can't be mapped
     to entries yet, kept as one row per folder (media_id 0: no entry known
     yet) until progress.replay_deferred can sync them. Later marks on the
-    same folder join its row."""
+    same folder join its row (per account: Decision 24)."""
     account = anilist.account_id()
     with database.db() as c:
-        for row_id, payload_s in c.execute("SELECT id, payload FROM outbox WHERE media_id=0").fetchall():
+        for row_id, payload_s in c.execute(
+            "SELECT id, payload FROM outbox WHERE media_id=0 AND account_id IS ?",
+            (account,),
+        ).fetchall():
             payload = json.loads(payload_s)
             if payload.get("resync") == show_id:
                 payload["eps"] = sorted(set(payload["eps"]) | set(eps))
@@ -201,6 +204,17 @@ def outbox_flush(limit=20):
         _flush_lock.release()
 
 
+def _save_error(res):
+    """Extract a real error from an anilist_entry_save / anilist_favourite_set
+    return dict, ignoring the intentional MAL-no-favourites answer."""
+    if not isinstance(res, dict) or not res.get("error"):
+        return None
+    msg = str(res["error"])
+    if msg.startswith("MyAnimeList can't change favourites"):
+        return None
+    return msg
+
+
 def _outbox_flush(limit):
     """Send due rows FIFO through the normal write path. Auth failure stops
     the whole pass WITHOUT consuming attempts — the queue goes dormant until
@@ -212,70 +226,95 @@ def _outbox_flush(limit):
         return 0
     if not state.get("connected"):
         return 0
-    with database.db() as c:
-        due = c.execute("SELECT id, media_id, payload, attempts FROM outbox"
-                        " WHERE next_try <= ? ORDER BY id LIMIT ?",
-                        (time.time(), limit)).fetchall()
+    now = time.time()
     sent = 0
     sent_active = 0
+    handled = 0
+    cursor = 0
     account = anilist.account_id()
     remote = None  # the live list, fetched once for the pass's verify rows
-    for row_id, media_id, payload_s, attempts in due:
-        try:
-            payload = json.loads(payload_s)
-        except ValueError as e:
-            outbox_fail(row_id, attempts, "corrupt payload: %s" % e)
-            continue
-        # Decision 24's hard line, mid-flush edition: a row created under a
-        # different account is skipped (held) — auth_finish discards it with
-        # a warning at connect time; it is never sent across accounts.
-        if payload.get("account_id") is not None and \
-                payload["account_id"] != account:
-            other = _paused_for(payload)
-            if other:
-                sent += _flush_paused(row_id, media_id, payload_s, payload, attempts, other)
-            continue
-        if "resync" in payload:
+    stop_active = False
+    while handled < limit:
+        with database.db() as c:
+            due = c.execute("SELECT id, media_id, payload, attempts FROM outbox"
+                            " WHERE next_try <= ? AND id > ? ORDER BY id LIMIT ?",
+                            (now, cursor, limit)).fetchall()
+        if not due:
+            break
+        for row_id, media_id, payload_s, attempts in due:
+            cursor = row_id
+            if handled >= limit:
+                break
             try:
-                settled = progress.replay_deferred(payload)
-            except Exception as e:
-                outbox_fail(row_id, attempts, e, transient=True)
+                payload = json.loads(payload_s)
+            except ValueError as e:
+                outbox_fail(row_id, attempts, "corrupt payload: %s" % e)
+                handled += 1
                 continue
-            if not settled:
-                outbox_fail(row_id, attempts, "seasons not mapped yet", transient=True)
+            # Decision 24's hard line, mid-flush edition: a row created under a
+            # different account is skipped (held) — auth_finish discards it with
+            # a warning at connect time; it is never sent across accounts.
+            # Skipped rows don't count toward `limit` so they cannot starve active rows.
+            if payload.get("account_id") is not None and \
+                    payload["account_id"] != account:
+                other = _paused_for(payload)
+                if other:
+                    sent += _flush_paused(row_id, media_id, payload_s, payload, attempts, other)
+                    handled += 1
                 continue
-            _delete_sent(row_id, payload_s)
-            continue
-        if payload.get("verify"):
-            if remote is None:
+            if stop_active:
+                continue
+            handled += 1
+            if "resync" in payload:
                 try:
-                    data = anilist.anilist_cache_read() or anilist.anilist_user_data(force=True)
+                    settled = progress.replay_deferred(payload)
                 except Exception as e:
-                    outbox_fail(row_id, attempts, "list unreachable: %s" % e, transient=True)
-                    break
-                remote = {e["id"]: e for e in data.get("entries", [])}
-            payload["patch"] = outbox_verify(payload, remote.get(media_id))
-            if payload["patch"] is None:
+                    outbox_fail(row_id, attempts, e, transient=True)
+                    continue
+                if not settled:
+                    outbox_fail(row_id, attempts, "seasons not mapped yet", transient=True)
+                    continue
                 _delete_sent(row_id, payload_s)
                 continue
-        try:
-            if payload.get("patch"):
-                anilist.anilist_entry_save(media_id, payload["patch"])
-            if "favourite" in payload:
-                anilist.anilist_favourite_set(media_id, payload["favourite"])
-        except anilist.AniListTransientError as e:
-            outbox_fail(row_id, attempts, e, transient=True)
+            if payload.get("verify"):
+                if remote is None:
+                    try:
+                        data = anilist.anilist_cache_read() or anilist.anilist_user_data(force=True)
+                    except Exception as e:
+                        outbox_fail(row_id, attempts, "list unreachable: %s" % e, transient=True)
+                        stop_active = True
+                        continue
+                    remote = {e["id"]: e for e in data.get("entries", [])}
+                payload["patch"] = outbox_verify(payload, remote.get(media_id))
+                if payload["patch"] is None:
+                    _delete_sent(row_id, payload_s)
+                    continue
+            try:
+                err = None
+                if payload.get("patch"):
+                    err = _save_error(anilist.anilist_entry_save(media_id, payload["patch"]))
+                if not err and "favourite" in payload:
+                    err = _save_error(anilist.anilist_favourite_set(media_id, payload["favourite"]))
+            except anilist.AniListTransientError as e:
+                outbox_fail(row_id, attempts, e, transient=True)
+                stop_active = True
+                continue
+            except anilist.AniListAuthError:
+                # Dormant (Decision 24): stop active rows, keep attempts untouched,
+                # retry when a valid token exists again.
+                stop_active = True
+                continue
+            except ValueError as e:
+                outbox_fail(row_id, attempts, e)
+                continue
+            if err:
+                outbox_fail(row_id, attempts, err)
+                continue
+            _delete_sent(row_id, payload_s)
+            sent += 1
+            sent_active += 1
+        if len(due) < limit:
             break
-        except anilist.AniListAuthError:
-            # Dormant (Decision 24): stop the pass, keep attempts untouched,
-            # retry when a valid token exists again.
-            break
-        except ValueError as e:
-            outbox_fail(row_id, attempts, e)
-            continue
-        _delete_sent(row_id, payload_s)
-        sent += 1
-        sent_active += 1
     if sent_active:
         anilist.bump_lists_stamp()
     return sent
@@ -302,10 +341,14 @@ def _flush_paused(row_id, media_id, payload_s, payload, attempts, which):
     failure backs this row off without stopping the in-use service's rows."""
     try:
         with anilist.using(which):
+            # Re-verify inside using(which) in case the paused service disconnected mid-flush.
+            if anilist.service() != which or str(anilist.account_id()) != str(payload.get("account_id")):
+                return 0
+            err = None
             if payload.get("patch"):
-                anilist.anilist_entry_save(media_id, payload["patch"])
-            if "favourite" in payload:
-                anilist.anilist_favourite_set(media_id, payload["favourite"])
+                err = _save_error(anilist.anilist_entry_save(media_id, payload["patch"]))
+            if not err and "favourite" in payload:
+                err = _save_error(anilist.anilist_favourite_set(media_id, payload["favourite"]))
     except anilist.AniListTransientError as e:
         outbox_fail(row_id, attempts, e, transient=True)
         return 0
@@ -313,6 +356,9 @@ def _flush_paused(row_id, media_id, payload_s, payload, attempts, which):
         return 0  # dormant until that login works again (Decision 24)
     except ValueError as e:
         outbox_fail(row_id, attempts, e)
+        return 0
+    if err:
+        outbox_fail(row_id, attempts, err)
         return 0
     _delete_sent(row_id, payload_s)
     return 1
@@ -543,7 +589,10 @@ def reconcile_analyze():
         # (old caches carry only that one).
         r_score = (float(e["score100"]) if e.get("score100") is not None
                    else anilist._score_norm(e.get("score"), "POINT_10"))
-        l_score = anilist._score_norm(cur.get("score"), fmt)
+        l_fmt = (cur.get("prefs") or {}).get("score_format") or fmt
+        l_score = anilist._score_norm(cur.get("score"), l_fmt)
+        l_shown = (anilist.score_from100(l_score, fmt) if l_fmt != fmt and l_score is not None
+                   else cur.get("score"))
         status_diff = l_status and r_status and l_status != r_status
         score_diff = l_score is not None and r_score is not None and \
             abs(l_score - r_score) > 0.51
@@ -551,7 +600,7 @@ def reconcile_analyze():
             conflicts.append({
                 "media_id": aid, "show_id": s["id"], "title": label,
                 "remote": {"status": r_status, "score": _user_score(e, fmt)},
-                "local": {"status": l_status, "score": cur.get("score")},
+                "local": {"status": l_status, "score": l_shown},
                 "diff": ("status" if status_diff else "") +
                         ("+score" if status_diff and score_diff else
                          ("score" if score_diff else "")),
@@ -567,11 +616,18 @@ def reconcile_mark_watched():
         return 0
     remote = {e["id"]: e for e in anilist.anilist_user_data().get("entries", [])}
     marked = 0
+    ep_ids = []
     for _, u, e in _listed_units(remote):
         for ids in _behind_anilist(u, e).values():
-            for ep_id in ids:  # the file and the online episode alike
-                progress.set_watched(ep_id, True)
+            ep_ids.extend(ids)  # the file and the online episode alike
             marked += 1
+    if ep_ids:
+        with database.db() as c:
+            c.executemany(
+                "INSERT INTO episodes(id,watched) VALUES(?,1)"
+                " ON CONFLICT(id) DO UPDATE SET watched=1, position=0",
+                [(ep_id,) for ep_id in ep_ids],
+            )
     return marked
 
 
@@ -591,12 +647,13 @@ def outbox_pending_for(media_id):
     return sum(1 for (acc,) in rows if acc is None or str(acc) == str(account))
 
 
-def outbox_raise_progress(media_id, progress):
+def outbox_raise_progress(media_id, progress, rewatch=False):
     """Raise the newest queued row's progress when it is a plain
     progress-only intent (the auto-track/bulk shape) below `progress`.
-    Rows carrying anything else are the user's own edits — left alone.
+    Rows carrying anything else (or a different rewatch mode) are left alone.
     Returns True when a row was raised."""
     account = anilist.account_id()
+    want_rw = bool(rewatch)
     with database.db() as c:
         row = next((r for r in c.execute("SELECT id, payload, account_id FROM outbox WHERE media_id=?"
                                          " ORDER BY id DESC", (media_id,)).fetchall()
@@ -608,7 +665,8 @@ def outbox_raise_progress(media_id, progress):
         except ValueError:
             return False
         patch = payload.get("patch") or {}
-        if set(patch) != {"progress"} or "favourite" in payload \
+        row_rw = bool((payload.get("verify") or {}).get("rewatch")) if isinstance(payload.get("verify"), dict) else False
+        if row_rw != want_rw or set(patch) != {"progress"} or "favourite" in payload \
                 or not isinstance(patch["progress"], int) or patch["progress"] >= progress:
             return False
         payload["patch"] = {"progress": progress}
@@ -663,7 +721,8 @@ def outbox_queue_progress(media_id, progress, verify=None):
     newest plain progress row, else queue the progress as its own row
     (behind the user's own edit, which stays as it is) — unless a waiting
     row already sends this much. True when queued or raised."""
-    if outbox_raise_progress(media_id, progress):
+    want_rw = bool((verify or {}).get("rewatch")) if isinstance(verify, dict) else False
+    if outbox_raise_progress(media_id, progress, rewatch=want_rw):
         return True
     account = anilist.account_id()
     with database.db() as c:
@@ -672,10 +731,12 @@ def outbox_queue_progress(media_id, progress, verify=None):
         if acc is not None and str(acc) != str(account):
             continue
         try:
-            sent = (json.loads(payload_s).get("patch") or {}).get("progress")
+            pl = json.loads(payload_s)
+            sent = (pl.get("patch") or {}).get("progress")
+            row_rw = bool((pl.get("verify") or {}).get("rewatch")) if isinstance(pl.get("verify"), dict) else False
         except (ValueError, AttributeError):
             continue
-        if isinstance(sent, int) and sent >= progress:
+        if row_rw == want_rw and isinstance(sent, int) and sent >= progress:
             return False
     outbox_enqueue(media_id, patch={"progress": progress}, verify=verify)
     return True
@@ -708,6 +769,9 @@ def reconcile_apply(decisions):
                 cpatch["status"] = e["status"]
             if e.get("score") is not None:
                 cpatch["score"] = _user_score(e, fmt)
+                cur_prefs = dict((library.curation_get(ref) or {}).get("prefs") or {})
+                cur_prefs["score_format"] = fmt
+                cpatch["prefs"] = cur_prefs
             if cpatch:
                 library.curation_set(ref, cpatch)
                 applied += 1
@@ -717,7 +781,13 @@ def reconcile_apply(decisions):
             if cur.get("status"):
                 patch["status"] = cur["status"]
             if cur.get("score") is not None:
-                patch["score"] = cur["score"]
+                l_fmt = (cur.get("prefs") or {}).get("score_format") or fmt
+                if l_fmt != fmt:
+                    norm = anilist._score_norm(cur["score"], l_fmt)
+                    converted = anilist.score_from100(norm, fmt) if norm is not None else None
+                    patch["score"] = converted if converted is not None else cur["score"]
+                else:
+                    patch["score"] = cur["score"]
             if patch:
                 outbox_enqueue(media_id, patch=patch)
                 applied += 1

@@ -133,6 +133,105 @@ class TermuxAniCli(Base):
             anicli.anicli_episodes({"query": "frieren", "title": "Not a real title"})
         self.assertIn("no longer finds", str(e.exception))
 
+    def test_readonly_scripts_are_not_sent_back_or_overwritten(self):
+        menu = Path(anicli.anicli_menu_helper())
+        player = Path(prepare.player_script("anicli-mpv-phone.sh", phoneplay.CAPTURE_SH))
+        out = Path(self.termux.tmp) / "capture.txt"
+        menu_before = menu.read_bytes()
+        player_before = player.read_bytes()
+        script, files = android.job_script(
+            ["-q", "1080", "frieren"],
+            {"ANI_CLI_MENU": str(menu), "ANI_CLI_PLAYER": str(player), "HUB_ANICLI_PHONE_OUT": str(out)},
+            want_stdout=False,
+        )
+        self.assertEqual([local for local, _ in files], [str(out)])
+        self.assertNotIn("@@FILE 1-anicli-menu.sh", script)
+        self.assertNotIn("@@FILE 2-anicli-mpv-phone.sh", script)
+        # Even a full run leaves both local scripts untouched.
+        got, msg = phoneplay._run_capture(LINK, "1", "sub")
+        self.assertIsNone(msg)
+        self.assertIsNotNone(got)
+        self.assertEqual(menu.read_bytes(), menu_before)
+        self.assertEqual(player.read_bytes(), player_before)
+
+    def test_invalid_env_keys_skipped_and_file_markers_quoted(self):
+        odd_out = Path(self.termux.tmp) / "$(touch pwned)"
+        script, _ = android.job_script(
+            ["frieren"],
+            {
+                "ANI_CLI_OK": "1",
+                "HUB_ANICLI_BAD;id": "x",
+                "ANI_CLI_BAD=1": "y",
+                "HUB_ANICLI_OUT": str(odd_out),
+            },
+            want_stdout=False,
+        )
+        self.assertIn("export ANI_CLI_OK=1", script)
+        self.assertNotIn("HUB_ANICLI_BAD", script)
+        self.assertNotIn("ANI_CLI_BAD", script)
+        self.assertIn("echo '@@FILE 1-$(touch pwned)'", script)
+
+    def test_parse_job_handles_corrupt_base64(self):
+        code, files, missing = android.parse_job(
+            "@@RC 0\n@@FILE ok\naGVsbG8=\n@@FILE odd\nabc\n@@FILE empty\n\n"
+        )
+        self.assertEqual(code, 0)
+        self.assertFalse(missing)
+        self.assertEqual(files, {"ok": b"hello", "empty": b""})
+
+    def test_finish_uses_unique_temp_file_and_cleans_up_on_error(self):
+        out = Path(self.termux.tmp) / "out.txt"
+        run = object.__new__(android.TermuxRun)
+        run._files = [(str(out), "1-out.txt")]
+        run._out = run._err = b""
+        run._code = 1
+        seen_tmps = []
+        real_replace = android.os.replace
+
+        def spy_replace(src, dst):
+            seen_tmps.append(src)
+            return real_replace(src, dst)
+
+        with mock.patch.object(android.os, "replace", side_effect=spy_replace):
+            run._finish(0, "@@RC 0\n@@FILE 1-out.txt\naGVsbG8=\n", "", "")
+        self.assertEqual(out.read_bytes(), b"hello")
+        self.assertEqual(len(seen_tmps), 1)
+        self.assertNotEqual(seen_tmps[0], str(out) + ".termux")
+        self.assertTrue(seen_tmps[0].endswith(".tmp"))
+        self.assertFalse(Path(seen_tmps[0]).exists())
+
+        with mock.patch.object(android.os, "replace", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                run._finish(0, "@@RC 0\n@@FILE 1-out.txt\naGVsbG8=\n", "", "")
+        self.assertEqual(list(self.termux.tmp.glob("out.txt.*.tmp")), [])
+
+    def test_java_transport_drops_timed_out_request(self):
+        import sys
+        import types
+
+        class FakeBridge:
+            dropped = []
+
+            @classmethod
+            def run(cls, script):
+                return 42
+
+            @classmethod
+            def result(cls, rid):
+                return None
+
+            @classmethod
+            def drop(cls, rid):
+                cls.dropped.append(rid)
+
+        fake_java = types.ModuleType("java")
+        fake_java.jclass = lambda name: FakeBridge
+        with mock.patch.dict(sys.modules, {"java": fake_java}):
+            rc, out, err, msg = android._java_transport("echo hi", 0.05)
+        self.assertEqual(rc, -1)
+        self.assertIn("did not answer", msg)
+        self.assertEqual(FakeBridge.dropped, [42])
+
 
 class TermuxSetup(Base):
     def test_termux_refusing_other_apps_names_the_fix(self):
@@ -319,6 +418,7 @@ class AndroidUpdates(Base):
         handed, job = self.run_apk(b"PK\x03\x04")
         self.assertEqual(handed, [update.apk_path()])
         self.assertEqual(job["state"], "done")
+        self.assertFalse(update.apk_path().exists())
 
     def test_anything_else_is_refused(self):
         handed, job = self.run_apk(b"<html")

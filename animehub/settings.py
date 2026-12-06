@@ -466,9 +466,13 @@ def _sub_font_flags():
     try:
         if not conf.is_file() or conf.read_text(encoding="utf-8") != body:
             conf.parent.mkdir(parents=True, exist_ok=True)
-            tmp = conf.with_suffix(".part")
-            tmp.write_text(body, encoding="utf-8")
-            system.replace(tmp, conf)
+            # A name of its own: two players starting at once never share one.
+            tmp = conf.with_name(f".{conf.name}.{uuid.uuid4().hex}.part")
+            try:
+                tmp.write_text(body, encoding="utf-8")
+                system.replace(tmp, conf)
+            finally:
+                tmp.unlink(missing_ok=True)
     except OSError:
         return []
     spelled = system.space_free_path(conf)

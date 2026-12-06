@@ -259,6 +259,24 @@ class ReconcileAnalyzeTests(unittest.TestCase):
         self.assertEqual(res["facts"], [])
         self.assertEqual(sync.outbox_count(), 0)
 
+    def test_curation_score_format_converts_between_point_100_and_point_10(self):
+        """A score saved under AniList POINT_100 (80) matches MAL POINT_10 (8)
+        without a false conflict, and pushing local 90 converts to 9 on POINT_10."""
+        library.curation_set("aid:11061", {"score": 80, "prefs": {"score_format": "POINT_100"}})
+        res = self.analyze([show_fixture()], [entry_fixture(11061, score=8)])
+        self.assertEqual(res["conflicts"], [])
+
+        library.curation_set("aid:11061", {"score": 90, "prefs": {"score_format": "POINT_100"}})
+        res = self.analyze([show_fixture()], [entry_fixture(11061, score=7)])
+        self.assertEqual(len(res["conflicts"]), 1)
+        self.assertEqual(res["conflicts"][0]["local"]["score"], 9)
+        with patch.object(anilist, "anilist_user_data",
+                          return_value={"entries": [entry_fixture(11061, score=7)], "score_format": "POINT_10"}):
+            sync.reconcile_apply([{"media_id": 11061, "winner": "local"}])
+        with database.db() as c:
+            payload = json.loads(c.execute("SELECT payload FROM outbox ORDER BY id DESC LIMIT 1").fetchone()[0])
+        self.assertEqual(payload["patch"]["score"], 9)
+
     def test_no_pending_marker_means_noop(self):
         sync.reconcile_clear()
         res = self.analyze([show_fixture(watched=tuple(range(1, 13)))],

@@ -9,13 +9,39 @@ from . import util
 from .config import config
 
 
+def _connect(**kw):
+    """A connection with the per-connection settings. WAL is a property of
+    the database file, so init_db sets it once instead of every open."""
+    conn = sqlite3.connect(config.DB, timeout=10, **kw)
+    conn.execute("PRAGMA busy_timeout=10000")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
 @contextmanager
 def db():
-    conn = sqlite3.connect(config.DB, timeout=10)
+    conn = _connect()
     try:
-        conn.execute("PRAGMA journal_mode=WAL")
         with conn:
             yield conn
+    finally:
+        conn.close()
+
+
+@contextmanager
+def write_db():
+    """An explicit BEGIN IMMEDIATE transaction: the write lock is taken up
+    front, so a read-then-write (the migration version check) cannot race
+    another process, and DDL rolls back cleanly on failure."""
+    conn = _connect(isolation_level=None)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield conn
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        conn.execute("COMMIT")
     finally:
         conn.close()
 
@@ -446,14 +472,18 @@ def snapshot_before(target_version):
 
 def init_db():
     config.DB.parent.mkdir(parents=True, exist_ok=True)
-    with db() as c:
-        version = c.execute("PRAGMA user_version").fetchone()[0]
+    conn = _connect(isolation_level=None)
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+    finally:
+        conn.close()
     for target, step in enumerate(MIGRATIONS, start=1):
         if target <= version:
             continue
         if not getattr(step, "noop", False):
             snapshot_before(target)
-        with db() as c:
+        with write_db() as c:
             # Re-check under the write lock: two processes may race startup.
             if c.execute("PRAGMA user_version").fetchone()[0] >= target:
                 continue

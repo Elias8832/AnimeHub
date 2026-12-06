@@ -45,8 +45,10 @@ local cfg = {
 local cfg_locked = false -- true once changed live via script-message
 local user_visible = true
 local native_hidden = false
-local setting_vis = false
+local pending_vis = {} -- FIFO of { val = bool, ts = mp.get_time() } for script-initiated sub-visibility changes
+local VIS_EXPECT_TTL = 0.5
 local ov = nil
+local last_ov_data, last_ov_res_x, last_ov_res_y = nil, nil, nil
 
 -- Parsed ASS header state (from sub-ass-extradata).
 local ass_res_x, ass_res_y = 1280, 720
@@ -193,13 +195,65 @@ local function transform_ass_text(text, anchors, use_dim, base_fs, bright_a, dim
     if anchors == "off" then return text end
     local out = {}
     local cur_fs = base_fs
+    local cur_bright_a = bright_a
+    local cur_dim_a = dim_a
+    local cur_dim = use_dim
     local len = #text
     local i = 1
     local plain_start = 1
 
     local function flush(stop_before)
         if stop_before >= plain_start then
-            out[#out + 1] = transform_plain(text:sub(plain_start, stop_before), anchors, use_dim, cur_fs, bright_a, dim_a)
+            out[#out + 1] = transform_plain(text:sub(plain_start, stop_before), anchors, cur_dim, cur_fs, cur_bright_a, cur_dim_a)
+        end
+    end
+
+    local function scan_block(block)
+        local p = 2 -- skip opening '{'
+        local blen = #block - 1 -- skip closing '}'
+        local paren = 0
+        while p <= blen do
+            local c = block:sub(p, p)
+            if c == "(" then
+                paren = paren + 1
+                p = p + 1
+            elseif c == ")" then
+                if paren > 0 then paren = paren - 1 end
+                p = p + 1
+            elseif c == "\\" and paren == 0 then
+                local rest = block:sub(p + 1, blen)
+                local fs_num = rest:match("^fs(%d+%.?%d*)")
+                if fs_num then
+                    local num = tonumber(fs_num)
+                    if num and num > 0 then cur_fs = math.floor(num + 0.5) end
+                elseif rest:match("^r$") or rest:match("^r[^%a]") or rest:match("^r[A-Za-z0-9_ ]+[\\}]") then
+                    cur_fs = base_fs
+                    cur_bright_a = bright_a
+                    cur_dim_a = dim_a
+                    cur_dim = use_dim
+                else
+                    local hex = rest:match("^alpha&?[Hh](%x%x?)") or rest:match("^1a&?[Hh](%x%x?)")
+                    if hex then
+                        local aval = tonumber(hex, 16) or 0
+                        if aval >= 0xF0 then
+                            -- Transparent inline alpha (e.g. {\alpha&HFF&}): do not emit \1a overrides.
+                            cur_dim = false
+                        else
+                            local a_tag = string.format("&H%02X&", aval)
+                            cur_bright_a = a_tag
+                            cur_dim_a = dim_alpha_tag(a_tag)
+                            cur_dim = use_dim
+                        end
+                    elseif rest:match("^alpha$") or rest:match("^alpha[\\}]") or rest:match("^1a$") or rest:match("^1a[\\}]") then
+                        cur_bright_a = bright_a
+                        cur_dim_a = dim_a
+                        cur_dim = use_dim
+                    end
+                end
+                p = p + 1
+            else
+                p = p + 1
+            end
         end
     end
 
@@ -210,13 +264,7 @@ local function transform_ass_text(text, anchors, use_dim, base_fs, bright_a, dim
             if close then
                 flush(i - 1)
                 local block = text:sub(i, close)
-                if block:find("\\r") then
-                    cur_fs = base_fs
-                end
-                for n in block:gmatch("\\fs(%d+%.?%d*)") do
-                    local num = tonumber(n)
-                    if num and num > 0 then cur_fs = math.floor(num + 0.5) end
-                end
+                scan_block(block)
                 out[#out + 1] = block
                 i = close + 1
                 plain_start = i
@@ -345,9 +393,12 @@ local function style_to_tags(st, scale, force_regular, apply_er, res_y)
         shad = 0
     end
     local line_a1 = (apply_er and cfg.dim and cfg.anchors ~= "off") and dim_alpha_tag(a1) or a1
+    -- Dialogue lines (apply_er=true) get their outer \an\pos wrapper in render(),
+    -- so omit \an here to avoid conflicting alignment tags; signs keep style \an.
+    local an_tag = apply_er and "" or string.format("\\an%d", align)
     local tags = string.format(
-        "\\fn%s\\fs%d\\fsp%.2f\\b%d\\i%d\\c%s\\1a%s\\3c%s\\3a%s\\4c%s\\4a%s\\bord%.2f\\shad%.2f\\an%d",
-        fn, fs, fsp, bold, ital, c1, line_a1, c3, a3, c4, a4, bord, shad, align
+        "\\fn%s\\fs%d\\fsp%.2f\\b%d\\i%d\\c%s\\1a%s\\3c%s\\3a%s\\4c%s\\4a%s\\bord%.2f\\shad%.2f%s",
+        fn, fs, fsp, bold, ital, c1, line_a1, c3, a3, c4, a4, bord, shad, an_tag
     )
     return tags, fs, align, a1, fsp
 end
@@ -517,12 +568,12 @@ end
 
 local function set_native_vis(val)
     if mp.get_property_bool("sub-visibility", true) == val then return end
-    setting_vis = true
+    pending_vis[#pending_vis + 1] = { val = val, ts = mp.get_time() }
     mp.set_property_bool("sub-visibility", val)
-    setting_vis = false
 end
 
 local function clear_overlay()
+    last_ov_data, last_ov_res_x, last_ov_res_y = nil, nil, nil
     if ov then
         ov:remove()
     end
@@ -681,10 +732,15 @@ local function render()
     if not ov then
         ov = mp.create_osd_overlay("ass-events")
     end
+    local data = table.concat(events, "\n")
+    if data == last_ov_data and res_x == last_ov_res_x and res_y == last_ov_res_y then
+        return
+    end
+    last_ov_data, last_ov_res_x, last_ov_res_y = data, res_x, res_y
     ov.res_x = res_x
     ov.res_y = res_y
     ov.z = 0
-    ov.data = table.concat(events, "\n")
+    ov.data = data
     ov:update()
 end
 
@@ -733,7 +789,19 @@ end)
 
 -- Intercept external sub-visibility toggles (e.g. pressing 'v' / 'c') while active.
 mp.observe_property("sub-visibility", "bool", function(_, val)
-    if setting_vis or not native_hidden then return end
+    local now = mp.get_time()
+    while #pending_vis > 0 and now - pending_vis[1].ts > VIS_EXPECT_TTL do
+        table.remove(pending_vis, 1)
+    end
+    if #pending_vis > 0 then
+        for i = 1, #pending_vis do
+            if pending_vis[i].val == val then
+                for _ = 1, i do table.remove(pending_vis, 1) end
+                return
+            end
+        end
+    end
+    if not native_hidden then return end
     if val == true then
         user_visible = not user_visible
         set_native_vis(false)
@@ -743,7 +811,7 @@ mp.observe_property("sub-visibility", "bool", function(_, val)
 end)
 
 local WATCH = {
-    "sub-text/ass-full", "sub-text", "sub-ass-extradata", "sid",
+    "sub-text/ass-full", "sub-ass", "sub-ass-extradata", "sid",
     "current-tracks/sub/codec", "sub-pos", "sub-font", "sub-font-size",
     "sub-bold", "sub-color", "sub-outline-size", "sub-outline-color",
     "sub-blur", "sub-border-style", "sub-back-color", "sub-shadow-offset",
@@ -752,6 +820,14 @@ local WATCH = {
 for _, prop in ipairs(WATCH) do
     mp.observe_property(prop, "string", render)
 end
+-- Fall back to sub-text only when sub-ass is disabled or no subtitle codec is
+-- reported, avoiding a redundant double render on every normal ASS/SRT/VTT cue.
+mp.observe_property("sub-text", "string", function()
+    if mp.get_property_bool("sub-ass", true) and mp.get_property("current-tracks/sub/codec") ~= nil then
+        return
+    end
+    render()
+end)
 
 mp.register_event("shutdown", function()
     clear_overlay()

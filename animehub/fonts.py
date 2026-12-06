@@ -5,14 +5,15 @@ uses is a device preference (localStorage), like the rest of Appearance."""
 
 import base64
 import binascii
+import glob
 import io
 import os
 import re
-import shutil
 import struct
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 
 from . import system
@@ -105,6 +106,8 @@ def _has_letters(f, base, letters="AZaz"):
     codes = [ord(c) for c in letters]
     if fmt == 4:
         length = struct.unpack(">H", f.read(2))[0]
+        if length < 14:
+            return False  # too short to hold even one segment
         data = f.read(length - 4)
         segs = struct.unpack(">H", data[2:4])[0] // 2
         ends = struct.unpack(f">{segs}H", data[10:10 + 2 * segs])
@@ -193,8 +196,11 @@ def _entry(p):
     bold = p.with_name(p.stem + BOLD + p.suffix)
     meta = None
     if p.suffix.lower() in (".ttf", ".otf"):
-        with open(p, "rb") as f:
-            meta = read_meta(f)
+        try:
+            with open(p, "rb") as f:
+                meta = read_meta(f)
+        except OSError:
+            pass  # deleted meanwhile: listed without its details
     out = {"id": p.name, "name": p.stem.replace("_", " "), "url": f"/user-fonts/{p.name}",
            "variable": bool(meta and meta["variable"])}
     if bold.is_file():
@@ -207,8 +213,11 @@ def sub_font_info(fid):
     p = font_path(fid)
     if not p or p.stem.endswith(BOLD) or p.suffix.lower() not in (".ttf", ".otf"):
         return None
-    with open(p, "rb") as f:
-        meta = read_meta(f)
+    try:
+        with open(p, "rb") as f:
+            meta = read_meta(f)
+    except OSError:
+        return None  # deleted meanwhile
     family = ((meta and meta["family"]) or p.stem.replace("_", " ")).replace("\r", " ").replace("\n", " ").strip()
     return (font_dir(), family) if family else None
 
@@ -219,7 +228,8 @@ def all_fonts():
     d = font_dir()
     if d.is_dir():
         for p in d.iterdir():
-            if p.suffix.lstrip(".").lower() in TYPES and p.is_file() and not p.stem.endswith(BOLD):
+            if (p.suffix.lstrip(".").lower() in TYPES and not p.name.startswith(".") and p.is_file()
+                and not p.stem.endswith(BOLD)):
                 out.append(_entry(p))
     return sorted(out, key=lambda f: f["name"].lower())
 
@@ -234,10 +244,19 @@ def _save(stem, ext, data):
         if path.read_bytes() == data:
             return path  # the same file again: keep the one there
         path, n = d / f"{stem}_{n}.{ext}", n + 1
-    tmp = path.with_suffix(".part")
-    tmp.write_bytes(data)
-    system.replace(tmp, path)
+    _write(path, data)
     return path
+
+
+def _write(path, data):
+    """Write through a temporary file of its own, so two saves at once
+    never share one half-written file."""
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.part")
+    try:
+        tmp.write_bytes(data)
+        system.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def import_font(name, data_b64):
@@ -274,7 +293,7 @@ def add_system_font(family):
     if not reg[0]["variable"] and bold[1] != reg[1] and bold[0]["weight"] >= 600 and bold[1].stat().st_size <= MAX_BYTES:
         bpath = path.with_name(path.stem + BOLD + "." + bold[1].suffix.lstrip(".").lower())
         if not bpath.exists():
-            shutil.copyfile(bold[1], bpath)
+            _write(bpath, bold[1].read_bytes())
     return _entry(path)
 
 
@@ -291,6 +310,6 @@ def delete_font(fid):
     p = font_path(fid)
     if not p or p.stem.endswith(BOLD):
         raise FontError("no such font")
-    for b in p.parent.glob(p.stem + BOLD + ".*"):
-        b.unlink()
-    p.unlink()
+    for b in p.parent.glob(glob.escape(p.stem + BOLD) + ".*"):
+        b.unlink(missing_ok=True)
+    p.unlink(missing_ok=True)

@@ -17,7 +17,7 @@
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize">
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|fontScale|density|keyboard|navigation">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -30,7 +30,7 @@
                 <data android:scheme="animehub" android:host="pair" />
             </intent-filter>
         </activity>
-        <service android:name=".TermuxResult" android:exported="false" />
-        <service android:name=".Updater$Result" android:exported="false" />
+        <receiver android:name=".TermuxResult" android:exported="false" />
+        <receiver android:name=".Updater$Result" android:exported="false" />
     </application>
 </manifest>

@@ -9,6 +9,7 @@ Also here: the Start menu shortcut a zip copy gives itself once."""
 
 import subprocess
 import threading
+from http.client import HTTPException
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -129,7 +130,26 @@ def _mark(step, state):
 
 
 def _work(steps):
-    error = None
+    """Runs the steps; whatever happens, the job ends as done or failed
+    (never left "working", which would block every later click)."""
+    error = "Setup stopped unexpectedly."
+    try:
+        error = _steps(steps)
+    except Exception as e:
+        util.log("tools install: %s" % (str(e) or type(e).__name__))
+        with _lock:
+            for s in _job["steps"]:
+                if s["state"] in ("working", "wait"):
+                    s["state"] = "failed"
+                    error = "%s didn't install. %s" % (s["name"], str(e) or type(e).__name__)
+                    break
+    finally:
+        with _lock:
+            _job.update(state="failed" if error else "done", error=error)
+
+
+def _steps(steps):
+    """The steps in order; the error the page shows, or None."""
     try:
         log_path().parent.mkdir(parents=True, exist_ok=True)
         log_path().write_text("", encoding="utf-8")
@@ -149,9 +169,8 @@ def _work(steps):
         _mark(step, "failed")
         error = "%s didn't install.%s" % (NAMES[step], " " + tail if tail else "")
         util.log("tools install: %s" % error)
-        break
-    with _lock:
-        _job.update(state="failed" if error else "done", error=error)
+        return error
+    return None
 
 
 def _shell():
@@ -166,7 +185,7 @@ def _command(step):
     try:
         with urlopen(Request(SCOOP_URL, headers={"User-Agent": "anime-hub/1.0"}), timeout=30) as r:
             raw = r.read(SCOOP_MAX + 1)
-    except OSError:
+    except (OSError, HTTPException):
         raise ValueError("Could not reach scoop.sh. Check the internet connection.")
     if len(raw) > SCOOP_MAX or b"Scoop" not in raw or b"<html" in raw[:300].lower():
         raise ValueError("The download from scoop.sh didn't look like Scoop's installer.")

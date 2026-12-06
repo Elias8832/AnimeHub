@@ -16,16 +16,30 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-ZIP = Path(__file__).resolve().parents[2] / "desktop" / "target" / "AnimeHub-windows-x64.zip"
-NEEDED = ("AnimeHub.exe", "README.txt", "Add to Start menu.cmd", "python/python.exe", "app/hub.py",
-          "app/animehub/server.py", "app/web/index.html", "app/mpv/skip-credits.lua", "app/mpv/player-soft.lua", "app/mpv/player-deck.lua", "app/mpv/player-mouse.lua", "app/mpv/fonts/HankenGrotesk-Regular.ttf", "app/LICENSE")
+REPO = Path(__file__).resolve().parents[2]
+ZIP = REPO / "desktop" / "target" / "AnimeHub-windows-x64.zip"
+NEEDED = ("AnimeHub.exe", "README.txt", "Add to Start menu.cmd", "python/python.exe", "python/LICENSE-python.txt",
+          "app/hub.py", "app/animehub/server.py", "app/web/index.html", "app/LICENSE",
+          "app/mpv/skip-credits.lua", "app/mpv/player-soft.lua", "app/mpv/player-deck.lua", "app/mpv/player-mouse.lua",
+          "app/mpv/player-thumb.lua", "app/mpv/sub-easyread.lua", "app/mpv/LICENSE-thumbfast.txt",
+          "app/web/icons/LICENSE-lucide.txt", "app/web/vendor/LICENSE-hls.js.txt", "app/web/vendor/hls.light.min.js")
+# Every bundled font and its license, as the repo has them (a new font is checked without editing this list).
+NEEDED += tuple(f"app/{p.relative_to(REPO).as_posix()}" for p in sorted((REPO / "mpv" / "fonts").glob("*.ttf")))
+NEEDED += tuple(f"app/{p.relative_to(REPO).as_posix()}" for p in sorted((REPO / "web" / "fonts").glob("OFL-*.txt")))
 ICONS = 3
 
 
 def raw_names(data):
-    """Entry names as stored: zipfile turns "\\" into "/" when it reads them."""
-    names, i = [], 0
-    while (i := data.find(b"PK\x01\x02", i)) >= 0:
+    """Entry names as stored: zipfile turns "\\" into "/" when it reads them.
+    Walks the central directory from where the end record says it starts (a
+    "PK\\1\\2" inside compressed data would fool a scan from byte 0)."""
+    end = data.rfind(b"PK\x05\x06")
+    assert end >= 0, "no end of central directory record"
+    count, dir_size, i = struct.unpack("<HII", data[end + 10:end + 20])
+    assert 0xFFFFFFFF not in (dir_size, i) and count != 0xFFFF, "zip64 archive: not expected here"
+    names = []
+    for _ in range(count):
+        assert data[i:i + 4] == b"PK\x01\x02", f"bad central directory entry at {i}"
         size, extra, comment = struct.unpack("<HHH", data[i + 28:i + 34])
         names.append(data[i + 46:i + 46 + size].decode())
         i += 46 + size + extra + comment

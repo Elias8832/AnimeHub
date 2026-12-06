@@ -30,6 +30,8 @@ PAGE_QUERY = ("query($uid:Int,$page:Int,$before:Int){Page(page:$page,perPage:%d)
 
 _lock = threading.Lock()
 _running = False
+_fail_until = 0.0
+FAIL_COOLDOWN = 60.0
 
 
 def _path():
@@ -117,10 +119,11 @@ def refresh(name):
             log = {"user": name, "uid": uid, "items": [], "media": {}, "complete": False, "ts": 0}
         for page in range(1, NEW_PAGES + 1):
             acts, more = _page(log["uid"], page)
+            valid = sum(1 for a in acts if a and "id" in a and a.get("media"))
             new = merge_page(log, acts)
             if not more:
                 log["complete"] = True
-            if new < len(acts) or not more:
+            if new < valid or not more:
                 break  # reached what we had
         for _ in range(BACK_PAGES):
             if log["complete"] or not log["items"]:
@@ -139,6 +142,8 @@ def refresh(name):
         log["ts"] = time.time()
         _write(log)
     except Exception as e:
+        global _fail_until
+        _fail_until = time.time() + FAIL_COOLDOWN
         util.log("AniList activity not refreshed: %s" % e)
     finally:
         with _lock:
@@ -148,7 +153,7 @@ def refresh(name):
 def _start(name):
     global _running
     with _lock:
-        if _running:
+        if _running or time.time() < _fail_until:
             return
         _running = True
     threading.Thread(target=refresh, args=(name,), daemon=True).start()
@@ -158,6 +163,8 @@ def journal(since=0):
     """GET /api/journal: {state none/loading/ready, complete, syncing, items,
     media}. `items` are the activities from `since` (unix seconds) on,
     newest first; `media` holds each one's show once."""
+    if anilist.service() == "mal":
+        return {"state": "none", "items": [], "media": {}}
     name = anilist.load_anilist_username()
     if name is None:
         return {"state": "none", "items": [], "media": {}}

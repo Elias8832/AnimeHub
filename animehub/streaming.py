@@ -232,7 +232,7 @@ def _count_fits(episodes, m):
         return aired - max(4, aired * 0.1) <= n <= aired + 2
     if m.get("episodes"):
         total = m["episodes"]
-        return abs(n - total) <= max(1, round(total * 0.1))
+        return abs(n - total) <= mapping.extra_episode_slack(total)
     return n > 0
 
 
@@ -608,6 +608,9 @@ def _stream_show(link, rows, extra=None):
                     "watched": bool(r[0]) if r else False, "position": r[1] if r else 0,
                     "duration": r[2] if r else 0, "last_played": r[3] if r else None})
     title = meta.get("title") or link["title"] or link["query"]
+    total = meta.get("episodes")
+    int_count = sum(1 for e in eps if isinstance(e["number"], int) and e["number"] >= 1)
+    cap = total if total and int_count <= total + mapping.extra_episode_slack(total) else None
     return {"id": f"aid:{mid}", "kind": "stream", "path": None, "title": title, "collection": None,
             "poster": library.img_url(meta.get("poster")), "banner": library.img_url(meta.get("banner")),
             "movie": meta.get("format") == "MOVIE" and len(eps) <= 1,
@@ -616,12 +619,14 @@ def _stream_show(link, rows, extra=None):
                      "overview": meta.get("overview"),
                      "format": meta.get("format"), "episodes_meta": None, "episode_thumbs": None},
             # One season that is the release itself, so progress sync and
-            # completion (release_units) count its episodes for it.
+            # completion (release_units) count its episodes for it. Extra
+            # provider episodes within _count_fits' slack remain playable in
+            # `episodes` while `last_ep` caps tracked AniList progress at total.
             "seasons": [{"key": 1, "season": 1, "label": "Episodes", "episodes": eps,
                          "thumbs": meta.get("thumbs"), "titles": meta.get("titles"),
-                         "releases": [{"id": mid, "first_ep": 1, "last_ep": None, "offset": 0,
-                                       "total": meta.get("episodes")}]}],
-            "stream": {"mode": link["mode"], "total": meta.get("episodes"),
+                         "releases": [{"id": mid, "first_ep": 1, "last_ep": cap, "offset": 0,
+                                       "total": total}]}],
+            "stream": {"mode": link["mode"], "total": total,
                        "matched_by": link.get("matched_by"),
                        "stale": time.time() - link["episodes_ts"] > anicli.STREAM_EPISODES_TTL, **(extra or {})}}
 
@@ -793,7 +798,7 @@ def _prepare_key(link, ep_id, mode):
     return (ep_id, mode, anicli.stream_prefs()["quality"], link["query"], link["title"], link["idx"])
 
 
-def player_flags(ep_id, sock, from_start=False, handoff=None):
+def player_flags(ep_id, sock, from_start=False, handoff=None, start=None):
     """mpv's flags for an online episode (on top of ani-cli's own): the
     hub's socket, where it starts, Settings → mpv, the hub's scripts. The
     first one is the socket. seg_max_retry lets FFmpeg's HLS demuxer retry
@@ -801,11 +806,13 @@ def player_flags(ep_id, sock, from_start=False, handoff=None):
     CDN or VPN hiccup (FFmpeg's default is 0)."""
     flags = [f"--input-ipc-server={sock}", "--no-input-terminal",
              "--demuxer-lavf-o-append=seg_max_retry=5",
-             *player.start_args(ep_id, from_start, handoff), *settings.mpv_flags()]
+             *player.start_args(ep_id, from_start, handoff, start=start), *settings.mpv_flags()]
     script = mpv_script_flag()
     if script:
         flags.append(script)
-    return flags + player.easy_read_args(system.space_free_path) + player.design_args(system.space_free_path)
+    return (flags + player.easy_read_args(system.space_free_path)
+            + player.design_args(system.space_free_path)
+            + player.mouse_args(system.space_free_path))
 
 
 def prepare_episode(ep_id, delay=0.0):
@@ -862,7 +869,8 @@ def _archive_prep_stderr(prep, title, code, play_mode):
         pass
 
 
-def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=False, cold=False, handoff=None):
+def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=False, cold=False,
+                 handoff=None, start=None, expected_gen=None):
     """Play an online episode: link the release if nobody has yet, then let
     ani-cli resolve the episode and run mpv in the foreground
     (--exit-after-play) with the hub's IPC socket, resume point and
@@ -873,6 +881,8 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
     skips that, for the retry after one failed. handoff: the player's
     Sub/Dub switch (player._switch) — its own prepared run, the spot
     to start at, and the old player left running until this one plays."""
+    if expected_gen is not None and player.play_gen() != expected_gen:
+        return {"ok": False, "aborted": True}
     player._note_manual_start(ep_id)
     mid = stream_media_id(ep_id)
     token = ep_id.split(":", 2)[2] if mid else ""
@@ -885,8 +895,9 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
     except anicli.AniCliError as e:
         return anicli.error_dict(e, reach_error(str(e)))
     if mode in anicli.STREAM_MODES and mode != link["mode"]:
-        stream_set_mode(mid, mode)
-        link["mode"] = mode
+        if not handoff:
+            stream_set_mode(mid, mode)
+        link = dict(link, mode=mode)
     if token not in link["episodes"] and time.time() - link["episodes_ts"] > 60:
         try:
             stream_refresh(mid)
@@ -901,55 +912,93 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
     sea = next(x for x in s["seasons"] if any(e is ep for e in x["episodes"]))
     label = session_label(sea, ep)
     code = f"E{token}"
-    play_mode = "sub" if sub_once else link["mode"]
-    if handoff and handoff.get("slot") and not cold:
-        prep = handoff.pop("slot")
+    play_mode = "sub" if sub_once else (mode if mode in anicli.STREAM_MODES else link["mode"])
+    if handoff:
+        prep = handoff.pop("slot", None) if not cold else None
     else:
         prep = None if cold else prepare.take(_prepare_key(link, ep_id, play_mode))
     sock = prep["sock"] if prep else player.ipc_socket_path()
-    flags = player_flags(ep_id, sock, from_start, handoff)
+    flags = player_flags(ep_id, sock, from_start, handoff, start=start)
     with database.db() as c:
         # Identity stamp (TODO 25): history stays readable without the link.
         c.execute("INSERT INTO episodes(id,show_id,label) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE"
                   " SET show_id=excluded.show_id, label=excluded.label", (ep_id, s["id"], label))
     errlog = config.DATA / "anicli-stderr.log"
-    with player._launch_lock:
-        with player._active_lock:
-            old = next(iter(player._active.values()), None)
-        if old:
-            player.retire_session(old["proc"], handoff)
-        if prep and not prepare.go(prep, flags):
+
+    def spawn_cold():
+        user_flags = os.environ.get("ANI_CLI_PLAYER_FLAGS", "").strip()
+        env = anicli.anicli_env(link, ANI_CLI_PLAYER="mpv", ANI_CLI_PLAYER_FLAGS=" ".join([*flags, user_flags]).strip(),
+                                ANI_CLI_MODE=play_mode, **player.mpv_env(sock))
+        err, off = None, 0
+        try:
+            err = open(errlog, "ab")
+            err.write(f"\n=== {util.utc_stamp()}  {s['title']} {code} ({play_mode})\n".encode())
+            err.flush()
+            off = err.tell()
+        except OSError:
+            err = None
+        try:
+            return anicli.anicli_spawn(["--exit-after-play", "-e", token, link["query"]], env,
+                                       subprocess.DEVNULL, err or subprocess.DEVNULL), off
+        finally:
+            if err:
+                err.close()
+
+    if prep:
+        # Step 1: retire the old session and claim a generation under _launch_lock,
+        # then release _launch_lock across prepare.go()'s SHOW_WAIT so another click
+        # isn't blocked up to 11.5 s.
+        with player._launch_lock:
+            if expected_gen is not None and player.play_gen() != expected_gen:
+                prepare.end(prep)
+                return {"ok": False, "aborted": True}
+            my_gen = player._bump_play_gen()
+            with player._active_lock:
+                old = next(iter(player._active.values()), None)
+            if old:
+                player.retire_session(old["proc"], handoff)
+        if not prepare.go(prep, flags):
             prepare.end(prep)
             prep = None
             sock = player.ipc_socket_path()
             flags[0] = f"--input-ipc-server={sock}"
-        if prep:
-            proc, errlog, offset = prep["proc"], prep["err"], 0
-        else:
-            user_flags = os.environ.get("ANI_CLI_PLAYER_FLAGS", "").strip()
-            env = anicli.anicli_env(link, ANI_CLI_PLAYER="mpv", ANI_CLI_PLAYER_FLAGS=" ".join([*flags, user_flags]).strip(),
-                                    ANI_CLI_MODE=play_mode, **player.mpv_env(sock))
-            err, offset = None, 0
+        with player._launch_lock:
+            if player.play_gen() != my_gen:
+                if prep:
+                    prepare.end(prep)
+                return {"ok": False, "aborted": True}
+            if prep:
+                proc, errlog, offset = prep["proc"], prep["err"], 0
+            else:
+                try:
+                    proc, offset = spawn_cold()
+                except anicli.AniCliError as e:
+                    return anicli.error_dict(e, friendly_stream_error(str(e), code))
+            with player._active_lock:
+                player._session_error.update(ep_id=None, error=None, ts=0.0)
+                player._active.clear()
+                player._active[ep_id] = {"proc": proc, "ep_id": ep_id, "show_title": s["title"],
+                                         "label": label, "percent": 0, "version": 0, "loading": True,
+                                         "mode": play_mode, "gen": my_gen}
+    else:
+        with player._launch_lock:
+            if expected_gen is not None and player.play_gen() != expected_gen:
+                return {"ok": False, "aborted": True}
+            my_gen = player._bump_play_gen()
+            with player._active_lock:
+                old = next(iter(player._active.values()), None)
+            if old:
+                player.retire_session(old["proc"], handoff)
             try:
-                err = open(errlog, "ab")
-                err.write(f"\n=== {util.utc_stamp()}  {s['title']} {code} ({play_mode})\n".encode())
-                err.flush()
-                offset = err.tell()
-            except OSError:
-                err = None
-            try:
-                proc = anicli.anicli_spawn(["--exit-after-play", "-e", token, link["query"]], env,
-                                    subprocess.DEVNULL, err or subprocess.DEVNULL)
+                proc, offset = spawn_cold()
             except anicli.AniCliError as e:
                 return anicli.error_dict(e, friendly_stream_error(str(e), code))
-            finally:
-                if err:
-                    err.close()
-        with player._active_lock:
-            player._session_error.update(ep_id=None, error=None, ts=0.0)
-            player._active.clear()
-            player._active[ep_id] = {"proc": proc, "ep_id": ep_id, "show_title": s["title"],
-                              "label": label, "percent": 0, "version": 0, "loading": True, "mode": play_mode}
+            with player._active_lock:
+                player._session_error.update(ep_id=None, error=None, ts=0.0)
+                player._active.clear()
+                player._active[ep_id] = {"proc": proc, "ep_id": ep_id, "show_title": s["title"],
+                                         "label": label, "percent": 0, "version": 0, "loading": True,
+                                         "mode": play_mode, "gen": my_gen}
 
     def failure(rc):
         try:
@@ -966,17 +1015,20 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
             return friendly_stream_error(msg, code)
         if play_mode == "dub" and "no sources found for dub" in msg.lower():
             _session_notice.update(msg=f"{code} isn't dubbed yet — playing it subbed.", ts=time.time())
-            r = start_stream(ep_id, sub_once=True, from_start=from_start, handoff=handoff)
+            r = start_stream(ep_id, sub_once=True, from_start=from_start, handoff=handoff,
+                             start=start, expected_gen=my_gen)
             return r.get("error")
         if "invalid anime selection" in msg.lower() and not rematched:
             try:
                 stream_autolink(mid, rematch=True)
             except anicli.AniCliError as e:
                 return str(e)
-            r = start_stream(ep_id, mode, sub_once, rematched=True, from_start=from_start, handoff=handoff)
+            r = start_stream(ep_id, mode, sub_once, rematched=True, from_start=from_start, handoff=handoff,
+                             start=start, expected_gen=my_gen)
             return r.get("error")
         if prep:  # its link may have gone stale: the normal way decides
-            r = start_stream(ep_id, mode, sub_once, rematched, from_start, cold=True, handoff=handoff)
+            r = start_stream(ep_id, mode, sub_once, rematched, from_start, cold=True, handoff=handoff,
+                             start=start, expected_gen=my_gen)
             return r.get("error")
         return friendly_stream_error(msg, code)
 

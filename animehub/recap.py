@@ -9,7 +9,7 @@ the finish date is your list's or your own watch marks', never guessed.
 import datetime
 import json
 
-from . import anilist, database, franchise, library, mapping, pages, settings
+from . import anilist, franchise, library, mapping, pages, settings
 
 # How long after finishing the season before the popup shows, in months.
 AFTER_CHOICES = ("1", "2", "3", "6", "12")

@@ -169,7 +169,8 @@ class Switch(unittest.TestCase):
         slot = {"proc": mock.Mock()}
         with mock.patch.object(streaming, "ready_language", return_value={"slot": slot}), \
                 mock.patch.object(streaming, "start_stream", side_effect=self.takes) as start, \
-                mock.patch.object(player, "_await_takeover") as takeover, \
+                mock.patch.object(player, "_await_takeover", return_value="played") as takeover, \
+                mock.patch.object(streaming, "stream_set_mode") as set_mode, \
                 mock.patch.object(streaming, "relist") as relist:
             player._switch("stream:1:2", self.proc, "/s", "dub")
         handoff = start.call_args.kwargs["handoff"]
@@ -178,7 +179,41 @@ class Switch(unittest.TestCase):
                          (slot, 118.4, True, self.proc))
         self.assertIn(["set_property", "pause", True], self.sent)
         takeover.assert_called_once_with("stream:1:2", self.proc, {"proc": self.proc, "switch": "dub"})
+        set_mode.assert_called_once_with(1, "dub")
         relist.assert_called_once_with(1)
+
+    def test_failed_switch_does_not_persist_mode_or_unpause_already_paused(self):
+        """H13 + pause preservation: when takeover fails ('kept'), mode is NOT
+        persisted, relist is NOT called, and a player that was already paused stays paused."""
+        self.live["pause"] = {"data": True}
+        with mock.patch.object(streaming, "ready_language", return_value={"slot": None}), \
+                mock.patch.object(streaming, "start_stream", return_value={"ok": True}), \
+                mock.patch.object(player, "_await_takeover", return_value="kept"), \
+                mock.patch.object(streaming, "stream_set_mode") as set_mode, \
+                mock.patch.object(streaming, "relist") as relist:
+            player._switch("stream:1:2", self.proc, "/s", "dub")
+        set_mode.assert_not_called()
+        relist.assert_not_called()
+        self.assertNotIn(["set_property", "pause", False], self.sent)
+
+    def test_handoff_start_stream_defers_mode_write_and_skips_prepare_take(self):
+        """H13: start_stream with handoff must not persist stream_set_mode upfront
+        and must not call prepare.take even when handoff['slot'] is None."""
+        link = {"media_id": 1, "query": "Q", "title": "Q", "idx": 1, "mode": "sub",
+                "episodes": ["2"], "episodes_ts": time.time()}
+        ep = {"id": "stream:1:2", "number": 2}
+        show = {"id": "aid:1", "title": "Q", "seasons": [{"label": "Episodes", "episodes": [ep]}]}
+        with mock.patch.object(system, "find_program", return_value="/x/mpv"), \
+                mock.patch.object(streaming, "stream_autolink", return_value=link), \
+                mock.patch("animehub.library.episode_by_id", return_value=(show, ep)), \
+                mock.patch.object(streaming, "stream_set_mode") as set_mode, \
+                mock.patch.object(prepare, "take") as take, \
+                mock.patch.object(anicli, "anicli_spawn", return_value=mock.Mock(hub_pty=None, hub_retired=False)), \
+                mock.patch.object(player, "watch_process"):
+            r = streaming.start_stream("stream:1:2", "dub", handoff={"slot": None, "start": 10.0, "old": self.proc})
+        self.assertTrue(r.get("ok"))
+        set_mode.assert_not_called()
+        take.assert_not_called()
 
     def test_near_the_start_it_starts_at_zero(self):
         self.live["time-pos"] = {"data": 2.0}

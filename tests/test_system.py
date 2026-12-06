@@ -467,5 +467,37 @@ class OpenFolderTests(unittest.TestCase):
         self.assertEqual(popen.call_args[0][0], ["xdg-open", "https://anilist.co/anime/1"])
 
 
+class ReviewFixesL17(unittest.TestCase):
+    def test_windows_device_names_get_a_prefix(self):
+        with patch.object(system, "WINDOWS", True):
+            for title, name in (("CON", "_CON"), ("nul", "_nul"), ("Aux.txt", "_Aux.txt"), ("COM1", "_COM1"),
+                                ("lpt9 ", "_lpt9"), ("Console", "Console"), ("COM10", "COM10"), ("..", "")):
+                self.assertEqual(system.folder_name(title), name, title)
+
+    def test_dot_names_never_mean_a_folder_itself(self):
+        with patch.object(system, "WINDOWS", False):
+            self.assertEqual(system.folder_name("."), "_")
+            self.assertEqual(system.folder_name(".."), "_")
+            self.assertEqual(system.folder_name("..."), "...")
+            self.assertEqual(system.folder_name("CON"), "CON")  # only Windows has device names
+
+    @unittest.skipIf(system.WINDOWS, "POSIX symlinks")
+    def test_space_free_links_keep_same_named_files_apart(self):
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {"XDG_RUNTIME_DIR": d}):
+            a = Path(d) / "My Folder" / "skip.lua"
+            b = Path(d) / "Other Folder" / "skip.lua"
+            c = Path(d) / "plain" / "my file.lua"
+            for p in (a, b, c):
+                p.parent.mkdir()
+                p.write_text(p.parent.name)
+            la, lb, lc = (system.space_free_path(p) for p in (a, b, c))
+            self.assertNotEqual(la, lb)
+            self.assertEqual((Path(la).read_text(), Path(lb).read_text()), ("My Folder", "Other Folder"))
+            self.assertIsNotNone(lc)
+            self.assertFalse(any(ch.isspace() for ch in lc))
+            self.assertTrue(lc.endswith(".lua"))
+            self.assertEqual(Path(lc).read_text(), "plain")
+
+
 if __name__ == "__main__":
     unittest.main()

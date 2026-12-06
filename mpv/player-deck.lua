@@ -392,6 +392,20 @@ local function version_row()
     return { picks = items, title = title }
 end
 
+-- The key Settings → mpv → Keys gave an action, as the menu shows it.
+local KEY_SHOWN = { MBTN_MID = "Middle click", MBTN_BACK = "Back button", MBTN_FORWARD = "Forward button", SPACE = "Space", ENTER = "Enter", TAB = "Tab", BS = "Bksp", DEL = "Del", INS = "Ins",
+    HOME = "Home", END = "End", PGUP = "PgUp", PGDWN = "PgDn", UP = "↑", DOWN = "↓", LEFT = "←", RIGHT = "→",
+    ESC = "Esc", SHARP = "#" }
+local function key_of(action, default)
+    local all = type(info.prefs) == "table" and type(info.prefs.keys) == "table" and info.prefs.keys.all
+    local key = type(all) == "table" and all[action]
+    if type(key) ~= "string" then return default end
+    if key == "" then return nil end
+    local mods, base = key:match("^(.-)([^+]+)$")
+    if key:sub(-1) == "+" then mods, base = key:sub(1, -2), "+" end
+    return (mods or "") .. (KEY_SHOWN[base] or base)
+end
+
 local CONTENT = {
     Playback = function()
         local ahead = mp.get_property_number("demuxer-cache-duration")
@@ -401,7 +415,7 @@ local CONTENT = {
     Video = function()
         return { picks("Shape", "video-aspect-override", { { "Auto", "-1" }, { "16:9", "16:9" }, { "4:3", "4:3" }, { "21:9", "2.35" } }),
             picks("Fill screen", "panscan", { { "Off", "0" }, { "On", "1" } }),
-            { label = "Take a screenshot", key = "s", stay = true, run = function() mp.commandv("screenshot") end } }
+            { label = "Take a screenshot", key = key_of("screenshot", "s"), stay = true, run = function() mp.commandv("screenshot") end } }
     end,
     Audio = function()
         local rows = { { head = "Language" } }
@@ -1243,7 +1257,6 @@ local function side(by)
     elseif m.kind == "context" then
         if by > 0 and r and r.sub then
             m.open, m.child, m.in_child = c.focus, { top = 0, kbd = true }, true
-            m.pending_focus = true
         elseif by < 0 and m.in_child then
             m.in_child, m.open, m.child = false, nil, nil
         end
@@ -1363,20 +1376,6 @@ mp.observe_property("mouse-pos", "native", function(_, m)
     rebind()
     redraw()
 end)
-
--- The key Settings → mpv → Keys gave an action, as the menu shows it.
-local KEY_SHOWN = { MBTN_MID = "Middle click", MBTN_BACK = "Back button", MBTN_FORWARD = "Forward button", SPACE = "Space", ENTER = "Enter", TAB = "Tab", BS = "Bksp", DEL = "Del", INS = "Ins",
-    HOME = "Home", END = "End", PGUP = "PgUp", PGDWN = "PgDn", UP = "↑", DOWN = "↓", LEFT = "←", RIGHT = "→",
-    ESC = "Esc", SHARP = "#" }
-local function key_of(action, default)
-    local all = type(info.prefs) == "table" and type(info.prefs.keys) == "table" and info.prefs.keys.all
-    local key = type(all) == "table" and all[action]
-    if type(key) ~= "string" then return default end
-    if key == "" then return nil end
-    local mods, base = key:match("^(.-)([^+]+)$")
-    if key:sub(-1) == "+" then mods, base = key:sub(1, -2), "+" end
-    return (mods or "") .. (KEY_SHOWN[base] or base)
-end
 
 -- The right-click menu (Settings → Player → Right click, in player-mouse.lua).
 local function context_rows()

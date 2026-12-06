@@ -2,7 +2,8 @@
 #   powershell -ExecutionPolicy Bypass -File desktop\windows\build.ps1
 # Result: AnimeHub-windows-x64.zip, one AnimeHub\ folder with
 #   AnimeHub.exe   the desktop wrapper (window + hub)
-#   python\        Python's official embeddable build - users install no Python
+#   python\        Python's official embeddable build - users install no Python,
+#                  with its license (LICENSE-python.txt, the PSF license)
 #   app\           hub.py, animehub\, web\, mpv\, LICENSE
 #   README.txt     what to install next to it (mpv, Git for Windows, ani-cli)
 #   Add to Start menu.cmd   puts a Start-menu shortcut to AnimeHub.exe
@@ -42,6 +43,8 @@ Expand-Archive $PyZip "$Stage\python"
 # script's folder): add the app folder, relative to python\.
 $Pth = Get-ChildItem "$Stage\python\python*._pth" | Select-Object -First 1
 Add-Content $Pth.FullName "../app" -Encoding Ascii
+# The PSF license travels with the Python it covers (the Android build ships the same file).
+Copy-Item (Join-Path $Repo "android\licenses\LICENSE-python.txt") "$Stage\python\LICENSE-python.txt"
 foreach ($item in "hub.py", "animehub", "web", "mpv", "LICENSE") {
     Copy-Item -Recurse (Join-Path $Repo $item) "$Stage\app\"
 }

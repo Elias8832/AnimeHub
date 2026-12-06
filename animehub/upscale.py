@@ -396,20 +396,23 @@ def _changed(path):
     except OSError:
         return
     # A restored original can carry the upscale's mtime to the second, and
-    # the page only swaps a picture whose ?v= changed.
-    art["changed"][path.name] = v = max(v, int(time.time()), art["changed"].pop(path.name, 0) + 1)
-    while len(art["changed"]) > 200:
-        art["changed"].pop(next(iter(art["changed"])))
-    art["stamp"] += 1
+    # the page only swaps a picture whose ?v= changed. Under _lock: the
+    # worker writes while /api/now reads (never called with _lock held).
+    with _lock:
+        art["changed"][path.name] = max(v, int(time.time()), art["changed"].pop(path.name, 0) + 1)
+        while len(art["changed"]) > 200:
+            art["changed"].pop(next(iter(art["changed"])))
+        art["stamp"] += 1
 
 
 def art_payload():
     """For /api/now: None until a banner changed or one is being upscaled
     (the page then asks a little more often)."""
-    working = status["state"] == "working"
-    if not (art["stamp"] or working):
-        return None
-    return {"stamp": art["stamp"], "changed": dict(art["changed"]), "working": working}
+    with _lock:
+        working = status["state"] == "working"
+        if not (art["stamp"] or working):
+            return None
+        return {"stamp": art["stamp"], "changed": dict(art["changed"]), "working": working}
 _worker = {"thread": None}
 _run_lock = threading.Lock()  # one Upscayl run; switching off waits for it
 

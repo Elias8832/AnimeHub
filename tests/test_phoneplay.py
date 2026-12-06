@@ -254,6 +254,13 @@ class Site(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(MP4[a:b + 1])
             return
+        if path == "/redirect":
+            target = parse_qs(urlparse(self.path).query).get("to", [""])[0]
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         body = SITE.get(path)
         if body is None:
             self.send_error(404)
@@ -431,6 +438,64 @@ class Relay(unittest.TestCase):
         self.assertEqual(self.get(aseg)[2], b"A" * 64)
         self.assertEqual(self.get(vseg)[2], SEG)
 
+    def test_player_args_rejects_non_http_sub_urls(self):
+        got = phoneplay.player_args([
+            "--referrer=" + REF,
+            "--sub-file=file:///etc/passwd",
+            "--sub-file=/etc/shadow",
+            "--sub-file=ftp://s.example/a.srt",
+            "--sub-file=file:///etc/hosts:https://s.example/ok.vtt",
+            "--audio-file=file:///etc/passwd",
+            "https://v.example/x.m3u8",
+        ])
+        self.assertEqual(got["subs"], ["https://s.example/ok.vtt"])
+        self.assertNotIn("audio", got)
+
+    def test_inside_checks_dns_resolution_and_ipv4_mapped_ipv6(self):
+        self.assertTrue(phoneplay._inside("::ffff:127.0.0.1"))
+        self.assertTrue(phoneplay._inside("::ffff:169.254.169.254"))
+        fake_local = [(2, 1, 6, "", ("127.0.0.1", 0))]
+        fake_priv = [(2, 1, 6, "", ("192.168.1.10", 0))]
+        fake_pub = [(2, 1, 6, "", ("93.184.216.34", 0))]
+        with patch.object(phoneplay.socket, "getaddrinfo", return_value=fake_local):
+            self.assertTrue(phoneplay._inside("rebind.example"))
+            self.assertFalse(phoneplay.relay_may_fetch("https://cdn.example/m.m3u8", "https://rebind.example/x"))
+        with patch.object(phoneplay.socket, "getaddrinfo", return_value=fake_priv):
+            self.assertTrue(phoneplay._inside("lan.example"))
+        with patch.object(phoneplay.socket, "getaddrinfo", return_value=fake_pub):
+            self.assertFalse(phoneplay._inside("public.example"))
+        with patch.object(phoneplay.socket, "getaddrinfo", side_effect=OSError("offline")):
+            self.assertFalse(phoneplay._inside("unresolvable.example"))
+
+    def test_relay_and_subtitles_refuse_ssrf_and_unsafe_redirects(self):
+        # Redirect from the streaming site to the hub (different loopback port), link-local, or file:// is refused.
+        hub_url = f"http://127.0.0.1:{self.hub.server_address[1]}/api/settings"
+        for target in (hub_url, "http://169.254.169.254/latest/meta-data/", "file:///etc/passwd", "http://[::1]/x"):
+            redir = f"{self.base}/redirect?to={phoneplay._q(target)}"
+            tok = self.add(redir, [redir])
+            self.assertEqual(self.get(phoneplay.relay_url(tok, redir))[0], 404, target)
+            self.assertEqual(self.get(f"/api/phone/sub/{tok}/0")[0], 404, target)
+
+        # Direct unsafe subtitle/audio/url entries in _links are also refused.
+        tok = "t-unsafe"
+        phoneplay._links[tok] = {
+            "ep_id": "stream:1:1", "url": "https://cdn.example/m.m3u8", "referrer": REF,
+            "audio": "http://127.0.0.1:8787/api/settings",
+            "subs": ["file:///etc/passwd", "http://127.0.0.1:8787/api/settings"],
+            "allowed": {"https://cdn.example/m.m3u8", "http://127.0.0.1:8787/api/settings", "file:///etc/passwd"},
+            "ts": phoneplay.time.time(),
+        }
+        with self.assertRaises(phoneplay.RelayRefused):
+            phoneplay.subtitle(tok, 0)
+        with self.assertRaises(phoneplay.RelayRefused):
+            phoneplay.subtitle(tok, 1)
+        with self.assertRaises(phoneplay.RelayRefused):
+            phoneplay.relay_open(tok, phoneplay.MASTER_KEY)
+        with self.assertRaises(phoneplay.RelayRefused):
+            phoneplay.relay_open(tok, "file:///etc/passwd")
+        with self.assertRaises(phoneplay.RelayRefused):
+            phoneplay.relay_open(tok, "http://127.0.0.1:8787/api/settings")
+
 
 # ani-cli as far as the phone needs it: it hands its player what the real
 # one hands mpv (referrer, subtitle file, link).
@@ -571,3 +636,104 @@ class OnlineSwitch(OnlineStart):
             r = phoneplay.start_online("stream:900:2", "dub", at=95.0, switch=True)
         self.assertEqual(r, {"error": "E2 has no English dub yet."})
         setmode.assert_not_called()
+
+
+# --- the review's Medium/Low fixes (M12) -------------------------------------
+
+class ReviewFixes(unittest.TestCase):
+    def setUp(self):
+        self.show, self.eps = episodes()
+        phoneplay._session.clear()
+        self.addCleanup(phoneplay._session.clear)
+        with database.db() as c:
+            c.execute("DELETE FROM episodes")
+
+    def position(self, ep):
+        with database.db() as c:
+            r = c.execute("SELECT position FROM episodes WHERE id=?", (ep,)).fetchone()
+        return r[0] if r else None
+
+    def test_an_empty_file_has_no_range(self):
+        # "bytes=-10" of 0 bytes was a 206 "bytes 0--1/0".
+        self.assertEqual(phoneplay.byte_range("bytes=-10", 0), "bad")
+        self.assertEqual(phoneplay.byte_range("bytes=0-", 0), "bad")
+        self.assertIsNone(phoneplay.byte_range(None, 0))
+
+    def test_a_tab_that_lost_playback_moves_no_resume_point(self):
+        phoneplay.start(self.eps[0]["id"])
+        phoneplay.report(self.eps[1]["id"], 500.0, 1400.0)  # an old tab, another episode
+        self.assertIn(self.position(self.eps[1]["id"]), (None, 0, 0.0))
+
+    def test_a_late_stop_after_the_end_moves_nothing(self):
+        ep = self.eps[0]["id"]
+        phoneplay.start(ep)
+        phoneplay.report(ep, 1400.0, 1400.0, ended=True)
+        before = self.position(ep)
+        phoneplay.report(ep, 12.0, 1400.0, stop=True)
+        self.assertEqual(self.position(ep), before)
+
+    def test_auto_next_carries_the_aniskip_answer(self):
+        ep = self.eps[0]["id"]
+        phoneplay.start(ep)
+        with patch.object(player, "carry_aniskip") as carry:
+            r = phoneplay.report(ep, 1400.0, 1400.0, ended=True)
+        carry.assert_called_once_with(ep, r["next"]["id"])
+
+    def test_sidecar_subs_in_cp1252_and_utf16_read_cleanly(self):
+        path = library.abs_path(self.eps[0]["rel"])
+        srt = path.with_suffix(".srt")
+        self.addCleanup(srt.unlink, missing_ok=True)
+        for raw in ("1\r\n00:00:01,000 --> 00:00:02,000\r\nCafé Señor\r\n".encode("cp1252"),
+                    "1\n00:00:01,000 --> 00:00:02,000\nCafé Señor\n".encode("utf-16")):
+            srt.write_bytes(raw)
+            self.assertIn("Café Señor", phoneplay.file_subtitle(self.eps[0]["id"], 0, 0))
+
+    def test_folders_an_old_hub_left_behind_are_swept_once(self):
+        stale = config.DATA / "phone" / "left-behind"
+        stale.mkdir(parents=True, exist_ok=True)
+        with patch.object(phoneplay, "_swept", []):
+            phoneplay._sweep_once()
+            self.assertFalse(stale.exists())
+            stale.mkdir(parents=True)
+            phoneplay._sweep_once()  # once per run: a live capture's folder stays
+            self.assertTrue(stale.exists())
+        shutil.rmtree(stale, ignore_errors=True)
+
+
+class RelaySniffs(unittest.TestCase):
+    setUp, get = Relay.setUp, Relay.get  # Relay's site and hub, not its tests
+
+    def test_a_playlist_that_is_really_the_video_streams_whole(self):
+        url = self.base + "/cdn/opaque-mp4"
+        tok = "t-big"
+        phoneplay._links[tok] = {
+            "ep_id": "stream:1:1", "url": self.base + "/x.m3u8", "referrer": REF, "origin": "",
+            "subs": [], "allowed": {url}, "playlists": {url}, "ts": phoneplay.time.time(),
+        }
+        with patch.object(phoneplay, "PLAYLIST_MAX", 8):  # cut off here before
+            st, _, body = self.get(phoneplay.relay_url(tok, url))
+        self.assertEqual((st, body), (200, MP4))
+
+    def test_a_real_playlist_is_still_rewritten(self):
+        url = self.base + "/cdn/opaque-hls"
+        tok = "t-pl"
+        phoneplay._links[tok] = {
+            "ep_id": "stream:1:1", "url": self.base + "/x.m3u8", "referrer": REF, "origin": "",
+            "subs": [], "allowed": {url}, "playlists": {url}, "ts": phoneplay.time.time(),
+        }
+        st, h, body = self.get(phoneplay.relay_url(tok, url))
+        self.assertEqual((st, h["Content-Type"]), (200, "application/vnd.apple.mpegurl"))
+        self.assertIn(b"/api/phone/relay/", body)
+
+
+class OnlineSwitchRelists(unittest.TestCase):
+    setUp = OnlineStart.setUp  # the fake ani-cli, not OnlineStart's tests
+
+    def test_the_picked_language_lists_its_episodes(self):
+        done = threading.Event()
+        with patch.object(streaming, "stream_set_mode"), \
+                patch.object(streaming, "relist", side_effect=lambda mid: done.set()) as relist:
+            r = phoneplay.start_online("stream:900:2", "dub", at=5.0, switch=True)
+            self.assertTrue(r.get("ok"), r)
+            self.assertTrue(done.wait(5))
+        relist.assert_called_once_with(900)

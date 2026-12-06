@@ -60,11 +60,15 @@ def anilist_cache_stale():
     a failed warm-up, a long session without an AniList tab visit, or an
     outage must not silently flip the library into local mode). None only
     when nothing has ever been fetched."""
-    cached = _cache_raw()
-    # The lists belong to the service in use (Decision 75): never another's.
-    if cached and cached.get("user") and (cached.get("service") == "mal") == (service() == "mal"):
-        return cached
-    return None
+    which = service()
+    cached = _cache_raw(which)
+    # The lists belong to the service and account in use (Decision 75): never another's.
+    if not (cached and cached.get("user") and (cached.get("service") == "mal") == (which == "mal")):
+        return None
+    acc = account_id(which)
+    if acc is not None and cached.get("_account_id") is not None and str(cached["_account_id"]) != str(acc):
+        return None
+    return cached
 
 
 def cache_path(which=None):
@@ -593,10 +597,7 @@ def anilist_favourite_set(media_id, want):
         # the heart; a held outbox row with one is answered, not retried.
         return {"error": "MyAnimeList can't change favourites from other apps."}
     forget_entry_state(media_id)  # never decide on a 30 s old flag
-    try:
-        state = anilist_entry_state(media_id)
-    except AniListAuthError as e:
-        return {"error": e.reason}
+    state = anilist_entry_state(media_id)
     if state is None:
         return {"error": "AniList has no such media"}
     if state["is_favourite"] == bool(want):
@@ -614,10 +615,7 @@ def anilist_favourite_set(media_id, want):
         if media_id in ids or not more:
             now = media_id in ids
     forget_entry_state(media_id)
-    try:
-        fresh = anilist_entry_state(media_id)
-    except AniListAuthError as e:
-        return {"error": e.reason}
+    fresh = anilist_entry_state(media_id)
     if fresh and now is not None and fresh["is_favourite"] != now:
         fresh = {**fresh, "is_favourite": now}
         database.cache_put(_state_key(media_id), fresh)
@@ -681,7 +679,10 @@ class _gate:
             if self.f is not None:
                 if kind is None:
                     self.f.text = json.dumps(self.st)
-                self.f.__exit__(kind, *rest)
+                try:
+                    self.f.__exit__(kind, *rest)
+                except OSError:
+                    pass
         finally:
             _al_gate.release()
 
@@ -691,10 +692,11 @@ class quick:
     QUICK_WAIT seconds for a request slot (or a 429's Retry-After), then
     raise AniListTransientError."""
     def __enter__(self):
+        self._prev = getattr(_al_ctx, "deadline", None)
         _al_ctx.deadline = time.time() + QUICK_WAIT
 
     def __exit__(self, *exc):
-        _al_ctx.deadline = None
+        _al_ctx.deadline = self._prev
 
 
 def _anilist_try(limit, now, background=False):
@@ -706,7 +708,9 @@ def _anilist_try(limit, now, background=False):
             st["pause"] = 0.0  # no Retry-After is that long: a clock set back
         if st["pause"] > now:
             return st["pause"] - now
-        if background and now - st["fg"] < FOREGROUND_QUIET:
+        if st["fg"] > now + 60:
+            st["fg"] = 0.0  # a clock set back doesn't block background work
+        if background and 0 <= now - st["fg"] < FOREGROUND_QUIET:
             return FOREGROUND_QUIET - (now - st["fg"]) + 0.05
         if not background:
             st["fg"] = now
@@ -727,20 +731,26 @@ def _anilist_slot():
         wait = _anilist_try(limit, now, background)
         if not wait:
             return
-        if deadline and now + min(wait, 2) > deadline:
+        if deadline and now + wait > deadline:
             raise AniListTransientError("AniList is busy — try again in a moment", status=429, retry_in=wait)
         time.sleep(min(max(wait, 0.05), 2))
 
 
 def _anilist_saw(headers, now):
-    """AniList's own count, after an answer: what it counted beyond this
-    computer's requests holds that many slots for a minute."""
+    """AniList's own count, after an answer: hold only what eats into our
+    remaining headroom (so normal 90/min limits never falsely lock out our
+    28/min cap while degraded 30/min limits still hold external traffic)."""
     try:
-        used = int(headers.get("X-RateLimit-Limit")) - int(headers.get("X-RateLimit-Remaining"))
+        lim = int(headers.get("X-RateLimit-Limit"))
+        rem = int(headers.get("X-RateLimit-Remaining"))
     except (AttributeError, TypeError, ValueError):
         return
+    if lim <= 0 or rem < 0:
+        return
     with _gate() as st:
-        st["ext"] = [max(0, used - sum(1 for t in st["t"] if now - 60 < t <= now)), now]
+        local = sum(1 for t in st["t"] if now - 60 < t <= now)
+        avail = max(0, rem - 2)
+        st["ext"] = [max(0, ANILIST_PER_MIN - avail - local), now]
 
 
 def _anilist_pause(seconds):
@@ -753,8 +763,12 @@ def background_work(fn):
     """Run `fn` as background AniList work: it keeps a reserve free for
     what the user is waiting on."""
     def run(*args, **kwargs):
+        prev = getattr(_al_ctx, "background", False)
         _al_ctx.background = True
-        return fn(*args, **kwargs)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _al_ctx.background = prev
     return run
 
 
@@ -1188,10 +1202,12 @@ def auth_finish(access_token, expires_in=None, require_pending=False):
     from . import settings
     settings.set_setting(ACCOUNT_KEY, "anilist")
     forget_entry_states()
-    cached = _cache_raw("anilist")
-    if cached and (cached.get("service") == "mal" or (cached.get("user") or {}).get("name") != viewer["name"]):
-        # A different account: the cached lists are someone else's.
-        cache_path("anilist").unlink(missing_ok=True)
+    with _list_cache_lock:
+        cached = _cache_raw("anilist")
+        if cached and (cached.get("service") == "mal" or (cached.get("user") or {}).get("name") != viewer["name"]):
+            # A different account: the cached lists are someone else's.
+            cache_path("anilist").unlink(missing_ok=True)
+            _stamps.pop("anilist", None)
     # Reads follow this token's account (load_anilist_username reads
     # user_name from the token file) — no separate binding to maintain.
     # Decision 24: reconnect with the SAME account flushes the held queue
@@ -1281,14 +1297,20 @@ def refresh_user_data(force=False):
         util.log("AniList lists not refreshed: %s" % e)
 
 
-def _list_cache_write(out, which):
+def _list_cache_write(out, which, expected_account=None):
     # Atomic: request threads read this file concurrently, and a torn read
     # would briefly flip the spine into local mode.
     path = cache_path(which)
     ts = time.time()
     with _list_cache_lock:  # list_cache_apply must not write an older copy over this one
+        cur = account_id(which)
+        if expected_account is not None and cur is not None and str(cur) != str(expected_account):
+            return out  # account switched while this fetch was in flight
+        payload = {**out, "_ts": ts}
+        if cur is not None:
+            payload["_account_id"] = cur
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(out | {"_ts": ts}), encoding="utf-8")
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
         system.replace(tmp, path)
     _stamps[which] = ts
     return out
@@ -1300,12 +1322,15 @@ def _list_cache_fresh(which, since=None):
     cached = _cache_raw(which)
     if not cached or (cached.get("service") == "mal") != (which == "mal"):
         return None
+    acc = account_id(which)
+    if acc is not None and cached.get("_account_id") is not None and str(cached["_account_id"]) != str(acc):
+        return None
     entries = cached.get("entries") or []
     if since is None and entries and all("popularity" not in e for e in entries):
         return None
     ts = cached.get("_ts", 0)
     if (ts >= since) if since is not None else (time.time() - ts < 600):
-        return {k: v for k, v in cached.items() if k != "_ts"}
+        return {k: v for k, v in cached.items() if k not in ("_ts", "_account_id")}
     return None
 
 
@@ -1370,9 +1395,10 @@ def anilist_user_data(force=False):
             return cached
         report = _progress(which)
         report("list")
+        expected = account_id(which)
         try:
             out = mal.user_data(report) if which == "mal" else _anilist_lists()
-            return _list_cache_write(out, which)
+            return _list_cache_write(out, which, expected_account=expected)
         finally:
             lists_loading.pop(which, None)
 
