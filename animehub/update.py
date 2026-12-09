@@ -167,12 +167,14 @@ def channel():
 
 def stored():
     """What the last check found, while it is still news: this channel's,
-    and newer than this copy (which it isn't after updating)."""
+    and newer than this copy (which it isn't after updating). Unstable also
+    offers a release made after its newest build (pick_unstable); Stable
+    never offers a build."""
     try:
         found = json.loads(settings.get_setting("update_found") or "null")
     except ValueError:
         return None
-    if not isinstance(found, dict) or found.get("channel", "stable") != channel():
+    if not isinstance(found, dict) or found.get("channel", "stable") not in (channel(), "stable"):
         return None
     if found.get("build") is not None:
         if BUILD is not None:
