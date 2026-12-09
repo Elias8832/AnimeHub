@@ -261,7 +261,7 @@ def stream_match(m):
         try:
             return anicli.anicli_search(q)["results"]
         except anicli.AniCliError as e:
-            failures.append(str(e))
+            failures.append(e)
             return None
 
     def add(q, results):
@@ -302,16 +302,19 @@ def stream_match(m):
         try:
             return anicli.anicli_episodes({"query": c[2], "title": c[3], "idx": c[4]})
         except anicli.AniCliError as e:
-            failures.append(str(e))
+            failures.append(e)
             return None
     with ThreadPoolExecutor(max_workers=4) as pool:
         lists = list(pool.map(episodes_of, top)) if len(top) > 1 else [episodes_of(c) for c in top]
     for (_, _, query, title, idx), episodes in zip(top, lists):
         if episodes is not None and _count_fits(episodes, m):
             return query, title, idx, episodes
+    upgrade_err = next((f for f in failures if getattr(f, "needs_upgrade", False)), None)
+    if upgrade_err is not None:
+        raise upgrade_err
     if not cands and failures and len(failures) == len(tried):
         # Every search failed (offline, site down): that is no verdict.
-        raise anicli.AniCliError(failures[-1])
+        raise anicli.AniCliError(str(failures[-1]))
     return None
 
 
@@ -410,7 +413,7 @@ def stream_autolink(media_id, rematch=False):
             try:
                 found = stream_match(m)
             except anicli.AniCliError as e:
-                raise anicli.AniCliError(friendly_stream_error(str(e)))
+                raise anicli.AniCliError(friendly_stream_error(str(e)), needs_upgrade=e.needs_upgrade)
             if not found:
                 _stream_miss(media_id, True)
                 util.log("no ani-cli match for AniList %s (%s)" % (media_id, release_titles(m)[:2]))

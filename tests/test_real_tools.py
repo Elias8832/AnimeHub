@@ -290,6 +290,32 @@ class RealDisk(unittest.TestCase):
         dirs = [os.path.normcase(d.rstrip("\\")) for d in system.stored_path_dirs()]
         self.assertIn(os.path.normcase(os.path.join(os.environ["SystemRoot"], "System32")), dirs)
 
+    def test_outdated_ani_cli_on_unlinked_play_signals_upgrade(self):
+        """TODO 307: playing an unlinked online show with an outdated ani-cli
+        (5.1.0 < 5.2) keeps needs_upgrade=True through stream_match and
+        stream_autolink so /api/play returns anicli_update=True."""
+        base = Path(tempfile.mkdtemp(dir=support.TMP))
+        script = base / "ani-cli"
+        script.write_bytes(STAND_IN.replace(b'version_number="5.2.0"', b'version_number="5.1.0"'))
+        script.chmod(0o755)
+        apply_config(dict(CONFIG, library_root=base / "lib", data_dir=base / "data"))
+        self.addCleanup(apply_config, CONFIG)
+        config.DATA.mkdir(parents=True)
+        (base / "lib").mkdir()
+        database.init_db()
+        anicli._anicli_versions.clear()
+        anicli._anicli_checks.clear()
+        self.addCleanup(anicli._anicli_versions.clear)
+        self.addCleanup(anicli._anicli_checks.clear)
+        meta = {"id": 900099, "title": {"english": "Frieren", "romaji": "Sousou no Frieren"},
+                "synonyms": [], "episodes": 28, "status": "FINISHED"}
+        with mock.patch.object(anicli, "anicli_path", return_value=str(script)), \
+                mock.patch.object(system, "find_program", return_value="mpv"), \
+                mock.patch.object(streaming, "release_meta", return_value=meta):
+            res = streaming.start_stream("stream:900099:1")
+        self.assertTrue(res.get("anicli_update"), res)
+        self.assertIn("5.1.0", res.get("error") or "")
+
 
 @unittest.skipUnless(os.environ.get("ANIME_HUB_REAL_TOOLS"), "set ANIME_HUB_REAL_TOOLS=1 to play for real")
 class RealPlayerScripts(unittest.TestCase):

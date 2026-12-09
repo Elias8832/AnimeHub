@@ -197,6 +197,8 @@ GPL-3.0. See [LICENSE](LICENSE).
 
 ![Library](docs/screenshots/library.png)
 
+![Browse](docs/screenshots/browse.png)
+
 ![Playlists](docs/screenshots/playlists.png)
 
 ![The Android app](docs/screenshots/android.png)
