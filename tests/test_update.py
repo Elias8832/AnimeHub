@@ -145,6 +145,20 @@ class Channels(unittest.TestCase):
         with mock.patch.object(update, "BUILD", {"number": 12, "commit": "x"}):
             self.assertIsNone(update.stored())  # this copy is that build now
 
+    def test_unstable_can_install_a_release_made_after_its_build(self):
+        # v0.6 came out after Unstable build 489: "v0.6 is out" showed, but
+        # no Install button, because the release counted as Stable's only.
+        settings.set_setting("update_channel", "unstable")
+        rels = [stable("v0.5", "2026-11-10T09:00:00Z", APP), rolling(12, "2026-11-09T10:00:00Z", APP)]
+        with mock.patch.object(update, "urlopen", return_value=Reply(json.dumps(rels).encode())), \
+                mock.patch.object(update, "kind", return_value="appimage"), \
+                mock.patch.object(update, "VERSION", "0.4"), mock.patch.object(update, "BUILD", {"number": 12, "commit": "x"}):
+            self.assertEqual(update.check()["found"]["label"], "v0.5")
+            self.assertEqual(update.stored()["label"], "v0.5")
+            self.assertTrue(update.payload()["installable"])
+        with mock.patch.object(update, "VERSION", "0.5"):
+            self.assertIsNone(update.stored())  # this copy is that release now
+
     def test_check_reads_the_channel(self):
         settings.set_setting("update_channel", "unstable")
         body = json.dumps([rolling(12, "2026-11-09T10:00:00Z")]).encode()
