@@ -188,9 +188,7 @@ local function is_network()
     return path:match("^https?://") ~= nil
 end
 
-local function find_cache_range(t)
-    local c = props["demuxer-cache-state"]
-    if type(c) ~= "table" then c = mp.get_property_native("demuxer-cache-state") end
+local function match_cache_range(c, t)
     local ranges = type(c) == "table" and c["seekable-ranges"]
     if type(ranges) ~= "table" then return nil end
     local dur = props["duration"] or 0
@@ -204,6 +202,14 @@ local function find_cache_range(t)
         end
     end
     return nil
+end
+
+local function find_cache_range(t)
+    local hit = match_cache_range(props["demuxer-cache-state"], t)
+    if hit then return hit end
+    local live = mp.get_property_native("demuxer-cache-state")
+    if type(live) == "table" then props["demuxer-cache-state"] = live end
+    return match_cache_range(live, t)
 end
 
 local function index_disk_cache(dir)
@@ -390,6 +396,7 @@ local quitting = false
 local loaded = false
 local queued = nil
 local awaiting_seek = false
+local missing_cmd = 0
 
 local function move_file(from, to)
     if IS_WIN then os.remove(to) end
@@ -421,17 +428,18 @@ local function run_queued()
     end
 end
 
-local function emit_frame(retry)
+local function emit_frame(retries)
     if quitting or cur_dest == "" or awaiting_seek then return end
     if mp.get_property_bool("seeking", false) then return end
     local fi = utils.file_info(OUT)
-    if fi and fi.size == BYTES then
-        if move_file(OUT, cur_dest) then
-            write_done(string.format("%d\t%d\t%s\n", cur_seq, cur_bucket, cur_dest))
-            cur_dest = ""
-        end
-    elseif retry then
-        mp.add_timeout(0.03, function() emit_frame(false) end)
+    if fi and fi.size == BYTES and move_file(OUT, cur_dest) then
+        write_done(string.format("%d\t%d\t%s\n", cur_seq, cur_bucket, cur_dest))
+        cur_dest = ""
+        return
+    end
+    local left = type(retries) == "number" and retries or (retries and 5 or 0)
+    if left > 0 then
+        mp.add_timeout(0.03, function() emit_frame(left - 1) end)
     end
 end
 
@@ -439,10 +447,14 @@ local function check_cmd()
     if quitting then return end
     local fi = utils.file_info(CMD)
     if not fi then
-        quitting = true
-        mp.command("quit")
+        missing_cmd = missing_cmd + 1
+        if missing_cmd >= 10 then
+            quitting = true
+            mp.command("quit")
+        end
         return
     end
+    missing_cmd = 0
     local f = io.open(CMD, "rb")
     if not f then return end
     local raw = f:read("*a")
