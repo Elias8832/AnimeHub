@@ -760,8 +760,61 @@ class Polish(unittest.TestCase):
         self.assertNotIn("Reset progress", [r["label"] for r in out["rewatchPending"]])
 
     def test_downloads_list(self):
-        self.assertIn('j.status === "queued" ? "waiting · next in line"', APP)
-        self.assertIn('data-a="dlclear">clear finished</button>', APP)
+        # TODO 312 / Decision 116: the pop-up keeps Clear finished, adds Retry and Play
+        self.assertIn('<button class="dqa" data-a="dlclear">Clear finished</button>', APP)
+        self.assertIn('data-a="dlretry"', APP)
+        self.assertIn('data-a="dlplay"', APP)
+        self.assertNotIn('data-a="dlopen"', APP)
+        # the running numbers are patched in place, not rebuilt every poll
+        self.assertIn('.replaceAll("@DW@", dn.w).replaceAll("@DN@", dn.n).replaceAll("@DM@", esc(dn.m))', APP)
+        # a finished download plays its own file, not the online copy
+        play = APP[APP.index("  dlplay: (v) => {"):APP.index("  dlretry:")]
+        self.assertIn("eps.find((x) => !streamEp(x)) || eps[0]", play)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_downloads_popup_rows(self):
+        code = APP[APP.index("const dlKey = "):APP.index("/* What changed since the last paint")]
+        stub = """
+const S = { data: { stream_ready: true, spine: { entries: [{ id: 1, title: "Air", banner: "b1", poster: "p1", color: "#50aee4" }, { id: 2, title: "Film", format: "MOVIE" }, { id: 3, title: "Old" }] } } };
+let JOBS = [];
+const dlJobs = () => JOBS, dlWhere = () => "local", esc = (x) => String(x), ico = (n, c) => `<i class="${c || n}"></i>`, cssUrl = (u) => `url(${u})`;
+const showById = () => null, allShows = () => [], colorOfId = () => null, accentGet = () => "follow", hexAccent = (c) => c && "hsl(1 2% 3%)", mq = () => false;
+"""
+        run = """
+const j = (id, mid, token, status, extra = {}) => ({ id, media_id: mid, token, status, show: ["", "Air", "Film", "Old"][mid], percent: 0, ...extra });
+const out = {};
+JOBS = [j(1, 3, "2", "done"), j(2, 2, "1", "failed", { error: "No links" }), j(3, 1, "3", "running", { percent: 46.6, size: "412 MiB", eta: "02:13" }), j(4, 1, "4", "queued"), j(5, 1, "5", "cancelled"), j(6, 3, "1", "done")];
+out.busy = dlPop(); out.nums = dlNums(dlView().lead);
+JOBS = [j(1, 2, "1", "failed", { error: "No links" }), j(2, 2, "1", "queued")];
+out.retried = dlView().list.map((x) => x.id);
+JOBS = [j(1, 3, "2", "done")]; out.allDone = dlPop();
+JOBS = []; out.empty = dlPop();
+console.log(JSON.stringify(out));
+"""
+        out = node_js(stub + code + run)
+        busy = out["busy"]
+        # the running one is the head, never a row too
+        self.assertIn('<span class="dqc">Now · Episode 3</span><h3>Air</h3>', busy)
+        self.assertNotIn('data-k="1:3"></div>', busy)
+        self.assertEqual(busy.count('class="dqr'), 4)
+        # cancelled ones are gone; shows still downloading come first, then the newest finished
+        self.assertNotIn("Episode 5", busy)
+        self.assertLess(busy.index('data-g="1"'), busy.index('data-g="3"'))
+        self.assertLess(busy.index('data-g="3"'), busy.index('data-g="2"'))  # Old finished last (job 6)
+        self.assertIn('data-a="dlretry" data-v="2:1"', busy)
+        self.assertIn('<small class="why">No links</small>', busy)
+        self.assertIn('>Movie<', busy)  # a film's one episode
+        self.assertIn('data-a="dlplay" data-v="3:2"', busy)
+        self.assertIn("<small>2 episodes</small>", busy)
+        self.assertIn('style="--acc:hsl(1 2% 3%)"', busy)  # the running show's colour
+        self.assertEqual(out["nums"], {"w": 46.6, "n": 46, "m": "412 MiB · 02:13 left"})
+        # a retry replaces its failure: one row per episode
+        self.assertEqual(out["retried"], [2])
+        # nothing running: the big title; nothing at all: say so
+        self.assertIn("<h2>Downloads</h2>", out["allDone"])
+        self.assertIn('data-a="dlclear"', out["allDone"])
+        self.assertIn("Nothing downloading.", out["empty"])
+        self.assertNotIn('data-a="dlclear"', out["empty"])
 
     def test_journal(self):
         # built on AniList activity when connected (what you watched anywhere), else this device
@@ -798,7 +851,7 @@ class Polish(unittest.TestCase):
         and reduceMotion() leave it alone."""
         import re
         blocks = re.findall(r"@media \(prefers-reduced-motion:reduce\)\{(.*?)\}\}", CSS)
-        self.assertEqual(len(blocks), 7)
+        self.assertEqual(len(blocks), 8)
         for block in blocks:
             for rule in block.split("}"):
                 for sel in rule.split("{")[0].split(","):
@@ -1989,7 +2042,7 @@ const api = (url, body) => new Promise((res) => pend.push(() => res({ v: body.v 
         clear = APP[APP.index("  dlclear: () => {"):APP.index("  tipgo:")]
         self.assertLess(clear.index("if (!r || r.error) return toast("), clear.index("S.pcDl = S.pcDl.filter(keep)"))
         self.assertNotIn(".catch(() => {})", clear)
-        cancel = APP[APP.index("  dlcancel: (v) => {"):APP.index("  dlclear:")]
+        cancel = APP[APP.index("  dlcancel: (v, t) => {"):APP.index("  dlclear:")]
         self.assertIn('if (r?.error) toast(r.error, "err");', cancel)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")

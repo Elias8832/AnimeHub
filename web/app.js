@@ -6019,22 +6019,103 @@ function srPreview(i) {
 /* AniList's catalog search needs no account: offered in AniList mode, and to
    anyone with ani-cli (finding something to stream). */
 const alSearchable = () => aniMode() || !!S.data?.stream_ready;
-/* Downloads (status line, Decision 38 mockup): art · "Show · E09" · what is
-   happening (online → disk · size · time left) · bar · cancel, or open when done. */
+/* Downloads (TODO 312, Decision 116): the pop-up grows out of the status
+   line's chip. The running episode is its head (poster, show, a bar under
+   the title, the percent big); everything else sits under its show as
+   Settings-style rows. One row per episode: a retry replaces its failure.
+   The running numbers are @D…@ marks that paintNav patches in place, so a
+   poll never rebuilds the pop-up (bars glide, nothing flickers). */
+const dlKey = (j) => `${j.media_id}:${j.token}`;
+const dlLive = (j) => j.status === "running" || j.status === "queued";
+const dlGone = new Set(); // cancelled here: hidden before the hub says so
+let dlHold = 0, dlHoldT = 0; // while a row slides off, polls only patch numbers
+function dlView() {
+  const jobs = dlJobs(), one = new Map();
+  for (const id of dlGone) { const j = jobs.find((x) => x.id === id); if (!j || !dlLive(j)) dlGone.delete(id); }
+  for (const j of jobs) {
+    if (j.status === "cancelled" || dlGone.has(j.id) || (S.dlClearing && !dlLive(j))) continue;
+    one.delete(dlKey(j)); one.set(dlKey(j), j); // the newest job per episode
+  }
+  const list = [...one.values()];
+  return { list, lead: list.find((j) => j.status === "running") || list.find((j) => j.status === "queued") || null };
+}
+function dlShow(mid) {
+  const e = S.data?.spine?.entries?.find((x) => x.id === mid);
+  const s = e?.local_show_id ? showById(e.local_show_id) : allShows().find((x) => String(x.meta?.anilist_id) === String(mid));
+  return { art: e?.banner || s?.banner || e?.poster || s?.poster || null, poster: e?.poster || s?.poster || null, movie: (e?.format || s?.meta?.format) === "MOVIE", color: e?.color || colorOfId(mid) };
+}
+const dlEp = (j, movie) => (movie ? "Movie" : `Episode ${j.token}`);
+/* The numbers of the running one, for the @D…@ marks. */
+function dlNums(lead) {
+  const run = lead?.status === "running", p = run ? Math.max(0, Math.min(100, lead.percent || 0)) : 0;
+  return { w: p, n: Math.floor(p), m: run ? [lead.size, lead.eta ? lead.eta + " left" : null].filter(Boolean).join(" · ") || "Starting" : "Starting" };
+}
+function dlRow(j, movie) {
+  const k = esc(dlKey(j)), ep = dlEp(j, movie);
+  const end = j.status === "queued" ? `<span class="dqv">Waiting</span><button class="dqx" aria-label="Cancel ${esc(ep)}" title="Cancel" data-a="dlcancel" data-v="${j.id}">${ico("close")}</button>`
+    : j.status === "failed" ? `<button class="dqa" data-a="dlretry" data-v="${k}">Retry</button>`
+    : `${ico("check", "dqt")}<button class="dqa pri" data-a="dlplay" data-v="${k}">Play</button>`;
+  return `<div class="dqr ${j.status}" data-k="${k}"><span class="dqn"><span>${ep}${j.status === "done" && j.size ? `<small>${esc(j.size)}</small>` : ""}</span>${j.status === "failed" ? `<small class="why">${esc(j.error || "Didn't finish")}</small>` : ""}</span><span class="dqe">${end}</span></div>`;
+}
 function dlPop() {
-  const pc = dlWhere() === "pc", list = dlJobs();
-  const rows = list.slice().reverse().map((j) => {
-    const live = j.status === "running" || j.status === "queued", e = S.data?.spine?.entries?.find((x) => x.id === j.media_id);
-    const art = e?.banner || e?.poster, ep = /^\d+$/.test(j.token) ? "E" + String(j.token).padStart(2, "0") : "E" + j.token;
-    const meta = j.status === "running" ? [pc ? "online → pc" : "online → disk", j.size, j.eta ? j.eta + " left" : `${Math.floor(j.percent)}%`].filter(Boolean).join(" · ")
-      : j.status === "queued" ? "waiting · next in line" : j.status === "done" ? (pc ? "✓ done · added on the PC" : "✓ done · added to your library") : j.status === "failed" ? "failed" + (j.error ? " — " + j.error : "") : "cancelled";
-    return `<div class="dlj ${j.status}"><span class="dlth"${art ? ` style="background-image:${esc(cssUrl(art))}"` : ""}></span><div class="dlj-t"><b>${esc(j.show)} · ${esc(ep)}</b><small>${esc(meta)}</small>
-      ${live ? `<div class="bar"><i style="width:${j.percent || 0}%"></i></div>` : ""}</div>${live ? `<button class="dlc" aria-label="Cancel download" title="Cancel" data-a="dlcancel" data-v="${j.id}">${ico("close")}</button>`
-      : j.status === "done" ? `<button class="dlc" aria-label="Open ${esc(j.show)}" title="Open" data-a="dlopen" data-v="${j.media_id}">${ico("play")}</button>` : ""}</div>`;
-  }).join("");
-  const over = list.some((j) => j.status !== "running" && j.status !== "queued");
-  return `<div class="pop dl"><div class="dlh"><span>${pc ? "downloads · pc" : "downloads"}</span>${over ? '<button class="link-btn" data-a="dlclear">clear finished</button>' : ""}</div>${rows ? `<div class="dlist">${rows}</div>` : '<p class="dl-empty">Nothing downloading.</p>'}
-    ${pc || S.data?.stream_ready ? "" : '<p class="dl-empty">Install ani-cli to download episodes.</p>'}</div>`;
+  const pc = dlWhere() === "pc", { list, lead } = dlView();
+  const fin = list.some((j) => !dlLive(j)), d = lead && dlShow(lead.media_id);
+  const acc = d && accentGet() === "follow" ? hexAccent(d.color) : null;
+  let h = lead ? `<div class="dqh" data-k="${esc(dlKey(lead))}"${d.art ? ` style="--art:${esc(cssUrl(d.art))}"` : ""}><span class="dqp"${d.poster || d.art ? ` style="background-image:${esc(cssUrl(d.poster || d.art))}"` : ""}></span>
+      <div class="dqi"><span class="dqc">${pc ? "On the PC" : "Now"} · ${dlEp(lead, d.movie)}</span><h3${(lead.show || "").length > 26 ? ' class="long"' : ""}>${esc(lead.show || "")}</h3><div class="dqb"><i style="width:@DW@%"></i></div>
+      <div class="dqm"><span class="dqmt">@DM@</span><button class="dqa" data-a="dlcancel" data-v="${lead.id}">Cancel</button></div></div><b class="dqpc" aria-hidden="true">@DN@<small>%</small></b></div>`
+    : `<div class="dqhd"><h2>Downloads</h2>${pc ? "<span>on the PC</span>" : ""}</div>`;
+  const rest = list.filter((j) => j !== lead), mids = [];
+  for (const j of rest) if (!mids.includes(j.media_id)) mids.push(j.media_id);
+  /* Shows still downloading first, in queue order; then the newest finished. */
+  const ids = (m) => rest.filter((j) => j.media_id === m).map((j) => j.id), live = (m) => rest.some((j) => j.media_id === m && dlLive(j));
+  mids.sort((a, b) => live(b) - live(a) || (live(a) ? Math.min(...ids(a)) - Math.min(...ids(b)) : Math.max(...ids(b)) - Math.max(...ids(a))));
+  if (rest.length) h += `<div class="dqs">${mids.map((m) => {
+    const js = rest.filter((j) => j.media_id === m).sort((a, b) => parseFloat(a.token) - parseFloat(b.token)), sd = dlShow(m);
+    return `<div class="dqg" data-g="${m}"><div class="dqgh"><span class="dqth"${sd.art ? ` style="background-image:${esc(cssUrl(sd.art))}"` : ""}></span><b>${esc(js[0].show || "")}</b>${js.length > 1 ? `<small>${js.length} episodes</small>` : ""}</div>${js.map((j) => dlRow(j, sd.movie)).join("")}</div>`;
+  }).join("")}</div>`;
+  else if (!lead) h += `<p class="dqempty">${pc || S.data?.stream_ready ? `Nothing downloading.${mq("(pointer:coarse)") ? "" : `<small>Press <kbd class="kb">D</kbd> on a show page.</small>`}` : "Install ani-cli to download episodes."}</p>`;
+  if (fin) h += `<div class="dqf"><button class="dqa" data-a="dlclear">Clear finished</button></div>`;
+  return `<div class="pop dq${lead ? "" : " nolead"}"${acc ? ` style="--acc:${acc}"` : ""}>${h}</div>`;
+}
+/* What changed since the last paint, so the next full paint can animate
+   it: a finished row draws its tick, a retried row flashes, the head slides
+   to the next episode, the chip's count rolls. */
+let dlSeen = null;
+const dlFresh = { done: new Set(), back: new Set(), swap: false, count: 0 };
+function dlTrack(v) {
+  const now = new Map(v.list.map((j) => [dlKey(j), j.status])), lead = v.lead ? dlKey(v.lead) : null, n = v.list.filter(dlLive).length;
+  if (dlSeen) {
+    for (const [k, st] of now) {
+      const was = dlSeen.map.get(k);
+      if (st === "done" && (was === "running" || was === "queued")) dlFresh.done.add(k);
+      if (was === "failed" && dlLive({ status: st })) dlFresh.back.add(k);
+    }
+    if (lead && dlSeen.lead && lead !== dlSeen.lead) dlFresh.swap = true;
+    if (n !== dlSeen.n) dlFresh.count = n > dlSeen.n ? 1 : -1;
+  }
+  dlSeen = { map: now, lead, n };
+}
+function dlFlash(nr) {
+  const at = (k) => nr.querySelector(`.dqr[data-k="${CSS.escape(k)}"]`);
+  for (const k of dlFresh.done) at(k)?.classList.add("just");
+  for (const k of dlFresh.back) at(k)?.classList.add("back");
+  if (dlFresh.swap) nr.querySelector(".dqh")?.classList.add("swap");
+  if (dlFresh.count) nr.querySelector(".dlb b")?.classList.add(dlFresh.count > 0 ? "rup" : "rdn");
+  dlUnflag();
+}
+function dlUnflag() { dlFresh.done.clear(); dlFresh.back.clear(); dlFresh.swap = false; dlFresh.count = 0; }
+/* A row (or its whole show, or the head) slides off and its gap closes. */
+function dlOut(el) {
+  if (!el || reduceMotion()) { el?.remove(); return 0; }
+  if (el.matches(".dqh")) { el.classList.add("leave"); dlHold = Math.max(dlHold, Date.now() + 240); return 220; } // the head stays; the next episode slides into it
+  const g = el.closest(".dqg");
+  if (el.matches(".dqr") && g && g.querySelectorAll(".dqr:not(.out)").length === 1) el = g;
+  el.classList.add("out");
+  el.style.height = el.offsetHeight + "px";
+  dlHold = Math.max(dlHold, Date.now() + 400);
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("gone")));
+  return 380;
 }
 /* The sync chip's list (TODO 14): what is queued for AniList, why it is
    still waiting, and a cancel per change — the local change stays. */
@@ -6559,25 +6640,44 @@ function paintNav() {
   fitPal();
   if (!wasOpen && S.menu === "sr") { const bx = $("#pal .pbox"); bx.classList.remove("in"); void bx.offsetWidth; bx.classList.add("in"); }
   const now = S.data?.now, ctx = now && findEpContext(now.episode_id), pct = now ? Math.round(now.percent) : 0;
-  const nr = $("#nr"), popHad = !!nr.querySelector(".pop"), dlActive = dlJobs().filter((j) => j.status === "running" || j.status === "queued");
-  const dlPct = dlActive.find((j) => j.status === "running")?.percent;
+  const nr = $("#nr"), popHad = !!nr.querySelector(".pop"), dv = dlView(), dlN = dv.list.filter(dlLive).length, dn = dlNums(dv.lead);
+  dlTrack(dv);
   /* The status line (Decision 38): playing · next source · downloads · VPN · AniList sync · on the right: new version · keys. */
   const html = `${now ? `<button class="st np" ${ctx ? `data-a="open" data-v="${esc(ctx.s.id)}"` : ""}><i class="led"></i><span class="npt">playing <b>${esc(now.show)} · ${esc(now.label)}</b></span><span class="pc">${now.loading ? "loading" : "@P@%"}</span></button>${nextChip(now)}` : ""}
-    <div class="rel"><button class="st dlb${dlActive.length ? " on" : ""}" aria-label="Downloads" aria-expanded="${S.menu === "dl"}" data-a="menu" data-v="dl">${ico("download")}${dlActive.length ? `<b>${dlActive.length}</b>${dlPct != null ? ` · ${Math.floor(dlPct)}%` : ""}` : "downloads"}</button>${S.menu === "dl" ? dlPop() : ""}</div>
+    <div class="rel"><button class="st dlb${dlN ? " on" : ""}" aria-label="Downloads" aria-expanded="${S.menu === "dl"}" data-a="menu" data-v="dl"><span class="dli">${ico("download")}<i style="width:@DW@%"></i></span><span>${dlN ? `<b>${dlN}</b>${dv.lead?.status === "running" ? ` · <span class="dpc">@DN@</span>%` : ""}` : "downloads"}</span></button>${S.menu === "dl" ? dlPop() : ""}</div>
     ${vpnChip()}
     ${S.outbox ? `<div class="rel"><button class="st sync warn" aria-expanded="${S.menu === "ob"}" data-a="obox">${ico("refresh")}${S.outbox} change${S.outbox === 1 ? "" : "s"} waiting to sync</button>${S.menu === "ob" ? obPop() : ""}</div>` : S.ani?.connected ? `<span class="st">${isMal() ? "mal" : "anilist"} synced</span>` : ""}
     ${aniUpChip()}${upChip()}<div class="rel rgt"><button class="st" aria-expanded="${S.menu === "keys"}" data-a="menu" data-v="keys">keys <kbd class="kb">?</kbd></button></div>`;
   paintKeys();
-  if (html === nrLast) {
-    /* Only the playback percent moved: patch in place. */
+  if (html === nrLast || (S.menu === "dl" && Date.now() < dlHold)) {
+    /* Only the playback percent or the running download moved: patch in place. */
     const pc = nr.querySelector(".np .pc");
     if (pc && !now.loading) pc.textContent = pct + "%";
+    for (const i of nr.querySelectorAll(".dli i,.dqb i")) i.style.width = dn.w + "%";
+    for (const n of nr.querySelectorAll(".dpc")) n.textContent = dn.n;
+    const big = nr.querySelector(".dqpc"), mt = nr.querySelector(".dqmt");
+    if (big) big.firstChild.textContent = dn.n;
+    if (mt) mt.textContent = dn.m;
+    if (html === nrLast) dlUnflag();
+    else { clearTimeout(dlHoldT); dlHoldT = setTimeout(paintNav, dlHold - Date.now() + 20); } // a row is still sliding off: repaint once it's gone
   } else {
-    const dlScroll = nr.querySelector(".dlist")?.scrollTop || 0;
-    nr.innerHTML = html.replaceAll("@P@", pct); nrLast = html;
-    const dlist = nr.querySelector(".dlist");
-    if (dlist) dlist.scrollTop = dlScroll;
+    const oldDq = nr.querySelector(".pop.dq:not(.out)"), dqHad = !!oldDq, dqFocus = !!document.activeElement?.closest?.("#nr :is(.dlb,.pop.dq)"), scroll = [".dlist", ".dqs"].map((q) => nr.querySelector(q)?.scrollTop || 0);
+    nr.innerHTML = html.replaceAll("@P@", pct).replaceAll("@DW@", dn.w).replaceAll("@DN@", dn.n).replaceAll("@DM@", esc(dn.m)); nrLast = html;
+    [".dlist", ".dqs"].forEach((q, i) => { const el = nr.querySelector(q); if (el) el.scrollTop = scroll[i]; });
+    const dq = nr.querySelector(".pop.dq"), chip = nr.querySelector(".dlb");
+    const fit = (el) => { el.style.setProperty("--cw", chip.offsetWidth + "px"); el.style.setProperty("--ch", chip.offsetHeight + "px"); }; // the chip it grows out of
+    if (dq) fit(dq);
     if (!popHad) nr.querySelector(".pop")?.classList.add("in");
+    else if (dq && !dqHad) dq.classList.add("in");
+    dlFlash(nr);
+    if (dqFocus && !nr.contains(document.activeElement)) chip?.focus({ preventScroll: true }); // keys keep their place: Tab goes on into the pop-up
+    /* Closing: the old pop-up folds back into the chip, then goes. */
+    if (oldDq && !dq && chip && !reduceMotion()) {
+      oldDq.classList.remove("in"); oldDq.classList.add("out"); fit(oldDq);
+      chip.parentElement.append(oldDq);
+      const drop = () => oldDq.remove();
+      oldDq.addEventListener("animationend", drop, { once: true }); setTimeout(drop, 450);
+    }
   }
 }
 
@@ -9890,22 +9990,38 @@ const A = {
       S.obItems = (S.obItems || []).filter((it) => it.id !== +v); paintNav();
     }).catch(() => toast("Could not reach the hub — is it running?"));
   },
-  dlcancel: (v) => {
-    const pc = dlWhere() === "pc";
+  dlcancel: (v, t) => {
+    const pc = dlWhere() === "pc", wait = dlOut(t?.closest(".dqr,.dqh"));
+    dlGone.add(+v); setTimeout(paintNav, wait); // hidden at once; back if the hub says no
+    const back = () => { dlGone.delete(+v); paintNav(); };
     api(pc ? "/api/peer" : "/api/download/cancel", pc ? { op: "download_cancel", id: +v } : { id: +v }).then((r) => {
       if (r?.error) toast(r.error, "err");
+      if (r?.error) back();
       if (pc) pcPoll(); pollSoon(200);
-    }).catch(() => toast(pc ? "Could not reach the PC" : "Could not reach the hub — is it running?", "err"));
+    }).catch(() => { back(); toast(pc ? "Could not reach the PC" : "Could not reach the hub — is it running?", "err"); });
   },
   dlclear: () => {
-    const pc = dlWhere() === "pc";
+    const pc = dlWhere() === "pc", rows = [...($("#nr .pop.dq")?.querySelectorAll(".dqr.done,.dqr.failed") || [])], t0 = Date.now();
+    rows.forEach((el, i) => setTimeout(() => dlOut(el), i * 40));
+    const wait = rows.length && !reduceMotion() ? 380 + rows.length * 40 : 0, after = () => setTimeout(paintNav, Math.max(0, wait - (Date.now() - t0)));
+    S.dlClearing = true; after(); // hidden at once; back if the hub says no
     api(pc ? "/api/peer" : "/api/download/clear", pc ? { op: "download_clear" } : {}).then((r) => {
-      if (!r || r.error) return toast(r?.error || "Could not clear the list", "err"); // finished ones stay until the server dropped them
+      S.dlClearing = false;
+      if (!r || r.error) return toast(r?.error || "Could not clear the list", "err"), paintNav(); // finished ones stay (shown again) until the server dropped them
       const keep = (j) => j.status === "running" || j.status === "queued";
       if (pc) S.pcDl = S.pcDl.filter(keep); else S.dl = S.dl.filter(keep);
-      paintNav();
-    }).catch(() => toast(pc ? "Could not reach the PC" : "Could not reach the hub — is it running?", "err"));
+      after();
+    }).catch(() => { S.dlClearing = false; paintNav(); toast(pc ? "Could not reach the PC" : "Could not reach the hub — is it running?", "err"); });
   },
+  /* A finished download plays its own episode (the file on disk; the paired
+     PC's pick in the app); no episode found yet → its show page. */
+  dlplay: (v) => {
+    const [mid, tok] = v.split(":"), eps = epIndex()?.bySlot.get(`${mid}:${tok}`) || [], ep = eps.find((x) => !streamEp(x)) || eps[0];
+    S.menu = null; paintNav();
+    if (ep) play(ep.id, 0, undefined, false, false, undefined, dlWhere() === "pc" ? "pc" : undefined);
+    else openFranchise(+mid);
+  },
+  dlretry: (v, t) => { const [mid, tok] = v.split(":"); t.classList.add("busy"); download(+mid, [tok]).finally(() => t.classList.remove("busy")); },
   tipgo: () => { const go = S.modal?.go; S.settings.play_tip_done = true; setPost({ play_tip_done: true }).catch(() => {}); closeModal(); go?.(); },
   hkset: (v) => { S.hkWait = S.hkWait === v ? null : v; render(true); },
   hkclear: (v) => { const [a, n] = hkSlot(v), over = hkMoved(); hkPut(over, a, n, ""); hkSave(over); },
@@ -10702,7 +10818,6 @@ const A = {
   dnscore: (v) => { $("#dn-score").value = v; dnPills(+v); },
   dnfine: () => {}, // the input listener above already set #dn-score; it saves on Done
   recopen: (v) => openFranchise(+v),
-  dlopen: (v) => { S.menu = null; paintNav(); openFranchise(+v); },
   recadd: (v, t) => {
     t.disabled = true; t.classList.add("busy");
     entrySave(+v, { status: "PLANNING" }).then((r) => {

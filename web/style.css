@@ -659,8 +659,7 @@ code{background:var(--s2);padding:1px 6px;border-radius:6px;font:400 13px var(--
 .eps-note{margin:-4px 0 16px}.eps-note .link-btn.fix{margin:0 0 0 6px;vertical-align:baseline}
 .pop.dl .dlj{display:flex;gap:10px;align-items:center;padding:8px;border-radius:10px}.pop.dl .dlj:hover{background:var(--s2)}
 .dlj-t{flex:1;min-width:0}.dlj-t b{display:block;font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dlj-t small{display:block;color:var(--mute);font-size:12px}.dlj.failed small{color:var(--bad)}.dlj.done small{color:var(--ok)}
-.dlj .bar{margin:7px 0 2px;height:3px}
+.dlj-t small{display:block;color:var(--mute);font-size:12px}
 .pop.dl.ob{width:420px}.dlj-t small.obc{color:var(--ink-2)}
 /* Entry date fields: typed, with an in-app calendar */
 .datef{position:relative;display:flex;gap:6px;align-items:center}
@@ -2161,13 +2160,9 @@ body.srch #pal{display:grid}
 .dialog .actions.three{flex-wrap:wrap;justify-content:flex-end}.dialog .actions.three .note2{flex-basis:100%}.dialog .actions.three .btn{white-space:nowrap}
 /* downloads popover */
 .pop.dl .dlj{display:flex;align-items:center;gap:12px;padding:10px;border-radius:14px}
-.pop.dl .dlth{width:44px;height:62px;border-radius:9px;background:var(--s2) center/cover;flex:none;box-shadow:var(--edge)}
 .pop.dl .dlj-t{flex:1;min-width:0}
 .pop.dl .dlj-t b{font:600 14px var(--ui)}
 .pop.dl .dlj-t small{font:500 12px var(--ui);color:var(--mute)}
-.pop.dl .dlj.done small{color:var(--accent)}
-.pop.dl .bar{height:4px;border-radius:4px;background:rgba(255,255,255,.1);margin-top:7px;overflow:hidden}
-.pop.dl .bar i{display:block;height:100%;background:var(--accent);transition:width .8s var(--ease)}
 .pop.dl .cap{font:600 12px var(--ui);color:var(--mute)}
 /* tour + reconcile + account: same glass, pills, choice cards */
 .dialog .steps{display:flex;gap:6px;justify-content:flex-end;margin-bottom:6px}
@@ -2345,17 +2340,9 @@ body.srch #pal{display:grid}
 #cm .plml:empty+.plmf{margin-top:0}
 /* Downloads list (mockup "4 · downloads + episode menu") */
 #nr .pop.dl{width:430px;padding:14px;border-radius:22px;box-shadow:0 30px 80px rgba(0,0,0,.55),var(--edge)}
-.pop.dl .dlh{display:flex;align-items:center;justify-content:space-between;padding:4px 10px 8px;font:600 12px var(--ui);color:var(--mute)}
-.pop.dl .dlh .link-btn{font:600 12px var(--ui);color:var(--mute)}.pop.dl .dlh .link-btn:hover{color:var(--ink)}
 .pop.dl .dlj{gap:12px;padding:10px;border-radius:14px}
 .pop.dl .dlj:hover{background:rgba(255,255,255,.04)}
-.pop.dl .dlth{width:84px;height:47px;border-radius:9px;background:var(--s2) center/cover;box-shadow:var(--edge)}
 .pop.dl .dlj-t small{margin-top:2px}
-.pop.dl .dlj.failed small{color:var(--bad)}
-.pop.dl .bar{width:100%;max-width:220px}
-.pop.dl .dlc{margin-left:auto;flex:none;width:30px;height:30px;border-radius:999px;display:grid;place-items:center;background:rgba(255,255,255,.06);color:var(--ink-2);transition:background .2s,color .2s}
-.pop.dl .dlc:hover{background:rgba(255,255,255,.12);color:var(--ink)}
-.pop.dl .dlc .ico{width:13px;height:13px}
 .pop.dl .dl-empty{padding:6px 10px 8px;margin:0;font:500 12px var(--ui);color:var(--mute)}
 
 /* Journal, second pass (Elias, 2026-10-24): denser timeline, All time in the journal's own cards */
@@ -2407,6 +2394,102 @@ body.srch #pal{display:grid}
 
 /* the status line's pop-ups: see-through enough that the blur behind them shows (Elias) */
 #nr .pop{background:rgba(20,21,25,.62);backdrop-filter:blur(26px) saturate(1.3)}
+/* ───────── Downloads pop-up (TODO 312, Decision 116) ─────────
+   Grows out of the status chip as one shape and folds back into it. The
+   running episode is the head (poster, show, bar under the title, the
+   percent big), the rest sit under their show as Settings-style rows with
+   quiet text buttons (Decision 93's ›). --acc: the running show's colour. */
+#nr .pop.dq{--a:var(--acc,var(--accent));left:-8px;right:auto;bottom:40px;width:440px;padding:0;overflow:hidden;border-radius:22px;background:rgba(22,23,27,.9);backdrop-filter:blur(26px) saturate(1.3);box-shadow:0 30px 80px -20px rgba(0,0,0,.8),inset 0 0 0 1px rgba(255,255,255,.1)}
+#nr .pop.dq.in{animation:dqGrow .44s cubic-bezier(.22,1,.36,1) backwards}
+#nr .pop.dq.in>*{animation:dqRise .32s .1s var(--ease) backwards}
+#nr .pop.dq.out{animation:dqFold .3s cubic-bezier(.4,0,.2,1) forwards;pointer-events:none}
+#nr .pop.dq.out>*{animation:dqGo .14s forwards}
+@keyframes dqGrow{0%{clip-path:inset(calc(100% - var(--ch,26px)) calc(100% - var(--cw,110px)) 0 0 round 13px);transform:translateY(40px);opacity:0}25%{opacity:1}100%{clip-path:inset(-100px round 22px);transform:none}}
+@keyframes dqFold{0%{clip-path:inset(-100px round 22px)}100%{clip-path:inset(calc(100% - var(--ch,26px)) calc(100% - var(--cw,110px)) 0 0 round 13px);transform:translateY(40px);opacity:0}}
+@keyframes dqRise{from{opacity:0;transform:translateY(8px)}}
+@keyframes dqGo{to{opacity:0}}
+@keyframes dqFade{from{opacity:0}}
+:root[data-motion=calm] #nr .pop.dq.in,:root[data-motion=calm] #nr .pop.dq.out{animation-name:dqFade;animation-duration:.15s}
+:root[data-motion=calm] #nr .pop.dq.out{animation-direction:reverse}
+@media (prefers-reduced-motion:reduce){:root:not([data-motion=always]) #nr .pop.dq.in{animation:dqFade .15s backwards}}
+/* the head: the running episode */
+.dq .dqh{position:relative;isolation:isolate;display:flex;align-items:flex-end;gap:16px;padding:22px 22px 18px;overflow:hidden}
+.dq .dqh::before{content:"";position:absolute;inset:-40px;z-index:-2;background:var(--art,none) center/cover;filter:blur(28px) brightness(.5) saturate(1.3)}
+.dq .dqh::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(22,23,27,0),rgba(22,23,27,.35) 60%,rgba(22,23,27,.92))}
+.dq .dqp{width:72px;height:102px;flex:none;border-radius:10px;background:var(--s3) center/cover;box-shadow:0 10px 30px rgba(0,0,0,.5),var(--edge)}
+.dq .dqi{flex:1;min-width:0}
+.dq .dqc{display:block;max-width:calc(100% - 84px);font:600 11.5px var(--ui);letter-spacing:.07em;text-transform:uppercase;color:var(--ink-2);text-shadow:0 1px 10px rgba(0,0,0,.6)}
+.dq .dqh h3{margin:4px 0 0;max-width:calc(100% - 84px);font:700 34px/.92 var(--display);text-transform:uppercase;color:var(--ink);text-shadow:0 4px 24px rgba(0,0,0,.5);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.dq .dqh h3.long{font-size:27px}
+.dq .dqb{height:4px;margin-top:12px;border-radius:4px;background:rgba(255,255,255,.14);overflow:hidden}
+.dq .dqb i{display:block;height:100%;border-radius:4px;background:var(--a);box-shadow:0 0 10px var(--a);transition:width .9s var(--ease)}
+.dq .dqm{display:flex;align-items:center;gap:10px;margin-top:8px;font:500 13px var(--ui);color:var(--ink-2);font-variant-numeric:tabular-nums}
+.dq .dqmt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dq .dqpc{position:absolute;top:18px;right:22px;font:700 48px/.9 var(--display);color:var(--ink);font-variant-numeric:tabular-nums;text-shadow:0 4px 24px rgba(0,0,0,.5)}
+.dq .dqpc small{margin-left:1px;font-size:26px;color:var(--ink-2)}
+.dq .dqh.leave>*{opacity:0;transform:translateX(-14px);transition:opacity .18s,transform .22s var(--ease)}
+.dq .dqh.swap>*{animation:dqNext .46s cubic-bezier(.22,1,.36,1) backwards}
+.dq .dqh.swap>.dqi{animation-delay:.04s}.dq .dqh.swap>.dqpc{animation-delay:.08s}
+.dq .dqh.swap::before{animation:dqFade .6s var(--ease)}
+@keyframes dqNext{from{opacity:0;transform:translateX(18px)}}
+/* the head without a running episode */
+.dq .dqhd{position:relative;isolation:isolate;display:flex;align-items:flex-end;gap:14px;padding:22px 24px 10px}
+.dq .dqhd::before{content:"";position:absolute;inset:0 0 -60px;z-index:-1;pointer-events:none;background:radial-gradient(70% 150% at 96% -20%,color-mix(in srgb,var(--a) 34%,transparent),transparent 64%)}
+.dq .dqhd h2{margin:0;font:700 40px/.9 var(--display);text-transform:uppercase;color:var(--ink)}
+.dq .dqhd span{padding-bottom:4px;font:500 12px var(--ui);color:var(--mute)}
+.dq .dqempty{margin:0;padding:10px 24px 22px;font:400 15px/1.45 var(--ui);color:var(--ink-2)}
+.dq .dqempty small{display:block;margin-top:3px;font-size:13px;color:var(--mute)}
+.dq .dqempty .kb{margin:0 2px}
+/* the rest, under their show */
+.dq .dqs{max-height:min(380px,calc(100vh - 330px));overflow-y:auto;overscroll-behavior:contain;padding:6px 24px 8px}
+.dq .dqg{padding:6px 0 4px;transition:opacity .2s,transform .3s var(--ease),height .3s .1s var(--ease),padding .3s .1s var(--ease)}
+.dq .dqgh{display:flex;align-items:center;gap:12px;padding:4px 0 6px}
+.dq .dqth{width:56px;height:32px;flex:none;border-radius:7px;background:var(--s3) center/cover;box-shadow:var(--edge)}
+.dq .dqgh b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 15px var(--ui);color:var(--ink)}
+.dq .dqgh small{margin-left:auto;flex:none;font:500 12px var(--ui);color:var(--mute)}
+.dq .dqr{display:flex;align-items:center;gap:14px;min-height:40px;padding:4px 6px 4px 68px;margin:0 -6px;border-radius:10px;transition:background .2s,opacity .2s,transform .3s var(--ease),height .3s .1s var(--ease),min-height .3s .1s var(--ease),padding .3s .1s var(--ease)}
+.dq .dqr:hover{background:rgba(255,255,255,.035)}
+.dq .dqn{flex:1;min-width:0;font:400 15px var(--ui);color:var(--ink-2)}
+.dq .dqn small{margin-left:8px;font:500 12px var(--ui);color:var(--mute);font-variant-numeric:tabular-nums}
+.dq .dqn small.why{display:block;margin:1px 0 0;font-size:12.5px;line-height:1.35;color:var(--bad)}
+.dq .dqe{flex:none;display:flex;align-items:center;gap:6px;font:500 14px var(--ui);color:var(--mute)}
+.dq .dqt{width:16px;height:16px;color:var(--a);stroke-width:2.4}
+.dq .dqr.just{animation:dqLand 1.2s var(--ease)}
+.dq .dqr.just .dqt{animation:dqPop .42s cubic-bezier(.22,1,.36,1)}
+.dq .dqr.just .dqt path{stroke-dasharray:24;animation:dqDraw .45s .06s var(--ease) backwards}
+.dq .dqr.just .dqa,.dq .dqr.back .dqe{animation:dqNext .36s .16s cubic-bezier(.22,1,.36,1) backwards}
+.dq .dqr.back{animation:dqLand 1.2s var(--ease)}
+@keyframes dqLand{from{background:color-mix(in srgb,var(--a) 16%,transparent)}}
+@keyframes dqPop{0%{transform:scale(.4)}60%{transform:scale(1.14)}}
+@keyframes dqDraw{from{stroke-dashoffset:24}}
+.dq :is(.dqr,.dqg).out{overflow:hidden;opacity:0;transform:translateX(16px);background:color-mix(in srgb,var(--bad) 10%,transparent);pointer-events:none}
+.dq :is(.dqr,.dqg).gone{height:0!important;min-height:0;padding-top:0;padding-bottom:0}
+/* quiet text buttons with › (Decision 93) */
+.dq .dqa{display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 8px;margin-right:-2px;border-radius:8px;font:500 14.5px var(--ui);color:var(--ink);white-space:nowrap;transition:background .2s,color .2s,transform .12s var(--ease)}
+.dq .dqa::after{content:"›";font-size:17px;line-height:1;color:var(--mute);transition:transform .2s var(--ease),color .2s}
+.dq .dqa:hover{background:rgba(255,255,255,.07)}.dq .dqa:hover::after{transform:translateX(2px);color:var(--a)}
+.dq .dqa:active{transform:scale(.95)}
+.dq .dqa.pri{font-weight:600;color:color-mix(in srgb,var(--a) 72%,#fff)}
+.dq .dqa.busy{pointer-events:none;color:var(--mute)}
+.dq .dqa.busy::after{content:"";width:9px;height:9px;margin-left:4px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+.dq .dqh .dqa{margin-right:-8px;color:var(--ink-2)}.dq .dqh .dqa:hover{color:var(--ink)}
+.dq .dqx{width:28px;height:28px;display:grid;place-items:center;margin-right:-2px;border-radius:8px;color:var(--mute);transition:background .2s,color .2s,transform .12s var(--ease)}
+.dq .dqx .ico{width:14px;height:14px}
+.dq .dqx:hover{background:rgba(255,255,255,.08);color:var(--ink)}.dq .dqx:active{transform:scale(.88)}
+.dq .dqf{display:flex;justify-content:flex-end;padding:8px 16px 8px 24px;border-top:1px solid var(--line)}
+/* the chip: a small bar under the arrow fills with the running episode; the count rolls */
+#nr .dlb{font-variant-numeric:tabular-nums}
+#nr .dli{position:relative;display:inline-grid;flex:none}
+#nr .dli::after,#nr .dli i{content:"";position:absolute;left:0;bottom:-3px;height:2px;border-radius:2px;opacity:0;transition:opacity .25s}
+#nr .dli::after{right:0;background:rgba(255,255,255,.16)}
+#nr .dli i{z-index:1;background:var(--accent);transition:width .9s var(--ease),opacity .25s}
+#nr .dlb.on .dli::after,#nr .dlb.on .dli i{opacity:1}
+#nr .dlb.on .dli .ico{animation:dqNudge 1.8s var(--ease) infinite}
+@keyframes dqNudge{0%,55%,100%{transform:none}25%{transform:translateY(1.5px)}}
+#nr .dlb b.rup,#nr .dlb b.rdn{display:inline-block;animation:dqRoll .34s cubic-bezier(.22,1,.36,1)}
+#nr .dlb b.rdn{--from:-70%}
+@keyframes dqRoll{from{opacity:0;transform:translateY(var(--from,70%))}}
+:root[data-motion=calm] #nr .dlb .dli .ico{animation:none}
 
 /* An AniList journal first (Elias, 2026-10-24): totals in the band, the range in the chart, one flow below */
 .jband .n{padding:0 24px}
