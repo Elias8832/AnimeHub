@@ -278,7 +278,13 @@ def instant_media_candidates(title):
     hits = _title_hits(title)
     if hits is None:
         return None
-    return [database.cache_get(_card_key(row[0]), EPISODE_META_TTL) or titles.card(row) for row, _ in hits[:10]]
+    top = hits[:10]
+    stored, now = database.cache_get_ts_many(_card_key(row[0]) for row, _ in top), time.time()
+    out = []
+    for row, _ in top:
+        got = stored.get(_card_key(row[0]))
+        out.append(got[0] if got and now - got[1] < EPISODE_META_TTL else titles.card(row))
+    return out
 
 
 def local_media_candidates(title):
@@ -309,13 +315,28 @@ def local_media_candidates(title):
     return found[:10]
 
 
+# What a "Season N" folder can be: mapping.LINE_FORMATS' first group (a
+# copy: mapping imports this module).
+SEASON_FORMATS = ("TV", "TV_SHORT", "ONA", None)
+
+
 def sequel_id(media_id):
-    m = fetch_media_full(id=media_id)
-    if not m:
-        return None
-    for e in m.get("relations", {}).get("edges", []):
-        if e.get("relationType") == "SEQUEL":
-            return e["node"]["id"]
+    """The next season after a release: its SEQUEL that is a TV/ONA entry,
+    stepping through a movie or OVA in between (Made in Abyss S1 → Dawn of
+    the Deep Soul → S2), as mapping.main_line does. None when there is none."""
+    mid = media_id
+    for _ in range(3):
+        m = fetch_media_full(id=mid)
+        if not m:
+            return None
+        sequels = [e for e in (m.get("relations") or {}).get("edges") or []
+                   if e.get("relationType") == "SEQUEL" and (e.get("node") or {}).get("id")]
+        hit = next((e for e in sequels if e["node"].get("format") in SEASON_FORMATS), None)
+        if hit:
+            return hit["node"]["id"]
+        if not sequels:
+            return None
+        mid = sequels[0]["node"]["id"]
     return None
 
 
@@ -494,6 +515,15 @@ def norm_match_title(s):
     return re.sub(r"\s+", " ", s).strip()
 
 
+def norm_any_title(s):
+    """norm_match_title for a name in any script ("鬼滅の刃 刀鍛冶の里編",
+    "Ромео"): letters of every alphabet kept, compared with native titles."""
+    s = (s or "").lower()
+    s = re.sub(r"\([^)]*\)", " ", s)
+    s = re.sub(r"[\W_]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
 def pick_candidate(candidates, show, installed):
     """Score AniList candidates for a local show; the best confident one
     wins, None = unmatched (TODO 28, Decision 18.4: no automatic write on
@@ -515,9 +545,15 @@ def pick_candidate(candidates, show, installed):
     stay unmatched on purpose — the manual override resolves them."""
     want_movie = show["kind"] == "movie"
     single_season = len(show["seasons"]) == 1
-    show_n = norm_match_title(show["title"])
     coll = show.get("collection")
-    combined_n = norm_match_title(f"{coll} {show['title']}") if coll else show_n
+    # A name with no Latin letters or digits normalises to "" here, and ""
+    # is "in" every title: it is compared in its own script, with the
+    # candidates' native titles, instead.
+    norm = norm_match_title if norm_match_title(show["title"]) else norm_any_title
+    show_n = norm(show["title"])
+    if not show_n:
+        return None
+    combined_n = norm(f"{coll} {show['title']}") if coll else show_n
     best, best_score = None, 0
     for m in candidates or []:
         fmt = m.get("format")
@@ -528,7 +564,9 @@ def pick_candidate(candidates, show, installed):
             continue
         titles = {(m.get("title") or {}).get("english"),
                   (m.get("title") or {}).get("romaji")}
-        normed = {norm_match_title(t) for t in titles if t}
+        if norm is norm_any_title:
+            titles.add((m.get("title") or {}).get("native"))
+        normed = {norm(t) for t in titles if t}
         if show_n in normed or combined_n in normed:
             score = 100
         elif any(show_n in t or t in show_n for t in normed if t):
@@ -708,50 +746,65 @@ def fetch_show_meta(show, override=None):
     return store_show_meta(show, m)
 
 
+_meta_lock = threading.Lock()
+_meta_rerun = False
+
+
 def refresh_meta():
-    if _meta_status["running"]:
-        return
-    _meta_status["running"] = True
+    global _meta_rerun
+    with _meta_lock:
+        if _meta_status["running"]:
+            _meta_rerun = True
+            return
+        _meta_status["running"] = True
+        _meta_rerun = False
     try:
-        scan = library.scan_library()
-        library.merge_db(scan)
-        overrides = load_overrides()
-        kept = kept_local()
-        missing = [s for s in scan if not s.get("poster") and s["id"] not in kept]
-        _meta_status["pending"] = _meta_status["total"] = len(missing)
-        _meta_status["matching"] = [s["id"] for s in missing]
-        _meta_status["phase"] = "show metadata"
-        for s in missing:
+        while True:
+            scan = library.scan_library()
+            library.merge_db(scan)
+            overrides = load_overrides()
+            kept = kept_local()
+            missing = [s for s in scan if not s.get("poster") and s["id"] not in kept]
+            _meta_status["pending"] = _meta_status["total"] = len(missing)
+            _meta_status["matching"] = [s["id"] for s in missing]
+            _meta_status["phase"] = "show metadata"
+            for s in missing:
+                try:
+                    _meta_status["current"] = s["title"]
+                    fetch_show_meta(s, overrides.get(s["path"]) or overrides.get(s["title"]))
+                except Exception:
+                    pass
+                _meta_status["pending"] -= 1
+                time.sleep(2.2)
+            library.merge_db(scan)
+            _meta_status["matching"] = []
+            _meta_status["phase"] = "franchises"
+            _meta_status["current"] = None
             try:
-                _meta_status["current"] = s["title"]
-                fetch_show_meta(s, overrides.get(s["path"]) or overrides.get(s["title"]))
-            except Exception:
-                pass
-            _meta_status["pending"] -= 1
-            time.sleep(2.2)
-        library.merge_db(scan)
-        _meta_status["matching"] = []
-        _meta_status["phase"] = "franchises"
-        _meta_status["current"] = None
-        try:
-            franchise.refresh_franchises(franchise.franchise_seeds(scan))
-            pages.drop_premature_links(force=True)
-        except Exception as e:
-            util.log("franchise refresh failed: %s" % e)
-        # Missing episode art is a normal poster fallback, retried later.
-        _meta_status["phase"] = "episode art"
-        try:
-            library.merge_db(scan)  # seasons map onto the franchises just built
-            mapping.refresh_entry_art(scan)
-        except Exception as e:
-            util.log("episode art failed: %s" % e)
-        _meta_status["phase"] = "posters and banners"
-        try:
-            refresh_art()
-        except Exception as e:
-            util.log("art check failed: %s" % e)
+                franchise.refresh_franchises(franchise.franchise_seeds(scan))
+                pages.drop_premature_links(force=True)
+            except Exception as e:
+                util.log("franchise refresh failed: %s" % e)
+            # Missing episode art is a normal poster fallback, retried later.
+            _meta_status["phase"] = "episode art"
+            try:
+                library.merge_db(scan)  # seasons map onto the franchises just built
+                mapping.refresh_entry_art(scan)
+            except Exception as e:
+                util.log("episode art failed: %s" % e)
+            _meta_status["phase"] = "posters and banners"
+            try:
+                refresh_art()
+            except Exception as e:
+                util.log("art check failed: %s" % e)
+            with _meta_lock:
+                if not _meta_rerun:
+                    break
+                _meta_rerun = False
     finally:
-        _meta_status["running"] = False
+        with _meta_lock:
+            _meta_status["running"] = False
+            _meta_rerun = False
         _meta_status["pending"] = _meta_status["total"] = 0
         _meta_status["current"] = None
         _meta_status["phase"] = None

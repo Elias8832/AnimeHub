@@ -94,7 +94,7 @@ Media(id:$id,type:ANIME){
  id format episodes popularity favourites
  nextAiringEpisode{ airingAt episode timeUntilAiring }
  studios(isMain:true){ nodes{ name } }
- mediaListEntry{ status score(format:$fmt) progress repeat startedAt{year month day} completedAt{year month day} }
+ mediaListEntry{ status score(format:$fmt) score100: score(format:POINT_100) progress repeat startedAt{year month day} completedAt{year month day} }
 }
 Viewer{ mediaListOptions{scoreFormat} favourites{ anime(perPage:50){ pageInfo{hasNextPage} nodes{id} } } }
 }"""
@@ -127,15 +127,25 @@ def score_from100(s100, fmt):
     8.5 (POINT_10_DECIMAL), 9 (POINT_10), 4 (POINT_5). None when unknown."""
     if s100 is None or fmt not in _SCORE_MAX:
         return None
-    score = round(float(s100) * _SCORE_MAX[fmt] / 100.0, 1 if fmt == "POINT_10_DECIMAL" else 0)
-    return score if fmt == "POINT_10_DECIMAL" else int(score)
+    scaled = float(s100) * _SCORE_MAX[fmt] / 100.0
+    if fmt == "POINT_10_DECIMAL":
+        return math.floor(scaled * 10.0 + 0.5) / 10.0
+    return int(math.floor(scaled + 0.5))
+
+
+_viewer_score_formats = {}
 
 
 def _score_format():
     # Any age: the user's scoring format rarely changes, and falling back to
     # POINT_10 after 15 min offline would save an 8/10 as 8/100.
     cached = anilist_cache_stale()
-    return (cached or {}).get("score_format") or "POINT_10"
+    if cached and cached.get("score_format"):
+        return cached["score_format"]
+    acc = account_id("anilist")
+    if acc is not None and str(acc) in _viewer_score_formats:
+        return _viewer_score_formats[str(acc)]
+    return "POINT_10"
 
 
 def _fuzzy_date_str(fd):
@@ -244,6 +254,33 @@ def entry_state_from_lists(media_id):
 
 
 _list_cache_lock = threading.Lock()
+_recent_patches = {}  # (which, str(account)) -> {media_id: (patched_at, state_copy)}
+_RECENT_PATCH_TTL = 120.0
+
+
+def _apply_state_to_lists(cached, media_id, state):
+    """Apply a confirmed entry state onto a cached lists dict in place.
+    Returns True if the entry existed and was updated."""
+    ent = (state or {}).get("entry") if isinstance(state, dict) else None
+    if not ent or not ent.get("status"):
+        return False
+    row = next((x for x in cached.get("entries") or [] if x.get("id") == media_id), None)
+    if row is None:
+        return False
+    row["status"] = ent["status"]
+    for k in ("progress", "repeat", "started_at", "completed_at"):
+        if k in ent:
+            row[k] = ent[k] if ent[k] is not None or k.endswith("_at") else 0
+    fmt = state.get("score_format") or cached.get("score_format") or "POINT_10"
+    if ent.get("score") is not None and fmt in _SCORE_MAX:
+        row["score100"] = round(float(ent["score"]) * 100.0 / _SCORE_MAX[fmt])
+        row["score"] = score_from100(row["score100"], "POINT_10")  # the list query reads POINT_10
+    elif "score" in ent:  # cleared (MyAnimeList answers no score as None)
+        row["score100"] = row["score"] = 0
+    if state.get("is_favourite") is not None:
+        favs = [i for i in cached.get("favourites") or [] if i != media_id]
+        cached["favourites"] = favs + [media_id] if state["is_favourite"] else favs
+    return True
 
 
 def list_cache_apply(media_id, state):
@@ -257,27 +294,20 @@ def list_cache_apply(media_id, state):
         return
     with _list_cache_lock:
         cached = anilist_cache_stale()
+        which = ("mal" if cached.get("service") == "mal" else "anilist") if cached else (service() or "anilist")
+        acc = account_id(which)
+        now = time.time()
+        bucket = _recent_patches.setdefault((which, str(acc)), {})
+        bucket[media_id] = (now, json.loads(json.dumps(state)))
+        for mid in [k for k, (t, _) in bucket.items() if now - t > _RECENT_PATCH_TTL]:
+            bucket.pop(mid, None)
         if not cached:
             return
-        row = next((x for x in cached.get("entries") or [] if x.get("id") == media_id), None)
-        if row is None:
+        if not _apply_state_to_lists(cached, media_id, state):
             if not picked():  # a paused service's lists are read when it's in use again
                 threading.Thread(target=_list_refetch, daemon=True).start()
             return
-        row["status"] = ent["status"]
-        for k in ("progress", "repeat", "started_at", "completed_at"):
-            if k in ent:
-                row[k] = ent[k] if ent[k] is not None or k.endswith("_at") else 0
-        fmt = state.get("score_format") or cached.get("score_format") or "POINT_10"
-        if ent.get("score") is not None and fmt in _SCORE_MAX:
-            row["score100"] = round(float(ent["score"]) * 100.0 / _SCORE_MAX[fmt])
-            row["score"] = round(row["score100"] / 10.0)  # the list query reads POINT_10
-        elif "score" in ent:  # cleared (MyAnimeList answers no score as None)
-            row["score100"] = row["score"] = 0
-        if state.get("is_favourite") is not None:
-            favs = [i for i in cached.get("favourites") or [] if i != media_id]
-            cached["favourites"] = favs + [media_id] if state["is_favourite"] else favs
-        path = cache_path("mal" if cached.get("service") == "mal" else "anilist")
+        path = cache_path(which)
         tmp = path.with_suffix(".patch.tmp")
         tmp.write_text(json.dumps(cached), encoding="utf-8")  # keeps _ts: the list's own age
         system.replace(tmp, path)
@@ -314,6 +344,16 @@ def anilist_entry_state(media_id):
     if not m:
         return None
     st = m.get("mediaListEntry") or {}
+    viewer_fmt = (((data.get("Viewer") or {}).get("mediaListOptions") or {}).get("scoreFormat"))
+    score = st.get("score")
+    if viewer_fmt in _SCORE_MAX:
+        acc = account_id("anilist")
+        if acc is not None:
+            _viewer_score_formats[str(acc)] = viewer_fmt
+        if viewer_fmt != fmt:
+            fmt = viewer_fmt
+            if st.get("score100") is not None:
+                score = score_from100(st.get("score100"), fmt)
     out = {
         "media_id": m["id"],
         "format": m.get("format"),
@@ -332,7 +372,7 @@ def anilist_entry_state(media_id):
         "score_max": _SCORE_MAX.get(fmt, 10),
         "entry": {
             "status": st.get("status"),
-            "score": st.get("score"),
+            "score": score,
             "progress": st.get("progress"),
             "repeat": st.get("repeat") or 0,
             "started_at": _fuzzy_date_str(st.get("startedAt")),
@@ -575,6 +615,8 @@ def anilist_entry_save(media_id, patch):
     # ValueError (mutation rejected → backoff) propagate to the caller:
     # outbox_flush must SEE them — swallowing them into an error dict made
     # the flush delete rejected rows as if sent (found live 2026-10-16).
+    prev_row = database.cache_get_ts(_state_key(media_id))
+    prev = prev_row[0] if prev_row and isinstance(prev_row[0], dict) and _state_fits(prev_row[0]) else None
     if anilist_mutation(q, {"id": media_id}) is None:
         return {"error": "AniList rejected the update"}
     forget_entry_state(media_id)
@@ -582,6 +624,17 @@ def anilist_entry_save(media_id, patch):
         fresh = anilist_entry_state(media_id)
     except AniListAuthError as e:
         return {"error": e.reason}
+    except (AniListTransientError, ValueError):
+        # The write already committed on AniList: never let a failed confirming
+        # read re-queue/re-send it later (same contract as mal.entry_save).
+        base = dict(prev) if isinstance(prev, dict) else {"media_id": media_id}
+        ent = dict(base.get("entry") or {})
+        for k in ("status", "score", "progress", "repeat", "started_at", "completed_at"):
+            if k in patch:
+                ent[k] = None if (k.endswith("_at") and patch[k] == "") else patch[k]
+        fmt = base.get("score_format") or _score_format()
+        fresh = {**base, "media_id": media_id, "score_format": fmt,
+                 "score_max": _SCORE_MAX.get(fmt, 10), "entry": ent, "stale": True}
     list_cache_apply(media_id, fresh)
     return fresh
 
@@ -1297,7 +1350,7 @@ def refresh_user_data(force=False):
         util.log("AniList lists not refreshed: %s" % e)
 
 
-def _list_cache_write(out, which, expected_account=None):
+def _list_cache_write(out, which, expected_account=None, started_at=None):
     # Atomic: request threads read this file concurrently, and a torn read
     # would briefly flip the spine into local mode.
     path = cache_path(which)
@@ -1306,6 +1359,15 @@ def _list_cache_write(out, which, expected_account=None):
         cur = account_id(which)
         if expected_account is not None and cur is not None and str(cur) != str(expected_account):
             return out  # account switched while this fetch was in flight
+        if started_at is not None:
+            # Re-apply any confirmed saves folded in while this full list read
+            # was in flight, so the older snapshot never overwrites them.
+            bucket = _recent_patches.get((which, str(cur))) or {}
+            for mid, (pat_ts, st) in list(bucket.items()):
+                if ts - pat_ts > _RECENT_PATCH_TTL:
+                    bucket.pop(mid, None)
+                elif pat_ts >= started_at:
+                    _apply_state_to_lists(out, mid, st)
         payload = {**out, "_ts": ts}
         if cur is not None:
             payload["_account_id"] = cur
@@ -1396,9 +1458,10 @@ def anilist_user_data(force=False):
         report = _progress(which)
         report("list")
         expected = account_id(which)
+        fetch_started = time.time()
         try:
             out = mal.user_data(report) if which == "mal" else _anilist_lists()
-            return _list_cache_write(out, which, expected_account=expected)
+            return _list_cache_write(out, which, expected_account=expected, started_at=fetch_started)
         finally:
             lists_loading.pop(which, None)
 

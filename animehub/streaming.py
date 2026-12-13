@@ -89,10 +89,15 @@ def next_aired(nxt, at):
 def release_aired(m):
     """How many episodes of a release are out, as far as AniList knows."""
     nxt = m.get("nextAiringEpisode") or {}
-    if m.get("status") == "RELEASING" and nxt.get("episode"):
+    status = m.get("status")
+    if status == "RELEASING" and nxt.get("episode"):
         return next_aired(nxt["episode"], nxt.get("airingAt"))
-    if m.get("status") == "NOT_YET_RELEASED":
+    if status == "NOT_YET_RELEASED":
         return 0
+    if status in ("RELEASING", "HIATUS"):
+        # No schedule from AniList: never claim the whole planned total is out.
+        seps = m.get("streamingEpisodes") or []
+        return len(seps) if seps else 0
     return m.get("episodes") or 0
 
 
@@ -223,13 +228,19 @@ def _count_fits(episodes, m):
     """ani-cli's episode list against AniList's count: a merged-seasons
     listing or a different show of the same name fails here."""
     n = sum(1 for e in episodes if re.fullmatch(r"\d+", e) and int(e) >= 1)
-    if m.get("status") == "NOT_YET_RELEASED":
+    status = m.get("status")
+    if status == "NOT_YET_RELEASED":
         # Nothing has aired: any listed episodes belong to another show
         # ("Chainsaw Man" for the announced "Chainsaw Man: Shikaku-hen").
         return False
-    if m.get("status") == "RELEASING" and (m.get("nextAiringEpisode") or {}).get("episode"):
+    if status == "RELEASING" and (m.get("nextAiringEpisode") or {}).get("episode"):
         aired = release_aired(m)
         return aired - max(4, aired * 0.1) <= n <= aired + 2
+    if status in ("RELEASING", "HIATUS"):
+        # Airing without an AniList schedule (or on hiatus): any count up to
+        # the planned total fits (still rejects merged multi-season listings).
+        total = m.get("episodes")
+        return 0 < n <= total + mapping.extra_episode_slack(total) if total else n > 0
     if m.get("episodes"):
         total = m["episodes"]
         return abs(n - total) <= mapping.extra_episode_slack(total)
@@ -265,15 +276,21 @@ def stream_match(m):
             return None
 
     def add(q, results):
+        # Keyed by title and which of that title's results it is: remakes
+        # share a title ("Berserk" 1997 and 2016), and the second one must
+        # be probed and linked by its own position, not folded into the first.
+        seen = {}
         for r in results or []:
             if r["title"] is None:
                 continue
+            nth = seen[r["title"]] = seen.get(r["title"], 0) + 1
             score = _match_score(r["title"], m)
             if score < 0.5:
                 continue
             bonus = 1 if (_title_sig(r["title"])[0] or 1) == hint else 0
-            if r["title"] not in cands or cands[r["title"]][:2] < (bonus, score):
-                cands[r["title"]] = (bonus, score, q, r["title"], r["index"])
+            key = (r["title"], nth)
+            if key not in cands or cands[key][:2] < (bonus, score):
+                cands[key] = (bonus, score, q, r["title"], r["index"])
 
     for title in queries:
         q = anicli_query(title)
@@ -284,10 +301,13 @@ def stream_match(m):
             # itself stays a fallback, kept only if its episode count fits.
             cands.setdefault(f"?{q}", (0, 0.9, q, None, 1))
             words = q.split()
-            for cut in range(1, min(3, len(words) - 1) + 1):
-                listed = search(" ".join(words[:-cut]))
+            shorter = [" ".join(words[:-cut]) for cut in range(1, min(3, len(words) - 1) + 1)]
+            if not shorter and len(q) >= 5:
+                shorter = [q[:-2]]
+            for sq in shorter:
+                listed = search(sq)
                 if listed and listed[0]["title"] is not None:
-                    add(" ".join(words[:-cut]), listed)
+                    add(sq, listed)
                     break
         else:
             add(q, results)
@@ -314,6 +334,11 @@ def stream_match(m):
         raise upgrade_err
     if not cands and failures and len(failures) == len(tried):
         # Every search failed (offline, site down): that is no verdict.
+        raise anicli.AniCliError(str(failures[-1]))
+    if top and failures and all(x is None for x in lists):
+        # The searches worked but no episode list could be read (a VPN
+        # hiccup, the site limiting the probes): no verdict either, never
+        # a day of "isn't available to watch online".
         raise anicli.AniCliError(str(failures[-1]))
     return None
 

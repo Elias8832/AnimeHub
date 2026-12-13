@@ -55,13 +55,16 @@ def chapter_segments(chapters, duration, prefs):
     "op"/"ed" to "off", "prompt" or "auto"."""
     if not _num(duration) or duration <= 0 or not isinstance(chapters, list):
         return []
-    marks = sorted((float(c["time"]), chapter_kind(c.get("title")))
-                   for c in chapters if isinstance(c, dict) and _num(c.get("time")) and 0 <= c["time"] < duration)
+    marks = sorted(
+        ((float(c["time"]), chapter_kind(c.get("title")))
+         for c in chapters if isinstance(c, dict) and _num(c.get("time")) and 0 <= c["time"] < duration),
+        key=lambda m: m[0],
+    )
     out = []
     for i, (start, kind) in enumerate(marks):
         if kind not in ("op", "ed") or prefs.get(kind, "off") == "off":
             continue
-        end = marks[i + 1][0] if i + 1 < len(marks) else float(duration)
+        end = next((t for t, _ in marks[i + 1:] if t > start), float(duration))
         if not MIN_LEN <= end - start <= MAX_LEN:
             continue
         out.append(_segment(kind, start, end, prefs, duration))

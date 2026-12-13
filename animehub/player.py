@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import uuid
+from pathlib import Path
 
 from . import anicli, database, fonts, library, mapping, pages, prepare, progress, settings, skips, streaming, subtitles, system, tracks, util
 from .config import config, PLAYER_FONTS, PLAYER_LOOKS, PLAYER_MOUSE_LUA, PLAYER_THUMB_LUA, SKIP_CREDITS_LUA, SUB_EASYREAD_LUA
@@ -154,14 +155,36 @@ def track_shows(ep_id):
     return keys
 
 
-def follow_tracks(sock_path, ep_id, state, data, has_custom_sub=False):
+def _is_custom_sub_track(track, custom_subs=None):
+    """Whether an external subtitle track is one of the hub's managed custom
+    subtitles (rather than a sidecar file or provider --sub-file)."""
+    if not track.get("external"):
+        return False
+    ext_fn = track.get("external-filename")
+    if not isinstance(ext_fn, str) or not ext_fn.strip():
+        return False
+    keys = _sub_path_keys(ext_fn)
+    if custom_subs is not None:
+        with _active_lock:
+            cmap = custom_subs.get("map") or {}
+            if any(k in cmap for k in keys):
+                return True
+    try:
+        resolved = Path(ext_fn).resolve()
+        managed = subtitles.sub_dir().resolve()
+        return resolved == managed or managed in resolved.parents
+    except OSError:
+        return False
+
+
+def follow_tracks(sock_path, ep_id, state, data, has_custom_sub=False, custom_subs=None):
     """Called on every poll once mpv plays, with mpv's track-list: the
     first time, pick the show's remembered tracks; after that, remember a
     track the user switched to (in mpv or on the phone remote). state
     carries the show keys and what mpv played last poll. When this episode
     has a custom subtitle attached, keep it selected on startup instead of
     overriding it with the show's general subtitle preference, and don't
-    overwrite the show's general preference with a per-episode external file."""
+    overwrite the show's general preference with a hub custom subtitle."""
     if not isinstance(data, list) or not data:
         return
     if "shows" not in state:
@@ -177,9 +200,10 @@ def follow_tracks(sock_path, ep_id, state, data, has_custom_sub=False):
     elif not state["shows"]:
         return
     now = tracks.selection(data)
-    ext_sub = any(t.get("type") == "sub" and t.get("selected") and t.get("external") for t in data)
+    custom_sub = any(t.get("type") == "sub" and t.get("selected")
+                     and _is_custom_sub_track(t, custom_subs) for t in data)
     for kind in tracks.KINDS:
-        if kind == "sub" and ext_sub:
+        if kind == "sub" and custom_sub:
             continue
         if "seen" in state and now[kind] != state["seen"][kind] and now[kind]:
             tracks.save(state["shows"], kind, now[kind])
@@ -249,6 +273,18 @@ def follow_custom_subs(sock_path, ep_id, state, track_list, sub_delay, video_pat
         the next playback starts with the same timing offset."""
     if not isinstance(track_list, list):
         return
+    if state.get("seeded") is False:
+        # Seed with every external subtitle mpv already loaded at startup
+        # (sidecars, sub-auto=fuzzy/all, sub-file-paths=Subs, --sub-file) so
+        # only files dropped into mpv during playback are captured.
+        with _active_lock:
+            for t in track_list:
+                if t.get("type") == "sub" and t.get("external"):
+                    ext_fn = t.get("external-filename")
+                    if isinstance(ext_fn, str) and ext_fn.strip():
+                        for k in _sub_path_keys(ext_fn):
+                            state["seen_ext"].add(k)
+        state["seeded"] = True
     for t in track_list:
         if t.get("type") != "sub" or not t.get("external"):
             continue
@@ -551,11 +587,14 @@ def next_up(ep_id):
                 return {"id": pid, "source": "local"} if pid else missing
 
             # Aired on AniList but no slot (no ani-cli, nothing on disk):
-            # it exists, it just can't play.
+            # it exists, it just can't play. Never skip ahead over a gap.
+            aired = e.get("aired") or 0
             nxt = next((x for x in e["slots"] if x["number"] > n), None)
             if nxt:
+                if isinstance(n, int) and isinstance(nxt["number"], int) and nxt["number"] > n + 1 and (not aired or n + 1 <= aired):
+                    return missing
                 return playable(e, nxt)
-            if isinstance(n, int) and n < (e.get("aired") or 0):
+            if isinstance(n, int) and n < aired:
                 return missing
             if e["group"] != "main":
                 return end
@@ -564,7 +603,10 @@ def next_up(ep_id):
             if not later:
                 return end
             if later[0]["slots"]:
-                return playable(later[0], later[0]["slots"][0])
+                first = later[0]["slots"][0]
+                if isinstance(first["number"], (int, float)) and first["number"] > 1:
+                    return missing
+                return playable(later[0], first)
             return missing if later[0].get("aired") else end
     s, ep = library.episode_by_id(ep_id)
     if not ep:
@@ -1236,7 +1278,7 @@ def _watch(proc, ep_id, sock_path, startup, failure):
     skips_sent = False
     customs_loaded = False
     has_custom_sub = False
-    custom_subs = {"map": {}, "seen_ext": set(), "delays": {}, "active": None}
+    custom_subs = {"map": {}, "seen_ext": set(), "delays": {}, "active": None, "seeded": False}
     picks = {} if tracks.enabled() else None
     speed_set = False
     last_volume = sleep_seen = audio_seen = easy_seen = None
@@ -1376,16 +1418,17 @@ def _watch(proc, ep_id, sock_path, startup, failure):
                         if entry is not None and entry.get("proc") is proc:
                             entry["stop_after"] = True
                     mpv_ipc(sock_path, ["quit"])
-                if picks is not None:
-                    try:
-                        follow_tracks(sock_path, ep_id, picks, track_list, has_custom_sub=has_custom_sub)
-                    except Exception as exc:
-                        util.log("track memory: %s" % exc)
-                        picks = None
                 try:
                     follow_custom_subs(sock_path, ep_id, custom_subs, track_list, live.get("sub_delay"), video_path)
                 except Exception as exc:
                     util.log("custom subtitles watch: %s" % exc)
+                if picks is not None:
+                    try:
+                        follow_tracks(sock_path, ep_id, picks, track_list,
+                                      has_custom_sub=has_custom_sub, custom_subs=custom_subs)
+                    except Exception as exc:
+                        util.log("track memory: %s" % exc)
+                        picks = None
                 if not prepared and duration and last_time / duration >= PREPARE_AT:
                     prepared = True
                     if settings.automation_enabled("prepare_online"):

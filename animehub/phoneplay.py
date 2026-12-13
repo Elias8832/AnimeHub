@@ -8,6 +8,7 @@ Only files the library knows are served: the request names an episode id,
 never a path. Playing on the phone stops mpv on the PC unless Settings →
 Phone remote allows both at once."""
 
+import http.client
 import ipaddress
 import json
 import mimetypes
@@ -20,7 +21,7 @@ import threading
 import time
 import uuid
 from urllib.parse import quote, urljoin, urlparse
-from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Request, build_opener, urlopen
 
 from . import anicli, database, library, player, prepare, settings, skips, streaming, subtitles, system, util
 from .config import config
@@ -703,12 +704,99 @@ class _SafeRedirectHandler(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, target)
 
 
+def _pinned_connect(host, port, timeout, source_address, base):
+    """Resolve `host` once, verify every address against the LAN/loopback guard
+    (unless `host:port` is `base`'s own origin), and connect directly to the
+    vetted IP so DNS rebinding between check and connect cannot slip through."""
+    b = urlparse(base)
+    h = (host or "").lower().rstrip(".")
+    bh = (b.hostname or "").lower().rstrip(".")
+    allow_inside = (b.scheme.lower() in ("http", "https") and bool(bh)
+                    and h == bh and port == _url_port(b))
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        if not allow_inside:
+            raise RelayRefused(f"{host}:{port}")
+        raise
+    if not infos:
+        raise RelayRefused(f"{host}:{port}")
+    addrs = []
+    for info in infos:
+        ip_raw = info[4][0]
+        try:
+            ip = ipaddress.ip_address(ip_raw.split("%", 1)[0])
+        except ValueError:
+            raise RelayRefused(f"{host}:{port}")
+        if not allow_inside and _is_internal_ip(ip):
+            raise RelayRefused(f"{host}:{port}")
+        addrs.append((ip_raw, info[4][1]))
+    last_err = None
+    for ip_raw, p in addrs:
+        try:
+            return socket.create_connection((ip_raw, p), timeout, source_address)
+        except OSError as e:
+            last_err = e
+    raise last_err or OSError(f"could not connect to {host}:{port}")
+
+
+class _PinnedHTTPHandler(HTTPHandler):
+    def __init__(self, base):
+        super().__init__()
+        self._base = base
+
+    def http_open(self, req):
+        base = self._base
+        proxied = req.has_proxy()
+
+        class _Conn(http.client.HTTPConnection):
+            def connect(self):
+                if proxied:
+                    super().connect()
+                    return
+                self.sock = _pinned_connect(self.host, self.port, self.timeout, self.source_address, base)
+                if self._tunnel_host:
+                    self._tunnel()
+
+        return self.do_open(_Conn, req)
+
+
+class _PinnedHTTPSHandler(HTTPSHandler):
+    def __init__(self, base):
+        super().__init__()
+        self._base = base
+
+    def https_open(self, req):
+        base = self._base
+        proxied = req.has_proxy()
+
+        class _Conn(http.client.HTTPSConnection):
+            def connect(self):
+                if proxied:
+                    super().connect()
+                    return
+                sock = _pinned_connect(self.host, self.port, self.timeout, self.source_address, base)
+                if self._tunnel_host:
+                    self.sock = sock
+                    self._tunnel()
+                    server_hostname = self._tunnel_host
+                else:
+                    server_hostname = self.host
+                self.sock = self._context.wrap_socket(sock, server_hostname=server_hostname)
+
+        return self.do_open(_Conn, req, context=self._context)
+
+
 def _relay_open_url(base, req, timeout=20):
     if not relay_may_fetch(base, req.full_url):
         raise RelayRefused(req.full_url)
     if urlopen is not _REAL_URLOPEN:
         return urlopen(req, timeout=timeout)
-    return build_opener(_SafeRedirectHandler(base)).open(req, timeout=timeout)
+    return build_opener(
+        _SafeRedirectHandler(base),
+        _PinnedHTTPHandler(base),
+        _PinnedHTTPSHandler(base),
+    ).open(req, timeout=timeout)
 
 
 def _is_m3u8_head(data):

@@ -28,9 +28,10 @@ from .config import config
 
 # The helper ani-cli calls in place of fzf: `menu "<prompt>"`, choices on
 # stdin ("N title" per line). Every list is recorded for the hub; "Select
-# anime" is answered by exact title (or by position for links made without
-# one); every other prompt is declined, which ends ani-cli instead of
-# leaving it waiting on a menu nobody sees.
+# anime" is answered by exact title, preferring the link's position among
+# equal titles (or by position alone for links made without one); every
+# other prompt is declined, which ends ani-cli instead of leaving it
+# waiting on a menu nobody sees.
 ANICLI_MENU_SH = r"""#!/bin/sh
 # Written by Anime Hub (hub.py) — regenerated on demand, edits are lost.
 for arg; do prompt=$arg; done
@@ -41,10 +42,10 @@ fi
 case "$prompt" in
     "Select anime"*)
         if [ -n "$HUB_ANICLI_TITLE" ]; then
-            printf '%s\n' "$list" | awk 'substr($0, length($1) + 2) == ENVIRON["HUB_ANICLI_TITLE"] { print; found = 1; exit } END { exit !found }'
+            printf '%s\n' "$list" | awk 'substr($0, length($1) + 2) == ENVIRON["HUB_ANICLI_TITLE"] { if ($1 == ENVIRON["HUB_ANICLI_INDEX"]) { print; done = 1; exit } if (first == "") first = $0 } END { if (done) exit 0; if (first == "") exit 1; print first }'
             exit
         elif [ -n "$HUB_ANICLI_INDEX" ]; then
-            printf '%s\n' "$list" | awk '$1 == ENVIRON["HUB_ANICLI_INDEX"] { print; found = 1; exit } END { exit !found }'
+            printf '%s\n' "$list" | awk 'NF { n++; if ($1 == ENVIRON["HUB_ANICLI_INDEX"]) hit = $0 } END { if (hit == "" || (ENVIRON["HUB_ANICLI_INDEX"] == "1" && n > 1)) exit 1; print hit }'
             exit
         fi
         ;;
@@ -482,8 +483,13 @@ def anicli_env(link=None, capture=None, **extra):
     if capture:
         env["HUB_ANICLI_CAPTURE"] = system.shell_path(capture)
     if link:
+        # By title, at the link's position when that line still has it
+        # (two results can share a title: remakes), else the first line
+        # with the title (the order moved); by position alone without one.
         if link.get("title"):
             env["HUB_ANICLI_TITLE"] = link["title"]
+            if link.get("idx"):
+                env["HUB_ANICLI_INDEX"] = str(link["idx"])
         else:
             env["HUB_ANICLI_INDEX"] = str(link.get("idx") or 1)
     env.update({k: str(v) for k, v in extra.items()})

@@ -13,6 +13,7 @@ import socket
 import socketserver
 import threading
 import time
+import unicodedata
 from urllib.parse import quote
 
 from . import database, firewall, qr, settings, system, util
@@ -176,6 +177,18 @@ def code_info():
     return None
 
 
+def _match_code(code, expected):
+    """Compare a user-typed pairing code with the live 6-digit code in
+    constant time. Normalizes full-width IME digits (NFKC) and rejects any
+    remaining non-ASCII input cleanly instead of raising in compare_digest."""
+    if not isinstance(code, str) or not expected:
+        return False
+    norm = unicodedata.normalize("NFKC", code).strip()
+    if not norm.isascii():
+        return False
+    return secrets.compare_digest(norm.encode("ascii"), expected.encode("ascii"))
+
+
 def peek(code):
     """Whether this is the live code, without using it up (the QR link on an
     Android phone first asks: the app or this browser). A wrong one counts
@@ -184,7 +197,7 @@ def peek(code):
         live = _code["code"] and time.time() < _code["until"] and _code["tries"] < CODE_TRIES
         if not live:
             return False
-        if not isinstance(code, str) or not secrets.compare_digest(code.strip(), _code["code"]):
+        if not _match_code(code, _code["code"]):
             _code["tries"] += 1
             return False
         return True
@@ -197,7 +210,7 @@ def pair(code, name):
         live = _code["code"] and time.time() < _code["until"] and _code["tries"] < CODE_TRIES
         if not live:
             return None
-        if not isinstance(code, str) or not secrets.compare_digest(code.strip(), _code["code"]):
+        if not _match_code(code, _code["code"]):
             _code["tries"] += 1
             return None
         _code.update(code=None, until=0.0, tries=0)

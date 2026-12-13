@@ -312,9 +312,9 @@ class Handler(BaseHTTPRequestHandler):
             util.log("%s %s failed: %r" % (self.command, urlparse(self.path).path, e))
             traceback.print_exc()
             if not self._answered:
-                # A paired phone gets no internals; the PC page and the log
-                # keep the whole story.
-                msg = ("Internal server error" if self.remote_device is not None
+                # Any device on the Wi-Fi listener (paired or unpaired) gets no
+                # internal exception details; the PC page and the log keep them.
+                msg = ("Internal server error" if (isinstance(self, RemoteHandler) or self.remote_device is not None)
                        else "Something went wrong in the hub: %s" % e)
                 try:
                     self.send_json({"error": msg}, 500)
@@ -1888,6 +1888,10 @@ class Handler(BaseHTTPRequestHandler):
                             cpatch2["status"] = ent["status"]
                         if ent.get("score") is not None:
                             cpatch2["score"] = ent["score"]
+                            if result.get("score_format"):
+                                prefs2 = dict((library.curation_get(ref) or {}).get("prefs") or {})
+                                prefs2["score_format"] = result["score_format"]
+                                cpatch2["prefs"] = prefs2
                         if ent.get("repeat") is not None:
                             cpatch2["rewatches"] = ent["repeat"]
                         if ent.get("started_at"):

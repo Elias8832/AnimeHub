@@ -102,23 +102,21 @@ def path_label(rel):
 
 def parse_ep_number(name):
     """Episode number from a filename: S01E02-style first (more specific),
-    then a standalone E-token, else None. Fixes the S01E02 renumbering trap
-    (TODO 23): plain EP_RE never matched "S01E02" — no word boundary between
-    the season digits and E — so files fell back to lexical order numbering.
-    The E-token is read without the [..] / (..) tags ("(… DDP5.1 E2)")."""
+    then whichever of a dash-number ("Show - 02 - 1 Year Later"), standalone
+    E-token or "Episode N" comes first in the tag-stripped stem."""
     m = SE_EP_RE.search(name)
     if m:
         return int(m.group(2))
     bare = TAGS_RE.sub(" ", Path(name).stem)
-    m = EP_RE.search(bare)
-    if m:
-        return int(m.group(1))
-    m = EPISODE_WORD_RE.search(name)
-    if m:
-        return int(m.group(1))
-    found = DASH_NUM_RE.findall(bare)
-    if found:
-        return int(found[-1])
+    m_ep = EP_RE.search(bare)
+    m_word = EPISODE_WORD_RE.search(bare)
+    m_dash = DASH_NUM_RE.search(bare)
+    if m_dash and (not m_ep or m_dash.start() < m_ep.start()) and (not m_word or m_dash.start() < m_word.start()):
+        return int(m_dash.group(1))
+    if m_ep:
+        return int(m_ep.group(1))
+    if m_word:
+        return int(m_word.group(1))
     return None
 
 
@@ -459,6 +457,18 @@ def _scan_library_with_state():
                     entry["seasons"].append(sea)
                 _add_episodes(sea, vids, rel, prefix, overrides)
     show_list = list(shows.values())
+    has_multi = any(len(ep["files"]) > 1 for s in show_list for sea in s["seasons"] for ep in sea["episodes"])
+    known_ids = set()
+    if has_multi:
+        # Keep an already-tracked file as the primary id when a second version
+        # joins the episode, so watched marks, resume points and subs never vanish.
+        try:
+            with database.db() as c:
+                known_ids = {r[0] for r in c.execute("SELECT id FROM episodes")}
+                known_ids.update(r[0][3:] for r in c.execute(
+                    "SELECT slot FROM custom_subtitles WHERE slot LIKE 'ep:%'"))
+        except Exception:
+            known_ids = set()
     for s in show_list:
         # Authoritative season order (TODO 24): the same rank the UI shows,
         # so autoplay's "next" is the section the user sees next.
@@ -468,7 +478,11 @@ def _scan_library_with_state():
             for ep in sea["episodes"]:
                 ep["files"] = sorted(
                     ep["files"],
-                    key=lambda f: (bool(re.search(r"\([^)]+\)", Path(f["path"]).name)), f["path"]),
+                    key=lambda f: (
+                        hashlib.sha1(f["path"].encode()).hexdigest()[:16] not in known_ids,
+                        bool(re.search(r"\([^)]+\)", Path(f["path"]).name)),
+                        f["path"],
+                    ),
                 )
                 ep["rel"] = ep["files"][0]["path"]
                 ep["id"] = hashlib.sha1(ep["rel"].encode()).hexdigest()[:16]
