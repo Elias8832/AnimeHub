@@ -19,6 +19,7 @@ import subprocess
 import threading
 import time
 import uuid
+from http.client import HTTPException
 from urllib.parse import quote, urljoin, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
@@ -299,6 +300,13 @@ CAPTURE_SH = r"""#!/bin/sh
 # ani-cli's player when an episode plays on the phone: keep what ani-cli
 # hands mpv (referrer, subtitles, link) for the hub, and play nothing.
 out="$HUB_ANICLI_PHONE_OUT"
+if [ -n "$HUB_ANICLI_COLLECT" ]; then
+    {
+        printf '\036\n'
+        for a in "$@"; do printf '%s\n' "$a"; done
+    } >>"$out" || exit 1
+    exit 0
+fi
 : >"$out.tmp" || exit 1
 for a in "$@"; do printf '%s\n' "$a" >>"$out.tmp"; done
 mv -f "$out.tmp" "$out"
@@ -350,6 +358,63 @@ def player_args(lines):
     return out
 
 
+def parse_captured(text):
+    """Parse one or more captured ani-cli player invocations (single plain
+    block, or \\x1e-delimited blocks in collect mode), deduplicated by video
+    and audio URL."""
+    chunks = text.split("\x1e")[1:] if "\x1e" in text else [text]
+    seen, out = set(), []
+    for chunk in chunks:
+        got = player_args(chunk.splitlines())
+        if not got:
+            continue
+        key = (got["url"], got.get("audio") or "")
+        if key not in seen:
+            seen.add(key)
+            out.append(got)
+    return out
+
+
+def _probe_candidate(cand, timeout=8):
+    """Quick reachability check for one captured candidate before handing it
+    to the phone player. Uses the same SSRF rules and headers as the relay."""
+    url = cand["url"]
+    if not relay_may_fetch(url, url) or _inside(urlparse(url).hostname):
+        return False
+    headers = {"User-Agent": UA}
+    if cand.get("referrer"):
+        headers["Referer"] = cand["referrer"]
+    if cand.get("origin"):
+        headers["Origin"] = cand["origin"]
+    urls = [url]
+    audio = cand.get("audio") or ""
+    if audio and relay_may_fetch(url, audio):
+        urls.append(audio)
+    for target in urls:
+        try:
+            with _relay_open_url(url, Request(target, headers=headers), timeout=timeout) as r:
+                status = getattr(r, "status", 200)
+                if status and not (200 <= status < 300):
+                    return False
+                r.read(1)
+        except (OSError, RelayRefused, HTTPException, ValueError):
+            return False
+    return True
+
+
+def _pick_candidate(cands):
+    """Pick the first reachable candidate when ani-cli offered several
+    mirrors; single-candidate runs return directly with no extra request."""
+    if not cands:
+        return None
+    if len(cands) == 1:
+        return cands[0]
+    for cand in cands:
+        if _probe_candidate(cand):
+            return cand
+    return cands[0]
+
+
 def _run_capture(link, token, mode):
     """Run ani-cli for one episode with the capture script as its player.
     (args dict, None) or (None, ani-cli's error text)."""
@@ -360,17 +425,23 @@ def _run_capture(link, token, mode):
     folder = config.DATA / "phone" / uuid.uuid4().hex
     folder.mkdir(parents=True)
     out = folder / "args"
+    collect = anicli.can_fallback()
+    extra = {}
+    if collect:
+        extra.update(HUB_ANICLI_COLLECT=str(anicli.STREAM_FALLBACK_MAX),
+                     HUB_ANICLI_TRIED=system.shell_path(folder / "tried"))
     env = anicli.anicli_env(link, ANI_CLI_PLAYER=script, ANI_CLI_MODE=mode, ANI_CLI_LOG="0",
-                            HUB_ANICLI_PHONE_OUT=system.shell_path(out))
+                            HUB_ANICLI_PHONE_OUT=system.shell_path(out), **extra)
     err = folder / "stderr.log"
     try:
+        run_flag = "--no-detach" if collect else "--exit-after-play"
         try:
             with open(err, "ab") as f:
-                proc = anicli.anicli_spawn(["--exit-after-play", "-e", token, link["query"]], env, subprocess.DEVNULL, f)
+                proc = anicli.anicli_spawn([run_flag, "-e", token, link["query"]], env, subprocess.DEVNULL, f)
         except anicli.AniCliError as e:
             return None, e
         deadline = time.time() + anicli.STREAM_STARTUP_TIMEOUT
-        while time.time() < deadline and not out.exists() and proc.poll() is None:
+        while time.time() < deadline and (collect or not out.exists()) and proc.poll() is None:
             time.sleep(0.2)
         if proc.poll() is None:
             try:
@@ -380,9 +451,10 @@ def _run_capture(link, token, mode):
                 proc.wait()
         anicli.anicli_release(proc)
         try:
-            got = player_args(out.read_text(encoding="utf-8", errors="replace").splitlines())
+            cands = parse_captured(out.read_text(encoding="utf-8", errors="replace"))
         except OSError:
-            got = None
+            cands = []
+        got = _pick_candidate(cands)
         if got:
             return got, None
         try:

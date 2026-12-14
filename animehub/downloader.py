@@ -230,14 +230,15 @@ def _dl_run(job):
         _dl_note(None)
 
 
-def _dl_fetch(job, link, dest, had_file, created, rematched=False):
+def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None, fallbacks=None):
     # ani-cli hands ANI_CLI_PLAYER_FLAGS to yt-dlp/ffmpeg when downloading;
     # the user's (mpv) flags would break them. ANI_CLI_TMP_DIR keeps yt-dlp's
     # temp fragments (ani-cli 5.2+) in dest instead of the hub's CWD.
     mode = job.get("mode") or link["mode"]
     dest_sh = system.shell_path(dest)
+    extra = {"ANI_CLI_QUALITY": quality} if quality else {}
     env = anicli.anicli_env(link, ANI_CLI_DOWNLOAD_DIR=dest_sh, ANI_CLI_TMP_DIR=dest_sh,
-                            ANI_CLI_PLAYER_FLAGS="", ANI_CLI_MODE=mode)
+                            ANI_CLI_PLAYER_FLAGS="", ANI_CLI_MODE=mode, **extra)
     try:
         proc = anicli.anicli_spawn(["-d", "-e", job["token"], link["query"]], env, subprocess.PIPE, subprocess.STDOUT)
     except Exception:
@@ -293,6 +294,26 @@ def _dl_fetch(job, link, dest, had_file, created, rematched=False):
             _dl_cleanup(dest, job["token"], had_file, created)
             dest.mkdir(parents=True, exist_ok=True)
             _dl_fetch(job, new_link, dest, had_file, created, rematched=True)
+            return
+    if not cancelled:
+        low = msg.lower()
+        site_err = bool(streaming.reach_error(msg) or "no sources" in low or "not released" in low)
+        if fallbacks is None and not site_err and anicli.can_fallback():
+            alts = anicli.order_quality_fallbacks(
+                anicli.anicli_qualities(link, job["token"], mode),
+                anicli.stream_prefs()["quality"],
+            )
+            with _dl_cv:
+                cancelled = job.get("cancel")
+        else:
+            alts = list(fallbacks or ())
+        if alts and not cancelled:
+            nxt, rest = alts[0], alts[1:]
+            _dl_cleanup(dest, job["token"], had_file, created)
+            dest.mkdir(parents=True, exist_ok=True)
+            with _dl_cv:
+                job["percent"] = 0
+            _dl_fetch(job, link, dest, had_file, created, rematched=rematched, quality=f"{nxt} >", fallbacks=rest)
             return
     _dl_cleanup(dest, job["token"], had_file, created)
     with _dl_cv:

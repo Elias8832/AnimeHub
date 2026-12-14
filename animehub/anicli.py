@@ -29,8 +29,11 @@ from .config import config
 # The helper ani-cli calls in place of fzf: `menu "<prompt>"`, choices on
 # stdin ("N title" per line). Every list is recorded for the hub; "Select
 # anime" is answered by exact title (or by position for links made without
-# one); every other prompt is declined, which ends ani-cli instead of
-# leaving it waiting on a menu nobody sees.
+# one); when fallback is active, "Playing episode" switches to another
+# mirror via change_quality if mpv died with a load error before playing,
+# and "Select Quality" steps through untried servers/qualities in order.
+# Every other prompt is declined, which ends ani-cli instead of leaving it
+# waiting on a menu nobody sees.
 ANICLI_MENU_SH = r"""#!/bin/sh
 # Written by Anime Hub (hub.py) — regenerated on demand, edits are lost.
 for arg; do prompt=$arg; done
@@ -45,6 +48,102 @@ case "$prompt" in
             exit
         elif [ -n "$HUB_ANICLI_INDEX" ]; then
             printf '%s\n' "$list" | awk '$1 == ENVIRON["HUB_ANICLI_INDEX"] { print; found = 1; exit } END { exit !found }'
+            exit
+        fi
+        ;;
+    "Playing episode"*)
+        if [ -n "$HUB_ANICLI_CAPTURE_QUALITIES" ]; then
+            printf 'change_quality\n'
+            exit 0
+        elif [ -n "$HUB_ANICLI_COLLECT" ] && [ -n "$HUB_ANICLI_TRIED" ]; then
+            n=0
+            [ -f "$HUB_ANICLI_TRIED" ] && n=$(wc -l <"$HUB_ANICLI_TRIED" | tr -d '[:space:]')
+            if [ "${n:-0}" -lt "$HUB_ANICLI_COLLECT" ]; then
+                printf 'change_quality\n'
+                exit 0
+            fi
+            printf 'quit\n'
+            exit 0
+        elif [ -n "$HUB_ANICLI_TRIED" ] && [ -n "$HUB_ANICLI_EOF" ]; then
+            if [ -n "$HUB_ANICLI_PLAYED" ] && [ -e "$HUB_ANICLI_PLAYED" ]; then
+                printf 'quit\n'
+                exit 0
+            fi
+            if [ -f "$HUB_ANICLI_EOF" ] && grep -q '"reason":"error"' "$HUB_ANICLI_EOF" 2>/dev/null; then
+                n=0
+                [ -f "$HUB_ANICLI_TRIED" ] && n=$(wc -l <"$HUB_ANICLI_TRIED" | tr -d '[:space:]')
+                if [ "${n:-0}" -lt "${HUB_ANICLI_RETRY_MAX:-8}" ]; then
+                    rm -f "$HUB_ANICLI_EOF"
+                    printf 'change_quality\n'
+                    exit 0
+                fi
+                exit 1
+            fi
+            printf 'quit\n'
+            exit 0
+        fi
+        ;;
+    "Select Quality"*)
+        if [ -n "$HUB_ANICLI_CAPTURE_QUALITIES" ]; then
+            exit 1
+        elif [ -n "$HUB_ANICLI_TRIED" ]; then
+            max="${HUB_ANICLI_COLLECT:-${HUB_ANICLI_RETRY_MAX:-8}}"
+            printf '%s\n' "$list" | awk -v max="$max" '
+                BEGIN {
+                    tried = ENVIRON["HUB_ANICLI_TRIED"]
+                    q = ENVIRON["ANI_CLI_QUALITY"]
+                    if (q == "") q = "best"
+                    ntried = 0
+                    while ((getline line < tried) > 0) {
+                        if (line != "") { seen[line] = 1; ntried++ }
+                    }
+                    close(tried)
+                }
+                NF {
+                    n++
+                    lines[n] = $0
+                }
+                END {
+                    if (n == 0) exit 1
+                    if (ntried == 0) {
+                        init = 1
+                        if (q == "worst") {
+                            for (i = n; i >= 1; i--) {
+                                if (lines[i] ~ /^[0-9][0-9][0-9]/) { init = i; break }
+                            }
+                        } else if (q != "best") {
+                            for (i = 1; i <= n; i++) {
+                                if (index(lines[i], q) > 0) { init = i; break }
+                            }
+                        }
+                        seen[lines[init]] = 1
+                        print lines[init] >> tried
+                        ntried = 1
+                    }
+                    if (ntried >= max) { close(tried); exit 1 }
+                    pick = ""
+                    if (q == "worst") {
+                        for (i = n; i >= 1; i--) {
+                            if (!(lines[i] in seen)) { pick = lines[i]; break }
+                        }
+                    } else {
+                        if (q != "best") {
+                            for (i = 1; i <= n; i++) {
+                                if (index(lines[i], q) > 0 && !(lines[i] in seen)) { pick = lines[i]; break }
+                            }
+                        }
+                        if (pick == "") {
+                            for (i = 1; i <= n; i++) {
+                                if (!(lines[i] in seen)) { pick = lines[i]; break }
+                            }
+                        }
+                    }
+                    if (pick == "") { close(tried); exit 1 }
+                    print pick >> tried
+                    close(tried)
+                    print pick " >"
+                }
+            '
             exit
         fi
         ;;
@@ -67,6 +166,9 @@ ANICLI_PROBE_TIMEOUT = 60
 # ani-cli scrapes the episode's sources before mpv even starts, so a stream
 # gets far longer than a local file to bring up its IPC socket.
 STREAM_STARTUP_TIMEOUT = 90
+# Maximum total servers/qualities tried in one run when the primary mirror
+# fails to open (e.g. a 404 variant in a server's master playlist).
+STREAM_FALLBACK_MAX = 8
 
 
 class AniCliError(Exception):
@@ -305,6 +407,7 @@ def _upgrade_work(method):
             error = r.get("error")
             if not error:
                 _anicli_checks.clear()
+                _anicli_fallbacks.clear()
                 version = anicli_version()
                 changed = (version != before) if (version and before) else True
     except Exception as e:
@@ -357,6 +460,7 @@ def _upgrade_scoop(before):
     system.refresh_path()
     _anicli_versions.clear()
     _anicli_checks.clear()
+    _anicli_fallbacks.clear()
     after = anicli_version()
     if rc != 0 and (not after or after == before):
         tail = " ".join(lines[-2:])[:300]
@@ -406,6 +510,7 @@ def fetch_anicli():
     os.replace(tmp, path)
     _clear_version_cache(str(path))
     _anicli_checks.clear()
+    _anicli_fallbacks.clear()
     _clear_stream_backoffs()
     if not update_stored():
         _set_setting("anicli_update_found", "null")
@@ -504,8 +609,145 @@ ANICLI_NEEDS = (
     (r"Select episode", "the “Select episode” menu"),
 )
 _anicli_checks = {}
+_anicli_fallbacks = {}
 # The curl builds the script tries in turn: dep_ch_failover "curl_chrome136,…,curl".
 ANICLI_CURLS_RE = re.compile(r'curl_exe=\$\(dep_ch_failover "([^"]+)"')
+ANICLI_FALLBACK_NEEDS = (
+    r"--no-detach\b",
+    r"\bchange_quality\b",
+    r"Select Quality",
+    r"Playing episode",
+    r"sed\s+'s\| >\.\*\|\|'",
+)
+
+
+def can_fallback():
+    """True when the installed ani-cli supports --no-detach + change_quality
+    via ANI_CLI_MENU, allowing automatic fallback past dead mirrors."""
+    exe = anicli_path()
+    if not exe:
+        return False
+    key = _stat_key(exe)
+    if key is None:
+        return False
+    if key not in _anicli_fallbacks:
+        try:
+            raw = Path(exe).read_bytes()[:4_000_000]
+        except OSError:
+            raw = b""
+        if not raw.startswith(b"#!"):
+            ok = False
+        else:
+            text = raw.decode(errors="replace")
+            ok = all(re.search(pat, text) for pat in ANICLI_FALLBACK_NEEDS)
+        _anicli_fallbacks[key] = ok
+    return _anicli_fallbacks[key]
+
+
+def fallback_env(sock):
+    """Extra environment for an ani-cli playback run that automatically
+    switches mirrors via change_quality if mpv fails to load the stream."""
+    return {
+        "HUB_ANICLI_EOF": system.shell_path(system.ipc_eof(sock)),
+        "HUB_ANICLI_PLAYED": system.shell_path(system.ipc_played(sock)),
+        "HUB_ANICLI_TRIED": system.shell_path(system.ipc_tried(sock)),
+        "HUB_ANICLI_RETRY_MAX": str(STREAM_FALLBACK_MAX),
+    }
+
+
+def order_quality_fallbacks(qualities, preferred="best", limit=STREAM_FALLBACK_MAX - 1):
+    """Given the labels from ani-cli's 'Select Quality' menu, return the
+    untried alternatives (skipping the initial pick `preferred` made,
+    deduplicated, preserving quality preference), up to `limit` entries."""
+    lines = [x.strip() for x in qualities if x and x.strip()]
+    if not lines:
+        return []
+    q = preferred or "best"
+    init = 0
+    if q == "worst":
+        for i in range(len(lines) - 1, -1, -1):
+            if re.match(r"^[0-9]{3}", lines[i]):
+                init = i
+                break
+    elif q != "best":
+        for i, line in enumerate(lines):
+            if q in line:
+                init = i
+                break
+    seen = {lines[init]}
+    out = []
+    if q == "worst":
+        order = list(reversed(lines))
+    elif q != "best":
+        order = [x for x in lines if q in x] + [x for x in lines if q not in x]
+    else:
+        order = lines
+    for line in order:
+        if line not in seen:
+            seen.add(line)
+            out.append(line)
+            if len(out) >= limit:
+                break
+    return out
+
+
+_NOOP_PLAYER_SH = "#!/bin/sh\n# Written by Anime Hub (hub.py) — regenerated on demand, edits are lost.\nexit 0\n"
+
+
+def _noop_player_script():
+    path = config.DATA / "anicli-mpv-noop.sh"
+    script = _NOOP_PLAYER_SH.encode()
+    try:
+        current = path.read_bytes()
+    except OSError:
+        current = None
+    if current != script:
+        config.DATA.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+        tmp.write_bytes(script)
+        tmp.chmod(0o755)
+        system.replace(tmp, path)
+    spelled = system.space_free_path(path)
+    if not spelled or "flatpak" in spelled:
+        return None
+    return system.shell_path(spelled)
+
+
+def anicli_qualities(link, token, mode=None, timeout=ANICLI_PROBE_TIMEOUT):
+    """Ask ani-cli for the 'Select Quality' menu entries of one episode
+    without playing anything. Returns [] when unsupported or unavailable."""
+    if not can_fallback():
+        return []
+    script = _noop_player_script()
+    if not script:
+        return []
+    fd, capture = tempfile.mkstemp(prefix="anime-hub-qual-", suffix=".txt")
+    os.close(fd)
+    try:
+        extra = {"ANI_CLI_PLAYER": script, "ANI_CLI_LOG": "0", "HUB_ANICLI_CAPTURE_QUALITIES": "1"}
+        if mode in STREAM_MODES:
+            extra["ANI_CLI_MODE"] = mode
+        proc = anicli_spawn(["--no-detach", "-e", token, link["query"]],
+                            anicli_env(link, capture=capture, **extra),
+                            subprocess.DEVNULL, subprocess.PIPE)
+        try:
+            proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            stop_process_group(proc, system.SIGKILL)
+            proc.communicate()
+            return []
+        finally:
+            anicli_release(proc)
+        text = Path(capture).read_text(encoding="utf-8", errors="replace")
+    except (AniCliError, OSError):
+        return []
+    finally:
+        Path(capture).unlink(missing_ok=True)
+    for chunk in text.split("\x1e")[1:]:
+        prompt, _, body = chunk.partition("\n")
+        if prompt.strip().startswith("Select Quality"):
+            return [line.strip() for line in body.splitlines() if line.strip()]
+    return []
 
 
 def anicli_check():
