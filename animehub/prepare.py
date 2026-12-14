@@ -23,13 +23,14 @@ import time
 import uuid
 
 from . import anicli, settings, system
-from .config import config
+from .config import config, SKIP_CREDITS_LUA
 
 
 # ani-cli picks how to run its player by the path: it has to contain "mpv"
 # and must not contain "flatpak" (see usable()).
 WAIT_SH = r"""#!/bin/sh
 # Written by Anime Hub (hub.py), regenerated on demand, edits are lost.
+[ -e "$HUB_ANICLI_GO.stop" ] && exit 0
 : >"$HUB_ANICLI_GO.ready" 2>/dev/null
 # Started ahead: mpv runs now with go.ahead's flags, paused and hidden, and the
 # click shows it. "started" comes before the second look at the go file, so a
@@ -178,6 +179,13 @@ def end(slot):
     except subprocess.TimeoutExpired:
         pass
     anicli.anicli_release(slot["proc"])
+    sock = slot.get("sock")
+    if sock:
+        for p in (system.ipc_eof(sock), system.ipc_played(sock), system.ipc_tried(sock)):
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
     clean(slot)
 
 
@@ -253,13 +261,16 @@ def spawn(key, link, token, mode, sock, mpv_env, ahead=None):
                   f"--script-opts-append=animehub-ahead-ttl={TTL + 60}",
                   f"--script-opts-append=animehub-ahead-ahead={AHEAD}"]
         (folder / "go.ahead").write_bytes("".join(f + "\n" for f in [*ahead, *hidden]).encode())
+    use_fallback = anicli.can_fallback() and SKIP_CREDITS_LUA.exists() and bool(system.space_free_path(SKIP_CREDITS_LUA))
+    extra = anicli.fallback_env(sock) if use_fallback else {}
     env = anicli.anicli_env(link, ANI_CLI_PLAYER=script, ANI_CLI_MODE=mode, ANI_CLI_LOG="0",
                             HUB_ANICLI_GO=system.shell_path(folder / "go"), HUB_ANICLI_MPV=system.shell_path(exe),
-                            HUB_ANICLI_WAIT=(TTL + 60) * 10, **mpv_env)
+                            HUB_ANICLI_WAIT=(TTL + 60) * 10, **mpv_env, **extra)
     err = folder / "stderr.log"
     try:
+        run_flag = "--no-detach" if use_fallback else "--exit-after-play"
         with open(err, "ab") as f:
-            proc = anicli.anicli_spawn(["--exit-after-play", "-e", token, link["query"]], env, subprocess.DEVNULL, f)
+            proc = anicli.anicli_spawn([run_flag, "-e", token, link["query"]], env, subprocess.DEVNULL, f)
     except (OSError, anicli.AniCliError):
         shutil.rmtree(folder, ignore_errors=True)
         return None

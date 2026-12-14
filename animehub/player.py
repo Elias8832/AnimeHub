@@ -1105,6 +1105,8 @@ def _remove_ipc_files(sock_path):
         system.ipc_marker(sock_path).unlink(missing_ok=True)
         system.ipc_go(sock_path).unlink(missing_ok=True)
         system.ipc_eof(sock_path).unlink(missing_ok=True)
+        system.ipc_played(sock_path).unlink(missing_ok=True)
+        system.ipc_tried(sock_path).unlink(missing_ok=True)
     except OSError:
         pass
 
@@ -1295,14 +1297,38 @@ def _watch(proc, ep_id, sock_path, startup, failure):
         _record_session_error(ep_id, f"The episode didn't start within {startup} s — try again.")
     if connected:
         missed = 0  # polls in a row mpv didn't answer: one is no reason to end the session
+        need_init = False  # True while ani-cli switches mirrors before playback starts
         while proc.poll() is None:
             try:
+                if need_init:
+                    if not system.ipc_ready(sock_path):
+                        if time.time() >= deadline:
+                            break
+                        try:
+                            proc.wait(timeout=0.25)
+                            break
+                        except subprocess.TimeoutExpired:
+                            continue
+                    mpv_ipc(sock_path, ["set_property", "pause", "false"])
+                    with _active_lock:
+                        entry = _active.get(ep_id)
+                        if entry is not None and entry.get("proc") is proc:
+                            entry["loading"] = False
+                            entry["sock"] = sock_path
+                    screenshots_folder(sock_path)
+                    need_init = False
                 t = mpv_ipc(sock_path, ["get_property", "time-pos"])
                 d = mpv_ipc(sock_path, ["get_property", "duration"])
                 missed = 0
                 if t and isinstance(t.get("data"), (int, float)):
                     last_time = t["data"]
-                    seen = True
+                    if not seen:
+                        seen = True
+                        if ep_id.startswith("stream:"):
+                            try:
+                                system.ipc_played(sock_path).touch()
+                            except OSError:
+                                pass
                 if d and isinstance(d.get("data"), (int, float)):
                     duration = d["data"]
                 # Generation guard (TODO 24): a retired watcher must not write
@@ -1397,7 +1423,21 @@ def _watch(proc, ep_id, sock_path, startup, failure):
                         entry["percent"] = (last_time / duration * 100) if duration else 0
                         entry.update(live)
                         entry["tracks"] = track_menu(track_list)
-            except (FileNotFoundError, ConnectionRefusedError, socket.error):
+            except (FileNotFoundError, ConnectionRefusedError, socket.error) as exc:
+                if ep_id.startswith("stream:") and not seen and not isinstance(exc, TimeoutError):
+                    if time.time() >= deadline:
+                        break
+                    need_init = True
+                    with _active_lock:
+                        entry = _active.get(ep_id)
+                        if entry is not None and entry.get("proc") is proc:
+                            entry["loading"] = True
+                            entry["sock"] = None
+                    try:
+                        proc.wait(timeout=0.25)
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
                 missed += 1
                 if missed >= 3:
                     break
