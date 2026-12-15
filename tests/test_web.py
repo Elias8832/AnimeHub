@@ -621,6 +621,16 @@ class SettingsLayout(unittest.TestCase):
         out = subprocess.run(["node", "-e", code + 'console.log(JSON.stringify([setHit(["vpn","warn"],"Warn without VPN"),setHit(["vpn","zzz"],"Warn without VPN")]))'], capture_output=True, text=True, timeout=20)
         self.assertEqual(json.loads(out.stdout), [True, False])
 
+    def test_a_found_setting_jumps_to_its_place(self):
+        # TODO 316: every found row gets an arrow to the same row in its own section,
+        # found by its place there (two rows can share a name), its fold opened, flashed.
+        self.assertIn('box.querySelectorAll(".srow").forEach((r, i) => { r.dataset.si = i; });', APP)
+        self.assertIn('data-a="setjump" data-v="${k}" data-i="${r.dataset.si}"', APP)
+        self.assertIn("setClear(); S.setTab = v; S.setFlash = +t.dataset.i;", APP)
+        self.assertIn('typeof t === "number" ? $$("#app .scol .srow")[t]', APP)
+        self.assertIn('(S.setFlash || S.setFlash === 0)', APP)  # the first row is place 0
+        self.assertIn(".set2 [data-sec=find] .srow>.sjump{", CSS)
+
 
 class UsageNotices(unittest.TestCase):
     def test_hidden_buttons_stay_hidden(self):
