@@ -7,17 +7,28 @@ plugins {
 
 def repo = rootDir.parentFile
 def hubVersion = (file("$repo/animehub/__init__.py").text =~ /VERSION = "([^"]+)"/)[0][1]
-def envCode = (System.getenv("ANDROID_VERSION_CODE") ?: System.getenv("GITHUB_RUN_NUMBER") ?: "").trim()
-def appVersionCode = envCode.isInteger() && envCode.toInteger() > 0 ? envCode.toInteger() : 1
-if (appVersionCode == 1) {
+// The version code Android compares before it installs: the number of commits
+// on HEAD, for CI and local builds alike. One counter for both, so a test APK
+// built here is never "newer" than the official one built after its merge
+// (GitHub's run number once lagged the commit count, and Android refuses a
+// downgrade without uninstalling). ANDROID_VERSION_CODE overrides it; a copy
+// without git history falls back to the run number, then 1.
+def appVersionCode = 0
+def envCode = (System.getenv("ANDROID_VERSION_CODE") ?: "").trim()
+if (envCode.isInteger() && envCode.toInteger() > 0) appVersionCode = envCode.toInteger()
+if (appVersionCode == 0) {
     try {
         def proc = ["git", "-C", repo.path, "rev-list", "--count", "HEAD"].execute()
         def out = proc.inputStream.text.trim()
         proc.waitFor()
-        if (proc.exitValue() == 0 && out.isInteger() && out.toInteger() > 0) {
+        if (proc.exitValue() == 0 && out.isInteger() && out.toInteger() > 1) {
             appVersionCode = out.toInteger()
         }
     } catch (Exception ignored) {}
+}
+if (appVersionCode == 0) {
+    def runCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "").trim()
+    appVersionCode = runCode.isInteger() && runCode.toInteger() > 0 ? runCode.toInteger() : 1
 }
 
 // The release key (Decision 88): every APK is signed with the same key, or
