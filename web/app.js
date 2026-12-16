@@ -12403,7 +12403,7 @@ document.addEventListener("touchstart", (e) => {
      episodes is not one: its empty space swipes back (Elias); its scrollers
      (.rels, .seg) are listed themselves. */
   const x = e.touches[0].clientX, y = e.touches[0].clientY;
-  const inApp = t.closest?.("#app") && !t.closest("input[type=range], .seg, .switch, .hstrip, .srposters, .srscope, .dgen, .gtray, .tabs, .rels, .looks, .rdy, .agenda, .crail")
+  const inApp = t.closest?.("#app") && !t.closest("input[type=range], .seg, .switch, .hstrip, .srposters, .srscope, .dgen, .gtray, .tabs, .rels, .looks, .rdy, .agenda, .crail, .jchips, .brrow")
     && !(t.closest(".strip") && !(isPhone() && t.closest(".eps") && !t.closest(".frpage")));
   if (L) {
     const el = t.closest(L.sel), sc = L.scroller(el);
