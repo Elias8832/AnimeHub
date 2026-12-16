@@ -249,6 +249,34 @@ button.kn{cursor:pointer}button.kn:hover{color:var(--ink)}
 #toast .tm small{display:block;margin-top:1px;font:500 12px/1.25 var(--ui);color:var(--ink-2)}
 #toast[data-k=err] .ti{color:var(--bad);background:color-mix(in srgb,var(--bad) 18%,transparent)}
 #toast .tsp{width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.16);border-top-color:var(--accent);animation:spin .8s linear infinite}
+/* TODO 320: what the hub is doing in the background. PC: a chip in the status line; phone: a pill at the top (app.js paintWork). */
+#nr .work .spin{width:10px;height:10px;border-width:1.5px;border-color:rgba(255,255,255,.14);border-top-color:var(--accent)}
+#nr .work b{font-variant-numeric:tabular-nums;color:var(--ink-2)}
+#work{display:none}
+.rec.ghost .pw{display:block}.rec.ghost .gp{display:block;aspect-ratio:2/3;border-radius:18px}
+.rec.ghost b,.rec.ghost small{margin-top:12px}.rec.ghost small{margin-top:6px}
+.rec.ghost b i,.rec.ghost small i{display:block;height:12px;width:80%;border-radius:6px}.rec.ghost small i{height:10px;width:55%}
+.rec.ghost :is(.gp,b i,small i){background:linear-gradient(100deg,var(--s1) 30%,var(--s2) 50%,var(--s1) 70%) 0 0/250% 100%;animation:shimmer 1.6s linear infinite;animation-delay:calc(var(--i) * .08s)}
+.home2.wide .rec.ghost .gp{border-radius:18px}
+.recw .rwait{display:inline-flex;align-items:center;gap:7px;margin-left:12px;font:500 12px var(--ui);color:var(--mute);white-space:nowrap}
+.recw .rwait .spin{width:10px;height:10px;border-width:1.5px;border-color:rgba(255,255,255,.14);border-top-color:var(--accent)}
+@media (max-width:700px){
+  #work{display:flex;position:fixed;top:calc(env(safe-area-inset-top) + 18px);right:64px;z-index:12;max-width:calc(100vw - 140px);height:32px;align-items:center;gap:8px;padding:0 8px 0 14px;border-radius:999px;
+    background:var(--dockbg);backdrop-filter:blur(26px) saturate(1.6);-webkit-backdrop-filter:blur(26px) saturate(1.6);box-shadow:var(--pill-sh);font:600 12px var(--ui);color:var(--ink);white-space:nowrap; /* the dock's glass and type (Elias: "match the design of the app") */
+    opacity:0;pointer-events:none;transform:translateX(8px);transition:transform .4s var(--spring),opacity .25s}
+  #work.on{opacity:1;pointer-events:auto;transform:none}
+  #work:active{transform:scale(.97)}
+  #work .wring{flex:none;width:16px;height:16px;transform:rotate(-90deg);fill:none;stroke-width:1.5}
+  #work .wring circle{stroke:rgba(255,255,255,.14)}
+  #work .wring .wr1{stroke:var(--accent);stroke-linecap:round;stroke-dasharray:100;stroke-dashoffset:96;transition:stroke-dashoffset .6s var(--ease)}
+  #work .wring.ind{transform:none;animation:spin 1s linear infinite}#work .wring.ind .wr1{stroke-dashoffset:72}
+  #work .wt{min-width:0;max-width:200px;overflow:hidden;text-overflow:ellipsis;transition:max-width .35s var(--ease),opacity .2s}
+  #work{transition:transform .4s var(--spring),opacity .25s,padding .35s var(--ease),gap .35s var(--ease)}
+  /* Scrolled, the bar's middle holds the page title (#ptl): the pill folds to its ring and opens again at the top. */
+  body.sc2 #work{padding:0 8px;gap:0}body.sc2 #work .wt{max-width:0;opacity:0}
+  body:is(.rmt-open,.deck-open,.flt-open,.srch,.pp-open) #work{opacity:0;pointer-events:none}
+}
+:root[data-motion=calm] #work .wring.ind,:root[data-motion=off] #work .wring.ind{animation-duration:2s}
 .offlinenote{position:fixed;left:0;right:0;top:72px;width:fit-content;max-width:calc(100vw - 28px);margin:0 auto;background:var(--s2);border:1px solid color-mix(in srgb,var(--warn) 60%,var(--line));color:var(--warn);padding:8px 16px;border-radius:999px;z-index:60;font-size:14px;box-shadow:var(--sh-pop);animation:rise .3s var(--ease) both}
 
 /* ───────── layout + page transitions ───────── */
@@ -319,7 +347,7 @@ button.kn{cursor:pointer}button.kn:hover{color:var(--ink)}
 .lghost u{margin-left:auto;width:16px;height:8px;border-radius:4px;background:rgba(255,255,255,.05)}
 @keyframes llShim{to{background-position:-150% 0}}
 .lsub{display:none}
-@media (prefers-reduced-motion:reduce){:root:not([data-motion=always]) .lload .lbar.ind b,:root:not([data-motion=always]) .lload .dot,:root:not([data-motion=always]) .lghost b{animation:none}}
+@media (prefers-reduced-motion:reduce){:root:not([data-motion=always]) .lload .lbar.ind b,:root:not([data-motion=always]) .lload .dot,:root:not([data-motion=always]) .lghost b,:root:not([data-motion=always]) .rec.ghost .gp,:root:not([data-motion=always]) .rec.ghost b i,:root:not([data-motion=always]) .rec.ghost small i{animation:none}}
 
 /* ───────── posters + cards ───────── */
 .poster{--h:220;aspect-ratio:2/3;position:relative;overflow:hidden;border-radius:10px;display:flex;align-items:flex-end;padding:14px;font-weight:650;font-size:15px;line-height:1.2;letter-spacing:-.01em;color:hsl(var(--h) 28% 92%);background:linear-gradient(160deg,hsl(var(--h) 24% 31%),hsl(var(--h) 22% 17%));outline:1px solid rgba(255,255,255,.08);outline-offset:-1px;isolation:isolate}

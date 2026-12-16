@@ -514,3 +514,32 @@ test("a locally watched airing episode leaves Continue watching '1 new' even bef
   assert.equal(app.airState(rep, now).prog, 6);
   assert.equal(app.airState(rep, now).behind, 3);
 });
+
+/* TODO 320: Recommended shows itself while the hub builds it — ghost posters
+   and a word on what it waits for — and goes quiet once it answered empty. */
+test("Recommended holds its place while it loads (TODO 320)", () => {
+  const ep = episode("e1", latest);
+  const data = { shows: [show("Blue Box", [ep])], continue: [ep], history: [ep], spine: { entries: [] } };
+  const app = homepage(data, { ani: true });
+  app.S.recs = { at: 0, state: "loading", items: [] };
+  let html = app.Home();
+  assert.match(html, /<section class="hsec recw" aria-busy="true"><div class="sh"><h2>Recommended for you<\/h2><span class="rwait">/);
+  assert.match(html, /<span class="rwait"><i class="spin"><\/i>loading<\/span>/);
+  assert.equal((html.match(/class="rec ghost"/g) || []).length, 7);
+  app.S.recs = { at: Date.now(), state: "failed", items: [] }; // AniList didn't answer: no endless loading row
+  html = app.Home();
+  assert.doesNotMatch(html, /recw|rec ghost/);
+  app.S.recs = { at: Date.now(), state: "ready", items: [{ id: 9, title: "Fresh", poster: null }] };
+  app.fmtName = (f) => f; app.cssUrl = (u) => u; app.pic = (u) => u; app.poster = (t) => `<i>${t}</i>`;
+  html = app.Home();
+  assert.doesNotMatch(html, /rec ghost/);
+  assert.match(html, /data-a="recopen" data-v="9"/);
+});
+
+test("a just-connected account asks for Recommended before its lists land (TODO 320)", () => {
+  const ep = episode("e1", latest);
+  const app = homepage({ shows: [show("Blue Box", [ep])], continue: [ep], history: [ep], spine: { entries: [] } });
+  assert.equal(vm.runInContext("recsOn()", app), false);
+  app.S.ani = { connected: true };
+  assert.equal(vm.runInContext("recsOn()", app), true); // the spine is still the disk's here
+});

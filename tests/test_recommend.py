@@ -109,8 +109,8 @@ class Accounts(unittest.TestCase):
              mock.patch.object(recommend.anilist, "anilist_request", side_effect=OSError("down")) as req, \
              mock.patch.object(recommend.threading, "Thread") as th:
             th.return_value.start.side_effect = lambda: recommend._build(*th.call_args.kwargs["args"])
-            for _ in range(4):
-                self.assertEqual(recommend.recommendations()["state"], "loading")
+            for _ in range(4):  # the page stops showing it as loading (TODO 320)
+                self.assertEqual(recommend.recommendations()["state"], "failed")
         self.assertEqual(req.call_count, 1)
 
 
