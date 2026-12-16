@@ -7,6 +7,7 @@ through STAND_IN below, which starts the player on a local file.
 RealDisk needs nothing. RealMpv needs mpv and ffmpeg and takes a minute, so it
 runs only with ANIME_HUB_REAL_TOOLS=1. It plays with no window and no sound."""
 
+import http.client
 import json
 import os
 import shutil
@@ -20,7 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests import support
-from animehub import anicli, database, downloader, lengths, library, player, prepare, settings, streaming, system
+from animehub import anicli, database, downloader, lengths, library, player, prepare, remote, server, settings, streaming, system
 from animehub.config import apply_config, config, CONFIG
 
 # ani-cli as the bridge sees it: its version, its two menus, its player and
@@ -147,6 +148,22 @@ class RealDisk(unittest.TestCase):
             folder.mkdir(exist_ok=True)
             (folder / "E01.mp4").write_bytes(b"x")
             self.assertTrue((folder / "E01.mp4").is_file(), title)
+
+    def test_a_full_hub_answers_busy_every_time(self):
+        """A phone over the connection limit gets its 503. Windows reset a link
+        closed with the request still unread, and the 503 went with it (PR #213 CI)."""
+        sem = threading.BoundedSemaphore(1)
+        sem.acquire()  # the one slot is taken
+        with mock.patch.object(config, "REMOTE_PORT", 0):
+            self.assertTrue(remote.start(server.RemoteHandler))
+        self.addCleanup(remote.stop)
+        port = remote._listener["server"].server_address[1]
+        with mock.patch.object(remote._listener["server"], "slots", sem):
+            for _ in range(40):
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c.request("POST", "/api/remote/pair", body=b"x" * 4096, headers={"Host": "192.168.1.20:8790"})
+                self.assertEqual(c.getresponse().status, 503)
+                c.close()
 
     @unittest.skipUnless(system.WINDOWS, "Windows")
     def test_an_update_swaps_in_beside_the_running_app(self):
