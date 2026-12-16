@@ -380,3 +380,14 @@ def upgrade_anicli():
         return {"error": f"Could not update ani-cli in Termux.{(' ' + tail) if tail else ''}"}
     fetch_anicli(force=True)
     return {"ok": True, "version": anicli_version()}
+
+
+def update_bg_sync(on):
+    """Schedule or cancel Android's periodic Wi-Fi background sync job
+    (SyncJobService, Decision 121). Safe no-op outside the Android app."""
+    try:
+        from java import jclass  # Chaquopy, only inside the app
+        jclass("io.github.elias8832.animehub.SyncJobService").schedule(bool(on))
+        return True
+    except Exception:
+        return False

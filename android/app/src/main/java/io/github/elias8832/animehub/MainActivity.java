@@ -50,6 +50,7 @@ public class MainActivity extends Activity {
         TermuxBridge.ctx = getApplicationContext();
         NetCheck.ctx = getApplicationContext();
         Updater.ctx = getApplicationContext();
+        SyncJobService.ctx = getApplicationContext();
         web = new WebView(this);
         android.webkit.WebSettings ws = web.getSettings();
         ws.setJavaScriptEnabled(true);
@@ -438,7 +439,7 @@ public class MainActivity extends Activity {
             boolean startedHere = false;
             synchronized (MainActivity.class) {
                 if (hub == null) {
-                    File code = unpack();
+                    File code = unpack(this);
                     if (!Python.isStarted()) Python.start(new AndroidPlatform(this));
                     int port = Python.getInstance().getModule("animehub_start")
                             .callAttr("run", code.getPath(), getFilesDir().getPath(), KEY).toInt();
@@ -497,14 +498,14 @@ public class MainActivity extends Activity {
     }
 
     /** The hub's code out of the APK, once per installed version. */
-    File unpack() throws Exception {
-        File hub = new File(getFilesDir(), "hub"), mark = new File(getFilesDir(), "hub.version");
-        PackageInfo p = getPackageManager().getPackageInfo(getPackageName(), 0);
+    static File unpack(android.content.Context ctx) throws Exception {
+        File hub = new File(ctx.getFilesDir(), "hub"), mark = new File(ctx.getFilesDir(), "hub.version");
+        PackageInfo p = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
         String want = p.versionName + " " + p.lastUpdateTime;
         if (hub.isDirectory() && mark.isFile()
                 && want.equals(new String(Files.readAllBytes(mark.toPath()), StandardCharsets.UTF_8))) return hub;
         delete(hub);
-        copy(getAssets(), "hub", hub);
+        copy(ctx.getAssets(), "hub", hub);
         Files.write(mark.toPath(), want.getBytes(StandardCharsets.UTF_8));
         return hub;
     }

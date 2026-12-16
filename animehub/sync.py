@@ -448,9 +448,173 @@ def reconcile_mark_pending(viewer_id):
         settings.set_setting(RECONCILE_KEY, str(viewer_id))
 
 
-def reconcile_clear():
+def reconcile_clear(seed=False):
+    if seed:
+        try:
+            seed_catch_up_seen()
+        except Exception as e:
+            util.log("catch-up seed failed: %s" % e)
     with database.db() as c:
         c.execute("DELETE FROM settings WHERE key=?", (RECONCILE_KEY,))
+
+
+# --- Auto-catch-up from AniList / MyAnimeList (Decision 121) ----------------
+# Tracks the highest remote progress already seen per (service, account, media)
+# so automatic catch-up marks newly finished episodes without undoing a user's
+# intentional local unwatch (Decision 18.3) or a connect-dialog "Don't mark".
+
+CATCH_UP_SEEN_KEY = "catch_up_seen"
+_catch_up_lock = threading.Lock()
+
+
+def _seen_encode(is_repeat, prog):
+    return f"r:{int(prog)}" if is_repeat else int(prog)
+
+
+def _seen_parse(raw):
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return False, raw
+    if isinstance(raw, str) and raw.startswith("r:"):
+        try:
+            return True, int(raw[2:])
+        except ValueError:
+            return None, None
+    return None, None
+
+
+def _catch_up_acct_key():
+    which = anilist.service()
+    acc = anilist.account_id(which) if which else None
+    if not which or acc is None:
+        return None
+    return f"{which}:{acc}"
+
+
+def _load_seen():
+    raw = settings.get_setting(CATCH_UP_SEEN_KEY)
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except ValueError:
+        return {}
+
+
+def seed_catch_up_seen(data=None):
+    """Record current remote progress for all trackable entries without
+    marking episodes watched — called when the connect-time reconcile dialog
+    closes so declining historical marks is respected while future episodes
+    watched on another device still catch up automatically."""
+    with _catch_up_lock:
+        acct_key = _catch_up_acct_key()
+        if not acct_key:
+            return
+        data = data if data is not None else anilist.anilist_cache_stale()
+        entries = (data or {}).get("entries") or []
+        if not entries:
+            return
+        remote = {e["id"]: e for e in entries if isinstance(e, dict) and e.get("id")}
+        all_seen = _load_seen()
+        seen = dict(all_seen.get(acct_key) or {})
+        dirty = False
+        for _, u, e in _listed_units(remote):
+            if not u["eps"]:
+                continue
+            k = str(u["media_id"])
+            tok = _seen_encode(e.get("status") == "REPEATING", int(e.get("progress") or 0))
+            if seen.get(k) != tok:
+                seen[k] = tok
+                dirty = True
+        if dirty:
+            all_seen[acct_key] = seen
+            settings.set_setting(CATCH_UP_SEEN_KEY, json.dumps(all_seen))
+
+
+def auto_catch_up(data=None):
+    """Mark local episodes watched when AniList / MyAnimeList progress is
+    ahead of what this device last saw (Decision 121). Never runs while the
+    connect-time reconcile dialog is pending, never pushes back to the remote
+    service, and never clobbers an intentional local unwatch."""
+    if not settings.automation_enabled("auto_catch_up") or _reconcile_pending():
+        return 0
+    with _catch_up_lock:
+        acct_key = _catch_up_acct_key()
+        if not acct_key:
+            return 0
+        data = data if data is not None else anilist.anilist_cache_stale()
+        entries = (data or {}).get("entries") or []
+        if not entries:
+            return 0
+        remote = {e["id"]: e for e in entries if isinstance(e, dict) and e.get("id")}
+        all_seen = _load_seen()
+        seen = dict(all_seen.get(acct_key) or {})
+        dirty = False
+        ep_ids = []
+        rw_clear_ids = []
+        marked = 0
+        for _, u, e in _listed_units(remote):
+            if not u["eps"]:
+                continue
+            mid = u["media_id"]
+            k = str(mid)
+            done = int(e.get("progress") or 0)
+            is_rep = e.get("status") == "REPEATING"
+            prev_raw = seen.get(k)
+            prev_rep, prev_prog = _seen_parse(prev_raw) if prev_raw is not None else (None, None)
+            ref = f"aid:{mid}"
+            rw = progress.rewatch_get(ref)
+            if rw:
+                if is_rep and done > 0:
+                    base = prev_prog if prev_rep else 0
+                    if done > base:
+                        slots = _slots(u)
+                        already = set(rw.get("done") or ())
+                        nums = [n for n in sorted(slots) if base < n <= done and n not in already]
+                        if nums:
+                            progress.rewatch_mark(ref, nums, True)
+                            for n in nums:
+                                rw_clear_ids.extend(ep["id"] for ep in slots[n])
+                            marked += len(nums)
+                    tok = _seen_encode(True, done)
+                    if seen.get(k) != tok:
+                        seen[k] = tok
+                        dirty = True
+                continue
+            if prev_prog is None:
+                base = 0
+            elif is_rep != prev_rep:
+                base = 0 if is_rep else prev_prog
+            else:
+                base = prev_prog
+            if done > base:
+                behind = _behind_anilist(u, e)
+                picked = {n: ids for n, ids in behind.items() if prev_prog is None or n > base}
+                for ids in picked.values():
+                    ep_ids.extend(ids)
+                marked += len(picked)
+            tok = _seen_encode(is_rep, done)
+            if seen.get(k) != tok:
+                seen[k] = tok
+                dirty = True
+        if ep_ids or rw_clear_ids:
+            with database.db() as c:
+                if ep_ids:
+                    c.executemany(
+                        "INSERT INTO episodes(id,watched) VALUES(?,1)"
+                        " ON CONFLICT(id) DO UPDATE SET watched=1, position=0",
+                        [(ep_id,) for ep_id in ep_ids],
+                    )
+                if rw_clear_ids:
+                    c.executemany("UPDATE episodes SET position=0 WHERE id=?",
+                                  [(ep_id,) for ep_id in rw_clear_ids])
+        if dirty:
+            all_seen[acct_key] = seen
+            settings.set_setting(CATCH_UP_SEEN_KEY, json.dumps(all_seen))
+        if marked:
+            from . import peersync
+            peersync.changed()
+        return marked
 
 
 def _reconcile_pending():
@@ -791,5 +955,5 @@ def reconcile_apply(decisions):
             if patch:
                 outbox_enqueue(media_id, patch=patch)
                 applied += 1
-    reconcile_clear()
+    reconcile_clear(seed=True)
     return applied
