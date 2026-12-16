@@ -308,9 +308,15 @@ def _bounded_server_class():
             if not self.slots.acquire(blocking=False):
                 try:
                     request.sendall(BUSY)
+                    request.shutdown(socket.SHUT_WR)
+                    # Read what the phone sent first: Windows resets a link closed
+                    # with unread bytes, and the phone lost the 503 with it.
+                    request.settimeout(0.2)
+                    while request.recv(65536):
+                        pass
                 except OSError:
                     pass
-                self.shutdown_request(request)
+                self.close_request(request)
                 return
             try:
                 super().process_request(request, client_address)

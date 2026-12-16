@@ -4618,6 +4618,7 @@ function setResults(s, tabs) {
   let html = "";
   for (const [k, label] of tabs) {
     box.innerHTML = sec[k] || "";
+    box.querySelectorAll(".srow").forEach((r, i) => { r.dataset.si = i; }); // its place in the section, for the jump
     for (const g of [...box.querySelectorAll(".group")]) {
       const h = g.querySelector("h3"), name = h?.textContent || "", rows = [...g.querySelectorAll(".srow")];
       if (setHit(words, `${label} ${name} ${setWords(name)}`)) {
@@ -4647,6 +4648,7 @@ function setResults(s, tabs) {
           }
         });
       } else if (!setHit(words, g.textContent)) { g.remove(); continue; }
+      g.querySelectorAll(".srow").forEach((r) => r.insertAdjacentHTML("beforeend", `<button class="sjump" data-a="setjump" data-v="${k}" data-i="${r.dataset.si}" aria-label="Show in ${esc(label)}" title="Show in ${esc(label)}">${ico("arrowr")}</button>`));
       if (h && name !== label) h.innerHTML = `<small>${esc(label)}</small>${esc(name)}`;
       else if (h) h.textContent = label;
     }
@@ -8515,14 +8517,15 @@ function render(inPlace = false) {
   strips(); artDim();
   setEnter();
   if (fresh && app.classList.contains("nav-in") && (S.view === "history" || S.view === "stats")) jCount();
-  if (S.view === "settings" && S.setFlash) {
+  if (S.view === "settings" && (S.setFlash || S.setFlash === 0)) {
     const t = S.setFlash; S.setFlash = null;
-    let r = $$("#app .srow").find((x) => x.querySelector("b")?.textContent.startsWith(t));
+    const find = () => typeof t === "number" ? $$("#app .scol .srow")[t] : $$("#app .srow").find((x) => x.querySelector("b")?.textContent.startsWith(t)); // a number: its place in the section (setjump)
+    let r = find();
     const f = r?.closest?.(".er-fold");
     if (f && !f.classList.contains("open") && f.dataset.fk) {
       foldSet(f.dataset.fk, true);
       morphHTML(app, Sett());
-      r = $$("#app .srow").find((x) => x.querySelector("b")?.textContent.startsWith(t));
+      r = find();
     }
     if (r) { r.scrollIntoView({ block: "center" }); r.classList.add("flash"); }
   }
@@ -10450,6 +10453,12 @@ const A = {
   /* A new section node, so every section opens with the same .settings entrance. */
   settab: (v) => { if (v !== S.setTab || S.setQ) $("#app .scol")?.remove(); setClear(); S.setTab = v; render(true); scrollTo(0, 0); },
   setclear: () => { setClear(); render(true); $("#setq")?.focus(); },
+  /* From a found setting to its place in its section, flashed (TODO 316). */
+  setjump: (v, t) => {
+    setClear(); S.setTab = v; S.setFlash = +t.dataset.i;
+    if (isPhone() && !S.setOpen) { S.setOpen = true; ovOpen("set", () => A.setback()); }
+    $("#app .scol")?.remove(); render(true);
+  },
   setopen: (v) => { $("#app").classList.remove("setback"); S.setTab = v; S.setOpen = true; S.navIn = true; ovOpen("set", () => A.setback()); render(); scrollTo(0, 0); },
   setback: () => { // back to the list: it slides in from the left (Decision 94); the class only flips the entrance's direction
     const app = $("#app"); app.classList.add("setback"); clearTimeout(A.setback.t); A.setback.t = setTimeout(() => app.classList.remove("setback"), 1500);
