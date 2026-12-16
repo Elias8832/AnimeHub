@@ -488,7 +488,7 @@ class LibrarySideList(unittest.TestCase):
     windows and touch keep the tabs and the filter sheet."""
     def test_side_list(self):
         self.assertIn('<div class="libg">${isPhone() ? "" : libRail(m, sum, loading)}<div class="lmain">', APP)
-        self.assertIn('head("On this PC")', APP)
+        self.assertIn('head(`On ${here()}`)', APP)
         self.assertIn('data-a="rescan" title="Look for new files and fetch missing metadata">', APP)
         self.assertIn('${fdrop("year", cap("year"), frng("year"', APP)
         # the filters sit in the side list on a PC; genres open in place like them (Elias, 2026-11-08)
@@ -556,7 +556,7 @@ class SearchPalette(unittest.TestCase):
 class SettingsLayout(unittest.TestCase):
     """Decision 61, re-sorted in 73: ten plain sections, a find box on top."""
     def test_every_setting_points_at_a_section_that_exists(self):
-        tabs = set(re.findall(r'\["(\w+)", "[^"]+", "(?:Watching|Your hub|Accounts|This PC)"\]', APP))
+        tabs = set(re.findall(r'\["(\w+)", "[^"]+", "(?:Watching|Your hub|Accounts|PC)"\]', APP))
         self.assertEqual(tabs, {"player", "subs", "skipping", "online", "appearance", "library", "privacy", "anilist", "phone", "data"})
         index = APP[APP.index("const SETTINGS_INDEX = ["):APP.index("const SET_TABS")]
         used = set(re.findall(r'\["[^"]+", "(\w+)", "', index))
@@ -1139,8 +1139,21 @@ class DeviceMarks(unittest.TestCase):
             self.assertNotIn(old, APP)
 
     def test_history_is_always_this_device(self):
-        self.assertIn('<b>History</b><span>on this PC</span>', APP)
+        self.assertIn('<b>History</b><span>on ${here()}</span>', APP)
         self.assertIn("const hev = jDevEvents()", APP)
+
+    def test_android_says_phone_not_pc(self):
+        # The Android app's library said "On this PC" while art loaded (Elias, 2026-12-16, TODO 320):
+        # the app says "this phone"; everywhere else "the PC", never "this PC" (the screen may be a phone).
+        self.assertIn('const here = (cap) => (S.settings?.android ? (cap ? "This phone" : "this phone") : cap ? "The PC" : "the PC");', APP)
+        self.assertIn('if (m.cold || !cur) return [`On ${here()}`, S.data.shows.length];', APP)
+        self.assertIn('loadLine(metaLoadState(), inline && here(true), row)', APP)  # the art/metadata line
+        self.assertIn('t[2] === "PC" && s.android ? [t[0], t[1], "This phone"]', APP)  # Settings' System group
+        for old in ("font that's on this PC", "stays on this PC", "reaching this PC", "reach this PC now", "sync with this PC", "This PC isn't"):
+            self.assertNotIn(old, APP)
+        for old in ('"On this PC"', '"Keep on this PC only"', '"saved on this PC"', "Saved on this PC only", "<span>on this PC</span>",
+                    'inline && "This PC"'):
+            self.assertNotIn(old, APP)
 
 
 if __name__ == "__main__":
