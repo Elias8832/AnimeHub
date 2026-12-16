@@ -897,9 +897,23 @@ console.log(JSON.stringify(out));
         and shrank to its rows, centred (the tour on QHD at 100 %)."""
         self.assertIn("@media (min-width:2400px){\n  .set2:not(.dlb){max-width:1248px;margin-inline:auto}\n}", CSS)
 
+    def test_a_pick_in_mark_what_you_watched_does_not_reload_it(self):
+        """TODO 319: a pick, "all:" or the On/Off switch changed the whole
+        dialog (rows rose in again, the list jumped to the top); it updates
+        in place now. On a phone it never says "This PC"."""
+        paint = APP.split("function paintModal(", 1)[1].split("\nfunction ", 1)[0]
+        self.assertIn('m.t === "rec") && !focus) morphHTML(dlg, body);', paint)
+        for act in ("recset", "recall", "recmark"):
+            self.assertRegex(APP, act + r": \([^)]*\) => \{[^\n]*paintModal\(\); \}")
+        rec = APP.split("function Rec()", 1)[1].split("\nfunction ", 1)[0]
+        self.assertNotIn("This PC", rec)
+        self.assertNotIn("this PC", rec)
+        self.assertNotIn("this pc", rec)
+        self.assertIn('S.settings?.android ? (cap ? "This phone" : "this phone")', APP)
+
     def test_a_tour_setting_does_not_reload_the_dialog(self):
         """A switch or card updates in place; only a new page animates."""
-        self.assertIn('if ((m.t === "tour" || m.t === "aniup") && !focus) morphHTML(dlg, body);', APP)
+        self.assertIn('if ((m.t === "tour" || m.t === "aniup" || m.t === "rec") && !focus) morphHTML(dlg, body);', APP)
         self.assertIn("tourback: () => { S.tour.step--; paintModal(true); }", APP)
         self.assertIn("if (T.step < tourBlocks().length - 1) { T.step++; return paintModal(true); }", APP)
 
@@ -1913,7 +1927,7 @@ class AniCliUpgradeNoticeUI(unittest.TestCase):
         self.assertIn('const same = dlg._html === body && m.t !== "entry";', paint)
         self.assertIn('el.querySelector(".dialog")._html = body;', paint)
         self.assertLess(paint.index("if (same)"), paint.index("dlg.innerHTML = body;"))
-        self.assertIn('else if ((m.t === "tour" || m.t === "aniup") && !focus) morphHTML(dlg, body);', paint)  # Updating… changes in place
+        self.assertIn('else if ((m.t === "tour" || m.t === "aniup" || m.t === "rec") && !focus) morphHTML(dlg, body);', paint)  # Updating… changes in place
 
     def test_notice_surfaces_and_dialog_wired(self):
         self.assertIn('"aniup"', APP.split("const DL2 = new Set(", 1)[1].split(")", 1)[0])
