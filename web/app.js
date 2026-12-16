@@ -648,6 +648,7 @@ const aniMode = () => S.data?.spine?.mode === "anilist";
 /* The account's service (Decision 75): AniList or MyAnimeList, one at a time.
    AniList stays the catalog either way: show info, search, airing. */
 const acct = () => S.ani?.service === "mal" ? "MyAnimeList" : "AniList";
+const here = (cap) => (S.settings?.android ? (cap ? "This phone" : "this phone") : cap ? "The PC" : "the PC"); // where the library lives: the Android app's own phone, else the PC — never "this PC", which calls whatever screen you hold a PC (Elias, TODO 320)
 const isMal = () => S.ani?.service === "mal";
 const localMode = () => S.data?.spine?.mode === "local";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -2220,7 +2221,7 @@ function matchCard(s, i) {
 function matchTease(s) {
   const m = mst(s.id), best = (m.cands || [])[m.pick] || (m.cands || [])[0];
   return `<button class="mtease" data-a="mopen" data-v="${esc(s.id)}" data-show="${esc(s.id)}">${best ? poster(candLabel(best), best.coverImage?.extraLarge || null, { c: "t" }) : `<span class="mti">${ico("folder")}</span>`}
-    <span class="tx"><b>${best ? `Is this ${esc(candLabel(best))}?` : m.busy || !m.cands ? "Looking for it on AniList…" : "Not matched to AniList yet"}</b><small>${best ? "Check the match, pick another guess, or search" : "Search AniList, or keep it on this PC only"}</small></span>
+    <span class="tx"><b>${best ? `Is this ${esc(candLabel(best))}?` : m.busy || !m.cands ? "Looking for it on AniList…" : "Not matched to AniList yet"}</b><small>${best ? "Check the match, pick another guess, or search" : `Search AniList, or keep it on ${here()} only`}</small></span>
     <span class="btn sm">${best ? "Check" : "Search"}${ico("arrowr")}</span></button>`;
 }
 function MatchDlg() {
@@ -2245,7 +2246,7 @@ function MatchDlg() {
     <div id="mres" class="mres">${mResults(s, others)}</div>
     ${m.err ? `<div class="msg">${esc(m.err)}</div>` : ""}
   </div>
-  <div class="actions"><button class="btn" data-a="keeplocal" data-v="${esc(s.id)}" data-k="${!s.kept_local}">${s.kept_local ? "Back to Needs a look" : "Keep on this PC only"}</button>${s.path ? `<button class="btn ic" data-a="folder" data-v="${esc(s.id)}" aria-label="Open the folder" title="Open the folder">${ico("folder")}</button>` : ""}<span class="note2"></span>
+  <div class="actions"><button class="btn" data-a="keeplocal" data-v="${esc(s.id)}" data-k="${!s.kept_local}">${s.kept_local ? "Back to Needs a look" : `Keep on ${here()} only`}</button>${s.path ? `<button class="btn ic" data-a="folder" data-v="${esc(s.id)}" aria-label="Open the folder" title="Open the folder">${ico("folder")}</button>` : ""}<span class="note2"></span>
     ${many ? `<button class="btn mnx" data-a="mnext" aria-label="Next folder"><span>Next folder</span>${ico("arrowr")}</button>` : ""}${best ? `<button class="btn pri${m.busy ? " loading" : ""}" data-a="match" data-v="${esc(s.id)}"${m.busy ? " disabled" : ""}>Yes, that's it<kbd class="kb">↵</kbd></button>` : ""}</div>`;
 }
 /* The dialog's search (overhaul, 2026-11-09): results as you type (the local
@@ -2578,7 +2579,7 @@ function Lib() {
   const isPl = S.lib.tab === "PLAYLISTS" && !m.cold, plCur = isPl ? plCurrent() : null;
   const isMatch = S.lib.tab === "MATCH" && !m.cold, isUn = S.lib.tab === "UNTRACKED" && !m.cold;
   const files = d.shows.reduce((a, x) => a + epTotal(x), 0);
-  const sum = [`<span><b>${m.entries.length ? new Set(m.entries.map(libKey)).size : d.shows.length}</b> shows</span>`, files ? `<span><b>${files.toLocaleString()}</b> episode${files === 1 ? "" : "s"} on this PC</span>` : "",
+  const sum = [`<span><b>${m.entries.length ? new Set(m.entries.map(libKey)).size : d.shows.length}</b> shows</span>`, files ? `<span><b>${files.toLocaleString()}</b> episode${files === 1 ? "" : "s"} on ${here()}</span>` : "",
     (() => { const n = new Set([...m.unmatched, ...m.unclear]).size; return n ? `<span><b>${n}</b> folder${n === 1 ? "" : "s"} need a look</span>` : ""; })()].filter(Boolean).join('<i class="sep"></i>');
   const tab = (t) => `<button class="${S.lib.tab === t.k ? "on" : ""}${t.attn ? " attn" : ""}" data-a="tab" data-v="${t.k}">${t.l}${t.attn ? '<i class="att"></i>' : ""}<span class="n">${t.n}</span></button>`;
   const tabs = m.tabs.length ? `<div class="tabs" data-glide="libtabs">${m.tabs.filter((t) => !t.side).map(tab).join("")}${m.tabs.some((t) => t.side) ? '<i class="vs"></i>' : ""}${m.tabs.filter((t) => t.side).map(tab).join("")}</div>` : "";
@@ -2605,7 +2606,7 @@ function Lib() {
     main = `${fltb}${filters}${(m.cold || isUn || rail || ph) ? "" : genreTray(m)}<div id="wall"></div>`;
   }
   const solo = m.cold && isPhone() ? (loading ? `<p class="lsub">Your ${acct()} lists fill in when they're ready.</p>` : "")
-    : m.cold ? `<div class="lsolo"><div class="lhw"><h2 class="lh">On this PC<span class="n">${d.shows.length}</span></h2>${mrow}</div>${loading ? `<p class="lsub">Your ${acct()} lists fill in on the left when they're ready.</p>` : ""}</div>`
+    : m.cold ? `<div class="lsolo"><div class="lhw"><h2 class="lh">On ${here()}<span class="n">${d.shows.length}</span></h2>${mrow}</div>${loading ? `<p class="lsub">Your ${acct()} lists fill in on the left when they're ready.</p>` : ""}</div>`
     : plCur ? (mrow ? `<div class="lsolo"><div class="lhw">${mrow}</div></div>` : "")
     : (isPl || isMatch || isUn) && lhead ? `<div class="lsolo"><div class="lhw">${lhead}${mrow}</div></div>` : "";
   const plPh = plCur && isPhone(); // an open playlist on a phone: its panel is the page (Elias: the tabs crowded it); ‹ Playlists goes back
@@ -2619,7 +2620,7 @@ function Lib() {
 /* The list you're on, and how many shows it has (what the filters leave). */
 function libTitle(m) {
   const cur = m.tabs.find((t) => t.k === S.lib.tab);
-  if (m.cold || !cur) return ["On this PC", S.data.shows.length];
+  if (m.cold || !cur) return [`On ${here()}`, S.data.shows.length];
   return [cur.k === "ALL" ? "All shows" : cur.l, cur.side ? cur.n : libList(m).length];
 }
 /* The bar above the dock (phones, TODO 239): the list (its name joins once the
@@ -2831,7 +2832,7 @@ function libRail(m, sum, loading) {
     ${loading ? head(acct() + " lists") + `<div class="lghost" style="--i:${n++}" aria-hidden="true">${[58, 76, 88, 70].map((w) => `<i><b style="width:${w}px"></b><u></u></i>`).join("")}</div><div class="lload" style="--i:${n++}">${listLoad()}</div>` : ""}
     ${pl.length ? head("Yours") + pl.map(it).join("") + railPlRows(S.lib.tab === "PLAYLISTS", cur, () => n++) : ""}
     ${!m.cold && lists.some((t) => t.k === S.lib.tab) ? head("Filter") + `<div class="lflt" style="--i:${n++}">${filterCtl((t) => t[0].toUpperCase() + t.slice(1))}${gen}</div>` : ""}
-    ${head("On this PC")}${pc.map(it).join("")}<button class="lrescan" style="--i:${n++}" data-a="rescan" title="Look for new files and fetch missing metadata">${ico("refresh")}Rescan</button></aside>`;
+    ${head(`On ${here()}`)}${pc.map(it).join("")}<button class="lrescan" style="--i:${n++}" data-a="rescan" title="Look for new files and fetch missing metadata">${ico("refresh")}Rescan</button></aside>`;
 }
 /* Your playlists, under Playlists while its tab is open (Elias, 2026-11-12:
    "if I click on Playlists it should expand so I can click the playlists from
@@ -3806,7 +3807,7 @@ function Det() {
   const flat = s.seasons.flatMap((x) => x.episodes), rw = S.data?.rewatches?.["sid:" + s.id] || null;
   const seaAll = sea && sea.episodes.length > 0 && sea.episodes.every((e) => slotSeen(s, e)), showAll = flat.length > 0 && flat.every((e) => slotSeen(s, e));
   const playing = isPlayingShow(s.id) ? `<span class="playing"><i class="led"></i>${S.data.now.loading ? "loading" : "playing"} · ${esc(S.data.now.label)}</span>` : "";
-  const facts = [s.path_label || s.path || s.title, `${epTotal(s)} episodes`, matched ? "AniList unreachable — showing the folder" : s.kept_local ? "on this PC only" : "not matched yet"];
+  const facts = [s.path_label || s.path || s.title, `${epTotal(s)} episodes`, matched ? "AniList unreachable — showing the folder" : s.kept_local ? `on ${here()} only` : "not matched yet"];
   return `<div class="sp2">${backBtn()}
   <div class="hero${s.poster ? " framed" : " bare"}"><div class="hl2">
     <div class="meta">${factLine(facts, e)}${playing}</div>
@@ -3900,7 +3901,7 @@ function entryHTML(f, pending) {
   /* Discovery (Decision 9): a show off the lists says so and offers the one-click add. */
   const off = !f.status && !pending ? `<p class="note offlist">Not on your list yet. <button class="btn pri" data-a="eadd">${ico("plus")}Add to Planning</button></p>` : "";
   const prog = f.local ? `<b class="flat">${fe ? fe.slots.filter((x) => x.watched).length + " / " + (fe.episodes || fe.slots.length) : show ? epWatched(show) + " / " + epTotal(show) : "—"}</b>` : stp("progress", f.progress ?? 0, "progress", media.episodes || "");
-  return `${off}${f.local ? '<p class="note">Saved on this PC only — goes to AniList when you connect.</p>' : ""}${pending ? `<p class="note">${swarn("Waiting to sync.")} Saved here; it goes to ${acct()} as soon as it answers.</p>` : ""}
+  return `${off}${f.local ? `<p class="note">Saved on ${here()} only — goes to AniList when you connect.</p>` : ""}${pending ? `<p class="note">${swarn("Waiting to sync.")} Saved here; it goes to ${acct()} as soon as it answers.</p>` : ""}
   <div class="ef"><span class="cap">status</span>${pills}</div>
   <div class="ef"><span class="cap">score${cur ? ` <b class="sv">${esc(f.score)}</b><small>/${max}</small>` : ""}</span>${score}</div>
   <div class="ef two"><div><span class="cap">progress</span>${prog}</div><div><span class="cap">rewatches</span>${stp("repeat", f.repeat ?? 0, "rewatches")}</div></div>
@@ -3917,7 +3918,7 @@ function entryStats(f, pending) {
   const total = f.media?.episodes || fe?.episodes || fe?.slots.length || (show ? epTotal(show) : 0);
   const got = Math.min(total || Infinity, rw ? rw.done.length : f.local || f.progress == null ? (fe ? fe.slots.filter((x) => x.watched).length : show ? epWatched(show) : 0) : f.progress);
   const since = f.completed_at ? "until " + f.completed_at : f.started_at ? "since " + f.started_at : "";
-  const where = pending ? '<span class="warn">waiting to sync</span>' : f.local ? "<span>on this PC</span>" : "";
+  const where = pending ? '<span class="warn">waiting to sync</span>' : f.local ? `<span>on ${here()}</span>` : "";
   const stWord = rw ? "rewatching" : statusLabel(f.status).toLowerCase();
   const bar = !total ? "" : total <= 40 && isTabletP() ? `<span class="ticks">${Array.from({ length: total }, (_, i) => `<i class="${i < got ? "s" : ""}" style="--i:${i}"></i>`).join("")}</span>`
     : `<span class="tline"><i style="width:${(100 * got / total).toFixed(1)}%"></i></span>`;
@@ -4318,7 +4319,7 @@ function Hist() {
     const tab = S.jTab === "stats" ? "stats" : "history";
     const chips = [[`${T.hours.toLocaleString()}<small>h</small>`, "watched"], [T.eps.toLocaleString(), "episodes"], [T.done, "completed"], [T.mean, "mean score"], [`${cur}<small>day${cur === 1 ? "" : "s"}</small>`, `streak · <em>best ${best}</em>`]]
       .map(([v, k], i) => `<div class="n" style="--i:${i}"><b class="v">${v}</b><span class="k">${k}</span></div>`).join("");
-    const hist = `<div class="jcard tl"><p class="jnote">Played on this PC</p><div class="tlg">${out || `<p class="empty">Nothing watched ${S.histRange === "all" ? "yet" : "in this range"} on this PC.</p>`}</div>
+    const hist = `<div class="jcard tl"><p class="jnote">Played on ${here()}</p><div class="tlg">${out || `<p class="empty">Nothing watched ${S.histRange === "all" ? "yet" : "in this range"} on ${here()}.</p>`}</div>
       ${hev.length > S.histMax ? `<div class="more"><button class="btn sm" data-a="histmore">Show earlier (${hev.length - S.histMax} left)</button></div>` : ""}</div>`;
     const at = tab === "stats" ? 1 : 0;
     return `<div class="jr2 phone" style="--p:${at}">${head}<div class="jchips">${chips}</div>
@@ -4329,7 +4330,7 @@ function Hist() {
   }
   return `<div class="jr2">${head}
     ${band}
-    <div class="jcols"><div class="jmain">${yirEntryCard()}<div class="jcard tl" style="--c:0"><div class="sh"><b>History</b><span>on this PC</span></div><div class="tlg">${out || `<p class="empty">Nothing watched ${S.histRange === "all" ? "yet" : "in this range"}.</p>`}</div>
+    <div class="jcols"><div class="jmain">${yirEntryCard()}<div class="jcard tl" style="--c:0"><div class="sh"><b>History</b><span>on ${here()}</span></div><div class="tlg">${out || `<p class="empty">Nothing watched ${S.histRange === "all" ? "yet" : "in this range"}.</p>`}</div>
       ${hev.length > S.histMax ? `<div class="more"><button class="btn sm" data-a="histmore">Show earlier (${hev.length - S.histMax} left)</button></div>` : ""}</div>
       ${st.main}</div>
       <div class="jside">${most}${genres}${heat}${st.side}</div></div></div>`;
@@ -4693,7 +4694,7 @@ function Stats(embed, sideC = 0.5) {
   /* c: the card's place in the Journal's opening wave (main column under History, side column after Hist's cards) */
   const card = (cls, head, body, c) => `<div class="jcard${cls ? " " + cls : ""}" style="--c:${c}"><div class="sh">${head}</div>${body}</div>`;
   return {
-    main: note + `<div class="jpair">${card("", `<b>Episodes per month</b><span>${aniMode() ? "from " + acct() : "on this PC"}</span>`, jBars(months.map(([l, v], i) => [l, v, i === months.length - 1]), "full vals", (v) => (v ? String(v) : "")), 1)}`
+    main: note + `<div class="jpair">${card("", `<b>Episodes per month</b><span>${aniMode() ? "from " + acct() : "on " + here()}</span>`, jBars(months.map(([l, v], i) => [l, v, i === months.length - 1]), "full vals", (v) => (v ? String(v) : "")), 1)}`
       + `${card("", "<b>Release years</b>", yItems.length ? jBars(yItems.map(([l, v]) => [l, v, +l === curY]), "full") : '<p class="empty">No year data yet.</p>', 1.5)}</div>`
       + `<div class="jpair">${card("", `<b>Scores you give</b>${scored.length ? `<span>mean ${mean}</span>` : ""}`, scored.length ? jBars(dist.map(([l, v]) => [l, v, false]), "full") : '<p class="empty">No scores yet.</p>', 2)}`
       + `${card("gen", "<b>Formats</b>", fmts2.length ? jRows(fmts2) : '<p class="empty">No data yet.</p>', 2.5)}</div>`,
@@ -4949,7 +4950,7 @@ function settPage() {
   }
   /* Settings (Decision 38, regrouped in 61): one section at a time; every setting can be found from the box on top. */
   const tabs = SET_TABS.filter(([k]) => k !== "phone" || !s.phone || s.android) // a paired phone can't change the remote (Decision 43)
-    .map((t) => s.android && t[0] === "phone" ? ["phone", "PC sync", t[2]] : t); // the app syncs with a PC there (Decision 91)
+    .map((t) => s.android && t[0] === "phone" ? ["phone", "PC sync", t[2]] : t[2] === "PC" && s.android ? [t[0], t[1], "This phone"] : t); // the app syncs with a PC there (Decision 91); its System group is the phone
   if (isPhone() && !S.setOpen) return settingsList(tabs, s);
   const tab = tabs.some(([k]) => k === S.setTab) ? S.setTab : tabs[0][0], find = !!S.setQ.trim();
   let n = 1; // the side list's entrance order
@@ -5044,7 +5045,7 @@ function fontRows(s) {
   const body = row("text", "Text font", "Everything you read.")
     + row("title", "Title font", "Show names and big headings.")
     + row("num", "Numbers", "The digits in text. Big numbers use the title font.")
-    + (add || list ? srow("Your fonts", mine.length ? "Added fonts show up in every font list." : "Use any font that's on this PC.", mine.length ? `<span class="fmine">${list}${add}</span>` : pkdo(add), mine.length ? "wide" : "") : "");
+    + (add || list ? srow("Your fonts", mine.length ? "Added fonts show up in every font list." : "Use any font that's on the PC.", mine.length ? `<span class="fmine">${list}${add}</span>` : pkdo(add), mine.length ? "wide" : "") : "");
   const count = add || list ? 4 : 3;
   const tF = fontGet("text"), hF = fontGet("title"), nF = fontGet("num");
   const allDef = tF === "default" && hF === "default" && nF === "default";
@@ -5800,7 +5801,7 @@ function phoneGroup() {
   const code = r.code, mins = code ? Math.max(1, Math.ceil(code.left / 60)) : 0;
   if (code && !phoneGroup.t) phoneGroup.t = setTimeout(phoneWatch, 3000);
   const pair = !r.on ? "" : r.error ? srow(`Pair a phone${swarn("Not reachable")}`, esc(r.error), "")
-    : !r.address ? srow("Pair a phone", "This PC isn't on a network right now.", "")
+    : !r.address ? srow("Pair a phone", "The PC isn't on a network right now.", "")
     : code ? `<div class="pairbox"><div class="qr" aria-label="QR code with the pairing link">${code.qr}</div><div class="pairtxt"><b>Scan this with the phone's camera</b>
         <p>Or open <code>${esc(r.address)}</code> on the phone and type</p><p class="pcode mono">${esc(code.code.replace(/(\d{3})(\d{3})/, "$1 $2"))}</p>
         <p class="sub">Works for ${mins} more minute${mins === 1 ? "" : "s"}, for one phone. On Android it can open the Anime Hub app instead.</p><button class="btn" data-a="rmtcode">New code</button></div></div>`
@@ -5809,8 +5810,8 @@ function phoneGroup() {
      Linux: the command to open the port; Windows: one button (UAC). */
   const fw = r.firewall;
   const fwRow = !fw ? "" : fw.can_fix
-    ? srow(`Firewall${swarn("Blocks phones")}`, `${esc(fw.name)} stops phones from reaching this PC. Windows asks once to allow them.`, pkdo(`<button class="btn pri" data-a="rmtfw"${S.fwBusy ? " disabled" : ""}>${S.fwBusy ? "Waiting for Windows…" : "Allow phones"}</button>`))
-    : srow(`Firewall${swarn(fw.blocks ? "Blocks phones" : "May block phones")}`, `${fw.blocks ? `${esc(fw.name)} stops phones from reaching this PC. Run this in a terminal:` : `${esc(fw.name)} is on and its rules aren't readable. If the phone can't connect, run this in a terminal:`}<code class="cmd">${esc(fw.fix)}</code>`, pkdo(`<button class="btn pri" data-a="copy" data-v="${esc(fw.fix)}">Copy command</button>`));
+    ? srow(`Firewall${swarn("Blocks phones")}`, `${esc(fw.name)} stops phones from reaching the PC. Windows asks once to allow them.`, pkdo(`<button class="btn pri" data-a="rmtfw"${S.fwBusy ? " disabled" : ""}>${S.fwBusy ? "Waiting for Windows…" : "Allow phones"}</button>`))
+    : srow(`Firewall${swarn(fw.blocks ? "Blocks phones" : "May block phones")}`, `${fw.blocks ? `${esc(fw.name)} stops phones from reaching the PC. Run this in a terminal:` : `${esc(fw.name)} is on and its rules aren't readable. If the phone can't connect, run this in a terminal:`}<code class="cmd">${esc(fw.fix)}</code>`, pkdo(`<button class="btn pri" data-a="copy" data-v="${esc(fw.fix)}">Copy command</button>`));
   const vpnRow = code && r.vpn && !fw ? srow("Phone can't connect?", `A VPN is on (${esc(r.vpn)}). Allow LAN connections in its settings, or turn it off while pairing.`, "") : "";
   const devs = r.devices.length ? r.devices.map((d) => srow(esc(d.name), `Paired ${esc(when(d.created))} · last used ${esc(when(d.last_seen))}`, pkdo(`<button class="btn" data-a="rmtdel" data-v="${d.id}">Remove</button>`))).join("")
     : r.on ? '<p class="sub">No phones paired yet.</p>' : "";
@@ -5848,7 +5849,7 @@ window.hubPairLink = (a, c) => {
   api("/api/peer").then((x) => {
     S.peer = x;
     if (S.view === "settings") render(true);
-    toast(x.paired ? "Already paired with a PC. Unpair first to switch." : "Tap Pair to sync with this PC.");
+    toast(x.paired ? "Already paired with a PC. Unpair first to switch." : "Tap Pair to sync with the PC.");
   }).catch(() => {});
 };
 async function peerDo(body, done) {
@@ -6188,7 +6189,7 @@ function aniBanner(s = S.settings) {
   return `<div class="ani-bar" role="status"><i class="dot warn" aria-hidden="true"></i><span class="ab-tx"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${btn}<button class="ab-x" data-a="anidismiss" aria-label="Dismiss">${ico("close")}</button></div>`;
 }
 /* Ten plain sections (Decision 73, like GNOME's Settings): one or two words you'd look for. */
-const SET_TABS = [["player", "Player", "Watching"], ["subs", "Subtitles", "Watching"], ["skipping", "Skipping", "Watching"], ["online", "Online", "Watching"], ["appearance", "Appearance", "Your hub"], ["library", "Library", "Your hub"], ["privacy", "Privacy & VPN", "Accounts"], ["anilist", "Account", "Accounts"], ["phone", "Phone", "Accounts"], ["data", "System", "This PC"]];
+const SET_TABS = [["player", "Player", "Watching"], ["subs", "Subtitles", "Watching"], ["skipping", "Skipping", "Watching"], ["online", "Online", "Watching"], ["appearance", "Appearance", "Your hub"], ["library", "Library", "Your hub"], ["privacy", "Privacy & VPN", "Accounts"], ["anilist", "Account", "Accounts"], ["phone", "Phone", "Accounts"], ["data", "System", "PC"]];
 const COMMANDS = [
   ["Go to Home", "home start", () => nav("home"), "1"], ["Go to Library", "library shows", () => nav("library"), "2"], ["Go to Journal", "journal history stats", () => nav("history"), "3"], ["Go to Calendar", "calendar airing schedule week", () => nav("week"), "4"],
   ["Year in review", "year in review wrapped recap", () => { nav("year"); loadYearReview(); }],
@@ -8035,7 +8036,7 @@ function tourBlocks() {
       + srow("Playback", "Resumes, skips openings, plays the next one.", "")],
     ["Where's your anime?", "", `${srow("Library folder", folderLine(s, n, eps),
         `<div class="path">${libPath("tour", s)}${dirBtn("tour")}</div>`, "wide")}${DirPick("tour")}`],
-    ["Connect an account?", "", `<p class="sub">Your lists become your library.</p>${tourPickAcct(T, a, "Everything stays on this PC.")}`],
+    ["Connect an account?", "", `<p class="sub">Your lists become your library.</p>${tourPickAcct(T, a, "Everything stays on the PC.")}`],
     ["A few tools", "", toolsShown(s.tools_install || {}) ? toolsBox(s, true) : tourTools(s)],
     ["Pick your player", "", tourLooks(s)],
     ["Keep it running?", "", `<p class="sub">For the phone remote in a phone's browser. The Android app doesn't need it.</p>${bgRows(s)}`],
@@ -8150,7 +8151,6 @@ function recGap(m) {
 /* @rec:end */
 /* Where "here" is in the reconcile dialog (TODO 319): the Android app's own
    hub is the phone; a phone showing the PC's hub talks about the PC. */
-const recHere = (cap) => (S.settings?.android ? (cap ? "This phone" : "this phone") : awayDevice() ? (cap ? "The PC" : "the PC") : cap ? "This PC" : "this PC");
 const recEps = () => (S.rec.res.marks || []).reduce((sum, m) => sum + m.episodes, 0);
 const recPoster = (mid, sid) => {
   const e = S.data?.spine?.entries?.find((x) => x.id === mid), s = S.data?.shows?.find((x) => x.id === (sid || e?.local_show_id));
@@ -8169,7 +8169,7 @@ function Rec() {
     const one = (m.total || 0) === 1 && (m.numbers || []).length <= 1;
     const kind = FMT[S.data?.spine?.entries?.find((x) => x.id === m.media_id)?.format] || "Movie";
     const meta = one ? `Marks ${esc(["Movie", "Special", "Music"].includes(kind) ? kind.toLowerCase() : kind)}`
-      : m.numbers ? `Marks ${recRange(m.numbers)}${recGap(m).length ? ` · ${recRange(recGap(m))} not on ${recHere()} or online` : ""}` : `up to E${m.remote} on ${A2}`;
+      : m.numbers ? `Marks ${recRange(m.numbers)}${recGap(m).length ? ` · ${recRange(recGap(m))} not on ${here()} or online` : ""}` : `up to E${m.remote} on ${A2}`;
     return row(r++, m.show, m.media_id, m.show_id, meta, m.numbers ? ticks(recTicks(m)) : '<i class="rcl"></i>', `<span class="mk">+${pl(m.episodes, "episode")}</span>`);
   }).join("");
   const factRows = facts.map((f) => {
@@ -8179,21 +8179,21 @@ function Rec() {
   }).join("");
   const confRows = conf.map((c) => {
     const k = picks[c.media_id], side = (w, l, v) => `<span class="${k === w ? "keep" : ""}">${l}: ${esc(recVal(v))}</span>`;
-    return row(r++, c.title, c.media_id, c.show_id, `${side("anilist", A2, c.remote)} · ${side("local", recHere(true), c.local)}`, '<i class="rcl"></i>',
-      pick(`Keep for ${c.title}`, "recset", c.media_id, [["anilist", A2], ["local", recHere(true)]], k));
+    return row(r++, c.title, c.media_id, c.show_id, `${side("anilist", A2, c.remote)} · ${side("local", here(true), c.local)}`, '<i class="rcl"></i>',
+      pick(`Keep for ${c.title}`, "recset", c.media_id, [["anilist", A2], ["local", here(true)]], k));
   }).join("");
   const all = (v, l) => `<button class="rcall${n && conf.every((c) => picks[c.media_id] === v) ? " on" : ""}" data-a="recall" data-v="${v}">${l}</button>`;
   const title = eps ? "Mark what you watched" : n ? "Choose what to keep" : `${A2} connected`;
   const note = eps ? `${pl(marks.length, "show")} · ${pl(eps, "episode")}` : n ? pl(n, "show") : `${pl(facts.length, "show")} sent`;
-  const sub = eps ? `${A2} is ahead of ${recHere()}. Bright ticks get marked, faint ones are already watched here${gap ? `, outlined ones are neither on ${recHere()} nor online` : ""}.`
-    : n ? `These shows have a different status or score on ${A2} and on ${recHere()}. Pick what to keep.` : `What you watched on ${recHere()} went to ${A2}.`;
-  const sw = n && eps ? `<div class="rcrow rcsw" style="--r:${r++}"><span class="rct"><b>Mark ${eps === 1 ? "it" : `these ${eps}`} watched here</b><small>Off leaves ${recHere()} as it is.</small></span><i class="rcl"></i>${pick("Mark watched here", "recmark", null, [["1", "On"], ["0", "Off"]], mark ? "1" : "0")}</div>` : "";
+  const sub = eps ? `${A2} is ahead of ${here()}. Bright ticks get marked, faint ones are already watched here${gap ? `, outlined ones are neither on ${here()} nor online` : ""}.`
+    : n ? `These shows have a different status or score on ${A2} and on ${here()}. Pick what to keep.` : `What you watched on ${here()} went to ${A2}.`;
+  const sw = n && eps ? `<div class="rcrow rcsw" style="--r:${r++}"><span class="rct"><b>Mark ${eps === 1 ? "it" : `these ${eps}`} watched here</b><small>Off leaves ${here()} as it is.</small></span><i class="rcl"></i>${pick("Mark watched here", "recmark", null, [["1", "On"], ["0", "Off"]], mark ? "1" : "0")}</div>` : "";
   const acts = n
     ? dlFoot("", escBtn("recclose", "Skip") + `<button class="btn pri" data-a="recapply">Apply${kb("↵")}</button>`)
     : eps ? dlFoot("", escBtn("recclose", "Leave as is") + `<button class="btn pri" data-a="recapply">Mark ${eps.toLocaleString("en")} watched${kb("↵")}</button>`)
     : dlFoot("", `<button class="btn pri" data-a="recclose">Close${kb("↵")}</button>`);
   return `${dlHead(title, note)}<div class="dlb rcsub"><p class="sub">${sub}</p></div>
-  <div class="rcbody${n && eps && !mark ? " nomark" : ""}">${markRows ? cap(`ahead on ${A2}`) + markRows + sw : ""}${confRows ? cap("different status or score", `<span class="rcalls">all: ${all("anilist", A2)}${all("local", recHere(true))}</span>`) + confRows : ""}${factRows ? cap(`sent from ${recHere()}`) + factRows : ""}</div>
+  <div class="rcbody${n && eps && !mark ? " nomark" : ""}">${markRows ? cap(`ahead on ${A2}`) + markRows + sw : ""}${confRows ? cap("different status or score", `<span class="rcalls">all: ${all("anilist", A2)}${all("local", here(true))}</span>`) + confRows : ""}${factRows ? cap(`sent from ${here()}`) + factRows : ""}</div>
   ${acts}`;
 }
 /* You finished a show (Decision 25 → 38): poster, the big title, rate it
@@ -8202,7 +8202,7 @@ function Done() {
   const c = S.modal.c, e = S.data?.spine?.entries?.find((x) => x.id === c.media_id) || null;
   const p = frMemo.get(c.media_id), nx = p ? p.entries.filter((x) => x.group === "main").find((x, i, all) => all[i - 1]?.id === c.media_id) || p.entries.find((x) => x.group === "extra" && !S.data.spine?.entries?.some((y) => y.id === x.id)) : null;
   const nxOn = nx && S.data.spine?.entries?.find((y) => y.id === nx.id);
-  const facts = [e?.episodes ? `${e.episodes} of ${e.episodes}` : "", e?.format ? fmtName(e.format) : "", S.ani?.connected ? "marked Completed on " + acct() : "saved on this PC"].filter(Boolean).map(esc).join(" · ");
+  const facts = [e?.episodes ? `${e.episodes} of ${e.episodes}` : "", e?.format ? fmtName(e.format) : "", S.ani?.connected ? "marked Completed on " + acct() : "saved on " + here()].filter(Boolean).map(esc).join(" · ");
   /* The show's banner on top (its poster when it has none), the score as the main row, what comes next under it. */
   return dlHead(esc(c.title || "a show"), facts, e?.banner || e?.poster || null, '<span class="dlcap">you finished</span>')
     + dlBody(`${srow("How was it?", "", `<div class="scrow"><div class="score" id="dn-pills" role="radiogroup" aria-label="Score">${Array.from({ length: 10 }, (_, i) => `<button role="radio" aria-checked="false" data-a="dnscore" data-v="${i + 1}">${i + 1}</button>`).join("")}</div>${isMal() ? "" : favPill(false, 'id="dn-fav" data-a="dnfav"')}</div>`, "wide")}<div id="dn-fine" hidden>${scoreSlider("dnfine", 0)}</div>
@@ -9031,7 +9031,7 @@ function metaLoadState(d = S.data) {
     now: d.meta_current || "",
   };
 }
-const metaLoad = (inline, row) => loadLine(metaLoadState(), inline && "This PC", row);
+const metaLoad = (inline, row) => loadLine(metaLoadState(), inline && here(true), row);
 function loadLine(t, label, row) {
   const now = t.now != null ? `<small class="lnow" title="${esc(t.now)}">${esc(t.now)}</small>` : "";
   return `<p class="ll" title="${esc(t.tip)}"><i class="dot"></i>${label ? `<span class="lw">${esc(label)}</span>` : ""}<span class="lt">${t.what}</span>${row ? now : ""}<b class="lc">${t.count}</b></p>
@@ -10682,7 +10682,7 @@ const A = {
     t.disabled = true;
     api("/api/keep-local", { show_id: v, keep }).then((r) => {
       if (r && r.error) { t.disabled = false; toast(r.error); return; }
-      toast(keep ? "Kept on this PC only — you can still match it from its page" : "Back in Needs a look");
+      toast(keep ? `Kept on ${here()} only — you can still match it from its page` : "Back in Needs a look");
       if (keep) matchAdvance(v); else paintModal();
       reload();
     }).catch(() => { t.disabled = false; toast("Could not save — is the hub running?"); });
@@ -10776,7 +10776,7 @@ const A = {
     try {
       const r = await api("/api/remote", { firewall_allow: true });
       S.remote = r;
-      toast(r.firewall_error || (r.firewall ? "Still blocked. Check Windows Firewall's settings." : "Phones can reach this PC now"), r.firewall_error ? "err" : undefined);
+      toast(r.firewall_error || (r.firewall ? "Still blocked. Check Windows Firewall's settings." : "Phones can reach the PC now"), r.firewall_error ? "err" : undefined);
     } catch { toast("Could not reach the hub.", "err"); }
     S.fwBusy = false; render(true);
   },
@@ -11072,7 +11072,7 @@ const A = {
       if (!res || res.error) return toast(res?.error || "Could not compare — try again");
       if (!res.conflicts.length && !res.facts.length && !res.marks?.length) {
         api("/api/reconcile/dismiss", {}).catch(() => {});
-        return toast(`${recHere(true)} and ${acct()} match`);
+        return toast(`${here(true)} and ${acct()} match`);
       }
       recOpen(res);
     }).catch((e) => { done(); toast(e?.message || "Could not compare — is the hub running?"); });

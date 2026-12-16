@@ -282,7 +282,7 @@ def add_system_font(family):
     when that is a separate file) into the app's fonts."""
     faces = _families().get(family) if isinstance(family, str) else None
     if not faces:
-        raise FontError("that font isn't installed on this PC")
+        raise FontError("that font isn't installed on the PC")
     reg = _pick(faces, 400)
     if reg[1].stat().st_size > MAX_BYTES:
         raise FontError("that font is over 16 MB")
