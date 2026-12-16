@@ -2906,7 +2906,8 @@ body.has-side #app{padding-left:340px}
   #app *,.tpeek *{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
   #app.nav-in *,.wall.fade .card,.wall.fade .prog i{animation:none!important}
   #app span.tline i,#app .ticks i{animation:none!important}
-  .sp2 .eps .ep{content-visibility:auto;contain-intrinsic-size:auto 90px}
+  .sp2:not(.frpage):not(.rv) .eps .ep{content-visibility:auto;contain-intrinsic-size:auto 90px}
+  .sp2:is(.frpage,.rv) .eps.strip .ep:nth-child(n+7){content-visibility:auto;contain-intrinsic-size:auto 228px auto 190px;overflow-clip-margin:24px}
   .prow{content-visibility:auto;contain-intrinsic-size:auto 64px}
   /* Home's recommendations: 30 cards, two or three of them on screen. The
      ones past the third are skipped until the row is swiped near them (they
@@ -3792,10 +3793,10 @@ body.pp-open #modal{z-index:70}
   .sp2.frpage .mline.aerr{display:flex;margin:14px 0 0;padding:0} /* the one time the line has news: why your list is missing */
   .sp2.frpage .hsec .arr{display:none}
   /* episodes: a sideways row of stills, like the PC's strip */
-  .sp2.frpage .eps.strip{flex-direction:row;gap:10px;overflow-x:auto;overflow-y:hidden;margin:0 -16px;padding:2px 16px 6px;scroll-padding:0 16px;scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-mask:none;mask:none}
+  .sp2.frpage .eps.strip{flex-direction:row;gap:10px;overflow-x:auto;overflow-y:hidden;margin:0 -16px;padding:2px 16px 6px;scroll-behavior:auto;scroll-snap-type:none;overscroll-behavior-x:contain;scrollbar-width:none;-webkit-mask:none;mask:none}
   .sp2.frpage .eps.strip::-webkit-scrollbar{display:none}
   .sp2.frpage .eps.strip:before{display:none}
-  .sp2.frpage .eps.strip .ep{display:block;flex:none;width:228px;padding-right:0;scroll-snap-align:start}
+  .sp2.frpage .eps.strip .ep{display:block;flex:none;width:228px;padding-right:0;scroll-snap-align:none}
   .sp2.frpage .eps.strip .ep .et{padding-right:30px}
   /* ⋯ beside the episode's name (the rows kept it at the screen's right edge) */
   .sp2.frpage .eps.strip .ep .dots{left:auto;right:-6px;top:calc(228px * 9 / 16 + 4px);margin-top:0;width:36px;height:36px}
@@ -3859,9 +3860,9 @@ body.pp-open #modal{z-index:70}
   .uph-go .btn.ic{width:52px;height:52px;padding:0;flex:none;background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
   .home2.phone.has-uph .psec:first-of-type{margin-top:26px}
   /* Continue watching: a sideways rail of episode stills */
-  .home2.phone .crail{display:flex;gap:12px;overflow-x:auto;margin:0 -16px;padding:0 16px 4px;scroll-padding:0 16px;scroll-snap-type:x mandatory;scrollbar-width:none}
+  .home2.phone .crail{display:flex;gap:12px;overflow-x:auto;margin:0 -16px;padding:0 16px 4px;scroll-snap-type:none;overscroll-behavior-x:contain;scrollbar-width:none}
   .crail::-webkit-scrollbar{display:none}
-  .ccard{flex:none;width:214px;scroll-snap-align:start;cursor:pointer}
+  .ccard{flex:none;width:214px;cursor:pointer}
   .cc-art{position:relative;display:block;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:hsl(var(--h,220) 30% 24%) center/cover;box-shadow:var(--edge)}
   .cc-art:after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 50%,rgba(0,0,0,.66))}
   .cc-art em{position:absolute;left:9px;bottom:9px;z-index:2;font:600 11px var(--ui);font-style:normal;color:#fff}
@@ -3871,10 +3872,12 @@ body.pp-open #modal{z-index:70}
   .ccard b{display:block;margin-top:8px;font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .ccard small{display:block;font:500 12px var(--ui);color:var(--mute)}
   /* Ready to start: one sideways row too */
-  .home2.phone .rdy{flex-wrap:nowrap;overflow-x:auto;gap:12px;margin:0 -16px;padding:0 16px 4px;scrollbar-width:none;scroll-snap-type:x mandatory;scroll-padding:0 16px}
+  .home2.phone .rdy{flex-wrap:nowrap;overflow-x:auto;gap:12px;margin:0 -16px;padding:0 16px 4px;scrollbar-width:none;scroll-snap-type:none;overscroll-behavior-x:contain}
   .home2.phone .rdy::-webkit-scrollbar{display:none}
-  .home2.phone .rdy .rc{flex:none;width:112px;scroll-snap-align:start}
+  .home2.phone .rdy .rc{flex:none;width:112px}
   .home2.phone .rdy .rc .pw .poster{width:112px}
+  .hstrip{scroll-behavior:auto;scroll-snap-type:none;overscroll-behavior-x:contain}
+  .hstrip>*{scroll-snap-align:none}
 }
 .about dd.tgm{display:none}
 @media (max-width:700px){
@@ -3893,9 +3896,8 @@ body.pp-open #modal{z-index:70}
   .sp2 .backbtn:not([data-a=rmtclose]):active,.set2 .sback:active{background:rgba(255,255,255,.08)!important}
 }
 @media (max-width:700px){
-  /* Sideways rows snap a tile to the page's 16 px edge; tiles sit 10 px apart, so
-     6 px of the one before peeked in. The row fades out over that edge instead (Elias). */
-  #app .sp2.frpage .eps.strip,#app .home2.phone .crail,#app .home2.phone .rdy,.tpeek .home2.phone .crail,.tpeek .home2.phone .rdy{-webkit-mask:linear-gradient(90deg,transparent 0,transparent 8px,#000 16px);mask:linear-gradient(90deg,transparent 0,transparent 8px,#000 16px)}
+  /* Phone sideways rails scroll freely edge-to-edge without snapping, so keep desktop's .ml/.mr edge masks off them. */
+  #app .sp2.frpage .eps.strip,#rmt .sp2.rv .eps.strip{-webkit-mask:none;mask:none}
 }
 @media (max-width:700px){
   /* Home's hero is the art: the blurred art behind the page made a lighter band the
@@ -3945,9 +3947,9 @@ body.pp-open #modal{z-index:70}
   .agc.is-out{background:rgba(255,255,255,.08);color:var(--ink-2)}
   .agr.is-seen{opacity:.6}
   /* Journal: numbers in a sideways row, the chart, then History or Stats (Elias picked "Tabs") */
-  .jr2.phone .jchips{display:flex;gap:8px;margin:0 -16px;padding:0 16px 2px;overflow-x:auto;scrollbar-width:none;scroll-snap-type:x mandatory;scroll-padding:0 16px}
+  .jr2.phone .jchips{display:flex;gap:8px;margin:0 -16px;padding:0 16px 2px;overflow-x:auto;scrollbar-width:none;scroll-snap-type:none;overscroll-behavior-x:contain}
   .jr2.phone .jchips::-webkit-scrollbar{display:none}
-  .jr2.phone .jchips .n{flex:none;scroll-snap-align:start;padding:12px 16px;border-radius:18px;background:var(--glass);box-shadow:var(--edge);animation:rise .34s var(--ease) backwards;animation-delay:calc(var(--i) * 30ms)}
+  .jr2.phone .jchips .n{flex:none;padding:12px 16px;border-radius:18px;background:var(--glass);box-shadow:var(--edge);animation:rise .34s var(--ease) backwards;animation-delay:calc(var(--i) * 30ms)}
   .jr2.phone .jchips .v{display:block;font:700 32px/1 var(--display)}.jr2.phone .jchips .v small{font-size:17px;color:var(--mute);margin-left:2px}
   .jr2.phone .jchips .k{display:block;margin-top:6px;font:500 12px var(--ui);color:var(--mute);white-space:nowrap}.jr2.phone .jchips .k em{font-style:normal;color:var(--accent)}
   .jr2.phone .jcard{padding:14px 16px;border-radius:22px;backdrop-filter:none}
@@ -4023,15 +4025,14 @@ body.pp-open #modal{z-index:70}
 .rview .eps-head{margin:28px 0 8px}
 @media (max-width:700px){
   /* the remote's episodes: the show page's sideways row */
-  .sp2.rv .eps.strip{flex-direction:row;gap:10px;overflow-x:auto;overflow-y:hidden;margin:0 -16px;padding:2px 16px 6px;scroll-padding:0 16px;scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-mask:none;mask:none}
+  .sp2.rv .eps.strip{flex-direction:row;gap:10px;overflow-x:auto;overflow-y:hidden;margin:0 -16px;padding:2px 16px 6px;scroll-behavior:auto;scroll-snap-type:none;overscroll-behavior-x:contain;scrollbar-width:none;-webkit-mask:none;mask:none}
   .sp2.rv .eps.strip::-webkit-scrollbar{display:none}
   .sp2.rv .eps.strip:before{display:none}
-  .sp2.rv .eps.strip .ep{display:block;flex:none;width:228px;padding-right:0;scroll-snap-align:start}
+  .sp2.rv .eps.strip .ep{display:block;flex:none;width:228px;padding-right:0;scroll-snap-align:none}
   .sp2.rv .eps.strip .ep .et{padding-right:30px}
   .sp2.rv .eps.strip .ep .dots{left:auto;right:-6px;top:calc(228px * 9 / 16 + 4px);margin-top:0;width:36px;height:36px}
   .sp2.rv .eps.strip .ep .epa{width:100%}
   .sp2.rv .eps.strip .ep .et{margin:8px 0 0}
-  #rmt .sp2.rv .eps.strip{-webkit-mask:linear-gradient(90deg,transparent 0,transparent 8px,#000 16px);mask:linear-gradient(90deg,transparent 0,transparent 8px,#000 16px)}
 }
 
 /* Needs a look (polish, 2026-11-09): folders as poster cards asking "is it …?",
@@ -4720,9 +4721,9 @@ body.pp-open #modal{z-index:70}
   .brw.brphone .brs{margin-top:28px}
   .brw.brphone .brs .sh{margin-bottom:10px}
   .brw.brphone .brs .sh h2{font-size:18px}
-  .brw.brphone .brrow{display:flex;overflow-x:auto;scroll-snap-type:x proximity;gap:12px;padding:4px 16px 8px;margin:0 -16px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .brw.brphone .brrow{display:flex;overflow-x:auto;scroll-snap-type:none;overscroll-behavior-x:contain;gap:12px;padding:4px 16px 8px;margin:0 -16px;scrollbar-width:none}
   .brw.brphone .brrow::-webkit-scrollbar{display:none}
-  .brw.brphone .brrow>*{display:flex!important;flex-direction:column;flex:0 0 124px;scroll-snap-align:start}
+  .brw.brphone .brrow>*{display:flex!important;flex-direction:column;flex:0 0 124px}
   .brw.brphone .brrow .card h3,.brw.brphone .brwall .card h3{font-size:13px}
   .brw.brphone .brrow .card .m,.brw.brphone .brwall .card .m{font-size:11.5px}
   .brw.brphone .wall.brwall{grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 10px;margin-top:6px}
