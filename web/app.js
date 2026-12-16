@@ -3789,7 +3789,7 @@ function frCm(id, x0, y0, targetEl = null) {
   return true;
 }
 
-function backLabel() { return S.showBack === "browse" ? "Browse" : S.showBack === "library" ? "Library" : S.showBack === "history" || S.showBack === "stats" ? "Journal" : S.showBack === "week" ? "Calendar" : "Home"; }
+function backLabel() { return S.showBack === "browse" ? "Browse" : S.showBack === "library" ? "Library" : S.showBack === "year" ? "Year in review" : S.showBack === "history" || S.showBack === "stats" ? "Journal" : S.showBack === "week" ? "Calendar" : "Home"; }
 
 /* A folder with no AniList match yet: its files, and the way to match it.
    Matched folders and online episodes open their franchise page (Fran),
@@ -4194,6 +4194,7 @@ function loadJournal() {
     const more = r.state === "loading" || r.syncing || r.complete === false;
     if (more && jrTries++ < 40) setTimeout(() => { if (S.view === "history" || S.view === "stats") loadJournal(); }, 3000);
     else jrTries = 0;
+    if (!more) loadYearReview(null, true);
     if (S.view === "history" || S.view === "stats") render(true); else pagerStale();
   }, () => { jrBusy = false; }); // only the request: a drawing error should show, not hang on "Reading…"
 }
@@ -4322,15 +4323,273 @@ function Hist() {
     const at = tab === "stats" ? 1 : 0;
     return `<div class="jr2 phone" style="--p:${at}">${head}<div class="jchips">${chips}</div>
       <div class="jcard jweek"><div class="sh"><b>${esc(rl[0].toUpperCase() + rl.slice(1))}</b><span>${eps} episode${eps === 1 ? "" : "s"}</span></div>${jBars(bars, "days")}</div>
+      ${yirEntryCard()}
       <div class="jtabs"><span class="seg" role="tablist"><i class="jind"></i>${[["history", "History"], ["stats", "Stats"]].map(([k, l]) => `<button role="tab" class="${k === tab ? "on" : ""}" aria-selected="${k === tab}" data-a="jtab" data-v="${k}">${l}</button>`).join("")}</span></div>
       <div class="jpages"><div class="jtrack"><div class="jpane${at ? "" : " on"}" data-k="history">${hist}</div><div class="jpane${at ? " on" : ""}" data-k="stats">${most + genres + heat + st.main + st.side}</div></div></div></div>`;
   }
   return `<div class="jr2">${head}
     ${band}
-    <div class="jcols"><div class="jmain"><div class="jcard tl" style="--c:0"><div class="sh"><b>History</b><span>on this PC</span></div><div class="tlg">${out || `<p class="empty">Nothing watched ${S.histRange === "all" ? "yet" : "in this range"}.</p>`}</div>
+    <div class="jcols"><div class="jmain">${yirEntryCard()}<div class="jcard tl" style="--c:0"><div class="sh"><b>History</b><span>on this PC</span></div><div class="tlg">${out || `<p class="empty">Nothing watched ${S.histRange === "all" ? "yet" : "in this range"}.</p>`}</div>
       ${hev.length > S.histMax ? `<div class="more"><button class="btn sm" data-a="histmore">Show earlier (${hev.length - S.histMax} left)</button></div>` : ""}</div>
       ${st.main}</div>
       <div class="jside">${most}${genres}${heat}${st.side}</div></div></div>`;
+}
+
+/* ---------- Year in review (TODO 311, Decision 117 — Page B under Journal) ---------- */
+const YIR_MN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const YIR_FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+let yirBusy = false, yirIO = null;
+function loadYearReview(year = null, force = false) {
+  if (yirBusy && !year) return;
+  if (!force && !year && S.yir && Date.now() - S.yir.at < 120e3) return;
+  yirBusy = true;
+  const q = year ? `?year=${encodeURIComponent(year)}` : "";
+  api("/api/year-in-review" + q).then((r) => {
+    yirBusy = false;
+    if (!r) return;
+    S.yir = { ...r, at: Date.now() };
+    if (S.view === "year" || S.view === "history" || S.view === "stats") render(true); else pagerStale();
+  }, () => { yirBusy = false; });
+}
+function yirEntryCard() {
+  const y = S.yir;
+  if (!y || y.state !== "ready") return "";
+  const top1 = y.top?.[0] ? (y.media?.[y.top[0].id] || {}) : {};
+  const art = top1.banner || top1.poster || "";
+  return `<button class="yir-entry" data-a="yiropen" aria-label="Open Your ${esc(String(y.year))} in anime">${art ? `<span class="yir-eart" style="background-image:${esc(cssUrl(art))}"></span>` : ""}<b>YOUR ${esc(String(y.year))}</b><span>your year in anime</span><span class="yir-go" aria-hidden="true"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M6.2 3.3a1 1 0 0 1 1.4 0l4.2 4.2a1 1 0 0 1 0 1.4l-4.2 4.2a1 1 0 1 1-1.4-1.4L9.7 8 6.2 4.7a1 1 0 0 1 0-1.4Z"/></svg></span></button>`;
+}
+function yirDayName(iso) {
+  if (!iso) return "";
+  const [, mm, dd] = String(iso).split("-").map(Number);
+  if (!mm || !dd) return iso;
+  return `${dd} ${YIR_MN[mm - 1] || ""}`;
+}
+function yirCalm() {
+  const m = document.documentElement.dataset.motion;
+  return reduceMotion() || m === "off" || m === "calm";
+}
+function yirRoll(el, value, delay = 160) {
+  const s = Number(value).toLocaleString("en-US");
+  el.setAttribute("aria-label", s);
+  if (yirCalm()) { el.textContent = s; return; }
+  el.classList.add("yir-roll");
+  el.innerHTML = [...s].map((ch) => /\d/.test(ch)
+    ? `<span class="yir-dg"><span class="yir-dgs">${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<i>${n}</i>`).join("")}</span></span>`
+    : `<span class="yir-dgc">${ch}</span>`).join("");
+  const strips = [...el.querySelectorAll(".yir-dgs")];
+  const digits = [...s].filter((ch) => /\d/.test(ch));
+  strips.forEach((st) => { st.style.transition = "none"; st.style.transform = "translateY(0)"; });
+  const fit = () => el.querySelectorAll(".yir-dg").forEach((dg, i) => {
+    const m = document.createElement("span"); m.textContent = digits[i]; m.style.lineHeight = "1";
+    el.append(m); dg.style.width = m.getBoundingClientRect().width + "px"; m.remove();
+  });
+  fit();
+  el.offsetWidth;
+  strips.forEach((st, i) => {
+    st.style.transition = `transform ${780 + i * 100}ms cubic-bezier(.2,.8,.2,1) ${delay + i * 50}ms`;
+    st.style.transform = `translateY(${-digits[i] * 10}%)`;
+  });
+}
+function yirOpenAttrs(y, id) {
+  if (!id) return "";
+  const act = y.source === "local" ? "open" : "recopen";
+  return `data-a="${act}" data-v="${esc(String(id))}"`;
+}
+function YearReview() {
+  const y = S.yir;
+  const back = `<div class="yir-top"><button class="yir-back" data-a="go" data-v="history"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M10.7 3.3a1 1 0 0 1 0 1.4L7.4 8l3.3 3.3a1 1 0 1 1-1.4 1.4l-4-4a1 1 0 0 1 0-1.4l4-4a1 1 0 0 1 1.4 0Z"/></svg>Journal</button>${
+    (y?.available_years?.length > 1) ? `<div class="yir-years">${y.available_years.map((yr) => `<button class="${yr === y.year ? "on" : ""}" data-a="yiryear" data-v="${yr}">${yr}</button>`).join("")}</div>` : ""
+  }</div>`;
+  if (!y || y.state === "loading") return `<div class="yir-page">${back}<div class="jcard"><p class="empty"><i class="spin"></i> Building your year in anime…</p></div></div>`;
+  if (y.state !== "ready") return `<div class="yir-page">${back}<div class="jcard"><p class="empty">Nothing watched in ${esc(String(y.year || new Date().getFullYear()))} yet.</p></div></div>`;
+
+  const M = (id) => (id != null && y.media?.[String(id)]) || {};
+  const t1 = y.top?.[0] ? M(y.top[0].id) : {};
+  const sinceParts = [];
+  if (y.since) sinceParts.push(`since ${yirDayName(y.since)}`);
+  if (y.has_list_completions) sinceParts.push("includes shows marked Completed");
+  const since = sinceParts.length ? sinceParts.join(" · ") : "your year in anime";
+  const finGroups = y.finished_groups?.length ? y.finished_groups : (y.completed || []).map((id) => ({ id, count: 1 }));
+  const rwGroups = y.rewatched_groups?.length ? y.rewatched_groups : (y.rewatched || []).map((id) => ({ id, count: 1 }));
+  const posterIds = [...new Set([...(y.top || []).map((t) => t.id), ...rwGroups.map((g) => g.id), ...finGroups.map((g) => g.id)])].filter((id) => M(id).poster);
+  // The wall is the year's posters: each one lights up under the mouse and opens its show
+  // (mouse only: every show here is also in the sections below, for the keyboard).
+  const wallTiles = posterIds.length ? Array.from({ length: 48 }, (_, i) => { const id = posterIds[i % posterIds.length]; return `<button tabindex="-1" ${yirOpenAttrs(y, id)} style="background-image:${esc(cssUrl(M(id).poster))}"></button>`; }).join("") : "";
+  const heroArt = !wallTiles && (t1.banner || t1.poster) ? `<div class="yir-hero-art" style="background-image:${esc(cssUrl(t1.banner || t1.poster))}"></div>` : "";
+
+  // Most watched (#1 banner-backed feature + #2..#5 posters)
+  let topSec = "";
+  if (y.top?.length) {
+    const sea1 = y.top[0].seasons > 1 ? ` · ${y.top[0].seasons} seasons` : "";
+    const b1 = t1.banner || t1.poster || "";
+    const rest = y.top.slice(1).map((t, i) => {
+      const m = M(t.id), sea = t.seasons > 1 ? ` · ${t.seasons} seasons` : "";
+      return `<button class="yir-tcard" ${yirOpenAttrs(y, t.id)}><span class="p"${m.poster ? ` style="background-image:${esc(cssUrl(m.poster))}"` : ""}></span><span class="cap"><i>${i + 2}</i><span class="t">${esc(m.title || "")}</span><small>${t.episodes} ep${esc(sea)}</small></span></button>`;
+    }).join("");
+    topSec = `<section class="yir-sec yir-rise"><h2>Most watched</h2>
+      <div class="yir-topgrid">
+        <button class="yir-one" style="--c:${esc(t1.color || "#6b4b2f")}" ${yirOpenAttrs(y, y.top[0].id)}>
+          ${b1 ? `<span class="bg" style="background-image:${esc(cssUrl(b1))}"></span>` : ""}
+          ${t1.poster ? `<span class="p1" style="background-image:${esc(cssUrl(t1.poster))}"></span>` : ""}
+          <span class="info"><small>#1 of ${esc(String(y.year))}</small><b>${esc(t1.title || "")}</b><span>${y.top[0].episodes} episode${y.top[0].episodes === 1 ? "" : "s"}${esc(sea1)}</span></span>
+        </button>
+        ${rest}
+      </div></section>`;
+  }
+
+  // Month by month: shows finished per month (exact completion dates), or local episodes fallback
+  let monthsSec = "";
+  const finMode = y.months_mode !== "episodes";
+  const mVal = (m) => (finMode ? (m.shows || 0) : (m.episodes || 0));
+  if (y.busiest_month && mVal(y.busiest_month) > 0) {
+    const bm = y.busiest_month, best = mVal(bm);
+    const unit = finMode ? "show" : "episode";
+    monthsSec = `<section class="yir-sec yir-rise"><h2>${finMode ? "Shows finished by month" : "Month by month"} <small>${esc(YIR_FULL[bm.month - 1] || "")} was the busiest</small></h2>
+      <div class="yir-months">${(y.months || []).map((m, i) => {
+        const v = mVal(m), pm = m.top ? M(m.top) : {};
+        const h = v ? Math.max(14, (v / best) * 100) : 3;
+        // A month with a show is that show's poster: it opens the show, like every other poster here.
+        const tag = v && m.top ? "button" : "div";
+        return `<${tag} class="yir-mo${v ? "" : " yir-empty"}${m.month === bm.month ? " best" : ""}"${tag === "button" ? " " + yirOpenAttrs(y, m.top) : ""} title="${esc(YIR_FULL[m.month - 1] || "")}: ${v} ${unit}${v === 1 ? "" : "s"}${pm.title ? ` · ${esc(pm.title)}` : ""}">${v ? `<em>${v}</em>` : ""}<div class="yir-bar" style="height:${h}%;--d:${i * 45}ms;${pm.poster ? `background-image:${esc(cssUrl(pm.poster))}` : ""}"></div><span>${YIR_MN[m.month - 1]}</span></${tag}>`;
+      }).join("")}</div></section>`;
+  }
+
+  // Moments: one clear fact per card; activity log start noted once in section header
+  const momCards = [];
+  if (y.first?.id) {
+    const fm = M(y.first.id), art = fm.banner || fm.poster || "";
+    momCards.push(`<button class="yir-mom" ${yirOpenAttrs(y, y.first.id)}>${art ? `<span class="a" style="background-image:${esc(cssUrl(art))}"></span>` : ""}<span class="k">first anime · ${esc(yirDayName(y.first.date))}</span><strong class="title">${esc(fm.title || "")}</strong></button>`);
+  }
+  if (y.big_day?.episodes) {
+    const bd = y.big_day, bdm = M(bd.top), art = bdm.banner || bdm.poster || t1.banner || "";
+    momCards.push(`<button class="yir-mom" ${yirOpenAttrs(y, bd.top)}>${art ? `<span class="a" style="background-image:${esc(cssUrl(art))}"></span>` : ""}<span class="k">biggest day · ${esc(yirDayName(bd.date))}</span><b data-yroll="${bd.episodes}">${bd.episodes}</b><span class="sub">episode${bd.episodes === 1 ? "" : "s"}${bdm.title ? `, mostly ${esc(bdm.title)}` : ""}</span></button>`);
+  }
+  if (y.streak > 0) {
+    const sm = y.top?.[2] ? M(y.top[2].id) : t1, art = sm.banner || sm.poster || "";
+    momCards.push(`<div class="yir-mom">${art ? `<span class="a" style="background-image:${esc(cssUrl(art))}"></span>` : ""}<span class="k">best run</span><b data-yroll="${y.streak}">${y.streak}</b><span class="sub">day${y.streak === 1 ? "" : "s"} in a row</span></div>`);
+  }
+  if (y.days > 0) {
+    const dm = y.top?.[3] ? M(y.top[3].id) : (y.top?.[1] ? M(y.top[1].id) : t1), art = dm.banner || dm.poster || "";
+    momCards.push(`<div class="yir-mom">${art ? `<span class="a" style="background-image:${esc(cssUrl(art))}"></span>` : ""}<span class="k">days with anime</span><b data-yroll="${y.days}">${y.days}</b><span class="sub">active day${y.days === 1 ? "" : "s"}</span></div>`);
+  }
+  const momNote = y.activity_since ? ` <small>activity log since ${esc(yirDayName(y.activity_since))}</small>` : "";
+  const momSec = momCards.length ? `<section class="yir-sec yir-rise"><h2>Moments${momNote}</h2><div class="yir-moments n${momCards.length}">${momCards.join("")}</div></section>` : "";
+
+  const wallCard = (g, unit) => {
+    const m = M(g.id);
+    const seenP = new Set();
+    const items = (g.items?.length ? g.items : [g.id]).filter((id) => {
+      const p = M(id).poster;
+      if (!p || seenP.has(p)) return false;
+      seenP.add(p);
+      return true;
+    });
+    if (items.length >= 2) {
+      return `<div class="yir-fcard" data-n="${items.length}" style="--n:${items.length};--c:${esc(m.color || "#556")}">
+        <div class="yir-fwrap"><div class="yir-fposters">${items.map((id) => {
+          const pm = M(id);
+          return `<button class="yir-fp" ${yirOpenAttrs(y, id)} title="${esc(pm.title || "")}" aria-label="${esc(pm.title || "")}"><span style="background-image:${esc(cssUrl(pm.poster))}"></span></button>`;
+        }).join("")}</div></div>
+        <button class="yir-fmeta" ${yirOpenAttrs(y, g.id)}><span class="t">${esc(m.title || "")}</span><small>${g.count} ${unit}</small></button>
+      </div>`;
+    }
+    return `<button class="yir-wcard" ${yirOpenAttrs(y, g.id)}><span class="p"${m.poster ? ` style="background-image:${esc(cssUrl(m.poster))}"` : ""}></span><span class="t">${esc(m.title || "")}</span>${g.count > 1 ? `<small class="sub">${g.count} ${unit}</small>` : ""}</button>`;
+  };
+
+  // Rewatched (grouped by franchise)
+  let rwSec = "";
+  if (rwGroups.length) {
+    const rwSub = y.rewatch_episodes ? `${rwGroups.length} anime · ${y.rewatch_episodes} episode${y.rewatch_episodes === 1 ? "" : "s"}` : `${rwGroups.length} anime`;
+    rwSec = `<section class="yir-sec yir-rise"><h2>Rewatched <small>${esc(rwSub)}</small></h2>
+      <div class="yir-wall">${rwGroups.map((g) => wallCard(g, "seasons")).join("")}</div></section>`;
+  }
+
+  // Genres
+  const genSec = y.genres?.length ? `<section class="yir-sec yir-rise"><h2>What you kept coming back to</h2>
+    <div class="yir-genres">${y.genres.slice(0, 5).map(([g, n]) => `<button data-a="brgenre" data-v="${esc(g)}">${esc(g)}<small>${n}</small></button>`).join("")}</div></section>` : "";
+
+  // Finished wall (grouped by franchise, full list at the end of the page)
+  let finSec = "";
+  if (finGroups.length) {
+    const finLabel = finGroups.length !== y.finished_count
+      ? `${finGroups.length} anime · ${y.finished_count} entries`
+      : `${y.finished_count} show${y.finished_count === 1 ? "" : "s"}`;
+    finSec = `<section class="yir-sec yir-rise"><h2>Finished <small>${esc(finLabel)}</small></h2>
+      <div class="yir-wall">${finGroups.map((g) => wallCard(g, "entries")).join("")}</div></section>`;
+  }
+
+  return `<div class="yir-page">${back}
+    <div class="yir-hero">
+      ${wallTiles ? `<div class="yir-hero-wall" aria-hidden="true">${wallTiles}</div>` : heroArt}
+      <div class="yir-hero-t">
+        <p class="k">${esc(since)}</p>
+        <h1>${esc(String(y.year))}</h1>
+        <div class="yir-nums">
+          <div><b data-yroll="${y.episodes}">${y.episodes.toLocaleString("en-US")}</b><span>episodes</span></div>
+          <div><b data-yroll="${y.shows}">${y.shows}</b><span>shows</span></div>
+          <div><b data-yroll="${y.finished_count}">${y.finished_count}</b><span>finished</span></div>
+          ${y.hours ? `<div><b data-yroll="${y.hours}">${y.hours.toLocaleString("en-US")}</b><span>${y.source === "local" ? "hours" : "hours, AniList's way"}</span></div>` : ""}
+        </div>
+      </div>
+    </div>
+    ${topSec}${monthsSec}${momSec}${rwSec}${genSec}${finSec}
+  </div>`;
+}
+function yirFitWall() {
+  const page = $("#app .yir-page");
+  if (!page) return;
+  for (const wall of page.querySelectorAll(".yir-wall")) {
+    const cols = Math.max(1, getComputedStyle(wall).gridTemplateColumns.split(" ").filter(Boolean).length);
+    for (const c of wall.querySelectorAll(".yir-fcard")) {
+      const n = +c.dataset.n || 2;
+      const overflow = n > cols;
+      c.style.gridColumn = n >= cols ? "1 / -1" : "span " + n;
+      c.style.setProperty("--vis", String(Math.min(n, cols)));
+      c.classList.toggle("yir-scroll", overflow);
+      const wrap = c.querySelector(".yir-fwrap"), st = c.querySelector(".yir-fposters");
+      if (wrap && st) {
+        const sync = () => wrap.classList.toggle("end", !overflow || st.scrollLeft + st.clientWidth >= st.scrollWidth - 6);
+        sync();
+        if (!st._yirBound) {
+          st._yirBound = true;
+          st.addEventListener("scroll", () => {
+            const ov = c.classList.contains("yir-scroll");
+            wrap.classList.toggle("end", !ov || st.scrollLeft + st.clientWidth >= st.scrollWidth - 6);
+          }, { passive: true });
+          st.addEventListener("wheel", (e) => {
+            if (!c.classList.contains("yir-scroll")) return;
+            if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+            const atEnd = st.scrollLeft + st.clientWidth >= st.scrollWidth - 2;
+            const atStart = st.scrollLeft <= 0;
+            if ((e.deltaY > 0 && !atEnd) || (e.deltaY < 0 && !atStart)) {
+              e.preventDefault();
+              st.scrollLeft += e.deltaY;
+            }
+          }, { passive: false });
+        }
+      }
+    }
+  }
+}
+addEventListener("resize", () => { if (S.view === "year") yirFitWall(); });
+function yirMount(fresh) {
+  yirIO?.disconnect(); yirIO = null;
+  const page = $("#app .yir-page");
+  if (!page) return;
+  yirFitWall();
+  const calm = yirCalm();
+  if (fresh && !calm) page.querySelectorAll(".yir-hero [data-yroll]").forEach((el, i) => yirRoll(el, +el.dataset.yroll, 140 + i * 90));
+  const secs = [...page.querySelectorAll(".yir-rise")];
+  if (calm || !("IntersectionObserver" in window)) { secs.forEach((s) => s.classList.add("in")); return; }
+  yirIO = new IntersectionObserver((es) => {
+    for (const e of es) {
+      if (!e.isIntersecting) continue;
+      e.target.classList.add("in");
+      e.target.querySelectorAll("[data-yroll]").forEach((r) => yirRoll(r, +r.dataset.yroll, 140));
+      yirIO.unobserve(e.target);
+    }
+  }, { threshold: 0.12 });
+  secs.forEach((s) => yirIO.observe(s));
 }
 
 /* The Journal's big numbers count up as the page opens (Decision 38's count-ups),
@@ -5872,7 +6131,7 @@ async function loadSettings() {
 }
 
 /* ---------- nav, search, downloads ---------- */
-const VIEWS = ["home", "library", "browse", "history", "stats", "settings", "week"];
+const VIEWS = ["home", "library", "browse", "history", "stats", "year", "settings", "week"];
 /* One list for library and AniList hits: ranked by how well the title
    matches, library first on ties; an AniList hit that is a library show
    shows once, as the library show. AniList results follow the typing
@@ -5932,6 +6191,7 @@ function aniBanner(s = S.settings) {
 const SET_TABS = [["player", "Player", "Watching"], ["subs", "Subtitles", "Watching"], ["skipping", "Skipping", "Watching"], ["online", "Online", "Watching"], ["appearance", "Appearance", "Your hub"], ["library", "Library", "Your hub"], ["privacy", "Privacy & VPN", "Accounts"], ["anilist", "Account", "Accounts"], ["phone", "Phone", "Accounts"], ["data", "System", "This PC"]];
 const COMMANDS = [
   ["Go to Home", "home start", () => nav("home"), "1"], ["Go to Library", "library shows", () => nav("library"), "2"], ["Go to Journal", "journal history stats", () => nav("history"), "3"], ["Go to Calendar", "calendar airing schedule week", () => nav("week"), "4"],
+  ["Year in review", "year in review wrapped recap", () => { nav("year"); loadYearReview(); }],
   ["Open settings", "settings preferences options", () => nav("settings"), ","], ["Rescan library", "rescan scan refresh", () => { api("/api/refresh", {}).catch(() => {}); toast("Rescanning + fetching metadata…"); setTimeout(reload, 2500); }, ""],
   ["Show downloads", "downloads queue", () => { S.menu = "dl"; paintNav(); }, ""], ["Show keys", "keys keyboard shortcuts", () => { S.menu = "keys"; paintNav(); }, "?"],
 ];
@@ -6573,7 +6833,7 @@ function keysHere() {
   if (S.view === "settings" && $("#setq")) return [["Search settings", ["/"]]];
   return [];
 }
-const VIEW_NAME = { home: "Home", library: "Library", history: "Journal", stats: "Journal", week: "Calendar", settings: "Settings" };
+const VIEW_NAME = { home: "Home", library: "Library", history: "Journal", stats: "Journal", year: "Year in review", week: "Calendar", settings: "Settings" };
 function keysPlayer() {
   const m = S.settings?.mpv;
   if (!m) return `<section class="kg"><h3>in the player</h3><p class="kn">Loading your player keys…</p></section>`;
@@ -6626,7 +6886,7 @@ function paintSr() {
 }
 function paintNav() {
   paintTabbar(); paintSide(); paintTop();
-  const cur = S.view === "show" || S.view === "fr" ? (S.showBack === "browse" ? "browse" : "library") : S.view === "stats" ? "history" : S.view;
+  const cur = S.view === "show" || S.view === "fr" ? (S.showBack === "browse" ? "browse" : S.showBack === "year" || S.showBack === "history" || S.showBack === "stats" ? "history" : "library") : S.view === "stats" || S.view === "year" ? "history" : S.view;
   const links = $("#links");
   links.innerHTML = TABS.map(([k, n]) => `<button class="link ${cur === k ? "on" : ""}" ${cur === k ? 'aria-current="page"' : ""} data-a="go" data-v="${k}">${n}</button>`).join(""); // no key hints in the top bar (TODO 236); 1–4 still work, "keys ?" lists them
   glide(links);
@@ -6705,7 +6965,7 @@ function paintTabbar() {
   const el = $("#tabbar");
   if (!el) return;
   if (!isPhone()) { if (el.firstChild) el.innerHTML = ""; return; }
-  const cur = S.view === "show" || S.view === "fr" ? (S.showBack === "browse" ? "browse" : "library") : S.view === "stats" ? "history" : S.view;
+  const cur = S.view === "show" || S.view === "fr" ? (S.showBack === "browse" ? "browse" : S.showBack === "year" || S.showBack === "history" || S.showBack === "stats" ? "history" : "library") : S.view === "stats" || S.view === "year" ? "history" : S.view;
   /* Phone polish (TODO 177, Elias picked A): one glass dock, search inside the
      pill so it sits centred; the bars above it are their own pills (TODO 239).
      Icons only, no names (Elias, TODO 236). */
@@ -8244,7 +8504,7 @@ function canvasArt() {
     const h = S.brOver?.data?.rows?.trending?.find((x) => x.banner);
     return h ? { blur: h.banner, sharp: null, color: h.color } : null;
   }
-  if (S.view === "history" || S.view === "stats") {
+  if (S.view === "history" || S.view === "stats" || S.view === "year") {
     const top = jTop();
     if (top) return { blur: top.poster || top.art, sharp: null, color: colorOfId(top.mid) || S.jr?.media?.[top.mid]?.color || null };
   }
@@ -8399,7 +8659,7 @@ function accentFrom(url, color) {
   if (/^https?:/.test(url)) direct(url); else read(url, false, url !== own ? () => direct(own) : null);
 }
 const ambient = paintCanvas;
-const VIEW_TITLE = { home: "", library: "Library", browse: "Browse", history: "Journal", stats: "Journal", settings: "Settings", week: "Calendar" };
+const VIEW_TITLE = { home: "", library: "Library", browse: "Browse", history: "Journal", stats: "Journal", year: "Year in review", settings: "Settings", week: "Calendar" };
 /* ---------- in-place updates (TODO 61) ----------
    A background refresh brings the open page up to date without rebuilding
    it: the new HTML is matched against the live nodes (by data-a/data-v or
@@ -8490,7 +8750,7 @@ function render(inPlace = false) {
   paintNav();
   io && io.disconnect();
   const app = $("#app");
-  const html = { home: Home, library: Lib, browse: Browse, history: Hist, stats: Stats, settings: Sett, show: Det, fr: Fran, week: Week }[S.view]();
+  const html = { home: Home, library: Lib, browse: Browse, history: Hist, stats: Stats, year: YearReview, settings: Sett, show: Det, fr: Fran, week: Week }[S.view]();
   const morph = inPlace === true && !fresh && app._view === viewKey();
   /* An in-place update leaves the entrance animation running. */
   const railTop = !fresh && app._view === viewKey() ? $(".lnav")?.scrollTop : 0; // a click in the side list keeps its place
@@ -8517,6 +8777,7 @@ function render(inPlace = false) {
   strips(); artDim();
   setEnter();
   if (fresh && app.classList.contains("nav-in") && (S.view === "history" || S.view === "stats")) jCount();
+  if (S.view === "year") yirMount(fresh); else { yirIO?.disconnect(); yirIO = null; }
   if (S.view === "settings" && (S.setFlash || S.setFlash === 0)) {
     const t = S.setFlash; S.setFlash = null;
     const find = () => typeof t === "number" ? $$("#app .scol .srow")[t] : $$("#app .srow").find((x) => x.querySelector("b")?.textContent.startsWith(t)); // a number: its place in the section (setjump)
@@ -8539,7 +8800,7 @@ function render(inPlace = false) {
   if (S.view === "fr" && frEntry()) loadAbout(frEntry().id);
   if (S.sel && S.sel.show !== selKey()) S.sel = null;
   paintSel();
-  if (S.view === "stats" || S.view === "history") loadAlData();
+  if (S.view === "stats" || S.view === "history" || S.view === "year") { loadAlData(); loadYearReview(); }
   applyFocus();
   ddReattach();
   paintPortals();
@@ -8567,7 +8828,7 @@ function clearSearch() { if (S.menu === "sr") ovDrop("sr"); S.srScope = null; S.
 /* Switching Home · Library · Journal · Calendar on a touch screen slides the page in
    from the side of the tab you went to (one transform on #app, no fill,
    so nothing stays transformed afterwards). */
-const TAB_AT = { home: 0, library: 1, browse: 2, history: 3, stats: 3, week: 4 };
+const TAB_AT = { home: 0, library: 1, browse: 2, history: 3, stats: 3, year: 3, week: 4 };
 function tabSlide(from, to) {
   if (reduceMotion() || !mq("(pointer:coarse), (max-width:700px)")) return;
   const a = TAB_AT[from], b = TAB_AT[to], app = $("#app"), page = (v) => v === "show" || v === "fr";
@@ -9889,6 +10150,8 @@ const A = {
     if (was !== v && tb && tb.getBoundingClientRect().top < 0) scrollTo({ top: scrollY + tb.getBoundingClientRect().top - 70, behavior: "smooth" });
   },
   hrange: (v) => { S.histRange = v; S.histMax = 120; lsSet("histRange", v); render(true); }, // in place: kept bars glide to their new heights, new ones grow
+  yiropen: () => { nav("year"); loadYearReview(); },
+  yiryear: (v) => { loadYearReview(+v, true); },
   histmore: () => { S.histMax += 200; render(); },
   play: (v, t) => play(v, 0, undefined, undefined, undefined, undefined, undefined, t?.dataset?.rw === "1"), playep: (v, t, e) => (t.classList.contains("ep") && (S.sel?.show === selKey() || e?.ctrlKey || e?.metaKey)) ? selToggle(v, e?.shiftKey) : play(v, +t.dataset.ver || 0),
   rwstart: async (v) => { if (await rwSet(v, true)) toast("Rewatch started"); },
@@ -11931,7 +12194,7 @@ document.addEventListener("keydown", (e) => {
     if (S.sel && !inInput) { selEnd(); return; }
     if (S.q) { clearSearch(); paintNav(); q.blur(); return; }
     if (inInput) { document.activeElement.blur(); return; }
-    if (S.view === "show" || S.view === "fr") A.back(); else if (S.view === "browse" && S.br.list !== "over") { if (brOn()) A.bclear(); else brGo("over"); } else if (S.view !== "home") nav("home");
+    if (S.view === "show" || S.view === "fr") A.back(); else if (S.view === "year") nav("history"); else if (S.view === "browse" && S.br.list !== "over") { if (brOn()) A.bclear(); else brGo("over"); } else if (S.view !== "home") nav("home");
     return;
   }
   if (inInput || S.menu === "keys") return; // the keys sheet covers the page: no moving around behind it
@@ -12082,7 +12345,7 @@ function peekFresh(to) {
   const bs = getComputedStyle(document.body), top = document.body.getBoundingClientRect().top + scrollY + parseFloat(bs.paddingTop);
   if (el._sig !== sig) {
     el.innerHTML = `<div class="pkpg">${peekAs(to, PEEK_PAGE[to])}</div>`;
-    if (to === "history") loadAlData(); // render() asks for it on the Journal; it lands in pagerStale
+    if (to === "history") { loadAlData(); loadYearReview(); } // render() asks for it on the Journal; it lands in pagerStale
     const w = el.firstChild.querySelector("#wall");
     if (w) paintWall(false, w, true);
     peekIO ||= "IntersectionObserver" in window ? new IntersectionObserver((es) => es.forEach((en) => { if (en.isIntersecting) { peekIO.unobserve(en.target); applyBg(en.target); } }), { rootMargin: "300px 100%" }) : null;
@@ -12636,7 +12899,7 @@ navSeeded = true;
 aniStatusRefresh();
 /* A hand-typed or cut-off #show= link never stops the boot (L12). */
 const hashDec = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
-const hashShow = location.hash.match(/^#show=(.+)$/), hashFr = location.hash.match(/^#f=(\d+)$/), hashView = location.hash.match(/^#(library|browse|history|stats|settings|week)$/);
+const hashShow = location.hash.match(/^#show=(.+)$/), hashFr = location.hash.match(/^#f=(\d+)$/), hashView = location.hash.match(/^#(library|browse|history|stats|year|settings|week)$/);
 applyLook(); // index.html already did; this drops an unknown saved value
 applyZoom(); // before first paint, so the UI never flashes at 100 %
 reload().then(() => {
