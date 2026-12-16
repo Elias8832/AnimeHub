@@ -4823,6 +4823,7 @@ function setSections(s) {
     privacy: privacyGroup(s),
     anilist: accountGroup(ani) + `<div class="group adv2${off ? " dis" : ""}"><h3>While you watch</h3>${off ? '<p class="sub">Connect an account to use these.</p>' : ""}
     ${srow("Send watched episodes", `Sends your highest watched episode to ${acct()}.`, onoff("auto_progress_sync", "Send watched episodes", s.auto_progress_sync, off))}
+    ${srow("Catch up watched episodes", `Marks episodes watched here when ${acct()} is ahead.`, onoff("auto_catch_up", "Catch up watched episodes", s.auto_catch_up !== false, off))}
     ${srow("Add shows automatically", "A first watch of a matched show adds it to Watching.", onoff("auto_add_watch", "Add shows automatically", s.auto_add_watch, off))}</div>`,
     phone: s.android ? syncGroup() : s.phone ? "" : phoneGroup(),
     data: s.android ? g("Updates", updateRows(s)) + g("About", srow("Data folder", `<code>${esc(s.data_dir)}</code>`, ""))
@@ -4871,6 +4872,7 @@ function accountGroup(ani) {
   return `<div class="group"><h3>Account</h3><p class="sub">${use ? "Show info, art and airing times come from AniList either way." : `Not connected. Everything runs on what you watch on this ${S.settings?.android ? "phone" : "PC"}.`}</p>
     ${row("AniList", al, "ani", use === "anilist")}${row("MyAnimeList", ml, "mal", use === "mal")}
     ${both ? srow("Lists from", "Your library's sections, and where watched episodes and scores go.", pick("Lists from", "acctuse", null, [["anilist", "AniList"], ["mal", "MyAnimeList"]], use)) : ""}
+    ${use && ani.connected ? srow("Refresh lists", S.alRefreshing || S.lists?.loading ? `Fetching your ${acct()} lists…` : S.lists?.stamp ? `Updated ${syncAgo(new Date(S.lists.stamp * 1000).toISOString().replace("T", " ").slice(0, 19))}.` : `Fetch your latest ${acct()} progress now.`, pkdo(`<button class="btn" data-a="alrefresh"${S.alRefreshing || S.lists?.loading ? " disabled" : ""}>${S.alRefreshing || S.lists?.loading ? "Refreshing…" : "Refresh"}</button>`)) : ""}
     ${use && ani.connected ? srow(`Compare with ${acct()}`, "The check you get when connecting, any time.", pkdo(`<button class="btn" data-a="reccheck">Compare</button>`)) : ""}</div>
   `;
 }
@@ -5832,7 +5834,7 @@ function phoneGroup() {
     : r.on ? '<p class="sub">No phones paired yet.</p>' : "";
   return `<div class="group"><h3>Phone remote</h3>
     ${srow("Phone remote", "Control playback from the phone's browser, or sync with the Anime Hub Android app.", pick("Phone remote", "rmton", null, [["on", "On"], ["off", "Off"]], r.on ? "on" : "off"))}
-    ${pair}${fwRow}${vpnRow}${r.on ? srow("Keep the PC playing", "Off: playing an episode on the phone stops mpv here. On: both play at once.", onoff("phone_play_both", "Keep the PC playing", S.settings?.phone_play_both)) : ""}${S.settings?.background_ok ? srow("When the window closes", "Keep running and Start at login are in System.", "") : ""}</div>${r.on || r.devices.length ? `<div class="group"><h3>Paired phones</h3>${devs}</div>` : ""}`;
+    ${pair}${fwRow}${vpnRow}${r.on ? srow("Keep the PC playing", "Off: playing an episode on the phone stops mpv here. On: both play at once.", onoff("phone_play_both", "Keep the PC playing", S.settings?.phone_play_both)) : ""}${S.settings?.background_ok ? (S.settings.keep_running || S.settings.start_at_login ? srow("When the window closes", "The server stays running so your phone can sync while this window is closed.", pkdo(dotTxt("On in System", "ok"))) : srow("When the window closes", "Turn on Keep running or Start at login in System so your phone can still sync when this window is closed.", pkdo('<button class="btn" data-a="setgo" data-v="Keep running after closing" data-t="data">System settings</button>'))) : ""}</div>${r.on || r.devices.length ? `<div class="group"><h3>Paired phones</h3>${devs}</div>` : ""}`;
 }
 /* Settings → PC sync in the Android app (Decision 91): pair once with the
    PC's phone remote (address + code), then the two keep watched episodes,
@@ -5851,6 +5853,7 @@ function syncGroup() {
   return `<div class="group"><h3>Sync with your PC</h3>
     ${srow(esc(p.pc || "Your PC"), "", pkdo('<button class="btn" data-a="peerforget">Unpair</button>'))}
     ${srow("Sync data", syncOn ? "Watching, playlists and list edits stay the same on both." : "Paired for PC controls, playback and downloads only.", pick("Sync data", "peersync", null, [["on", "On"], ["off", "Off"]], syncOn ? "on" : "off", { off: !!S.peerBusy }))}
+    ${syncOn ? srow("Background sync on Wi-Fi", "Syncs quietly every ~15 minutes on Wi-Fi while the app is closed. On phones that sleep apps, allow unrestricted battery for Anime Hub.", onoff("peer_bg_sync", "Background sync on Wi-Fi", S.settings?.peer_bg_sync !== false, !!S.peerBusy)) : ""}
     ${syncOn ? srow(`Sync${err ? swarn(p.vpn_blocked ? "VPN" : "Waiting") : ""}`, esc(err ? `${err} ${last}` : last), pkdo(`<button class="btn" data-a="peernow"${S.peerBusy || p.running ? " disabled" : ""}>${S.peerBusy || p.running ? "Syncing…" : "Sync now"}</button>`)) : ""}</div>`;
 }
 /* The PC's QR page, "Open in the app": the app hands over the address and
@@ -6168,8 +6171,8 @@ const SETTINGS_INDEX = [
   ["Library folder", "library", "folder path library directory browse rescan scan"], ["Extra folders", "library", "extra second another folder drive library add"], ["Rescan", "library", "rescan scan refresh metadata"], ["Show episode lengths", "library", "episode length duration minutes runtime ffprobe measure", "measure_lengths"],
   ["Hide spoilers", "library", "spoiler spoilers hide blur unwatched episode title picture", "hide_spoilers"], ["Sharper banners", "library", "upscayl upscale banner sharper quality gpu", "upscale_banners"], ["Banner look", "library", "upscayl upscale banner natural digital art tta model"], ["Playlist stacks", "library", "playlist stack hover fan wide cascade peek open cards"],
   ["VPN in the status line", "privacy", "vpn status icon", "vpn_icon"], ["Online episodes and downloads", "privacy", "vpn warn ask without streaming privacy", "vpn_warn"], ["AniSkip", "privacy", "aniskip vpn warn ask privacy", "aniskip_vpn_warn"], ["Update checks", "privacy", "update updates vpn github ip only", "update_vpn_only"],
-  ["AniList", "anilist", "anilist account connect token login disconnect"], ["MyAnimeList", "anilist", "myanimelist mal account connect login disconnect"], ["Send watched episodes", "anilist", "anilist progress sync track episodes", "auto_progress_sync"], ["Add shows automatically", "anilist", "anilist add automatically watching", "auto_add_watch"],
-  ["Phone remote", "phone", "phone remote mobile wifi pair qr android iphone ios control"], ["Sync with your PC", "phone", "sync pc computer desktop pair transfer watched history playlists"], ["Keep the PC playing", "phone", "phone play both pc mpv stop", "phone_play_both"],
+  ["AniList", "anilist", "anilist account connect token login disconnect"], ["MyAnimeList", "anilist", "myanimelist mal account connect login disconnect"], ["Refresh lists", "anilist", "anilist mal refresh lists sync update progress now"], ["Send watched episodes", "anilist", "anilist progress sync track episodes", "auto_progress_sync"], ["Catch up watched episodes", "anilist", "anilist mal catch up sync watched episodes automatically", "auto_catch_up"], ["Add shows automatically", "anilist", "anilist add automatically watching", "auto_add_watch"],
+  ["Phone remote", "phone", "phone remote mobile wifi pair qr android iphone ios control"], ["Sync with your PC", "phone", "sync pc computer desktop pair transfer watched history playlists"], ["Background sync on Wi-Fi", "phone", "background sync wifi android closed job periodic pc", "peer_bg_sync"], ["Keep the PC playing", "phone", "phone play both pc mpv stop", "phone_play_both"],
   ["Tell me about new versions", "data", "update updates version new release github", "update_check"], ["Updates from", "data", "update channel stable unstable beta nightly build"], ["Keep running after closing", "data", "keep running background server close phone tray", "keep_running"], ["Start at login", "data", "start login boot autostart server phone", "start_at_login"],
   ["mpv", "data", "mpv ani-cli upscayl tools player detected"], ["Config file", "data", "config file data folder server port"], ["Keys", "data", "keys keyboard shortcuts hotkeys"], ["First-run tour", "data", "tour setup welcome"],
 ];
@@ -6209,6 +6212,7 @@ const COMMANDS = [
   ["Go to Home", "home start", () => nav("home"), "1"], ["Go to Library", "library shows", () => nav("library"), "2"], ["Go to Journal", "journal history stats", () => nav("history"), "3"], ["Go to Calendar", "calendar airing schedule week", () => nav("week"), "4"],
   ["Year in review", "year in review wrapped recap", () => { nav("year"); loadYearReview(); }],
   ["Open settings", "settings preferences options", () => nav("settings"), ","], ["Rescan library", "rescan scan refresh", () => { api("/api/refresh", {}).catch(() => {}); toast("Rescanning + fetching metadata…"); setTimeout(reload, 2500); }, ""],
+  ["Refresh account lists", "refresh sync anilist mal lists catch up", () => A.alrefresh(), ""],
   ["Show downloads", "downloads queue", () => { S.menu = "dl"; paintNav(); }, ""], ["Show keys", "keys keyboard shortcuts", () => { S.menu = "keys"; paintNav(); }, "?"],
 ];
 /* One typo still finds it (TODO 175). typoEdits: fewest letter changes (a
@@ -9924,7 +9928,7 @@ function ppClose(fromBack, quiet) {
   else if (!fromBack) ovClosed("pp");
   setTimeout(reload, 400);
 }
-document.addEventListener("visibilitychange", () => { if (document.hidden && PP.id) ppReport({}); if (S.settings?.android) api("/api/peer", { op: document.hidden ? "away" : "soon" }).catch(() => {}); }); // back in the app: sync with the PC (Decision 91); away: stop waiting on it (Decision 99)
+document.addEventListener("visibilitychange", () => { if (document.hidden && PP.id) ppReport({}); if (S.settings?.android) api("/api/peer", { op: document.hidden ? "away" : "soon" }).catch(() => {}); if (!document.hidden && S.ani?.connected) api("/api/anilist/refresh", { force: false }).catch(() => {}); }); // back in the app: sync with the PC (Decision 91) and refresh lists (Decision 121); away: stop waiting on it (Decision 99)
 /* where: "pc" or "phone" to skip the phone's "Play where?" (Decision 71). */
 async function play(id, version = 0, mode, asked, fromStart, skipOk, where, rewatch = false) {
   if (recapOn() && !S.recapPass?.has(id) && recapCandidate(id)) {
@@ -10061,6 +10065,7 @@ async function setToggle(key, on) {
   if (on && !wasOn && key === "upscale_banners") foldSet("upscale", true, true);
   if (key === "hide_spoilers" && S.data) S.data.hide_spoilers = on;
   if (key === "update_check" && on) upCheck(false);
+  if (key === "auto_catch_up" && on) reload();
   if (S.view === "settings") render(true);
   if (S.modal?.t === "tour") paintModal();
 }
@@ -11120,6 +11125,22 @@ const A = {
   recall: (v) => { for (const k of Object.keys(S.rec.pick)) S.rec.pick[k] = v; paintModal(); },
   recmark: (v) => { S.rec.mark = v === "1"; paintModal(); }, // ‹ On / Off › (TODO 226; was a switch)
   recclose: () => recDone(),
+  /* Settings → Account → Refresh lists (Decision 121): force-fetch AniList/MAL lists + catch up. */
+  alrefresh: async () => {
+    if (S.alRefreshing) return;
+    if (!S.ani?.connected) return toast("Connect an account first.");
+    S.alRefreshing = true; if (S.view === "settings") render(true);
+    try {
+      const r = await api("/api/anilist/refresh", { force: true });
+      if (!r || !r.ok) { toast(r?.error || `Could not refresh ${acct()} lists.`, "err"); }
+      else {
+        if (r.stamp) S.lists = { ...(S.lists || {}), stamp: r.stamp, loading: undefined };
+        await reload();
+        toast(r.caught_up ? `Caught up ${r.caught_up} episode${r.caught_up === 1 ? "" : "s"} from ${acct()}` : `${acct()} lists refreshed`);
+      }
+    } catch { toast(`Could not refresh ${acct()} lists.`, "err"); }
+    S.alRefreshing = false; if (S.view === "settings") render(true);
+  },
   /* Settings → Account → Compare (TODO 191): the connect check on demand. */
   reccheck: (v, t) => {
     if (S.rec) return;

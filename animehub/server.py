@@ -230,7 +230,7 @@ SYNC_SOON = ("/api/watched", "/api/bulk-watched", "/api/entry-watched", "/api/pl
 # Settings a paired Wi-Fi phone may not change: PC lifecycle, background jobs,
 # updates, VPN security guards, and PC mpv player/design/cache/key settings.
 REMOTE_BLOCKED_SETTINGS = frozenset({
-    "keep_running", "start_at_login",
+    "keep_running", "start_at_login", "peer_bg_sync",
     "upscale_banners", "upscale_style",
     "update_check", "update_vpn_only", "update_channel", "update_asked",
     "vpn_warn", "aniskip_vpn_warn",
@@ -1145,7 +1145,7 @@ class Handler(BaseHTTPRequestHandler):
         elif route == "/api/settings":
             # TODO 15: automation toggles + tour dismissal (Decision 5).
             # Only known boolean keys; everything else is a structured 400.
-            keys = ("auto_progress_sync", "auto_add_watch", "anilist_watched", "vpn_icon", "vpn_warn", "aniskip", "aniskip_vpn_warn", "tour_done", "play_tip_done",
+            keys = ("auto_progress_sync", "auto_add_watch", "auto_catch_up", "peer_bg_sync", "anilist_watched", "vpn_icon", "vpn_warn", "aniskip", "aniskip_vpn_warn", "tour_done", "play_tip_done",
                     "upscale_banners", "hide_spoilers", "update_check", "update_vpn_only", "update_asked", "measure_lengths", "remember_tracks", "mpv_marks", "mpv_sub_sdh", "prepare_online", "phone_play_both",
                     "keep_running", "start_at_login", "recap_ask")
             # ani-cli bridge preferences: closed vocabularies.
@@ -1228,6 +1228,13 @@ class Handler(BaseHTTPRequestHandler):
                     settings.set_automation(key, body[key])
                     if key == "measure_lengths" and body[key]:
                         lengths.turned_on()
+                    elif key == "auto_catch_up" and body[key]:
+                        try:
+                            sync.auto_catch_up()
+                        except Exception as e:
+                            util.log("auto catch-up on toggle failed: %s" % e)
+                    elif key == "peer_bg_sync":
+                        peersync.refresh_bg_schedule()
             self.send_json(self._settings_response(ok=True))
         elif route in ("/api/subtitles/profile", "/api/player/profile"):
             # Built-in presets + user-saved profiles: the subtitle look (TODO 290)
@@ -1783,7 +1790,7 @@ class Handler(BaseHTTPRequestHandler):
             if self._fields(body, ints=("id",)):
                 self.send_json({"ok": sync.outbox_cancel(body["id"]), "left": sync.outbox_count()})
         elif route == "/api/reconcile/dismiss":
-            sync.reconcile_clear()
+            sync.reconcile_clear(seed=True)
             self.send_json({"ok": True})
         elif route == "/api/reconcile/start":
             # TODO 191: Settings → Account → Compare — the connect check
@@ -1859,9 +1866,37 @@ class Handler(BaseHTTPRequestHandler):
             # the editor's own pick — instead of the one in use.
             with anilist.using(which):
                 self._entry_post(body, patch, fav, ref, cpatch)
+        elif route == "/api/anilist/refresh":
+            # Additive (Decision 121): refresh AniList / MyAnimeList lists on
+            # demand (force=True) or when returning to the app (force=False,
+            # max_age=60 s) so watched episodes catch up immediately.
+            force = body.get("force", False)
+            if not isinstance(force, bool):
+                self._bad("'force' must be a boolean")
+                return
+            if not anilist.anilist_connected() or not anilist.account_name():
+                if force:
+                    self.send_json({"ok": False, "error": "No account connected."}, 400)
+                else:
+                    self.send_json({"ok": True, "skipped": True})
+                return
+            if not force:
+                self.send_json({"ok": True})
+                threading.Thread(target=anilist.refresh_user_data, kwargs={"max_age": 60}, daemon=True).start()
+            else:
+                try:
+                    data = anilist.anilist_user_data(force=True, catch_up=False)
+                    caught = sync.auto_catch_up(data)
+                except Exception as e:
+                    self.send_json({"ok": False, "error": anilist.friendly_error(e)}, 502)
+                    return
+                st = anilist.lists_status() or {}
+                self.send_json({"ok": True, "caught_up": caught, "stamp": st.get("stamp")})
         elif route == "/api/refresh":
             self.send_json({"ok": True})
             threading.Thread(target=anilist.background_work(metadata.refresh_meta), daemon=True).start()
+            if anilist.anilist_connected() and anilist.account_name():
+                threading.Thread(target=anilist.refresh_user_data, kwargs={"max_age": 10}, daemon=True).start()
         elif route.startswith("/api/stream/") or route.startswith("/api/download"):
             self._stream_route(route, body)
         else:
@@ -2232,7 +2267,7 @@ def main():
     # Warm the AniList cache so the spine (TODO 8) is populated on the very
     # first library view; /api/anilist visits keep it fresh afterwards.
     if anilist.account_name():
-        threading.Thread(target=anilist.refresh_user_data, daemon=True).start()
+        threading.Thread(target=anilist.refresh_user_data, kwargs={"max_age": 30}, daemon=True).start()
     # Durable-write flush loop (TODO 14): retries held intents with backoff.
     threading.Thread(target=sync.outbox_loop, daemon=True).start()
     # Spine freshness (TODO 8/17): keep the AniList cache warm in the
