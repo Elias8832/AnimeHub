@@ -897,9 +897,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(502)
                 return
             self.send_file_body(text.encode(), "text/vtt; charset=utf-8")
-        elif route == "/hls.light.min.js":
-            # hls.js (Apache-2.0, web/vendor), for phones that can't play HLS themselves.
-            self.send_file(WEB / "vendor" / "hls.light.min.js", "text/javascript; charset=utf-8", cache=True)
+        elif route in ("/hls.min.js", "/hls.light.min.js"):
+            # Full hls.js build (Apache-2.0, web/vendor): includes alt-audio
+            # controllers for split audio/video streams (ani-cli --audio-file).
+            # /hls.light.min.js stays as an alias for any cached older page.
+            self.send_file(WEB / "vendor" / "hls.min.js", "text/javascript; charset=utf-8", cache=True)
         elif route == "/api/phone/episodes":
             # The phone player's Episodes list: the same list as mpv's (player.episode_menu).
             ep = (qs.get("id") or [""])[0]

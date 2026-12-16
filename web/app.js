@@ -9417,7 +9417,7 @@ async function ppLoad(id, version, r) {
 /* An online episode often comes as HLS (a playlist of short pieces):
    hls.js plays it, loaded the first time it's needed. */
 let hlsLoad = null;
-const ppLoadHls = () => hlsLoad || (hlsLoad = new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = "/hls.light.min.js"; sc.onload = ok; sc.onerror = () => { hlsLoad = null; no(); }; document.head.appendChild(sc); }));
+const ppLoadHls = () => hlsLoad || (hlsLoad = new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = "/hls.min.js"; sc.onload = ok; sc.onerror = () => { hlsLoad = null; no(); }; document.head.appendChild(sc); }));
 /* False when the player was closed or moved to another episode meanwhile:
    nothing is attached to it then. */
 async function ppSource(v, r, forceHls, tok = PP.tok) {
@@ -9429,7 +9429,9 @@ async function ppSource(v, r, forceHls, tok = PP.tok) {
     try { await ppLoadHls(); } catch {}
     if (PP.tok !== tok || PP.id !== id || PP.r !== r || PP.closing || ppVideo() !== v) return false;
     if (window.Hls?.isSupported()) {
-      const h = PP.hls = new Hls({ maxBufferLength: 60 });
+      /* The full build (split audio, TODO 322) would also draw captions baked into the video
+         over our own subtitles: those stay off, as the light build had them. */
+      const h = PP.hls = new Hls({ maxBufferLength: 60, enableCEA708Captions: false });
       h.on(Hls.Events.ERROR, (_, d) => { if (d.fatal && PP.hls === h) { toast("This phone couldn't play the episode.", "err"); h.destroy(); PP.hls = null; $("#pp")?.classList.remove("wait"); } });
       h.loadSource(r.src); h.attachMedia(v);
       return true;
