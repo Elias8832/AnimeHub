@@ -8148,6 +8148,9 @@ function recGap(m) {
   return out;
 }
 /* @rec:end */
+/* Where "here" is in the reconcile dialog (TODO 319): the Android app's own
+   hub is the phone; a phone showing the PC's hub talks about the PC. */
+const recHere = (cap) => (S.settings?.android ? (cap ? "This phone" : "this phone") : awayDevice() ? (cap ? "The PC" : "the PC") : cap ? "This PC" : "this PC");
 const recEps = () => (S.rec.res.marks || []).reduce((sum, m) => sum + m.episodes, 0);
 const recPoster = (mid, sid) => {
   const e = S.data?.spine?.entries?.find((x) => x.id === mid), s = S.data?.shows?.find((x) => x.id === (sid || e?.local_show_id));
@@ -8166,7 +8169,7 @@ function Rec() {
     const one = (m.total || 0) === 1 && (m.numbers || []).length <= 1;
     const kind = FMT[S.data?.spine?.entries?.find((x) => x.id === m.media_id)?.format] || "Movie";
     const meta = one ? `Marks ${esc(["Movie", "Special", "Music"].includes(kind) ? kind.toLowerCase() : kind)}`
-      : m.numbers ? `Marks ${recRange(m.numbers)}${recGap(m).length ? ` · ${recRange(recGap(m))} not on this PC or online` : ""}` : `up to E${m.remote} on ${A2}`;
+      : m.numbers ? `Marks ${recRange(m.numbers)}${recGap(m).length ? ` · ${recRange(recGap(m))} not on ${recHere()} or online` : ""}` : `up to E${m.remote} on ${A2}`;
     return row(r++, m.show, m.media_id, m.show_id, meta, m.numbers ? ticks(recTicks(m)) : '<i class="rcl"></i>', `<span class="mk">+${pl(m.episodes, "episode")}</span>`);
   }).join("");
   const factRows = facts.map((f) => {
@@ -8176,21 +8179,21 @@ function Rec() {
   }).join("");
   const confRows = conf.map((c) => {
     const k = picks[c.media_id], side = (w, l, v) => `<span class="${k === w ? "keep" : ""}">${l}: ${esc(recVal(v))}</span>`;
-    return row(r++, c.title, c.media_id, c.show_id, `${side("anilist", A2, c.remote)} · ${side("local", "This PC", c.local)}`, '<i class="rcl"></i>',
-      pick(`Keep for ${c.title}`, "recset", c.media_id, [["anilist", A2], ["local", "This PC"]], k));
+    return row(r++, c.title, c.media_id, c.show_id, `${side("anilist", A2, c.remote)} · ${side("local", recHere(true), c.local)}`, '<i class="rcl"></i>',
+      pick(`Keep for ${c.title}`, "recset", c.media_id, [["anilist", A2], ["local", recHere(true)]], k));
   }).join("");
   const all = (v, l) => `<button class="rcall${n && conf.every((c) => picks[c.media_id] === v) ? " on" : ""}" data-a="recall" data-v="${v}">${l}</button>`;
   const title = eps ? "Mark what you watched" : n ? "Choose what to keep" : `${A2} connected`;
   const note = eps ? `${pl(marks.length, "show")} · ${pl(eps, "episode")}` : n ? pl(n, "show") : `${pl(facts.length, "show")} sent`;
-  const sub = eps ? `${A2} is ahead of this PC. Bright ticks get marked, faint ones are already watched here${gap ? ", outlined ones are neither on this PC nor online" : ""}.`
-    : n ? `These shows have a different status or score on ${A2} and on this PC. Pick what to keep.` : `What you watched on this PC went to ${A2}.`;
-  const sw = n && eps ? `<div class="rcrow rcsw" style="--r:${r++}"><span class="rct"><b>Mark ${eps === 1 ? "it" : `these ${eps}`} watched here</b><small>Off leaves this PC as it is.</small></span><i class="rcl"></i>${pick("Mark watched here", "recmark", null, [["1", "On"], ["0", "Off"]], mark ? "1" : "0")}</div>` : "";
+  const sub = eps ? `${A2} is ahead of ${recHere()}. Bright ticks get marked, faint ones are already watched here${gap ? `, outlined ones are neither on ${recHere()} nor online` : ""}.`
+    : n ? `These shows have a different status or score on ${A2} and on ${recHere()}. Pick what to keep.` : `What you watched on ${recHere()} went to ${A2}.`;
+  const sw = n && eps ? `<div class="rcrow rcsw" style="--r:${r++}"><span class="rct"><b>Mark ${eps === 1 ? "it" : `these ${eps}`} watched here</b><small>Off leaves ${recHere()} as it is.</small></span><i class="rcl"></i>${pick("Mark watched here", "recmark", null, [["1", "On"], ["0", "Off"]], mark ? "1" : "0")}</div>` : "";
   const acts = n
     ? dlFoot("", escBtn("recclose", "Skip") + `<button class="btn pri" data-a="recapply">Apply${kb("↵")}</button>`)
     : eps ? dlFoot("", escBtn("recclose", "Leave as is") + `<button class="btn pri" data-a="recapply">Mark ${eps.toLocaleString("en")} watched${kb("↵")}</button>`)
     : dlFoot("", `<button class="btn pri" data-a="recclose">Close${kb("↵")}</button>`);
   return `${dlHead(title, note)}<div class="dlb rcsub"><p class="sub">${sub}</p></div>
-  <div class="rcbody${n && eps && !mark ? " nomark" : ""}">${markRows ? cap(`ahead on ${A2}`) + markRows + sw : ""}${confRows ? cap("different status or score", `<span class="rcalls">all: ${all("anilist", A2)}${all("local", "This PC")}</span>`) + confRows : ""}${factRows ? cap("sent from this pc") + factRows : ""}</div>
+  <div class="rcbody${n && eps && !mark ? " nomark" : ""}">${markRows ? cap(`ahead on ${A2}`) + markRows + sw : ""}${confRows ? cap("different status or score", `<span class="rcalls">all: ${all("anilist", A2)}${all("local", recHere(true))}</span>`) + confRows : ""}${factRows ? cap(`sent from ${recHere()}`) + factRows : ""}</div>
   ${acts}`;
 }
 /* You finished a show (Decision 25 → 38): poster, the big title, rate it
@@ -8227,7 +8230,7 @@ function paintModal(focus) {
     dlg._html = body;
     if (!same) dlg.classList.remove("swap");
     if (same) { /* keep what shows */ }
-    else if ((m.t === "tour" || m.t === "aniup") && !focus) morphHTML(dlg, body); // Update → Updating… → Ready: the same page, its words change
+    else if ((m.t === "tour" || m.t === "aniup" || m.t === "rec") && !focus) morphHTML(dlg, body); // Update → Updating… → Ready, a pick in Mark what you watched: the same page, its words change (TODO 319)
     else {
       const w0 = dlg.offsetWidth, h0 = dlg.offsetHeight; // mid-ease on a quick click: start from what shows
       dlg._size?.cancel(); dlg._size = null; dlg.style.removeProperty("overflow");
@@ -11069,7 +11072,7 @@ const A = {
       if (!res || res.error) return toast(res?.error || "Could not compare — try again");
       if (!res.conflicts.length && !res.facts.length && !res.marks?.length) {
         api("/api/reconcile/dismiss", {}).catch(() => {});
-        return toast(`This PC and ${acct()} match`);
+        return toast(`${recHere(true)} and ${acct()} match`);
       }
       recOpen(res);
     }).catch((e) => { done(); toast(e?.message || "Could not compare — is the hub running?"); });
