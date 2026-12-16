@@ -177,6 +177,17 @@ local ICONS = {
     end,
     next = function() return pen(2.4, 6.5, 6, 12.5, 12, 6.5, 18) .. pen(2.4, 17.5, 6, 17.5, 18) end,
     film = function() return outline(2.5, 4.5, 19, 15, 4.5, 2.2) .. pen(2.2, 9, 12, 15, 12) end,
+    speed = function()
+        return curve(2.2, 12, 14.5, 8, 150, 390) .. pen(2.2, 12, 14.5, 16.6, 9.6) .. dot(10.6, 13.1, 2.8, 1.4)
+    end,
+    speed_arc = function()
+        return curve(2.2, 12, 14.5, 8, 150, 390) .. dot(10.4, 12.9, 3.2, 1.6)
+    end,
+    chev_r = function() return pen(2.5, 9, 5.5, 15.5, 12, 9, 18.5) end,
+    chev_l = function() return pen(2.5, 15, 5.5, 8.5, 12, 15, 18.5) end,
+    shot = function()
+        return outline(3, 6.5, 18, 13, 3.8, 2.1) .. pen(2.2, 9.2, 5.2, 14.8, 5.2) .. outline(8.5, 9.5, 7, 7, 3.5, 1.9)
+    end,
     full = corners,
 }
 
@@ -230,8 +241,10 @@ local function mix(a, b, t)
 end
 
 local function escape(s)
-    return tostring(s or ""):gsub("\\", "\\\\"):gsub("{", "\\{"):gsub("}", "\\}"):gsub("[\r\n]+", " ")
+    return (tostring(s or ""):gsub("\\", "\\\\"):gsub("{", "\\{"):gsub("}", "\\}"):gsub("[\r\n]+", " "))
 end
+
+local hud_mute, hud_show_msg -- defined in the hotkey HUD section below
 
 local function clock(t)
     if type(t) ~= "number" then return "--:--" end
@@ -490,6 +503,7 @@ local function track_rows(kind)
             local label = t.lang and LANGS[t.lang:lower()] or t.lang or ("Track " .. t.id)
             if t.title and t.title ~= "" then label = t.lang and (label .. " · " .. t.title) or t.title end
             rows[#rows + 1] = { label = label, on = t.selected, run = function()
+                if hud_mute then hud_mute(kind == "sub" and "subs" or "audio", 0.35) end
                 mp.set_property_number(kind == "sub" and "sid" or "aid", t.id)
             end }
         end
@@ -552,7 +566,10 @@ local function picks(title, prop, list)
     local current, items = mp.get_property(prop), {}
     for _, p in ipairs(list) do
         items[#items + 1] = { text = p[1], on = current == p[2] or (tonumber(current) and tonumber(current) == tonumber(p[2])),
-            run = function() mp.set_property(prop, p[2]) end }
+            run = function()
+                if prop == "speed" and hud_mute then hud_mute("speed", 0.35) end
+                mp.set_property(prop, p[2])
+            end }
     end
     return { picks = items, title = title }
 end
@@ -635,7 +652,10 @@ local CONTENT = {
     Video = function()
         return { picks("Shape", "video-aspect-override", { { "Auto", "-1" }, { "16:9", "16:9" }, { "4:3", "4:3" }, { "21:9", "2.35" } }),
             picks("Fill screen", "panscan", { { "Off", "0" }, { "On", "1" } }),
-            { label = "Take a screenshot", key = key_of("screenshot", "s"), stay = true, run = function() mp.commandv("screenshot") end } }
+            { label = "Take a screenshot", key = key_of("screenshot", "s"), stay = true, run = function()
+                mp.commandv("screenshot")
+                if hud_show_msg then hud_show_msg("shot", "Screenshot saved") end
+            end } }
     end,
     Audio = function()
         local rows = { { head = "Language" } }
@@ -647,7 +667,10 @@ local CONTENT = {
     end,
     Subtitles = function()
         local rows = { { head = "Language" }, { label = "None", on = not mp.get_property_native("sid"), stay = true,
-            run = function() mp.set_property("sid", "no") end } }
+            run = function()
+                if hud_mute then hud_mute("subs", 0.35) end
+                mp.set_property("sid", "no")
+            end } }
         options(rows, "sub")
         rows[#rows + 1] = shift("sub-delay", 10)
         local er = ui.easy_read or (type(info.easy_read) == "table" and info.easy_read) or { on = false, anchors = "bigger" }
@@ -691,7 +714,10 @@ local CONTENT = {
         for i, c in ipairs(mp.get_property_native("chapter-list") or {}) do
             local name = type(c.title) == "string" and c.title ~= "" and c.title or ("Chapter " .. i)
             rows[#rows + 1] = { label = name, note = clock(c.time), on = i - 1 == now, stay = true,
-                run = function() mp.commandv("seek", tostring(c.time), "absolute+exact") end }
+                run = function()
+                    if hud_mute then hud_mute("seek", 0.45); hud_mute("chapter", 0.45) end
+                    mp.commandv("seek", tostring(c.time), "absolute+exact")
+                end }
         end
         if #rows == 0 then rows[1] = { head = "No chapters in this episode" } end
         return rows
@@ -1006,7 +1032,10 @@ local function draw_front()
     end
     local sound = mp.get_property_number("volume", 100)
     button(ev, hit, (muted or sound <= 0) and "muted" or sound < 50 and "quiet" or "volume", x,
-        function() mp.commandv("cycle", "mute") end)
+        function()
+            if hud_mute then hud_mute("volume", 0.35) end
+            mp.commandv("cycle", "mute")
+        end)
     local sx, sw = x + 28, 90
     local on_slider = ui.slide or over(sx - 10, ROW_Y - 22, sw + 20, 44)
     local heat = spring("hover:slider", on_slider and 1 or 0)
@@ -1039,6 +1068,7 @@ local function draw_front()
             ui.skip_sum = (ui.skip_at and now - ui.skip_at < 0.9 and (ui.skip_sum or 0) * seconds > 0) and ui.skip_sum + seconds or seconds
             ui.skip_at = now
             floats[#floats + 1] = { x = cx, y = ROW_Y - 30, t = 0, label = string.format("%+d s", ui.skip_sum) }
+            if hud_mute then hud_mute("seek", 0.45) end
             mp.commandv("seek", tostring(seconds), "relative+exact")
         end, function(bx, y, scale, tap, hot, color)
             local shift = sign * (11 + 3 * math.min(1, hot) + 26 * math.abs(tap))
@@ -1435,6 +1465,7 @@ local function seek_to(x, exact)
     local t = bar_time(x)
     if t then
         ui.drag_to = t
+        if hud_mute then hud_mute("seek", 0.45) end
         mp.commandv("seek", tostring(t), "absolute+" .. (exact and "exact" or "keyframes"))
     end
 end
@@ -1442,6 +1473,7 @@ end
 local function set_level(x)
     local s = ui.slider
     local level = math.max(0, math.min(1, (x - s.x) / s.w))
+    if hud_mute then hud_mute("volume", 0.35) end
     mp.set_property_number("volume", math.floor(level * (ui.top_volume or 100) + 0.5))
     mp.set_property_bool("mute", false)
 end
@@ -1531,6 +1563,7 @@ local function on_wheel(step)
     elseif ui.menu then
         return
     elseif ui.mouse.y >= ZONE_Y then
+        if hud_mute then hud_mute("volume", 0.35) end
         mp.commandv("add", "volume", tostring(step * 5))
     end
 end
@@ -1709,12 +1742,15 @@ end)
 
 -- What mpv tells us -----------------------------------------------------
 
+local hud_on_resize, hud_on_pos, hud_reset -- defined below
+
 mp.observe_property("osd-dimensions", "native", function(_, d)
     if type(d) ~= "table" or not d.h or d.h <= 0 then return end
     ui.w, ui.scale = math.floor(RES_Y * d.w / d.h), d.h / RES_Y
     rescale_mouse()
     set_bindings()
     if not tab_timer then tab_draw() end
+    if hud_on_resize then hud_on_resize() end
     if ui.opacity > 0 then
         draw_back()
         redraw()
@@ -1723,6 +1759,7 @@ end)
 
 local last_second = nil
 mp.observe_property("time-pos", "number", function(_, t)
+    if hud_on_pos then hud_on_pos(t) end
     local second = t and math.floor(t)
     if second == last_second then return end
     last_second = second
@@ -1825,6 +1862,7 @@ mp.register_script_message("anime-hub-easyread", function(raw)
     local data = utils.parse_json(raw or "")
     if type(data) == "table" then
         ui.easy_read = { on = data.on == true, anchors = data.anchors or (ui.easy_read and ui.easy_read.anchors) or "bigger" }
+        if hud_mute then hud_mute("sub-vis", 0.35) end
         if ui.opacity > 0 then redraw() end
     end
 end)
@@ -1836,6 +1874,7 @@ end)
 mp.register_event("start-file", function()
     clear_thumb()
     info, segments, ui.menu = {}, {}, nil
+    if hud_reset then hud_reset() end
 end)
 
 mp.register_event("file-loaded", function()
@@ -1845,6 +1884,7 @@ mp.register_event("file-loaded", function()
     mp.commandv("script-message", "anime-hub-skip-look")
     mp.commandv("script-message", "anime-hub-thumb-query")
     mp.commandv("script-message-to", "thumbfast", "thumbfast-info")
+    if hud_reset then hud_reset() end
     poke()
 end)
 
@@ -1852,3 +1892,512 @@ back = mp.create_osd_overlay("ass-events")
 front = mp.create_osd_overlay("ass-events")
 hover_layer = mp.create_osd_overlay("ass-events")
 back.z, front.z, hover_layer.z = -10, 0, 10
+
+-- Hotkey confirmation HUD (TODO 315): Float uses frameless floating type +
+-- soft shadows at top-center for speed/volume/tracks, and left/right
+-- directional echoes for skips. Replaces mpv's raw OSD text when osd-level=1.
+local hud_layer = mp.create_osd_overlay("ass-events")
+hud_layer.z = 25
+if mp.get_property_number("osd-level") == 1 then
+    mp.set_property_number("osd-level", 0)
+end
+mp.set_property_bool("user-data/anime-hub/hud", true)
+
+local HUD_HOLD, HUD_SEEK_HOLD = 1.15, 1.0
+local HUD_BAD = "8F8AEF" -- soft rose (--bad) for muted
+local hud = {
+    active = false, want = false, kind = nil, icon = nil, title = "", sub = nil,
+    dir = 1, seek_sum = 0, seek_at = -10, seek_msg_at = -10,
+    vis = { x = 0, v = 0 }, kick = { x = 0, v = 0 },
+    wave1 = { x = 0, v = 0 }, wave2 = { x = 0, v = 0 },
+    fill = { x = 0, v = 0 }, fill_target = 0,
+    needle = { x = 0.5, v = 0 }, needle_target = 0.5,
+    ring_t = 1, last_t = nil,
+    notch = nil, fill_accent = false, split = nil, muted = false,
+    ready_at = mp.get_time() + 0.65, muted_until = {},
+    last_pos = nil, last_speed_at = -10, last_vol_at = -10,
+    chapter_hint_at = -10, prev = {},
+}
+local hud_timer, hud_hide, hud_seek_check
+
+local function hud_spring(s, target, stiff, damp, dt)
+    -- Sub-stepped semi-implicit Euler: identical smooth motion at 60/120/240 Hz.
+    local left = math.min(0.05, math.max(0.0005, dt))
+    while left > 0 do
+        local h = math.min(0.004, left)
+        s.v = s.v + ((target - s.x) * stiff - s.v * damp) * h
+        s.x = s.x + s.v * h
+        left = left - h
+    end
+    if math.abs(target - s.x) < 0.0015 and math.abs(s.v) < 0.015 then
+        s.x, s.v = target, 0
+        return false
+    end
+    return true
+end
+
+hud_mute = function(kind, secs)
+    hud.muted_until[kind] = math.max(hud.muted_until[kind] or 0, mp.get_time() + (secs or 0.35))
+end
+
+local function hud_is_muted(kind)
+    return mp.get_time() < (hud.muted_until[kind] or 0)
+end
+
+local function fmt_speed(s)
+    local r = math.floor(s * 100 + 0.5) / 100
+    local str = string.format("%.2f", r):gsub("0+$", ""):gsub("%.$", "")
+    return str .. "×"
+end
+
+local function measure_text(s, size, bold)
+    -- Tuned to libass Hanken Grotesk glyph widths (ASS \fs includes ascender/descender).
+    local w, scale = 0, (bold and 0.84 or 0.80) * size
+    local i, len = 1, #s
+    while i <= len do
+        local b = s:byte(i)
+        local step = b >= 240 and 4 or b >= 224 and 3 or b >= 192 and 2 or 1
+        local ch = s:sub(i, i + step - 1)
+        if ch == " " then w = w + 0.25
+        elseif ch == "i" or ch == "l" or ch == "I" or ch == "." or ch == ":" or ch == "·" or ch == "'" or ch == "|" then w = w + 0.27
+        elseif ch == "t" or ch == "r" or ch == "f" or ch == "j" then w = w + 0.36
+        elseif ch == "m" or ch == "w" or ch == "M" or ch == "W" then w = w + 0.78
+        elseif ch:match("[0-9%+%-%×%%]") then w = w + 0.54
+        else w = w + 0.50 end
+        i = i + step
+    end
+    return w * scale
+end
+
+local function track_label(kind)
+    for _, t in ipairs(mp.get_property_native("track-list") or {}) do
+        if t.type == kind and t.selected then
+            local label = t.lang and LANGS[t.lang:lower()] or t.lang or ("Track " .. t.id)
+            if t.title and t.title ~= "" then label = t.lang and (label .. " · " .. t.title) or t.title end
+            return fit(label, 28)
+        end
+    end
+    return nil
+end
+
+local function hud_fade(base, show)
+    return string.format("%02X", math.max(0, math.min(255, math.floor(255 - (255 - base) * show + 0.5))))
+end
+
+local function hud_shape(path, color, base, show, extra)
+    return string.format("{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H%s&\\1a&H%s&%s\\p1}%s{\\p0}",
+        color, hud_fade(base, show), extra or "", path)
+end
+
+local function hud_icon(ev, name, cx, cy, size, color, show, glow, base)
+    local p = icon_shape(name, size)
+    local ix, iy = cx - size / 2, cy - size / 2
+    if glow then
+        ev[#ev + 1] = hud_shape(rr(cx - size * 0.72, cy - size * 0.72, size * 1.44, size * 1.44, size * 0.72),
+            color, 0xC6, show, "\\blur10")
+    end
+    ev[#ev + 1] = string.format("{\\an7\\pos(%.2f,%.2f)\\bord0\\shad0\\blur4\\1c&H000000&\\1a&H%s&\\p1}%s{\\p0}",
+        ix, iy + 1.4, hud_fade(math.max(0x78, base or 0), show), p)
+    ev[#ev + 1] = string.format("{\\an7\\pos(%.2f,%.2f)\\bord0\\shad0\\1c&H%s&\\1a&H%s&\\p1}%s{\\p0}",
+        ix, iy, color, hud_fade(base or 0, show), p)
+end
+
+local function hud_speed_icon(ev, cx, cy, size, frac, color, show)
+    -- Live speedometer: arc + spring-rotated needle matching current speed.
+    hud_icon(ev, "speed_arc", cx, cy, size, color, show, true)
+    local px, py = cx, cy + 2.5 * size / 24
+    local a = math.rad(165 + 210 * math.max(0, math.min(1, frac)))
+    local len = 6.2 * size / 24
+    local tx, ty = px + math.cos(a) * len, py + math.sin(a) * len
+    local w = 2.0 * size / 24
+    local r = w / 2
+    local deg = math.deg(a)
+    local pts = {}
+    arc(tx, ty, r, deg - 90, deg + 90, pts, 8)
+    arc(px, py, r, deg + 90, deg + 270, pts, 8)
+    local needle = poly(pts)
+    ev[#ev + 1] = hud_shape(needle, "000000", 0x80, show, "\\blur3")
+    ev[#ev + 1] = hud_shape(needle, color, 0, show)
+end
+
+local function hud_text(x, y, an, size, color, s, bold, show, base, extra)
+    local a = hud_fade(base or 0, show)
+    local ba = hud_fade(math.max(175, base or 0), show)
+    local sa = hud_fade(math.max(96, base or 0), show)
+    return string.format("{\\an%d\\pos(%.2f,%.2f)\\fn%s\\fs%d\\b%d%s\\bord0.5\\shad1.6\\blur0.7\\3c&H000000&\\3a&H%s&\\4c&H000000&\\4a&H%s&\\1c&H%s&\\1a&H%s&}%s",
+        an, x, y, UI, size, bold and 1 or 0, extra or "", ba, sa, color, a, (escape(s)))
+end
+
+local function hud_draw()
+    if not hud.active then
+        hud_layer:remove()
+        return false
+    end
+    local now = mp.get_time()
+    local dt = hud.last_t and (now - hud.last_t) or FRAME
+    hud.last_t = now
+
+    local vis_target = hud.want and 1 or 0
+    local moving = hud_spring(hud.vis, vis_target, hud.want and 260 or 185, hud.want and 28 or 25, dt)
+    if hud_spring(hud.kick, 0, 290, 21, dt) then moving = true end
+    if hud_spring(hud.wave1, 0, 260, 20, dt) then moving = true end
+    if hud_spring(hud.wave2, 0, 210, 18, dt) then moving = true end
+    if hud_spring(hud.fill, hud.fill_target, 270, 25, dt) then moving = true end
+    if hud_spring(hud.needle, hud.needle_target, 260, 21, dt) then moving = true end
+    if hud.ring_t < 1 then
+        hud.ring_t = math.min(1, hud.ring_t + dt / 0.44)
+        if hud.ring_t < 1 then moving = true end
+    end
+
+    local show = math.max(0, math.min(1, hud.vis.x))
+    if not hud.want and show < 0.008 then
+        hud.active, hud.last_t = false, nil
+        hud.vis.x, hud.vis.v = 0, 0
+        hud_layer:remove()
+        return false
+    end
+
+    local ev = {}
+    local pop = math.max(-0.04, math.min(0.14, hud.kick.x))
+
+    if hud.kind == "seek" then
+        local dir = hud.dir >= 0 and 1 or -1
+        local cx = dir > 0 and ui.w * 0.79 or ui.w * 0.21
+        local cy = 350
+        local slide = dir * (1 - show) * (hud.want and -18 or 12)
+        local x0 = cx + slide
+        -- Expanding soft accent ripple (like Soft's click ripples) instead of a dark blob.
+        if hud.ring_t < 1 then
+            local rk = 1 - (1 - hud.ring_t) ^ 3
+            local rr_a = math.floor(105 + 150 * hud.ring_t)
+            ev[#ev + 1] = hud_shape(ring(x0, cy - 20, 16 + 34 * rk, 2.2 * (1 - hud.ring_t) + 0.4),
+                accent(), rr_a, show, "\\blur4")
+        end
+        -- Staggered directional chevron wave: rear chevron kicks, front chevron leads.
+        local cname = dir > 0 and "chev_r" or "chev_l"
+        local w1 = math.max(-0.5, math.min(1.5, hud.wave1.x))
+        local w2 = math.max(-0.5, math.min(1.5, hud.wave2.x))
+        local rear_x = x0 - dir * 5.5 + dir * 9 * w1
+        local lead_x = x0 + dir * 5.5 + dir * 13 * w2
+        local lead_col = mix(accent(), "FFFFFF", math.max(0, math.min(0.65, w2 * 0.75)))
+        hud_icon(ev, cname, rear_x, cy - 21, 26, accent(), show, false, math.floor(50 * (1 - math.min(1, math.max(0, w1)))))
+        hud_icon(ev, cname, lead_x, cy - 21, 26, lead_col, show, true, 0)
+
+        local sc = (0.94 + 0.06 * show + 0.07 * pop) * 100
+        local tag = string.format("\\fscx%.1f\\fscy%.1f", sc, sc)
+        ev[#ev + 1] = hud_text(x0, cy + 8, 5, 30, "FFFFFF", hud.title, true, show, 0, tag)
+        if hud.sub and hud.sub ~= "" then
+            ev[#ev + 1] = hud_text(x0, cy + 34, 5, 15, "E1E4E4", hud.sub, false, show, 0x26)
+        end
+    else
+        local cx = ui.w / 2
+        local lift = (1 - show) * (hud.want and -14 or -10) - 2.5 * pop
+        local y = 40 + lift
+        local has_bar = hud.kind == "speed" or hud.kind == "volume"
+        local isize = has_bar and 24 or 21
+        local tsize = has_bar and 30 or 22
+        local gap = 11
+        local title_w = measure_text(hud.title, tsize, true)
+        local sub_txt = hud.sub and hud.sub ~= "" and (" · " .. hud.sub) or nil
+        local sub_w = sub_txt and measure_text(sub_txt, tsize - 3, false) or 0
+        local total_w = isize + gap + title_w + sub_w
+
+        -- Full-width feathered top-edge cinema shadow (matches Soft's draw_back,
+        -- zero oval blotch over bright skies).
+        ev[#ev + 1] = hud_shape(rr(-60, -110, ui.w + 120, 178, 0), "000000", 156, show, "\\blur48")
+
+        local left_x = cx - total_w / 2
+        local ic_col = hud.muted and HUD_BAD or accent()
+        if hud.kind == "speed" then
+            hud_speed_icon(ev, left_x + isize / 2, y, isize, hud.needle.x, ic_col, show)
+        else
+            hud_icon(ev, hud.icon or "speed", left_x + isize / 2, y, isize, ic_col, show, true)
+        end
+        local sc = (0.95 + 0.05 * show + 0.06 * pop) * 100
+        local tag = string.format("\\fscx%.1f\\fscy%.1f", sc, sc)
+        ev[#ev + 1] = hud_text(left_x + isize + gap, y, 4, tsize, "FFFFFF", hud.title, true, show, 0, tag)
+        if sub_txt then
+            ev[#ev + 1] = hud_text(left_x + isize + gap + title_w, y + 1, 4, tsize - 3, "E1E4E4", sub_txt, false, show, 0x24)
+        end
+
+        if has_bar then
+            local bw, bh = 152, 5
+            local bx, by = cx - bw / 2, y + 26
+            ev[#ev + 1] = hud_shape(rr(bx, by + 1, bw, bh, bh / 2), "000000", 0x90, show, "\\blur5")
+            ev[#ev + 1] = hud_shape(rr(bx, by, bw, bh, bh / 2), "FFFFFF", 0xC4, show)
+            local f = math.max(0, math.min(1, hud.fill.x))
+            local tip_x = bx + bw * f
+            local tip_accent = hud.fill_accent or (hud.split and f > hud.split)
+            if hud.notch and math.abs(f - hud.notch) > 0.035 then
+                local nx = snap(bx + bw * hud.notch)
+                ev[#ev + 1] = hud_shape(rr(nx - 0.75, by - 1, 1.5, bh + 2, 0.75), "FFFFFF", 0x70, show)
+            end
+            if f > 0.01 then
+                local bar = rr(bx, by, math.max(bh, bw * f), bh, bh / 2)
+                if hud.split and f > hud.split then
+                    local sx = snap(bx + bw * hud.split)
+                    ev[#ev + 1] = hud_shape(bar, "FFFFFF", 0, show, string.format("\\clip(%.2f,0,%.2f,720)", bx - 2, sx))
+                    ev[#ev + 1] = hud_shape(bar, accent(), 0, show, string.format("\\clip(%.2f,0,%.2f,720)", sx, bx + bw + 2))
+                else
+                    ev[#ev + 1] = hud_shape(bar, hud.fill_accent and accent() or "FFFFFF", 0, show)
+                end
+                -- Soft's signature luminous glow + crisp playhead dot at the live tip.
+                local glow_col = hud.muted and HUD_BAD or (tip_accent and accent() or "FFFFFF")
+                ev[#ev + 1] = hud_shape(rr(tip_x - 11, by + bh / 2 - 11, 22, 22, 11), glow_col, 0x9E, show, "\\blur9")
+                local dot_r = 3.5 + 1.0 * math.max(0, pop)
+                ev[#ev + 1] = hud_shape(rr(tip_x - dot_r, by + bh / 2 - dot_r, dot_r * 2, dot_r * 2, dot_r),
+                    tip_accent and accent() or "FFFFFF", 0, show)
+            end
+        end
+    end
+
+    hud_layer.res_x, hud_layer.res_y, hud_layer.data = ui.w, RES_Y, table.concat(ev, "\n")
+    hud_layer:update()
+    return moving
+end
+
+local function hud_tick()
+    hud_timer = nil
+    if hud_draw() then
+        hud_timer = mp.add_timeout(FRAME, hud_tick)
+    end
+end
+
+local function hud_open(kind, hold)
+    local switching = hud.active and hud.kind ~= kind
+    if switching and (hud.kind == "seek" or kind == "seek") then
+        hud.vis.x, hud.vis.v = 0, 0
+    end
+    hud.active, hud.want, hud.kind = true, true, kind
+    hud.kick.v = hud.kick.v + 9.5
+    if kind == "seek" then
+        hud.wave1.v = hud.wave1.v + 12
+        hud.wave2.v = hud.wave2.v + 17
+        hud.ring_t = 0
+    end
+    if not hud.last_t then hud.last_t = mp.get_time() - FRAME end
+    if hud_hide then hud_hide:kill() end
+    hud_hide = mp.add_timeout(hold or HUD_HOLD, function()
+        hud_hide = nil
+        if hud.active then
+            hud.want = false
+            hud.last_t = mp.get_time()
+            if not hud_timer then hud_tick() end
+        end
+    end)
+    if not hud_timer then hud_tick() end
+end
+
+local function hud_show_speed(val)
+    val = tonumber(val) or mp.get_property_number("speed", 1)
+    local frac = math.max(0, math.min(1, (math.log(math.max(0.25, math.min(4, val))) / math.log(2) + 2) / 4))
+    local same = hud.active and hud.kind == "speed" and hud.vis.x > 0.1
+    hud.icon, hud.title, hud.sub, hud.muted = "speed", fmt_speed(val), nil, false
+    hud.fill_target, hud.needle_target, hud.notch, hud.split = frac, frac, 0.5, nil
+    hud.fill_accent = math.abs(val - 1) >= 0.015
+    if not same then
+        hud.fill.x, hud.fill.v = frac, 0
+        hud.needle.x, hud.needle.v = frac, 0
+    end
+    hud.last_speed_at = mp.get_time()
+    hud_open("speed", HUD_HOLD)
+end
+
+local function hud_show_volume()
+    local vol = mp.get_property_number("volume", 100)
+    local muted = mp.get_property_bool("mute")
+    local top = math.max(100, mp.get_property_number("volume-max", 130))
+    local eff = muted and 0 or vol
+    local frac = math.max(0, math.min(1, eff / top))
+    local same = hud.active and hud.kind == "volume" and hud.vis.x > 0.1
+    hud.icon = (muted or eff <= 0) and "muted" or eff < 50 and "quiet" or "volume"
+    hud.title = muted and "Muted" or string.format("%d%%", math.floor(eff + 0.5))
+    hud.sub, hud.muted = nil, muted
+    hud.fill_target, hud.notch, hud.split, hud.fill_accent = frac, 100 / top, 100 / top, false
+    if not same then hud.fill.x, hud.fill.v = frac, 0 end
+    hud.last_vol_at = mp.get_time()
+    hud_open("volume", HUD_HOLD)
+end
+
+local function hud_show_seek(delta, target_pos)
+    local now = mp.get_time()
+    delta = tonumber(delta) or 0
+    if delta == 0 then return end
+    if now - hud.seek_at < 0.95 and hud.seek_sum * delta > 0 then
+        hud.seek_sum = hud.seek_sum + delta
+    else
+        hud.seek_sum = delta
+    end
+    hud.seek_at = now
+    local shown = math.floor(hud.seek_sum + (hud.seek_sum >= 0 and 0.5 or -0.5))
+    if shown == 0 then shown = hud.seek_sum > 0 and 1 or -1 end
+    hud.dir = shown >= 0 and 1 or -1
+    hud.icon = shown >= 0 and "forward" or "back"
+    hud.title = string.format("%+d s", shown)
+    hud.sub = type(target_pos) == "number" and clock(target_pos) or nil
+    hud.muted = false
+    hud_open("seek", HUD_SEEK_HOLD)
+end
+
+hud_show_msg = function(icon_name, title, sub)
+    hud.icon, hud.title, hud.sub, hud.muted = icon_name, title, sub, false
+    hud_open("msg", HUD_HOLD)
+end
+
+local function hud_show_chapter()
+    local ch = mp.get_property_number("chapter", -1)
+    local list = mp.get_property_native("chapter-list") or {}
+    local item = ch and ch >= 0 and list[ch + 1]
+    if not item then return end
+    local name = type(item.title) == "string" and item.title ~= "" and fit(item.title, 28) or ("Chapter " .. (ch + 1))
+    hud_show_msg("list", "Chapter", name)
+end
+
+hud_on_resize = function()
+    if hud.active and not hud_timer then hud_draw() end
+end
+
+hud_on_pos = function(t)
+    if type(t) == "number" then hud.last_pos = t end
+end
+
+hud_reset = function()
+    hud.ready_at = mp.get_time() + 0.65
+    hud.seek_sum, hud.seek_at, hud.seek_msg_at = 0, -10, -10
+    hud.last_pos = mp.get_property_number("time-pos")
+    hud.prev.speed = mp.get_property_number("speed", 1)
+    hud.prev.volume = mp.get_property_number("volume", 100)
+    hud.prev.mute = mp.get_property_bool("mute")
+    hud.prev.sid = mp.get_property("sid")
+    hud.prev.aid = mp.get_property("aid")
+    hud.prev.sub_vis = mp.get_property_bool("sub-visibility", true)
+    hud.prev.chapter = mp.get_property_number("chapter", -1)
+    if hud_hide then hud_hide:kill(); hud_hide = nil end
+    if hud_timer then hud_timer:kill(); hud_timer = nil end
+    if hud_seek_check then hud_seek_check:kill(); hud_seek_check = nil end
+    hud.active, hud.want, hud.last_t, hud.ring_t = false, false, nil, 1
+    hud.vis.x, hud.vis.v = 0, 0
+    hud.kick.x, hud.kick.v = 0, 0
+    hud.wave1.x, hud.wave1.v = 0, 0
+    hud.wave2.x, hud.wave2.v = 0, 0
+    hud_layer:remove()
+end
+
+mp.register_script_message("anime-hub-hud", function(kind, a, b, c)
+    local now = mp.get_time()
+    if kind == "mute-seek" then
+        hud_mute("seek", 0.5)
+        hud_mute("chapter", 0.5)
+    elseif kind == "seek" then
+        local d = tonumber(a)
+        if d then
+            hud.seek_msg_at = now
+            local dur = mp.get_property_number("duration")
+            local cur = mp.get_property_number("time-pos") or hud.last_pos or 0
+            local target = math.max(0, math.min(dur or 1e9, cur + d))
+            hud_show_seek(d, target)
+        end
+    elseif kind == "jump" then
+        hud.seek_msg_at = now
+        local dur = mp.get_property_number("duration")
+        local pct = type(a) == "string" and tonumber(a:match("^(%d+)%%$"))
+        local target = a == "Start" and 0 or (pct and dur and dur * pct / 100) or nil
+        hud_show_msg("forward", target and clock(target) or tostring(a or ""), target and tostring(a) or nil)
+    elseif kind == "speed" then
+        if now - hud.last_speed_at > 0.05 then hud_show_speed() end
+    elseif kind == "volume" then
+        if now - hud.last_vol_at > 0.05 then hud_show_volume() end
+    elseif kind == "chapter" then
+        hud.chapter_hint_at = now
+        hud.seek_msg_at = now
+    elseif kind == "msg" and a and b then
+        hud_show_msg(a, b, c)
+    end
+end)
+
+mp.observe_property("speed", "number", function(_, v)
+    if type(v) ~= "number" then return end
+    local prev = hud.prev.speed
+    hud.prev.speed = v
+    if mp.get_time() < hud.ready_at or prev == nil or math.abs(v - prev) < 0.005 then return end
+    if hud_is_muted("speed") then return end
+    hud_show_speed(v)
+end)
+
+mp.observe_property("volume", "number", function(_, v)
+    if type(v) ~= "number" then return end
+    local prev = hud.prev.volume
+    hud.prev.volume = v
+    if mp.get_time() < hud.ready_at or prev == nil or math.abs(v - prev) < 0.05 then return end
+    if ui.slide or hud_is_muted("volume") then return end
+    hud_show_volume()
+end)
+
+mp.observe_property("mute", "bool", function(_, v)
+    local prev = hud.prev.mute
+    hud.prev.mute = v
+    if mp.get_time() < hud.ready_at or prev == nil or v == prev then return end
+    if ui.slide or hud_is_muted("volume") then return end
+    hud_show_volume()
+end)
+
+mp.observe_property("sid", "string", function(_, v)
+    local prev = hud.prev.sid
+    hud.prev.sid = v
+    if mp.get_time() < hud.ready_at or prev == nil or v == prev then return end
+    if hud_is_muted("subs") then return end
+    if not v or v == "no" then hud_show_msg("subs", "Subtitles", "Off")
+    else hud_show_msg("subs", "Subtitles", track_label("sub") or ("Track " .. v)) end
+end)
+
+mp.observe_property("sub-visibility", "bool", function(_, v)
+    local prev = hud.prev.sub_vis
+    hud.prev.sub_vis = v
+    if mp.get_time() < hud.ready_at or prev == nil or v == prev then return end
+    if (ui.easy_read and ui.easy_read.on) or hud_is_muted("sub-vis") or hud_is_muted("subs") then return end
+    hud_show_msg("subs", "Subtitles", v and "On" or "Off")
+end)
+
+mp.observe_property("aid", "string", function(_, v)
+    local prev = hud.prev.aid
+    hud.prev.aid = v
+    if mp.get_time() < hud.ready_at or prev == nil or v == prev then return end
+    if hud_is_muted("audio") then return end
+    if not v or v == "no" then hud_show_msg("audio", "Audio", "Off")
+    else hud_show_msg("audio", "Audio", track_label("audio") or ("Track " .. v)) end
+end)
+
+mp.observe_property("chapter", "number", function(_, v)
+    local prev = hud.prev.chapter
+    hud.prev.chapter = v
+    if mp.get_time() < hud.ready_at or prev == nil or v == prev then return end
+    if hud_is_muted("chapter") then return end
+    if mp.get_time() - hud.chapter_hint_at < 0.45 then
+        hud_show_chapter()
+    end
+end)
+
+mp.register_event("seek", function()
+    local now = mp.get_time()
+    if now < hud.ready_at or ui.dragging or ui.drag_to or hud_is_muted("seek") then return end
+    if now - hud.seek_msg_at < 0.15 then return end
+    local pre, pre_ch = hud.last_pos, hud.prev.chapter
+    if hud_seek_check then hud_seek_check:kill() end
+    hud_seek_check = mp.add_timeout(0.05, function()
+        hud_seek_check = nil
+        if mp.get_time() - hud.seek_msg_at < 0.2 or hud_is_muted("seek") then return end
+        local ch = mp.get_property_number("chapter", -1)
+        if pre_ch and ch and ch ~= pre_ch and not hud_is_muted("chapter") then
+            hud_show_chapter()
+            return
+        end
+        local post = mp.get_property_number("time-pos")
+        if type(pre) == "number" and type(post) == "number" then
+            if post < 0.5 and pre > 2 then
+                hud_show_msg("forward", "00:00", "Start")
+            elseif math.abs(post - pre) >= 0.4 then
+                hud_show_seek(post - pre, post)
+            end
+        end
+    end)
+end)

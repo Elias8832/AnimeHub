@@ -773,7 +773,11 @@ mp.register_script_message("anime-hub-easyread-toggle", function()
     cfg.on = not cfg.on
     toggle_seq = toggle_seq + 1
     render()
-    mp.osd_message("Easy-read subtitles: " .. (cfg.on and "on" or "off"))
+    if mp.get_property_bool("user-data/anime-hub/hud") then
+        mp.commandv("script-message", "anime-hub-hud", "msg", "subs", "Easy-read", cfg.on and "On" or "Off")
+    else
+        mp.osd_message("Easy-read subtitles: " .. (cfg.on and "on" or "off"))
+    end
     local msg = utils.format_json({ on = cfg.on, anchors = cfg.anchors, seq = "k" .. toggle_seq })
     mp.commandv("script-message", "anime-hub-easyread", msg)
     mp.set_property_native("user-data/anime-hub/easyread", msg)
@@ -806,7 +810,11 @@ mp.observe_property("sub-visibility", "bool", function(_, val)
         user_visible = not user_visible
         set_native_vis(false)
         render()
-        mp.osd_message("Subtitles: " .. (user_visible and "yes" or "no"))
+        if mp.get_property_bool("user-data/anime-hub/hud") then
+            mp.commandv("script-message", "anime-hub-hud", "msg", "subs", "Subtitles", user_visible and "On" or "Off")
+        else
+            mp.osd_message("Subtitles: " .. (user_visible and "yes" or "no"))
+        end
     end
 end)
 
