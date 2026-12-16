@@ -1,12 +1,21 @@
 """The Journal from AniList activity (Elias, 2026-10-24): the copy of the
 activity log, its episode ranges, paging, and the read states."""
 
+import datetime as dt
+import http.server
+import json
+import tempfile
+import threading
 import time
 import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
 from unittest import mock
 
 from tests import support  # noqa: F401  (isolated config/data first)
-from animehub import journal
+from animehub import database, journal, server
+from animehub.config import config
 
 
 def act(i, at, status="watched episode", progress="3 - 6", mid=7):
@@ -106,6 +115,190 @@ class Reads(unittest.TestCase):
              mock.patch.object(journal, "_start") as start:
             self.assertEqual(journal.journal()["state"], "ready")
         start.assert_not_called()
+
+
+def _ts(iso):
+    return int(dt.datetime.fromisoformat(iso).timestamp())
+
+
+def _entry(mid, title, episodes=12, duration=24, status="COMPLETED",
+           started_at=None, completed_at=None, progress=None, genres=None):
+    return {
+        "id": mid, "title": title, "status": status,
+        "progress": episodes if progress is None else progress,
+        "episodes": episodes, "duration": duration, "format": "TV",
+        "genres": genres if genres is not None else ["Action"],
+        "poster": f"https://img/{mid}.jpg", "banner": f"https://img/{mid}-b.jpg", "color": "#5577aa",
+        "started_at": started_at, "completed_at": completed_at,
+    }
+
+
+class YearReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.patches = [
+            mock.patch.object(config, "DATA", root),
+            mock.patch.object(config, "DB", root / "hub.db"),
+            mock.patch.object(config, "ANILIST_CACHE", root / "anilist_cache.json"),
+        ]
+        for p in self.patches:
+            p.start()
+        database.init_db()
+
+    def tearDown(self):
+        for p in reversed(self.patches):
+            p.stop()
+        self.tmp.cleanup()
+
+    def test_anilist_merges_activity_binges_list_dates_and_skips_bulk_import(self):
+        # Activity starts in August: 1 partial watch + 1 straight-to-Completed binge
+        log = {
+            "user": "me", "uid": 1, "complete": True, "ts": time.time(),
+            "items": [
+                {"id": 10, "at": _ts("2026-08-05T20:00:00"), "status": "watched episode", "from": 1, "to": 6, "mid": 101},
+                {"id": 11, "at": _ts("2026-08-06T21:00:00"), "status": "completed", "from": None, "to": None, "mid": 101},
+                {"id": 12, "at": _ts("2026-08-07T22:00:00"), "status": "completed", "from": None, "to": None, "mid": 102},
+                {"id": 13, "at": _ts("2026-08-06T12:00:00"), "status": "watched episode", "from": 1, "to": 4, "mid": 103},
+            ],
+            "media": {
+                "101": {"id": 101, "title": "Hero S1", "format": "TV", "episodes": 12, "duration": 24, "genres": ["Action"], "poster": "p1", "banner": "b1", "color": "#111"},
+                "102": {"id": 102, "title": "Hero S2", "format": "TV", "episodes": 12, "duration": 24, "genres": ["Action"], "poster": "p2", "banner": "b2", "color": "#222"},
+                "103": {"id": 103, "title": "Quiet Show", "format": "TV", "episodes": 12, "duration": 24, "genres": ["Drama"], "poster": "p3", "banner": "b3", "color": "#333"},
+            },
+        }
+        journal._write(log)
+        # List cache: 1 earlier show in April (kept) + 8 shows all completed on 2026-03-17 (bulk import, skipped)
+        entries = [
+            _entry(101, "Hero S1", 12, completed_at="2026-08-06"),
+            _entry(102, "Hero S2", 12, completed_at="2026-08-07"),
+            _entry(200, "Spring Gem", 13, started_at="2026-04-10", completed_at="2026-04-12", genres=["Romance"]),
+        ] + [_entry(300 + i, f"Old Import {i}", 12, completed_at="2026-03-17") for i in range(8)]
+
+        # Group Hero S1 (101) and Hero S2 (102) into one franchise
+        with database.write_db() as c:
+            c.execute("INSERT INTO franchises(id, ts) VALUES(101, 1)")
+            c.execute("INSERT INTO franchise_members(media_id, franchise_id, pos) VALUES(101, 101, 0)")
+            c.execute("INSERT INTO franchise_members(media_id, franchise_id, pos) VALUES(102, 101, 1)")
+
+        with mock.patch.object(journal.anilist, "service", return_value="anilist"), \
+             mock.patch.object(journal.anilist, "load_anilist_username", return_value="me"), \
+             mock.patch.object(journal.anilist, "anilist_cache_stale", return_value={"entries": entries}):
+            out = journal.year_review(2026, today=dt.date(2026, 12, 13))
+
+        self.assertEqual(out["state"], "ready")
+        self.assertEqual(out["source"], "anilist")
+        # 12 (Hero S1: 6 logged + 6 completed) + 12 (Hero S2 binge) + 4 (Quiet) + 13 (Spring Gem) = 41; bulk import skipped
+        self.assertEqual(out["episodes"], 41)
+        self.assertEqual(out["shows"], 4)
+        self.assertEqual(out["finished_count"], 3)
+        self.assertEqual(out["hours"], round(41 * 24 / 60))
+        self.assertEqual(out["since"], "2026-04-12")
+        self.assertEqual(out["activity_since"], "2026-08-05")
+        # Franchise-grouped top 1: Hero S1 + S2 = 24 ep, 2 seasons
+        self.assertEqual(out["top"][0], {"id": "101", "episodes": 24, "seasons": 2})
+        # Biggest day comes from day-accurate watched logs only (Aug 5: 6 eps vs Aug 6: 4 eps)
+        self.assertEqual(out["big_day"], {"date": "2026-08-05", "episodes": 6, "top": "101"})
+        self.assertEqual(out["days"], 2)
+        self.assertEqual(out["streak"], 2)
+        self.assertEqual(out["months_mode"], "finished")
+        self.assertTrue(out["has_list_completions"])
+        self.assertEqual(out["busiest_month"]["month"], 8)
+        self.assertEqual(out["busiest_month"]["shows"], 2)
+        self.assertEqual(out["finished_groups"], [
+            {"id": "101", "count": 2, "episodes": 24, "items": ["101", "102"]},
+            {"id": "200", "count": 1, "episodes": 13, "items": ["200"]},
+        ])
+        self.assertEqual(out["first"], {"id": "200", "date": "2026-04-12"})
+
+    def test_rewatches_count_separately_from_same_year_first_watch(self):
+        # Show 401: finished in June via list completed_at (25 eps), then rewatched in full in August (25 eps)
+        # Show 402: rewatched episodes 1-4 then full 'rewatched' completion (12 eps total)
+        log = {
+            "user": "me", "uid": 1, "complete": True, "ts": time.time(),
+            "items": [
+                {"id": 20, "at": _ts("2026-08-12T21:00:00"), "status": "rewatched", "from": None, "to": None, "mid": 401},
+                {"id": 21, "at": _ts("2026-09-01T20:00:00"), "status": "rewatched episode", "from": 1, "to": 4, "mid": 402},
+                {"id": 22, "at": _ts("2026-09-02T20:00:00"), "status": "rewatched", "from": None, "to": None, "mid": 402},
+            ],
+            "media": {
+                "401": {"id": 401, "title": "Blue Box", "format": "TV", "episodes": 25, "duration": 24, "genres": ["Romance"], "poster": "p1", "banner": "b1", "color": "#246"},
+                "402": {"id": 402, "title": "Frieren", "format": "TV", "episodes": 12, "duration": 24, "genres": ["Fantasy"], "poster": "p2", "banner": "b2", "color": "#462"},
+            },
+        }
+        journal._write(log)
+        entries = [_entry(401, "Blue Box", 25, started_at="2026-06-26", completed_at="2026-06-29", genres=["Romance"])]
+        with mock.patch.object(journal.anilist, "service", return_value="anilist"), \
+             mock.patch.object(journal.anilist, "load_anilist_username", return_value="me"), \
+             mock.patch.object(journal.anilist, "anilist_cache_stale", return_value={"entries": entries}):
+            out = journal.year_review(2026, today=dt.date(2026, 12, 13))
+        # 25 (June first watch) + 25 (August rewatch) + 12 (September rewatch: 4 logged + 8 remaining) = 62
+        self.assertEqual(out["episodes"], 62)
+        self.assertEqual(out["rewatch_episodes"], 37)
+        self.assertEqual(out["rewatched"], ["402", "401"])
+        self.assertEqual(out["top"][0], {"id": "401", "episodes": 50, "seasons": 1})
+        self.assertEqual(out["first"], {"id": "401", "date": "2026-06-29"})
+
+    def test_mal_mode_uses_list_dates_and_local_days(self):
+        entries = [_entry(501, "MAL Show", 12, started_at="2026-05-01", completed_at="2026-05-04", genres=["Comedy"])]
+        with database.write_db() as c:
+            c.execute("INSERT INTO shows_meta(show_id, anilist_id, title) VALUES('s1', 501, 'MAL Show')")
+            c.execute("INSERT INTO episodes(id, watched, duration, last_played, show_id) VALUES('e1', 1, 1440, '2026-05-02T20:00:00', 's1')")
+            c.execute("INSERT INTO episodes(id, watched, duration, last_played, show_id) VALUES('e2', 1, 1440, '2026-05-03T20:00:00', 's1')")
+        with mock.patch.object(journal.anilist, "service", return_value="mal"), \
+             mock.patch.object(journal.anilist, "anilist_cache_stale", return_value={"entries": entries}):
+            out = journal.year_review(2026, today=dt.date(2026, 12, 13))
+        self.assertEqual(out["state"], "ready")
+        self.assertEqual(out["source"], "mal")
+        self.assertEqual(out["episodes"], 12)
+        self.assertEqual(out["finished_count"], 1)
+        self.assertEqual(out["days"], 2)
+        self.assertEqual(out["streak"], 2)
+
+    def test_local_mode_and_empty_year(self):
+        with database.write_db() as c:
+            c.execute("INSERT INTO shows_meta(show_id, title, poster) VALUES('local1', 'Disk Show', 'p.jpg')")
+            c.execute("INSERT INTO episodes(id, watched, duration, last_played, show_id) VALUES('le1', 1, 1500, '2026-09-10T18:00:00', 'local1')")
+            c.execute("INSERT INTO episodes(id, watched, duration, last_played, show_id) VALUES('le2', 1, 1500, '2026-09-11T18:00:00', 'local1')")
+            c.execute("INSERT INTO curation(ref, status, finished_at) VALUES('sid:local1', 'COMPLETED', '2026-09-11')")
+        with mock.patch.object(journal.anilist, "service", return_value="anilist"), \
+             mock.patch.object(journal.anilist, "load_anilist_username", return_value=None):
+            out = journal.year_review(2026, today=dt.date(2026, 12, 13))
+            empty = journal.year_review(2025, today=dt.date(2026, 12, 13))
+        self.assertEqual(out["state"], "ready")
+        self.assertEqual(out["source"], "local")
+        self.assertEqual(out["episodes"], 2)
+        self.assertEqual(out["finished_count"], 1)
+        self.assertEqual(out["streak"], 2)
+        self.assertEqual(out["top"][0]["id"], "local1")
+        self.assertEqual(empty["state"], "empty")
+
+    def test_january_defaults_to_previous_year_when_new_year_empty(self):
+        entries = [_entry(601, "Last Year Show", 12, completed_at="2026-11-10")]
+        with mock.patch.object(journal.anilist, "service", return_value="mal"), \
+             mock.patch.object(journal.anilist, "anilist_cache_stale", return_value={"entries": entries}):
+            out = journal.year_review(None, today=dt.date(2027, 1, 4))
+        self.assertEqual(out["year"], 2026)
+        self.assertEqual(out["episodes"], 12)
+
+    def test_http_route_and_validation(self):
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+        with mock.patch.object(config, "PORT", port), \
+             mock.patch.object(journal.anilist, "service", return_value="anilist"), \
+             mock.patch.object(journal.anilist, "load_anilist_username", return_value=None):
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/year-in-review?year=2026") as r:
+                body = json.loads(r.read())
+            self.assertEqual(body["state"], "empty")
+            self.assertEqual(body["year"], 2026)
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/api/year-in-review?year=abc")
+            self.assertEqual(ctx.exception.code, 400)
+            ctx.exception.close()
 
 
 if __name__ == "__main__":

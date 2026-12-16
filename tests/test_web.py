@@ -298,7 +298,7 @@ class BrowseTab(unittest.TestCase):
     def test_a_tab_between_library_and_journal(self):
         self.assertIn('["library", "Library"], ["browse", "Browse"], ["history", "Journal"]', APP)
         self.assertIn('browse: Browse,', APP)
-        self.assertIn("#(library|browse|history|stats|settings|week)$", APP)  # #browse opens it
+        self.assertIn("#(library|browse|history|stats|year|settings|week)$", APP)  # #browse opens it
 
     def test_reads_the_catalog_route(self):
         self.assertIn('api("/api/catalog")', APP)
@@ -533,7 +533,7 @@ class Journal(unittest.TestCase):
         self.assertIn('const J_RANGES = [["7d", "This week"], ["1mo", "Month"], ["1y", "Year"], ["all", "All time"]];', APP)
         self.assertIn('if (!embed) return Hist();', APP)  # #stats lands on the Journal
         self.assertIn('<div class="jside">${most}${genres}${heat}${st.side}</div>', APP)  # all time in the same two columns
-        self.assertIn('const VIEWS = ["home", "library", "browse", "history", "stats", "settings", "week"];', APP)
+        self.assertIn('const VIEWS = ["home", "library", "browse", "history", "stats", "year", "settings", "week"];', APP)
 
 
 class SearchPalette(unittest.TestCase):

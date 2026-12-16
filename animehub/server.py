@@ -657,6 +657,20 @@ class Handler(BaseHTTPRequestHandler):
                 self._bad("'since' must be an integer (unix seconds)")
                 return
             self.send_json(journal.journal(since))
+        elif route == "/api/year-in-review":
+            # Additive (TODO 311, Decision 117): the Year in review page's data.
+            raw_y = qs.get("year", [None])[0]
+            year = None
+            if raw_y is not None and raw_y != "":
+                try:
+                    year = int(raw_y)
+                except ValueError:
+                    self._bad("'year' must be an integer")
+                    return
+                if not (1990 <= year <= 2100):
+                    self._bad("'year' out of range")
+                    return
+            self.send_json(journal.year_review(year))
         elif route == "/api/schedule":
             self.send_json(schedule.schedule())
         elif route == "/api/catalog":
