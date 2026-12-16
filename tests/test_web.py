@@ -406,6 +406,56 @@ class Toast(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
+class BackgroundWork(unittest.TestCase):
+    """TODO 320 (Elias: "if anything is currently being done, it should be
+    shown"): the lists of a just-connected account and the art pass show on
+    every page — a status-line chip on the PC, a pill at the top on a phone."""
+
+    def work(self, body):
+        start, end = APP.index("function workNow() {"), APP.index("function paintWork() {")
+        src = f"""
+const S = {{ view: "home" }};
+const acct = () => "AniList";
+const esc = (s) => String(s ?? "");
+function listLoadState() {{ const l = S.lists?.loading; return {{ count: l?.total ? `${{l.done || 0}} / ${{l.total}}` : "", pct: l?.total ? Math.round((l.done * 100) / l.total) : null, tip: "t" }}; }}
+const metaLoadState = () => ({{ tip: "art" }});
+{APP[start:end]}
+console.log(JSON.stringify((() => {{ {body} }})()));
+"""
+        out = subprocess.run(["node", "-"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_what_is_running_is_named(self):
+        self.assertIsNone(self.work("return workNow();"))
+        w = self.work('S.lists = { loading: { step: "list", done: 120, total: 450 } }; return workNow();')
+        self.assertEqual((w["what"], w["count"], w["pct"]), ("Reading AniList", "120 / 450", 27))
+        self.assertEqual(self.work('S.lists = { loading: { step: "match" } }; return workNow().what;'), "Matching shows")
+        self.assertEqual(self.work('S.listsAsked = Date.now(); return workNow().what;'), "Reading AniList")  # the connect's hint
+        self.assertIsNone(self.work('S.listsAsked = Date.now() - 60e3; return workNow();'))
+        w = self.work('S.metaNow = { running: true, pending: 3, total: 4, current: "Frieren" }; return workNow();')
+        self.assertEqual((w["what"], w["count"]), ("Fetching art", "1 / 4"))
+        self.assertIn("Frieren", w["tip"])
+        self.assertIsNone(self.work('S.metaNow = { running: true, pending: 0, total: 4 }; return workNow();'))
+        # The Library shows the full line itself: no second word there.
+        self.assertEqual(self.work('S.lists = { loading: { step: "list" } }; S.view = "library"; return [workShown(), workChip()];'), [None, ""])
+        self.assertIn('data-a="go" data-v="library"', self.work('S.lists = { loading: { step: "list" } }; return workChip();'))
+
+    def test_it_shows_on_every_page(self):
+        self.assertIn('<button id="work" data-a="go" data-v="library"', HTML)
+        self.assertIn("${vpnChip()}${workChip()}", APP)  # the PC's status line
+        self.assertIn("paintNav(); paintWork();", APP)  # every render
+        self.assertIn("S.metaNow = now.meta || null;", APP)  # every poll
+        self.assertEqual(APP.count("S.listsAsked = Date.now();"), 2)  # both ways of connecting
+        self.assertIn('S.ani?.connected && !S.lists?.loading ? `<span class="st">', APP)  # not "synced" while it reads
+        self.assertIn("#work.on{opacity:1", CSS)
+        # The phone's pill: a ring that fills, and what it does beside it (Elias, 2026-12-16).
+        self.assertIn('<svg class="wring" viewBox="0 0 16 16"', APP)
+        self.assertIn('ring.lastElementChild.style.strokeDashoffset = w.pct == null ? "" : String(100 - Math.max(4, w.pct));', APP)
+        self.assertIn("body:is(.rmt-open,.deck-open,.flt-open,.srch,.pp-open) #work{opacity:0", CSS)
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
 class LibraryCards(unittest.TestCase):
     """TODO 128: each show gets its own card; franchises are a choice, and
     their cards sort by the entry they show."""
@@ -986,7 +1036,7 @@ class NextSource(unittest.TestCase):
         self.assertIn("${nextChip(now)}", APP)
         self.assertIn("next: now.next", APP)
         self.assertIn("S.data.vpn = now.vpn;", APP)
-        self.assertIn("S.data?.vpn]);", APP)  # a VPN change repaints the nav
+        self.assertIn("S.data?.vpn, workShown()]);", APP)  # a VPN change repaints the nav (and background work, TODO 320)
         self.assertIn('addEventListener("focus", () => pollSoon(0));', APP)
         self.assertIn("if (now.next_prompt) maybeNextPrompt(now.next_prompt);", APP)
         self.assertIn('escBtn("nxstop", "Stop here") + go', APP)

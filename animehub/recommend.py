@@ -136,8 +136,10 @@ def _start(seeds, key, account=None):
 
 def recommendations(limit=KEEP):
     """GET /api/recommendations: {state, items}. state "none" (no account or
-    nothing rated highly yet), "loading" (first build running), "ready".
-    A stale set is served while a fresh one builds."""
+    nothing rated highly yet), "loading" (first build running), "ready",
+    "failed" (additive: the first build failed and waits out its cooldown,
+    so the page stops showing it as loading). A stale set is served while
+    a fresh one builds."""
     if anilist.account_name() is None:
         return {"state": "none", "items": []}
     data = anilist.anilist_cache_stale()
@@ -153,7 +155,9 @@ def recommendations(limit=KEEP):
     if not fresh:
         _start(seeds, key, account)
     if not cached:
-        return {"state": "loading", "items": []}
+        with _lock:
+            failed = not _building and time.time() - _failed_at < COOLDOWN
+        return {"state": "failed" if failed else "loading", "items": []}
     listed = {e["id"] for e in data.get("entries") or []}
     items = [r for r in cached.get("items") or [] if r["id"] not in listed][:limit]
     return {"state": "ready", "items": items}

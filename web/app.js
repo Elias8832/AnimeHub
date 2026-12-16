@@ -981,6 +981,7 @@ function Home() {
   const recs = recsFor();
   body += plHomeHTML(); // pinned playlists (Decision 64)
   if (recs.length) body += `<section class="hsec"><div class="sh"><h2>Recommended for you</h2>${mut("from AniList, based on what you rated highly")}<span class="fill"></span>${arrows}</div><div class="strip hstrip recs">${recs.map(recCard).join("")}</div></section>`;
+  else if (recsWaiting()) body += recsGhost();
   else if (fresh.length) body += `<section class="hsec"><div class="sh"><h2>Ready to start</h2>${mut("on disk, not started")}<span class="fill"></span><button class="link-btn" data-a="go" data-v="library">All shows${ico("arrowr")}</button></div><div class="rdy">${fresh.map((s, k) =>
     `<button class="rc" style="--i:${k}" data-a="open" data-v="${esc(s.id)}"><span class="pw">${poster(s.title, s.poster)}</span><b>${esc(s.title)}</b><small>${epTotal(s)} episode${epTotal(s) === 1 ? "" : "s"} · disk</small></button>`).join("")}</div></section>`;
   if (!up && !L.length) {
@@ -994,10 +995,20 @@ function Home() {
 /* TODO 65: AniList's recommendations of your best-rated shows, minus what's on
    your lists (the hub ranks them); a poster opens its page, + Planning adds it. */
 function recsFor() {
-  if (!aniMode()) return [];
-  if (!S.recs || Date.now() - S.recs.at > 10 * 60e3) loadRecs();
+  if (!recsOn()) return [];
+  if ((!S.recs || Date.now() - S.recs.at > 10 * 60e3) && !loadRecs.t) loadRecs();
   const listed = new Set(S.data.spine.entries.filter((e) => e.status).map((e) => e.id));
   return (S.recs?.items || []).filter((r) => !listed.has(r.id) && !S.recsAdded?.has(r.id)).slice(0, 30);
+}
+/* Right after connecting, the spine is still the disk's while the lists load:
+   Recommended asks anyway, so its loading row shows from the start (TODO 320). */
+const recsOn = () => aniMode() || !!S.ani?.connected;
+/* TODO 320 (Elias: "if anything is currently being done, it should be shown"):
+   while the hub builds them, the row is there with ghost posters. */
+const recsWaiting = () => recsOn() && S.recs?.state === "loading" && !S.recs.items?.length;
+function recsGhost() {
+  return `<section class="hsec recw" aria-busy="true"><div class="sh"><h2>Recommended for you</h2><span class="rwait"><i class="spin"></i>loading</span></div>
+    <div class="strip hstrip recs" aria-hidden="true">${[0, 1, 2, 3, 4, 5, 6].map((k) => `<div class="rec ghost" style="--i:${k}"><span class="pw"><i class="gp"></i></span><b><i></i></b><small><i></i></small></div>`).join("")}</div></section>`;
 }
 function recCard(r, k = 0) {
   const disk = (S.data.shows || []).some((s) => s.meta?.anilist_id === r.id);
@@ -1007,15 +1018,19 @@ function recCard(r, k = 0) {
     <b>${esc(r.title)}</b><small>${r.because ? `because you liked <em>${esc(r.because.title)}</em>` : esc(facts)}</small></div>`;
 }
 let recsBusy = false;
-function loadRecs(tries = 0) {
+/* While the hub says "loading" it is asked again every 3 s, as long as Home
+   is open (it takes the lists first, then AniList); a page that comes back
+   to Home asks again. The row follows every change of state. */
+function loadRecs() {
   if (recsBusy) return;
   recsBusy = true;
   api("/api/recommendations").then((r) => {
     recsBusy = false;
-    S.recs = { at: r.state === "loading" ? 0 : Date.now(), items: r.items || [] };
-    if (r.state === "loading" && tries < 6) setTimeout(() => loadRecs(tries + 1), 3000);
-    if (S.view === "home" && r.items?.length) render();
-  }).catch(() => { recsBusy = false; S.recs = { at: Date.now(), items: S.recs?.items || [] }; });
+    const was = S.recs?.state, had = S.recs?.items?.length || 0, wait = r.state === "loading";
+    S.recs = { at: wait ? 0 : Date.now(), state: r.state, items: r.items || [] };
+    if (wait && !loadRecs.t) loadRecs.t = setTimeout(() => { loadRecs.t = null; if (S.view === "home") loadRecs(); }, 3000);
+    if (S.view === "home" && (r.items?.length || had || was !== r.state)) render();
+  }).catch(() => { recsBusy = false; S.recs = { at: Date.now(), state: "failed", items: S.recs?.items || [] }; if (S.view === "home") render(); });
 }
 /* @home:end */
 
@@ -6908,8 +6923,8 @@ function paintNav() {
   /* The status line (Decision 38): playing · next source · downloads · VPN · AniList sync · on the right: new version · keys. */
   const html = `${now ? `<button class="st np" ${ctx ? `data-a="open" data-v="${esc(ctx.s.id)}"` : ""}><i class="led"></i><span class="npt">playing <b>${esc(now.show)} · ${esc(now.label)}</b></span><span class="pc">${now.loading ? "loading" : "@P@%"}</span></button>${nextChip(now)}` : ""}
     <div class="rel"><button class="st dlb${dlN ? " on" : ""}" aria-label="Downloads" aria-expanded="${S.menu === "dl"}" data-a="menu" data-v="dl"><span class="dli">${ico("download")}<i style="width:@DW@%"></i></span><span>${dlN ? `<b>${dlN}</b>${dv.lead?.status === "running" ? ` · <span class="dpc">@DN@</span>%` : ""}` : "downloads"}</span></button>${S.menu === "dl" ? dlPop() : ""}</div>
-    ${vpnChip()}
-    ${S.outbox ? `<div class="rel"><button class="st sync warn" aria-expanded="${S.menu === "ob"}" data-a="obox">${ico("refresh")}${S.outbox} change${S.outbox === 1 ? "" : "s"} waiting to sync</button>${S.menu === "ob" ? obPop() : ""}</div>` : S.ani?.connected ? `<span class="st">${isMal() ? "mal" : "anilist"} synced</span>` : ""}
+    ${vpnChip()}${workChip()}
+    ${S.outbox ? `<div class="rel"><button class="st sync warn" aria-expanded="${S.menu === "ob"}" data-a="obox">${ico("refresh")}${S.outbox} change${S.outbox === 1 ? "" : "s"} waiting to sync</button>${S.menu === "ob" ? obPop() : ""}</div>` : S.ani?.connected && !S.lists?.loading ? `<span class="st">${isMal() ? "mal" : "anilist"} synced</span>` : ""}
     ${aniUpChip()}${upChip()}<div class="rel rgt"><button class="st" aria-expanded="${S.menu === "keys"}" data-a="menu" data-v="keys">keys <kbd class="kb">?</kbd></button></div>`;
   paintKeys();
   if (html === nrLast || (S.menu === "dl" && Date.now() < dlHold)) {
@@ -7048,6 +7063,7 @@ function HomePhone() {
   const recs = recsFor();
   body += plHomeHTML(); // pinned playlists (Decision 64)
   if (recs.length) body += `<section class="hsec"><div class="sh"><h2>Recommended for you</h2><span class="fill"></span><button class="btn sm disc" data-a="deck" data-v="recs">${ico("up")}Discover</button></div><div class="strip hstrip recs">${recs.map(recCard).join("")}</div></section>`;
+  else if (recsWaiting()) body += recsGhost();
   else if (fresh.length) body += `<section class="hsec"><div class="sh"><h2>Ready to start</h2><span class="fill"></span><button class="link-btn" data-a="go" data-v="library">All shows${ico("arrowr")}</button></div><div class="rdy">${fresh.map((s, k) =>
     `<button class="rc" style="--i:${k}" data-a="open" data-v="${esc(s.id)}"><span class="pw">${poster(s.title, s.poster)}</span><b>${esc(s.title)}</b><small>${epTotal(s)} episode${epTotal(s) === 1 ? "" : "s"} · disk</small></button>`).join("")}</div></section>`;
   if (!up && !tiles.length) body = `<div class="emptyx"><div class="eico">${ico("tv")}</div><b>Nothing watched yet</b><span>${d.shows.length ? "Your library is waiting." : S.settings?.android ? "Search for a show to start watching." : "Choose your anime folder in Settings → Library."}</span>${d.shows.length ? '<button class="btn pri" data-a="go" data-v="library">Browse library</button>' : ""}</div>` + body;
@@ -8384,6 +8400,7 @@ async function pollOauth(want = "anilist") {
   if (S.modal?.t === t) setMsg(`Still not connected — the ${name} tab may have been closed. Try again, or paste ${want === "mal" ? "the address" : "a token"} below.`);
 }
 function accountConnected(st, name) {
+  S.listsAsked = Date.now(); paintWork(); // the lists are read next: say so at once (TODO 320)
   S.ani = st; S.alData = null; toast(`${name} connected as ${st.user}`); closeModal(); aniStatusRefresh(); setTimeout(reload, 2500);
 }
 
@@ -8750,7 +8767,7 @@ function render(inPlace = false) {
   }
   const fresh = S.navIn; S.navIn = false; // entrance choreography belongs to navigation, not to every re-render
   if (fresh) for (const k in glideMem) if (k !== "nav") delete glideMem[k];
-  paintNav();
+  paintNav(); paintWork();
   io && io.disconnect();
   const app = $("#app");
   const html = { home: Home, library: Lib, browse: Browse, history: Hist, stats: Stats, year: YearReview, settings: Sett, show: Det, fr: Fran, week: Week }[S.view]();
@@ -9037,6 +9054,47 @@ function loadLine(t, label, row) {
   return `<p class="ll" title="${esc(t.tip)}"><i class="dot"></i>${label ? `<span class="lw">${esc(label)}</span>` : ""}<span class="lt">${t.what}</span>${row ? now : ""}<b class="lc">${t.count}</b></p>
     <i class="lbar${t.pct == null ? " ind" : ""}" role="progressbar" aria-label="${esc(t.tip)}"${t.pct == null ? "" : ` aria-valuenow="${t.pct}" aria-valuemin="0" aria-valuemax="100"`}><b style="width:${t.pct ?? 35}%"></b></i>${row ? "" : now}`;
 }
+/* TODO 320 (Elias, 2026-12-16: "if anything is currently being done, it
+   should be shown"): what the hub works on in the background, on every page —
+   the lists of a just-connected account, the art of new folders. The PC says
+   it in the status line, the phone (no status line) in a pill beside Settings.
+   The Library shows the full line itself, so there it says nothing. A tap
+   opens the Library. */
+function workNow() {
+  const l = S.lists?.loading;
+  if (l || (S.listsAsked && Date.now() - S.listsAsked < 20e3)) {
+    const t = listLoadState();
+    return { k: "lists", what: l?.step === "match" ? "Matching shows" : `Reading ${acct()}`, count: t.count, pct: t.pct, tip: t.tip };
+  }
+  const m = S.metaNow;
+  if (m?.running && m.pending > 0) {
+    const total = Math.max(m.total || 0, m.pending), done = total - m.pending;
+    return { k: "meta", what: "Fetching art", count: total > 1 ? `${done} / ${total}` : "", pct: total ? Math.round((done * 100) / total) : null, tip: metaLoadState().tip + (m.current ? ` — now: ${m.current}` : "") };
+  }
+  return null;
+}
+const workShown = () => (S.view === "library" ? null : workNow());
+function workChip() {
+  const w = workShown();
+  return w ? `<button class="st work" data-a="go" data-v="library" title="${esc(w.tip)}"><i class="spin"></i><span>${esc(w.what.toLowerCase())}</span>${w.count ? `<b>${esc(w.count)}</b>` : ""}</button>` : "";
+}
+function paintWork() {
+  const el = $("#work");
+  if (!el) return;
+  const w = isPhone() ? workShown() : null;
+  el.classList.toggle("on", !!w);
+  el.setAttribute("aria-hidden", w ? "false" : "true");
+  el.tabIndex = w ? 0 : -1;
+  if (!w) return;
+  /* What it does, then a ring that fills as the work goes on, beside Settings on the right (Elias); the count is in the tip and the Library. */
+  if (el.dataset.k !== w.k) { el.dataset.k = w.k; el.innerHTML = '<span class="wt"></span><svg class="wring" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><circle class="wr1" cx="8" cy="8" r="6.25" pathLength="100"/></svg>'; }
+  el.title = w.count ? `${w.tip} · ${w.count}` : w.tip;
+  el.setAttribute("aria-label", w.count ? `${w.what}, ${w.count}` : w.what);
+  el.querySelector(".wt").textContent = w.what;
+  const ring = el.querySelector(".wring");
+  ring.classList.toggle("ind", w.pct == null);
+  ring.lastElementChild.style.strokeDashoffset = w.pct == null ? "" : String(100 - Math.max(4, w.pct));
+}
 /* Polls change the line in place, so the bar slides on instead of restarting. */
 function loadPatch(el, t) {
   const bar = el.querySelector(".lbar"), now = el.querySelector(".lnow");
@@ -9055,6 +9113,7 @@ function loadPatch(el, t) {
 function listsWatch(l) {
   const was = S.lists;
   S.lists = l || null;
+  if (l?.loading || (S.listsAsked && l?.stamp && l.stamp !== was?.stamp)) S.listsAsked = 0; // the hub's own word takes over from the connect's hint
   if (l && was !== undefined && (was?.service !== l.service || (l.stamp && l.stamp !== was?.stamp))) {
     if ($(".lload:not(.mload)")) S.listsLanded = Date.now(); // the rows that replace the placeholders rise in
     reload();
@@ -9110,8 +9169,10 @@ async function pollNow() {
     S.dl = dls;
     if (finished) await reload(); // a finished download is a new file on disk
     else if (dlChanged) pagePatch(); // progress on the tiles
-    const sig = JSON.stringify([S.data?.now, S.outbox, S.dl, S.pcDl, S.data?.vpn]);
+    S.metaNow = now.meta || null;
+    const sig = JSON.stringify([S.data?.now, S.outbox, S.dl, S.pcDl, S.data?.vpn, workShown()]);
     if (sig !== navSig) { navSig = sig; paintNav(); }
+    paintWork();
     if (!now.playing) { if (!S.pcNow) S.live = null; } // the app keeps the PC's (pcPoll)
     else if (!S.live || S.live.ep !== now.episode_id) liveFrom(now);
     paintRemote();
@@ -10856,7 +10917,7 @@ const A = {
     const r = await api("/api/auth/token", { token: tok }).catch(() => null);
     t.disabled = false;
     if (!r || r.error) return setMsg(r?.error || "Could not reach the hub.");
-    toast(`AniList connected as ${r.user}`); S.alData = null; closeModal(); aniStatusRefresh(); setTimeout(reload, 2500);
+    S.listsAsked = Date.now(); toast(`AniList connected as ${r.user}`); S.alData = null; closeModal(); aniStatusRefresh(); setTimeout(reload, 2500);
   },
   anioauth: async () => {
     /* Open the tab inside the click so the browser keeps popup permission.
