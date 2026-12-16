@@ -23,6 +23,43 @@ class ParseTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(library.parse_ep_number(name), n)
 
+    def test_more_names_that_say_the_number(self):
+        for name, n in (("Show Name EP05.mkv", 5), ("Show Ep.12 [1080p].mkv", 12), ("Show EP 3v2.mkv", 3),
+                        ("Show Name - 1x05.mkv", 5), ("Show Name 第05話.mkv", 5),
+                        ("[Group] Show_Name_-_05_[1080p].mkv", 5),
+                        # no episode in these
+                        ("Show 1920x1080.mkv", None), ("Deep 3.mkv", None), ("Show [EP05].mkv", None)):
+            with self.subTest(name=name):
+                self.assertEqual(library.parse_ep_number(name), n)
+
+
+class FolderNumberTests(unittest.TestCase):
+    """A bare number is read only when the folder's files agree on it."""
+    def test_bare_numbers_across_a_folder(self):
+        for names, want in (
+                (["[G] Show Name 05 [1080p].mkv", "[G] Show Name 06 [1080p].mkv"], [5, 6]),
+                (["Show.Name.05.1080p.WEB.x264.mkv", "Show.Name.06.1080p.WEB.x264.mkv"], [5, 6]),
+                (["Show.Name.2019.05.1080p.mkv", "Show.Name.2019.06.1080p.mkv"], [5, 6]),
+                (["05.mkv", "06.mkv"], [5, 6]),
+                (["05 - The 3 Kings.mkv", "06 - Two Roads.mkv"], [5, 6]),
+                (["Mob Psycho 100 05.mkv", "Mob Psycho 100 06.mkv"], [5, 6]),
+                (["Show 05 DDP5.1.mkv", "Show 06 DDP5.1.mkv"], [5, 6])):
+            with self.subTest(names=names):
+                got = library.folder_numbers(names)
+                self.assertEqual([got.get(n) for n in names], want)
+
+    def test_unsure_folders_stay_unread(self):
+        for names in (["Movie 2.mkv"],                                 # a lone file
+                      ["Show 2 Movie.mkv", "Show 2 Movie Extras.mkv"],  # the same number twice
+                      ["Show - 12.5.mkv", "Show - 13.5.mkv"],           # recaps
+                      ["A.mkv", "B.mkv"]):
+            with self.subTest(names=names):
+                self.assertEqual(library.folder_numbers(names), {})
+
+    def test_files_without_a_number_are_left_out(self):
+        self.assertEqual(library.folder_numbers(["Show 05.mkv", "Show 06.mkv", "Show NCOP.mkv"]),
+                         {"Show 05.mkv": 5, "Show 06.mkv": 6})
+
 
 class GuessTests(unittest.TestCase):
     def library(self, files, folder="Show/Season 1"):
@@ -50,6 +87,15 @@ class GuessTests(unittest.TestCase):
         'version' — it takes the next free number, flagged."""
         scan = self.library(["A.mkv", "Show - 01.mkv", "Show - 02.mkv"])
         self.assertEqual(self.eps(scan), [(1, "Show - 01.mkv", False), (2, "Show - 02.mkv", False), (3, "A.mkv", True)])
+
+    def test_bare_numbers_are_read_across_the_folder(self):
+        scan = self.library(["[G] Show 02 [1080p].mkv", "[G] Show 01 [1080p].mkv", "[G] Show NCOP.mkv"])
+        self.assertEqual(self.eps(scan), [(1, "[G] Show 01 [1080p].mkv", False), (2, "[G] Show 02 [1080p].mkv", False),
+                                          (3, "[G] Show NCOP.mkv", True)])
+
+    def test_bare_numbers_never_take_a_read_number(self):
+        scan = self.library(["Show - 01.mkv", "Show 01.mkv", "Show 02.mkv"])
+        self.assertEqual(self.eps(scan), [(1, "Show - 01.mkv", False), (2, "Show 01.mkv", True), (3, "Show 02.mkv", True)])
 
     def test_a_lone_file_is_not_flagged(self):
         scan = self.library(["The Movie.mkv"], folder="Show/Specials")
