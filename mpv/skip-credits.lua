@@ -213,6 +213,9 @@ skip = function(seg)
         finish()
         return
     end
+    if mp.get_property_bool("user-data/anime-hub/hud") then
+        mp.commandv("script-message", "anime-hub-hud", "mute-seek")
+    end
     mp.commandv("seek", tostring(seg.stop), "absolute", "exact")
     show("Skipped " .. NAMES[seg.kind], false, 1.5)
 end

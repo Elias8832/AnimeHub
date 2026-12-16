@@ -45,6 +45,7 @@ local props = {
     ["chapter-list"] = {},
     ["media-title"] = "Episode 1",
     speed = 1,
+    ["osd-level"] = 1,
     ["sub-delay"] = 0,
     ["audio-delay"] = 0,
     ["video-aspect-override"] = -1,
@@ -60,6 +61,7 @@ local sent_messages = {}
 local bound_keys = {}
 local json_values = {} -- raw text → what parse_json gives back
 local seeks = {}
+local commands = {}
 
 local function clone_shallow(v)
     if type(v) ~= "table" then return v end
@@ -182,10 +184,12 @@ _G.mp = {
     remove_key_binding = function(name) bindings[name] = nil end,
     commandv = function(...)
         local a = { ... }
-        if a[1] == "script-message" then
+        commands[#commands + 1] = table.concat(a, " ")
+        local i = a[1] == "osd-auto" and 2 or 1
+        if a[i] == "script-message" then
             sent_messages[#sent_messages + 1] = a
-        elseif a[1] == "seek" then
-            seeks[#seeks + 1] = a[2]
+        elseif a[i] == "seek" then
+            seeks[#seeks + 1] = a[i + 1]
         end
     end,
     command = function() end,
@@ -468,6 +472,122 @@ elseif scenario == "skip_keys_follow_skip_length" then
     bindings["hub-key-back"]()
     emit_result({ back = back, forward = forward, pause = pause, moved_back = bound_keys["hub-key-back"],
         seeks = table.concat(seeks, " ") })
+elseif scenario == "moved_keys_use_osd_auto" then
+    -- Moved hotkeys (e.g. speed, volume, second keys) and wheel actions must
+    -- pass osd-auto so mpv shows its OSD text (Speed: 1.1, Volume: 105%, etc.),
+    -- while script-message actions stay direct.
+    json_values["osd_keys"] = {
+        prefs = {
+            wheel = "volume",
+            keys = {
+                bind = { speed_up = "PGUP", speed_down = "PGDWN", menu = "F1" },
+                bind2 = { speed_reset = "r" },
+                free = { "]", "[" },
+                all = { back = "LEFT", forward = "RIGHT" },
+            },
+        },
+    }
+    emit_msg("anime-hub-info", "osd_keys")
+    bindings["hub-key-speed_up"]()
+    bindings["hub-key-speed_down"]()
+    bindings["hub-key2-speed_reset"]()
+    bindings["hub-key-menu"]()
+    bindings["hub-wheel-up"]()
+    emit_result({ commands = table.concat(commands, "|") })
+elseif scenario == "moved_keys_notify_custom_hud" then
+    props["user-data/anime-hub/hud"] = true
+    json_values["hud_keys"] = {
+        prefs = {
+            skip = 10,
+            wheel = "volume",
+            keys = {
+                bind = { speed_up = "PGUP", screenshot = "F2", pct_30 = "3", chapter_next = "n" },
+                free = { "]" },
+                all = { back = "LEFT", forward = "RIGHT" },
+            },
+        },
+    }
+    emit_msg("anime-hub-info", "hud_keys")
+    bindings["hub-key-speed_up"]()
+    bindings["hub-key-forward"]()
+    bindings["hub-key-pct_30"]()
+    bindings["hub-key-screenshot"]()
+    bindings["hub-wheel-up"]()
+    local hud_msgs = {}
+    for _, m in ipairs(sent_messages) do
+        if m[2] == "anime-hub-hud" then
+            hud_msgs[#hud_msgs + 1] = table.concat(m, " ", 3)
+        end
+    end
+    emit_result({ hud_msgs = table.concat(hud_msgs, "|") })
+elseif scenario == "custom_hud_lifecycle" then
+    local function find_hud()
+        for _, ov in ipairs(overlays) do
+            if ov.z == 25 then return ov end
+        end
+    end
+    set_prop("osd-dimensions", { w = 2560, h = 1440 })
+    emit_event("start-file")
+    emit_event("file-loaded")
+    local hud_ov = find_hud()
+    -- Startup grace: changing speed right on startup must not flash HUD.
+    set_prop("speed", 1.25)
+    local startup_visible = hud_ov.visible
+    advance(1.0)
+    -- Speed change after startup shows formatted value and auto-hides.
+    set_prop("speed", 1.5)
+    advance(0.1)
+    local speed_visible = hud_ov.visible
+    local speed_text = hud_ov.data
+    advance(2.0)
+    local speed_hidden_after = not hud_ov.visible
+    -- Rapid seeks stack (+10 s -> +20 s) and show landed clock.
+    props["time-pos"] = 512
+    emit_msg("anime-hub-hud", "seek", "10")
+    advance(0.15)
+    emit_msg("anime-hub-hud", "seek", "10")
+    advance(0.05)
+    local seek_data = hud_ov.data
+    -- Backward seek moves to left third in Float.
+    advance(1.5)
+    emit_msg("anime-hub-hud", "seek", "-10")
+    advance(0.05)
+    local back_data = hud_ov.data
+    advance(1.5)
+    -- Volume & mute
+    set_prop("volume", 115)
+    advance(0.05)
+    local vol_data = hud_ov.data
+    set_prop("mute", true)
+    advance(0.05)
+    local mute_data = hud_ov.data
+    advance(2.0)
+    -- Natural chapter change (no hotkey/seek) stays silent.
+    set_prop("chapter", 1)
+    advance(0.05)
+    local natural_chapter_visible = hud_ov.visible
+    -- Subtitles message shows cleanly.
+    emit_msg("anime-hub-hud", "msg", "subs", "Easy-read", "On")
+    advance(0.05)
+    local msg_data = hud_ov.data
+    advance(2.0)
+    emit_result({
+        osd_level = props["osd-level"],
+        hud_flag = props["user-data/anime-hub/hud"] == true,
+        startup_visible = startup_visible,
+        speed_visible = speed_visible,
+        speed_has_val = speed_text:find("1.5×", 1, true) ~= nil,
+        speed_hidden_after = speed_hidden_after,
+        seek_stacked = seek_data:find("+20 s", 1, true) ~= nil,
+        seek_has_clock = seek_data:find("08:42", 1, true) ~= nil,
+        seek_fwd_x = tonumber(seek_data:match("pos%(([%d%.]+),358%.00%)")) or 0,
+        seek_back_x = tonumber(back_data:match("pos%(([%d%.]+),358%.00%)")) or 0,
+        vol_has_pct = vol_data:find("115%", 1, true) ~= nil,
+        mute_has_lbl = mute_data:find("Muted", 1, true) ~= nil,
+        natural_chapter_visible = natural_chapter_visible,
+        msg_has_easyread = msg_data:find("Easy-read", 1, true) ~= nil and msg_data:find("On", 1, true) ~= nil,
+        hidden_at_end = not hud_ov.visible,
+    })
 else
     error("unknown scenario: " .. tostring(scenario))
 end
@@ -547,6 +667,48 @@ class PlayerAutoHideTests(unittest.TestCase):
         self.assertFalse(res["pause"])  # other untouched keys stay mpv's own
         self.assertEqual(res["moved_back"], "a")
         self.assertEqual(res["seeks"], "-30 30 -30")
+
+    def test_moved_keys_and_wheel_show_osd(self):
+        res = self.run_scenario("player-mouse.lua", "moved_keys_use_osd_auto")
+        self.assertEqual(
+            res["commands"].split("|"),
+            [
+                "osd-auto multiply speed 1.1",
+                "osd-auto multiply speed 0.9090909",
+                "osd-auto set speed 1",
+                "script-message anime-hub-menu",
+                "osd-auto add volume 5",
+            ],
+        )
+
+    def test_moved_keys_notify_custom_hud_when_active(self):
+        res = self.run_scenario("player-mouse.lua", "moved_keys_notify_custom_hud")
+        self.assertEqual(
+            res["hud_msgs"].split("|"),
+            ["speed", "seek 10", "jump 30%", "msg shot Screenshot saved", "volume"],
+        )
+
+    def test_custom_hud_lifecycle_in_both_looks(self):
+        for script in ("player-soft.lua", "player-deck.lua"):
+            with self.subTest(script):
+                res = self.run_scenario(script, "custom_hud_lifecycle")
+                self.assertEqual(res["osd_level"], 0)
+                self.assertTrue(res["hud_flag"])
+                self.assertFalse(res["startup_visible"])
+                self.assertTrue(res["speed_visible"])
+                self.assertTrue(res["speed_has_val"])
+                self.assertTrue(res["speed_hidden_after"])
+                self.assertTrue(res["seek_stacked"])
+                self.assertTrue(res["seek_has_clock"])
+                self.assertTrue(res["vol_has_pct"])
+                self.assertTrue(res["mute_has_lbl"])
+                self.assertFalse(res["natural_chapter_visible"])
+                self.assertTrue(res["msg_has_easyread"])
+                self.assertTrue(res["hidden_at_end"])
+                if script == "player-soft.lua":
+                    # Float uses directional left/right echoes for skips.
+                    self.assertGreater(res["seek_fwd_x"], 900)
+                    self.assertLess(res["seek_back_x"], 350)
 
     def test_standalone_skip_pill_rescales_hover_with_osd_dimensions(self):
         res = self.run_scenario("skip-credits.lua", "skip_pill_before_1440p_scale")
