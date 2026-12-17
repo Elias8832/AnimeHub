@@ -37,7 +37,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
-from . import VERSION as APP_VERSION, anicli, database, library, mapping, streaming, system, util
+from . import VERSION as APP_VERSION, android, anicli, database, library, mapping, settings, streaming, system, util
 
 VERSION = 1
 EVERY = 120          # seconds between syncs while nothing else asks
@@ -951,6 +951,7 @@ def pair(address, code, take="combine"):
     if sync_on:
         soon(0)
         _watch["wake"].set()  # start waiting on the PC now, not at the next idle check
+    refresh_bg_schedule()
     return status()
 
 
@@ -967,6 +968,7 @@ def set_sync(on, take="combine"):
             _gen += 1
             _state["last"] = None
             _watch["wake"].set()
+            refresh_bg_schedule()
             return status()
         if take not in SYNC_TAKES:
             raise SyncError("Pick how to sync with the PC.")
@@ -976,6 +978,7 @@ def set_sync(on, take="combine"):
         _state["last"] = None
     soon(0)
     _watch["wake"].set()
+    refresh_bg_schedule()
     return status()
 
 
@@ -989,6 +992,17 @@ def forget():
     with _pc_lock:
         _pc.update(at=0.0, now=None, downloads=[], gen=_pc.get("gen", 0) + 1)
     forget_slots()
+    refresh_bg_schedule()
+
+
+def refresh_bg_schedule():
+    """Keep Android's JobScheduler background Wi-Fi sync aligned with pairing
+    and the peer_bg_sync toggle (Decision 121)."""
+    if not system.ANDROID:
+        return
+    p = peer()
+    want = bool(p and p.get("sync", True) and settings.automation_enabled("peer_bg_sync"))
+    android.update_bg_sync(want)
 
 
 def _current_gen():
@@ -1050,8 +1064,9 @@ def _link_in_progress(for_me, slots, rw_me=None):
         streaming.stream_resolve_async(mid)
 
 
-def sync_once():
-    """One sync with the paired PC. Returns what changed, raises SyncError."""
+def sync_once(background=False):
+    """One sync with the paired PC. Returns what changed, raises SyncError.
+    background=True skips spawning Termux auto-linking (Android JobService)."""
     with _run_lock:
         with _gen_lock:
             gen = _gen
@@ -1367,7 +1382,8 @@ def sync_once():
                     c.execute("UPDATE sync_peer SET snapshot=?, baseline=?, last_ok=?, last_error=NULL, pc=?, take=NULL WHERE id=1",
                               (json.dumps(snap), json.dumps(next_baseline) if next_baseline else None,
                                util.utc_stamp(), pc_name))
-            _link_in_progress({k: v[1] for k, v in to_me.items() if k in here}, slots, rw_me)
+            if not background:
+                _link_in_progress({k: v[1] for k, v in to_me.items() if k in here}, slots, rw_me)
             return _state["last"]
         except SyncError as e:
             with _gen_lock:
@@ -1728,4 +1744,5 @@ def loop():
 def start():
     threading.Thread(target=loop, daemon=True).start()
     if system.ANDROID:
+        refresh_bg_schedule()
         threading.Thread(target=watch, daemon=True).start()

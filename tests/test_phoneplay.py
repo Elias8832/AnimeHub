@@ -202,6 +202,7 @@ import os  # noqa: E402
 import re  # noqa: E402
 import shutil  # noqa: E402
 import stat  # noqa: E402
+import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 import urllib.request  # noqa: E402
 from http.server import BaseHTTPRequestHandler  # noqa: E402
@@ -437,6 +438,34 @@ class Relay(unittest.TestCase):
         vseg = [x for x in self.get(video_pl)[2].decode().splitlines() if x.startswith("/api/")][0]
         self.assertEqual(self.get(aseg)[2], b"A" * 64)
         self.assertEqual(self.get(vseg)[2], SEG)
+
+    def test_hls_bundle_supports_split_audio_tracks(self):
+        st, h, body = self.get("/hls.min.js")
+        self.assertEqual(st, 200)
+        self.assertTrue(h["Content-Type"].startswith("text/javascript"))
+        # Backwards-compatible alias for any cached older page
+        st_old, _, body_old = self.get("/hls.light.min.js")
+        self.assertEqual((st_old, body_old), (200, body))
+        app_js = (server.WEB / "app.js").read_text(encoding="utf-8")
+        self.assertIn('"/hls.min.js"', app_js)
+        self.assertNotIn('"/hls.light.min.js"', app_js)
+        # hls.light compiles out alt-audio controllers, leaving split-audio
+        # streams (ani-cli --audio-file, e.g. Blue Box) silent on phones/Android.
+        self.assertTrue(b"audio-stream-controller" in body, "hls.js bundle lacks AudioStreamController")
+        self.assertTrue(b"audio-track-controller" in body, "hls.js bundle lacks AudioTrackController")
+        node = shutil.which("node")
+        if node:
+            hls_path = server.WEB / "vendor" / "hls.min.js"
+            out = subprocess.run(
+                [node, "-e",
+                 "const H = require(process.argv[1]);"
+                 "if (typeof H.DefaultConfig.audioStreamController !== 'function'"
+                 " || typeof H.DefaultConfig.audioTrackController !== 'function')"
+                 " process.exit(1);",
+                 str(hls_path)],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(out.returncode, 0, out.stderr)
 
     def test_player_args_rejects_non_http_sub_urls(self):
         got = phoneplay.player_args([

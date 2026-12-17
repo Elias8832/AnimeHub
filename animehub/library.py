@@ -27,6 +27,18 @@ EPISODE_WORD_RE = re.compile(r"\bEpisode\s*(\d{1,4})\b", re.I)
 # "12.5" (a recap between 12 and 13) is no number: never episode 12.
 TAGS_RE = re.compile(r"\[[^\]]*\]|\([^)]*\)")
 DASH_NUM_RE = re.compile(r"(?:^|\s)-\s+(\d{1,4})(?:v\d+)?(?=$|[\s\-_]|\.(?!\d))", re.I)
+# More names that say the number outright: "Show EP05", "Show Ep.05",
+# "Show - 1x05", "Show 第05話". Read without the [..] / (..) tags.
+EP_WORD_RE = re.compile(r"\bEP\.?\s?(\d{1,4})(?:v\d+)?\b", re.I)
+X_EP_RE = re.compile(r"(?<![\w.])\d{1,2}x(\d{2,3})(?![\w.])", re.I)
+JP_EP_RE = re.compile(r"第\s*(\d{1,4})\s*[話话集]")
+# Names with a bare number ("[Group] Show 05 [1080p]", "Show.Name.05.1080p",
+# "05.mkv", "05 - Title.mkv") are read per folder, never for a lone file
+# ("Mob Psycho 100.mkv" is no episode 100): see folder_numbers.
+QUALITY_RE = re.compile(r"\b(?:\d{3,4}[pi]|\d{3,4}x\d{3,4}|[xh]\.?26[45]|hevc|avc|(?:8|10)[- ]?bits?"
+                        r"|(?:dd|ddp|aac|ac3|eac3|flac|opus|dts)\s?\d\.\d|(?:19|20)\d{2})\b", re.I)
+LEAD_NUM_RE = re.compile(r"^(\d{1,4})(?:v\d+)?(?:$|\s*[-.]\s|\s+-)")
+BARE_NUM_RE = re.compile(r"(?<![\w.])(\d{1,4})(?:v\d+)?(?![\w.])")
 MIN_VALID_SCAN = 10
 # Last scan's health (TODO 23): "ok", "missing" (root not a directory),
 # "partial" (some directories unreadable). "root" is "changed" when the configured
@@ -110,14 +122,48 @@ def parse_ep_number(name):
     bare = TAGS_RE.sub(" ", Path(name).stem)
     m_ep = EP_RE.search(bare)
     m_word = EPISODE_WORD_RE.search(bare)
-    m_dash = DASH_NUM_RE.search(bare)
+    # "_" read as a space ("Show_-_05_"); same length, so positions compare.
+    m_dash = DASH_NUM_RE.search(bare.replace("_", " "))
     if m_dash and (not m_ep or m_dash.start() < m_ep.start()) and (not m_word or m_dash.start() < m_word.start()):
         return int(m_dash.group(1))
     if m_ep:
         return int(m_ep.group(1))
     if m_word:
         return int(m_word.group(1))
+    m = EPISODE_WORD_RE.search(name)
+    if m:
+        return int(m.group(1))
+    for rx in (EP_WORD_RE, X_EP_RE, JP_EP_RE):
+        m = rx.search(bare)
+        if m:
+            return int(m.group(1))
     return None
+
+
+def _plain(name):
+    """A name's stem without tags, quality marks and word separators:
+    "[G] Show.Name.05.1080p" → "Show Name 05". Dots between digits stay
+    ("12.5" is a recap, never 12 or 5)."""
+    bare = QUALITY_RE.sub(" ", TAGS_RE.sub(" ", Path(name).stem).replace("_", " "))
+    return " ".join(re.sub(r"(?<!\d)\.|\.(?!\d)", " ", bare).split())
+
+
+def folder_numbers(names):
+    """Episode numbers for files whose names carry only a bare number, read
+    from the whole folder at once ({name: number}; files left out stay
+    unread). Either the files lead with their number ("05.mkv", "05 - Title")
+    or their last number is it ("[G] Show 05 [1080p]", "Mob Psycho 100 05"),
+    whichever reads more of them. The numbers must all differ, so a number
+    in the title (the same in every file) is never read as the episode, and
+    at least two files must agree: a lone "Movie 2.mkv" stays unread."""
+    plain = {n: _plain(n) for n in names}
+    best = {}
+    for pick in (lambda p: (LEAD_NUM_RE.match(p) or [None, None])[1],
+                 lambda p: (BARE_NUM_RE.findall(p) or [None])[-1]):
+        got = {n: int(num) for n, num in ((n, pick(p)) for n, p in plain.items()) if num is not None}
+        if len(got) >= 2 and len(set(got.values())) == len(got) and len(got) > len(best):
+            best = got
+    return best
 
 
 def episode_overrides():
@@ -304,6 +350,11 @@ def _add_episodes(sea, videos, rel, prefix, overrides):
         if n is None:
             n = parse_ep_number(v)
         (read if n is not None else unread).append((v, ep_rel, n))
+    taken = {e["number"] for e in sea["episodes"]} | {n for _, _, n in read}
+    nums = folder_numbers([v for v, _, _ in unread])
+    if nums and not taken & set(nums.values()):
+        read += [(v, r, nums[v]) for v, r, _ in unread if v in nums]
+        unread = [u for u in unread if u[0] not in nums]
     taken = {e["number"] for e in sea["episodes"]} | {n for _, _, n in read}
     free = (n for n in range(1, 100000) if n not in taken)
     for v, ep_rel, n in read + [(v, r, None) for v, r, _ in unread]:

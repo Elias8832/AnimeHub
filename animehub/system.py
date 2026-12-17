@@ -342,6 +342,21 @@ def ipc_eof(address):
     return marker.with_name(marker.name + ".eof")
 
 
+def ipc_played(address):
+    """Marker touched once playback actually begins (first time-pos seen):
+    tells ani-cli's menu helper to quit instead of falling back to another
+    mirror when mpv later exits."""
+    marker = ipc_marker(address)
+    return marker.with_name(marker.name + ".played")
+
+
+def ipc_tried(address):
+    """State file listing mirrors/qualities already tried in this ani-cli run
+    so fallback never repeats a failed source."""
+    marker = ipc_marker(address)
+    return marker.with_name(marker.name + ".tried")
+
+
 def ipc_marker(address):
     """The skip-credits lua's "finished by the hotkey" marker file: beside
     the socket on POSIX; a pipe can't have a file beside it, so on Windows

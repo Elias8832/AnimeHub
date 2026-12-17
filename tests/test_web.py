@@ -298,7 +298,7 @@ class BrowseTab(unittest.TestCase):
     def test_a_tab_between_library_and_journal(self):
         self.assertIn('["library", "Library"], ["browse", "Browse"], ["history", "Journal"]', APP)
         self.assertIn('browse: Browse,', APP)
-        self.assertIn("#(library|browse|history|stats|settings|week)$", APP)  # #browse opens it
+        self.assertIn("#(library|browse|history|stats|year|settings|week)$", APP)  # #browse opens it
 
     def test_reads_the_catalog_route(self):
         self.assertIn('api("/api/catalog")', APP)
@@ -406,6 +406,56 @@ class Toast(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
+class BackgroundWork(unittest.TestCase):
+    """TODO 320 (Elias: "if anything is currently being done, it should be
+    shown"): the lists of a just-connected account and the art pass show on
+    every page — a status-line chip on the PC, a pill at the top on a phone."""
+
+    def work(self, body):
+        start, end = APP.index("function workNow() {"), APP.index("function paintWork() {")
+        src = f"""
+const S = {{ view: "home" }};
+const acct = () => "AniList";
+const esc = (s) => String(s ?? "");
+function listLoadState() {{ const l = S.lists?.loading; return {{ count: l?.total ? `${{l.done || 0}} / ${{l.total}}` : "", pct: l?.total ? Math.round((l.done * 100) / l.total) : null, tip: "t" }}; }}
+const metaLoadState = () => ({{ tip: "art" }});
+{APP[start:end]}
+console.log(JSON.stringify((() => {{ {body} }})()));
+"""
+        out = subprocess.run(["node", "-"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_what_is_running_is_named(self):
+        self.assertIsNone(self.work("return workNow();"))
+        w = self.work('S.lists = { loading: { step: "list", done: 120, total: 450 } }; return workNow();')
+        self.assertEqual((w["what"], w["count"], w["pct"]), ("Reading AniList", "120 / 450", 27))
+        self.assertEqual(self.work('S.lists = { loading: { step: "match" } }; return workNow().what;'), "Matching shows")
+        self.assertEqual(self.work('S.listsAsked = Date.now(); return workNow().what;'), "Reading AniList")  # the connect's hint
+        self.assertIsNone(self.work('S.listsAsked = Date.now() - 60e3; return workNow();'))
+        w = self.work('S.metaNow = { running: true, pending: 3, total: 4, current: "Frieren" }; return workNow();')
+        self.assertEqual((w["what"], w["count"]), ("Fetching art", "1 / 4"))
+        self.assertIn("Frieren", w["tip"])
+        self.assertIsNone(self.work('S.metaNow = { running: true, pending: 0, total: 4 }; return workNow();'))
+        # The Library shows the full line itself: no second word there.
+        self.assertEqual(self.work('S.lists = { loading: { step: "list" } }; S.view = "library"; return [workShown(), workChip()];'), [None, ""])
+        self.assertIn('data-a="go" data-v="library"', self.work('S.lists = { loading: { step: "list" } }; return workChip();'))
+
+    def test_it_shows_on_every_page(self):
+        self.assertIn('<button id="work" data-a="go" data-v="library"', HTML)
+        self.assertIn("${vpnChip()}${workChip()}", APP)  # the PC's status line
+        self.assertIn("paintNav(); paintWork();", APP)  # every render
+        self.assertIn("S.metaNow = now.meta || null;", APP)  # every poll
+        self.assertEqual(APP.count("S.listsAsked = Date.now();"), 2)  # both ways of connecting
+        self.assertIn('S.ani?.connected && !S.lists?.loading ? `<span class="st">', APP)  # not "synced" while it reads
+        self.assertIn("#work.on{opacity:1", CSS)
+        # The phone's pill: a ring that fills, and what it does beside it (Elias, 2026-12-16).
+        self.assertIn('<svg class="wring" viewBox="0 0 16 16"', APP)
+        self.assertIn('ring.lastElementChild.style.strokeDashoffset = w.pct == null ? "" : String(100 - Math.max(4, w.pct));', APP)
+        self.assertIn("body:is(.rmt-open,.deck-open,.flt-open,.srch,.pp-open) #work{opacity:0", CSS)
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
 class LibraryCards(unittest.TestCase):
     """TODO 128: each show gets its own card; franchises are a choice, and
     their cards sort by the entry they show."""
@@ -488,7 +538,7 @@ class LibrarySideList(unittest.TestCase):
     windows and touch keep the tabs and the filter sheet."""
     def test_side_list(self):
         self.assertIn('<div class="libg">${isPhone() ? "" : libRail(m, sum, loading)}<div class="lmain">', APP)
-        self.assertIn('head("On this PC")', APP)
+        self.assertIn('head(`On ${here()}`)', APP)
         self.assertIn('data-a="rescan" title="Look for new files and fetch missing metadata">', APP)
         self.assertIn('${fdrop("year", cap("year"), frng("year"', APP)
         # the filters sit in the side list on a PC; genres open in place like them (Elias, 2026-11-08)
@@ -533,7 +583,7 @@ class Journal(unittest.TestCase):
         self.assertIn('const J_RANGES = [["7d", "This week"], ["1mo", "Month"], ["1y", "Year"], ["all", "All time"]];', APP)
         self.assertIn('if (!embed) return Hist();', APP)  # #stats lands on the Journal
         self.assertIn('<div class="jside">${most}${genres}${heat}${st.side}</div>', APP)  # all time in the same two columns
-        self.assertIn('const VIEWS = ["home", "library", "browse", "history", "stats", "settings", "week"];', APP)
+        self.assertIn('const VIEWS = ["home", "library", "browse", "history", "stats", "year", "settings", "week"];', APP)
 
 
 class SearchPalette(unittest.TestCase):
@@ -556,7 +606,7 @@ class SearchPalette(unittest.TestCase):
 class SettingsLayout(unittest.TestCase):
     """Decision 61, re-sorted in 73: ten plain sections, a find box on top."""
     def test_every_setting_points_at_a_section_that_exists(self):
-        tabs = set(re.findall(r'\["(\w+)", "[^"]+", "(?:Watching|Your hub|Accounts|This PC)"\]', APP))
+        tabs = set(re.findall(r'\["(\w+)", "[^"]+", "(?:Watching|Your hub|Accounts|PC)"\]', APP))
         self.assertEqual(tabs, {"player", "subs", "skipping", "online", "appearance", "library", "privacy", "anilist", "phone", "data"})
         index = APP[APP.index("const SETTINGS_INDEX = ["):APP.index("const SET_TABS")]
         used = set(re.findall(r'\["[^"]+", "(\w+)", "', index))
@@ -620,6 +670,16 @@ class SettingsLayout(unittest.TestCase):
         code = re.search(r"const setHit = .*", APP).group(0)
         out = subprocess.run(["node", "-e", code + 'console.log(JSON.stringify([setHit(["vpn","warn"],"Warn without VPN"),setHit(["vpn","zzz"],"Warn without VPN")]))'], capture_output=True, text=True, timeout=20)
         self.assertEqual(json.loads(out.stdout), [True, False])
+
+    def test_a_found_setting_jumps_to_its_place(self):
+        # TODO 316: every found row gets an arrow to the same row in its own section,
+        # found by its place there (two rows can share a name), its fold opened, flashed.
+        self.assertIn('box.querySelectorAll(".srow").forEach((r, i) => { r.dataset.si = i; });', APP)
+        self.assertIn('data-a="setjump" data-v="${k}" data-i="${r.dataset.si}"', APP)
+        self.assertIn("setClear(); S.setTab = v; S.setFlash = +t.dataset.i;", APP)
+        self.assertIn('typeof t === "number" ? $$("#app .scol .srow")[t]', APP)
+        self.assertIn('(S.setFlash || S.setFlash === 0)', APP)  # the first row is place 0
+        self.assertIn(".set2 [data-sec=find] .srow>.sjump{", CSS)
 
 
 class UsageNotices(unittest.TestCase):
@@ -887,9 +947,23 @@ console.log(JSON.stringify(out));
         and shrank to its rows, centred (the tour on QHD at 100 %)."""
         self.assertIn("@media (min-width:2400px){\n  .set2:not(.dlb){max-width:1248px;margin-inline:auto}\n}", CSS)
 
+    def test_a_pick_in_mark_what_you_watched_does_not_reload_it(self):
+        """TODO 319: a pick, "all:" or the On/Off switch changed the whole
+        dialog (rows rose in again, the list jumped to the top); it updates
+        in place now. On a phone it never says "This PC"."""
+        paint = APP.split("function paintModal(", 1)[1].split("\nfunction ", 1)[0]
+        self.assertIn('m.t === "rec") && !focus) morphHTML(dlg, body);', paint)
+        for act in ("recset", "recall", "recmark"):
+            self.assertRegex(APP, act + r": \([^)]*\) => \{[^\n]*paintModal\(\); \}")
+        rec = APP.split("function Rec()", 1)[1].split("\nfunction ", 1)[0]
+        self.assertNotIn("This PC", rec)
+        self.assertNotIn("this PC", rec)
+        self.assertNotIn("this pc", rec)
+        self.assertIn('S.settings?.android ? (cap ? "This phone" : "this phone")', APP)
+
     def test_a_tour_setting_does_not_reload_the_dialog(self):
         """A switch or card updates in place; only a new page animates."""
-        self.assertIn('if ((m.t === "tour" || m.t === "aniup") && !focus) morphHTML(dlg, body);', APP)
+        self.assertIn('if ((m.t === "tour" || m.t === "aniup" || m.t === "rec") && !focus) morphHTML(dlg, body);', APP)
         self.assertIn("tourback: () => { S.tour.step--; paintModal(true); }", APP)
         self.assertIn("if (T.step < tourBlocks().length - 1) { T.step++; return paintModal(true); }", APP)
 
@@ -962,7 +1036,7 @@ class NextSource(unittest.TestCase):
         self.assertIn("${nextChip(now)}", APP)
         self.assertIn("next: now.next", APP)
         self.assertIn("S.data.vpn = now.vpn;", APP)
-        self.assertIn("S.data?.vpn]);", APP)  # a VPN change repaints the nav
+        self.assertIn("S.data?.vpn, workShown()]);", APP)  # a VPN change repaints the nav (and background work, TODO 320)
         self.assertIn('addEventListener("focus", () => pollSoon(0));', APP)
         self.assertIn("if (now.next_prompt) maybeNextPrompt(now.next_prompt);", APP)
         self.assertIn('escBtn("nxstop", "Stop here") + go', APP)
@@ -1115,8 +1189,21 @@ class DeviceMarks(unittest.TestCase):
             self.assertNotIn(old, APP)
 
     def test_history_is_always_this_device(self):
-        self.assertIn('<b>History</b><span>on this PC</span>', APP)
+        self.assertIn('<b>History</b><span>on ${here()}</span>', APP)
         self.assertIn("const hev = jDevEvents()", APP)
+
+    def test_android_says_phone_not_pc(self):
+        # The Android app's library said "On this PC" while art loaded (Elias, 2026-12-16, TODO 320):
+        # the app says "this phone"; everywhere else "the PC", never "this PC" (the screen may be a phone).
+        self.assertIn('const here = (cap) => (S.settings?.android ? (cap ? "This phone" : "this phone") : cap ? "The PC" : "the PC");', APP)
+        self.assertIn('if (m.cold || !cur) return [`On ${here()}`, S.data.shows.length];', APP)
+        self.assertIn('loadLine(metaLoadState(), inline && here(true), row)', APP)  # the art/metadata line
+        self.assertIn('t[2] === "PC" && s.android ? [t[0], t[1], "This phone"]', APP)  # Settings' System group
+        for old in ("font that's on this PC", "stays on this PC", "reaching this PC", "reach this PC now", "sync with this PC", "This PC isn't"):
+            self.assertNotIn(old, APP)
+        for old in ('"On this PC"', '"Keep on this PC only"', '"saved on this PC"', "Saved on this PC only", "<span>on this PC</span>",
+                    'inline && "This PC"'):
+            self.assertNotIn(old, APP)
 
 
 if __name__ == "__main__":
@@ -1903,7 +1990,7 @@ class AniCliUpgradeNoticeUI(unittest.TestCase):
         self.assertIn('const same = dlg._html === body && m.t !== "entry";', paint)
         self.assertIn('el.querySelector(".dialog")._html = body;', paint)
         self.assertLess(paint.index("if (same)"), paint.index("dlg.innerHTML = body;"))
-        self.assertIn('else if ((m.t === "tour" || m.t === "aniup") && !focus) morphHTML(dlg, body);', paint)  # Updating… changes in place
+        self.assertIn('else if ((m.t === "tour" || m.t === "aniup" || m.t === "rec") && !focus) morphHTML(dlg, body);', paint)  # Updating… changes in place
 
     def test_notice_surfaces_and_dialog_wired(self):
         self.assertIn('"aniup"', APP.split("const DL2 = new Set(", 1)[1].split(")", 1)[0])

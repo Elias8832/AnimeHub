@@ -31,15 +31,29 @@ def _port(files_dir):
     raise OSError("no free port")
 
 
+_env_lock = threading.Lock()
+_env_ready = False
+
+
+def _setup_env(hub_dir, files_dir):
+    global _env_ready
+    with _env_lock:
+        if _env_ready:
+            return
+        for name in ("DATA", "CONFIG", "CACHE"):
+            os.environ["XDG_%s_HOME" % name] = os.path.join(files_dir, name.lower())
+        os.environ.setdefault("HOME", files_dir)
+        if hub_dir not in sys.path:
+            sys.path.insert(0, hub_dir)
+        _env_ready = True
+
+
 def run(hub_dir, files_dir, key):
     """Start the hub; returns its port. key: this start's secret, which only
     the app's own page carries (a cookie), so other apps can't use the hub."""
     os.environ["ANIMEHUB_APP_KEY"] = key
-    for name in ("DATA", "CONFIG", "CACHE"):
-        os.environ["XDG_%s_HOME" % name] = os.path.join(files_dir, name.lower())
-    os.environ.setdefault("HOME", files_dir)
     sys.argv = ["hub.py", "--no-browser"]
-    sys.path.insert(0, hub_dir)
+    _setup_env(hub_dir, files_dir)
     from animehub.config import config
     config.PORT = _port(files_dir)
 
@@ -53,3 +67,20 @@ def run(hub_dir, files_dir, key):
 
     threading.Thread(target=serve, name="hub", daemon=True).start()
     return config.PORT
+
+
+def sync_once(hub_dir, files_dir):
+    """Headless background Wi-Fi sync for Android's SyncJobService (Decision 121).
+    Runs peersync.sync_once(background=True) without starting the HTTP server."""
+    _setup_env(hub_dir, files_dir)
+    from animehub import database, peersync, settings
+    database.init_db()
+    p = peersync.peer()
+    if not p or not p.get("sync", True) or not settings.automation_enabled("peer_bg_sync"):
+        peersync.refresh_bg_schedule()
+        return False
+    try:
+        peersync.sync_once(background=True)
+        return True
+    except peersync.SyncError:
+        return False

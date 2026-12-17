@@ -480,5 +480,22 @@ class NotAndroid(unittest.TestCase):
             anicli.anicli_version()
 
 
+class VersionCode(unittest.TestCase):
+    """A test APK built on the PC installs over the official one, and the
+    official build after its merge installs over the test APK: both count
+    commits. The run number lagged the commit count (508 vs 590), so Android
+    called the official app a downgrade and wanted it uninstalled first."""
+
+    def test_commit_count_comes_before_the_run_number(self):
+        gradle = (support.ROOT / "android" / "app" / "build.gradle").read_text(encoding="utf-8")
+        self.assertLess(gradle.index('"rev-list", "--count", "HEAD"'), gradle.index("GITHUB_RUN_NUMBER"))
+
+    def test_ci_checks_out_the_whole_history(self):
+        ci = (support.ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+        job = ci[ci.index("\n  android:"):]
+        job = job[:job.index("assembleRelease")]
+        self.assertIn("fetch-depth: 0", job)
+
+
 if __name__ == "__main__":
     unittest.main()

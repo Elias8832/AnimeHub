@@ -58,6 +58,12 @@ end
 -- Before the hub has said anything: right click opens the menu.
 bind_buttons({})
 
+local function hud_notify(...)
+    if mp.get_property_bool("user-data/anime-hub/hud") then
+        mp.commandv("script-message", "anime-hub-hud", ...)
+    end
+end
+
 local function apply(prefs)
     priority = prefs.priority == "settings" and "settings" or "config"
     step = tostring(tonumber(prefs.skip) or 10)
@@ -67,11 +73,23 @@ local function apply(prefs)
         mp.remove_key_binding(name)
     end
     if prefs.wheel == "volume" then
-        bind("WHEEL_UP", "hub-wheel-up", function() mp.commandv("add", "volume", "5") end)
-        bind("WHEEL_DOWN", "hub-wheel-down", function() mp.commandv("add", "volume", "-5") end)
+        bind("WHEEL_UP", "hub-wheel-up", function()
+            mp.commandv("osd-auto", "add", "volume", "5")
+            hud_notify("volume")
+        end)
+        bind("WHEEL_DOWN", "hub-wheel-down", function()
+            mp.commandv("osd-auto", "add", "volume", "-5")
+            hud_notify("volume")
+        end)
     elseif prefs.wheel == "seek" then
-        bind("WHEEL_UP", "hub-wheel-up", function() mp.commandv("seek", step, "relative+exact") end)
-        bind("WHEEL_DOWN", "hub-wheel-down", function() mp.commandv("seek", "-" .. step, "relative+exact") end)
+        bind("WHEEL_UP", "hub-wheel-up", function()
+            hud_notify("seek", step)
+            mp.commandv("osd-auto", "seek", step, "relative+exact")
+        end)
+        bind("WHEEL_DOWN", "hub-wheel-down", function()
+            hud_notify("seek", "-" .. step)
+            mp.commandv("osd-auto", "seek", "-" .. step, "relative+exact")
+        end)
     end
 end
 
@@ -107,6 +125,8 @@ local function step_episode(d)
         if e.id == season.current then
             local to = season.episodes[i + d]
             if to then mp.commandv("script-message", "anime-hub-go", tostring(to.id))
+            elseif mp.get_property_bool("user-data/anime-hub/hud") then
+                mp.commandv("script-message", "anime-hub-hud", "msg", "next", d > 0 and "Last episode" or "First episode")
             else mp.osd_message(d > 0 and "This is the season's last episode" or "This is the season's first episode") end
             return
         end
@@ -146,8 +166,43 @@ local function apply_keys(keys)
                 if action == "back" or action == "forward" then
                     cmd = { "seek", cmd[2] .. step }
                 end
-                bind(key, name, type(cmd) == "function" and cmd or function() mp.commandv(unpack_(cmd)) end,
-                    { repeatable = REPEATS[action] or false })
+                -- mp.commandv defaults to no-osd; input.conf defaults to osd-auto,
+                -- so moved keys (speed, volume, mute, subs, etc.) need osd-auto
+                -- to match mpv's own OSD feedback when no custom HUD is loaded,
+                -- and send exact HUD hints when Float/Dock owns the HUD.
+                local fn
+                if type(cmd) == "function" then
+                    fn = cmd
+                elseif cmd[1] == "script-message" then
+                    fn = function() mp.commandv(unpack_(cmd)) end
+                else
+                    local act, c = action, cmd
+                    fn = function()
+                        if act == "back" or act == "forward" or act:match("^back_%d+$") or act:match("^forward_%d+$") then
+                            hud_notify("seek", c[2])
+                            mp.commandv("osd-auto", unpack_(c))
+                        elseif act == "start" then
+                            hud_notify("jump", "Start")
+                            mp.commandv("osd-auto", unpack_(c))
+                        elseif act:match("^pct_%d+$") then
+                            hud_notify("jump", c[2] .. "%")
+                            mp.commandv("osd-auto", unpack_(c))
+                        elseif act == "chapter_prev" or act == "chapter_next" then
+                            hud_notify("chapter")
+                            mp.commandv("osd-auto", unpack_(c))
+                        else
+                            mp.commandv("osd-auto", unpack_(c))
+                            if act == "speed_up" or act == "speed_down" or act == "speed_reset" then
+                                hud_notify("speed")
+                            elseif act == "vol_up" or act == "vol_down" then
+                                hud_notify("volume")
+                            elseif act == "screenshot" then
+                                hud_notify("msg", "shot", "Screenshot saved")
+                            end
+                        end
+                    end
+                end
+                bind(key, name, fn, { repeatable = REPEATS[action] or false })
                 key_names[#key_names + 1] = name
             end
         end

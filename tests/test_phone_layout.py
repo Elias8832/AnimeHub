@@ -37,7 +37,7 @@ class PhoneLayout(unittest.TestCase):
     def test_week_is_a_view(self):
         self.assertIn('week: Week }[S.view]()', APP)
         self.assertIn('"week"]', APP)
-        self.assertIn("(library|browse|history|stats|settings|week)", APP)
+        self.assertIn("(library|browse|history|stats|year|settings|week)", APP)
 
     def test_fixed_bits_live_outside_the_animated_page(self):
         """The entrance animation leaves a transform on #app's children, so
@@ -136,7 +136,7 @@ class TouchSmoothness(unittest.TestCase):
 
 class TabSlideAndSearch(unittest.TestCase):
     def test_tab_slide(self):
-        self.assertIn("const TAB_AT = { home: 0, library: 1, browse: 2, history: 3, stats: 3, week: 4 };", APP)
+        self.assertIn("const TAB_AT = { home: 0, library: 1, browse: 2, history: 3, stats: 3, year: 3, week: 4 };", APP)
         self.assertIn("  tabSlide(from, view);\n}", APP)
         self.assertIn("#app.tab-l{animation:tabL .34s", CSS)
         self.assertNotIn("#app.tab-l{animation:tabL .34s cubic-bezier(.2,.8,.2,1) both", CSS)  # no fill: no transform left on #app
@@ -396,7 +396,7 @@ class PhoneLibrary(unittest.TestCase):
 
     def test_sideways_rails_do_not_switch_pages(self):
         # Elias: swiping the show page's episodes went back / to another tab.
-        self.assertIn('.looks, .rdy, .agenda, .crail")', APP)
+        self.assertIn('.looks, .rdy, .agenda, .crail, .jchips, .brrow")', APP)
         self.assertIn('!(t.closest(".strip") && !(isPhone() && t.closest(".eps") && !t.closest(".frpage")))', APP)
 
     def test_show_page_round_fixes(self):
@@ -459,9 +459,26 @@ class PhoneLibrary(unittest.TestCase):
         self.assertIn("body.pg-uph #canvas>i:not(.cv-grain){transition:opacity .25s}", CSS)  # art and wash together: the art outlived its wash
         self.assertIn("body.pg-uph #canvas{background:var(--bg)}", CSS)
 
-    def test_rails_hide_the_previous_tile(self):
-        # Elias: a snapped tile left 6 px of the one before showing; above the strip's own edge fades (.ml/.mr)
-        self.assertIn("#app .sp2.frpage .eps.strip,#app .home2.phone .crail,#app .home2.phone .rdy,.tpeek .home2.phone .crail,.tpeek .home2.phone .rdy{-webkit-mask:linear-gradient(90deg,transparent 0,transparent 8px,#000 16px)", CSS)
+    def test_phone_rails_scroll_freely_without_snap(self):
+        # Elias (2026-12-16): x mandatory clamped phone flings to 2–3 cards; all 7 phone
+        # horizontal rails now scroll freely edge-to-edge without snap or the old 16 px left fade.
+        self.assertNotIn("scroll-snap-type:x mandatory", CSS)
+        for rule in (
+            ".sp2.frpage .eps.strip{flex-direction:row;gap:10px;overflow-x:auto;overflow-y:hidden;margin:0 -16px;padding:2px 16px 6px;scroll-behavior:auto;scroll-snap-type:none;overscroll-behavior-x:contain;",
+            ".home2.phone .crail{display:flex;gap:12px;overflow-x:auto;margin:0 -16px;padding:0 16px 4px;scroll-snap-type:none;overscroll-behavior-x:contain;",
+            ".home2.phone .rdy{flex-wrap:nowrap;overflow-x:auto;gap:12px;margin:0 -16px;padding:0 16px 4px;scrollbar-width:none;scroll-snap-type:none;overscroll-behavior-x:contain}",
+            ".hstrip{scroll-behavior:auto;scroll-snap-type:none;overscroll-behavior-x:contain}",
+            ".jr2.phone .jchips{display:flex;gap:8px;margin:0 -16px;padding:0 16px 2px;overflow-x:auto;scrollbar-width:none;scroll-snap-type:none;overscroll-behavior-x:contain}",
+            ".sp2.rv .eps.strip{flex-direction:row;gap:10px;overflow-x:auto;overflow-y:hidden;margin:0 -16px;padding:2px 16px 6px;scroll-behavior:auto;scroll-snap-type:none;overscroll-behavior-x:contain;",
+            ".brw.brphone .brrow{display:flex;overflow-x:auto;scroll-snap-type:none;overscroll-behavior-x:contain;",
+            "#app .sp2.frpage .eps.strip,#rmt .sp2.rv .eps.strip{-webkit-mask:none;mask:none}",
+            ".sp2:not(.frpage):not(.rv) .eps .ep{content-visibility:auto;contain-intrinsic-size:auto 90px}",
+            ".sp2:is(.frpage,.rv) .eps.strip .ep:nth-child(n+7){content-visibility:auto;contain-intrinsic-size:auto 228px auto 190px;overflow-clip-margin:24px}",
+        ):
+            self.assertIn(rule, CSS)
+        # Desktop strips stay untouched
+        self.assertIn(".sp2 .eps.strip{display:flex;gap:16px;overflow-x:auto;overflow-y:visible;padding:8px 6px 14px;margin:0 -6px;scroll-behavior:smooth;scroll-snap-type:x proximity;", CSS)
+        self.assertIn(".hstrip{display:flex;gap:20px;overflow-x:auto;padding:12px 8px 16px;margin:-12px -8px 0;scroll-behavior:smooth;scrollbar-width:none;scroll-snap-type:x proximity;", CSS)
 
     def test_episode_tile_art_stays_in_its_ring(self):
         # Elias: hovering zoomed the art past the ring, and the progress bar ran past the

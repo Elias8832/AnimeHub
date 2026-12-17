@@ -31,6 +31,11 @@ def set_setting(key, value):
 # creating NEW public list entries on the user's behalf (auto-add on first
 # watch, Decision 5) needs an explicit opt-in (off).
 AUTOMATION_DEFAULTS = {"auto_progress_sync": True, "auto_add_watch": False,
+                       # Automatically mark episodes watched here when AniList/MAL
+                       # progress moves ahead (Decision 121).
+                       "auto_catch_up": True,
+                       # Android background Wi-Fi sync with paired PC (Decision 121).
+                       "peer_bg_sync": True,
                        # Not writes, just switches kept beside them:
                        # the VPN status icon / no-VPN warning for online
                        # episodes. anilist_watched is retired (TODO 166:
@@ -870,6 +875,8 @@ def settings_payload():
     return {
         "auto_progress_sync": automation_enabled("auto_progress_sync"),
         "auto_add_watch": automation_enabled("auto_add_watch"),
+        "auto_catch_up": automation_enabled("auto_catch_up"),
+        "peer_bg_sync": automation_enabled("peer_bg_sync"),
         "anilist_watched": automation_enabled("anilist_watched"),
         "vpn_icon": automation_enabled("vpn_icon"),
         "vpn_warn": automation_enabled("vpn_warn"),

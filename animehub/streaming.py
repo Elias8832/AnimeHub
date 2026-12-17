@@ -955,8 +955,10 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
 
     def spawn_cold():
         user_flags = os.environ.get("ANI_CLI_PLAYER_FLAGS", "").strip()
+        use_fallback = anicli.can_fallback() and bool(mpv_script_flag())
+        extra = anicli.fallback_env(sock) if use_fallback else {}
         env = anicli.anicli_env(link, ANI_CLI_PLAYER="mpv", ANI_CLI_PLAYER_FLAGS=" ".join([*flags, user_flags]).strip(),
-                                ANI_CLI_MODE=play_mode, **player.mpv_env(sock))
+                                ANI_CLI_MODE=play_mode, **player.mpv_env(sock), **extra)
         err, off = None, 0
         try:
             err = open(errlog, "ab")
@@ -966,7 +968,8 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
         except OSError:
             err = None
         try:
-            return anicli.anicli_spawn(["--exit-after-play", "-e", token, link["query"]], env,
+            run_flag = "--no-detach" if use_fallback else "--exit-after-play"
+            return anicli.anicli_spawn([run_flag, "-e", token, link["query"]], env,
                                        subprocess.DEVNULL, err or subprocess.DEVNULL), off
         finally:
             if err:

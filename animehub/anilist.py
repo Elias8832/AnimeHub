@@ -1341,11 +1341,11 @@ def anilist_mutation(query, variables=None):
     return (data or {}).get("data")
 
 
-def refresh_user_data(force=False):
+def refresh_user_data(force=False, max_age=600):
     """anilist_user_data for background threads: a failure is one log line
     and the cached lists stay in use, not a thread traceback."""
     try:
-        anilist_user_data(force=force)
+        anilist_user_data(force=force, max_age=max_age)
     except Exception as e:
         util.log("AniList lists not refreshed: %s" % e)
 
@@ -1378,9 +1378,9 @@ def _list_cache_write(out, which, expected_account=None, started_at=None):
     return out
 
 
-def _list_cache_fresh(which, since=None):
-    """The cached lists while under 10 min old, or — with `since` — only
-    when written at or after it."""
+def _list_cache_fresh(which, since=None, max_age=600):
+    """The cached lists while under `max_age` seconds old (default 10 min), or
+    — with `since` — only when written at or after it."""
     cached = _cache_raw(which)
     if not cached or (cached.get("service") == "mal") != (which == "mal"):
         return None
@@ -1391,7 +1391,7 @@ def _list_cache_fresh(which, since=None):
     if since is None and entries and all("popularity" not in e for e in entries):
         return None
     ts = cached.get("_ts", 0)
-    if (ts >= since) if since is not None else (time.time() - ts < 600):
+    if (ts >= since) if since is not None else (time.time() - ts < max_age):
         return {k: v for k, v in cached.items() if k not in ("_ts", "_account_id")}
     return None
 
@@ -1437,20 +1437,21 @@ def _progress(which):
     return report
 
 
-def anilist_user_data(force=False):
-    """The lists of the service in use (the spine's source), cached 10 min.
-    With MyAnimeList in use (Decision 75) they come from MAL, in the same
-    shape, keyed by AniList id."""
+def anilist_user_data(force=False, max_age=600, catch_up=True):
+    """The lists of the service in use (the spine's source), cached `max_age` s
+    (default 10 min). With MyAnimeList in use (Decision 75) they come from MAL,
+    in the same shape, keyed by AniList id."""
     which = service()
     if which is None:
         # No-AniList mode (Decision 6): a readable payload shape, not a 502 —
         # the UI renders "not connected" rather than "unavailable".
         return {"user": None, "entries": []}
     if not force:
-        cached = _list_cache_fresh(which)
+        cached = _list_cache_fresh(which, max_age=max_age)
         if cached:
             return cached
     asked = time.time()
+    wrote = None
     with _fetching[which]:
         cached = _list_cache_fresh(which, since=asked)  # read meanwhile by another caller
         if cached:
@@ -1461,9 +1462,15 @@ def anilist_user_data(force=False):
         fetch_started = time.time()
         try:
             out = mal.user_data(report) if which == "mal" else _anilist_lists()
-            return _list_cache_write(out, which, expected_account=expected, started_at=fetch_started)
+            wrote = _list_cache_write(out, which, expected_account=expected, started_at=fetch_started)
         finally:
             lists_loading.pop(which, None)
+    if catch_up:
+        try:
+            sync.auto_catch_up(wrote)
+        except Exception as e:
+            util.log("auto catch-up failed: %s" % e)
+    return wrote
 
 
 def _lists_request():

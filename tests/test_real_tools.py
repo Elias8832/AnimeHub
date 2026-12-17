@@ -7,6 +7,7 @@ through STAND_IN below, which starts the player on a local file.
 RealDisk needs nothing. RealMpv needs mpv and ffmpeg and takes a minute, so it
 runs only with ANIME_HUB_REAL_TOOLS=1. It plays with no window and no sound."""
 
+import http.client
 import json
 import os
 import shutil
@@ -20,7 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests import support
-from animehub import anicli, database, downloader, lengths, library, player, prepare, settings, streaming, system
+from animehub import anicli, database, downloader, lengths, library, player, prepare, remote, server, settings, streaming, system
 from animehub.config import apply_config, config, CONFIG
 
 # ani-cli as the bridge sees it: its version, its two menus, its player and
@@ -147,6 +148,22 @@ class RealDisk(unittest.TestCase):
             folder.mkdir(exist_ok=True)
             (folder / "E01.mp4").write_bytes(b"x")
             self.assertTrue((folder / "E01.mp4").is_file(), title)
+
+    def test_a_full_hub_answers_busy_every_time(self):
+        """A phone over the connection limit gets its 503. Windows reset a link
+        closed with the request still unread, and the 503 went with it (PR #213 CI)."""
+        sem = threading.BoundedSemaphore(1)
+        sem.acquire()  # the one slot is taken
+        with mock.patch.object(config, "REMOTE_PORT", 0):
+            self.assertTrue(remote.start(server.RemoteHandler))
+        self.addCleanup(remote.stop)
+        port = remote._listener["server"].server_address[1]
+        with mock.patch.object(remote._listener["server"], "slots", sem):
+            for _ in range(40):
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c.request("POST", "/api/remote/pair", body=b"x" * 4096, headers={"Host": "192.168.1.20:8790"})
+                self.assertEqual(c.getresponse().status, 503)
+                c.close()
 
     @unittest.skipUnless(system.WINDOWS, "Windows")
     def test_an_update_swaps_in_beside_the_running_app(self):
@@ -409,6 +426,121 @@ class RealPlayerScripts(unittest.TestCase):
             if isinstance(sock, str) and not sock.startswith("\\\\") and os.path.exists(sock):
                 os.unlink(sock)
         self.assertNotIn("Lua error", err or "")
+
+    def test_moved_speed_hotkeys_show_osd_in_real_mpv(self):
+        """Rebound speed hotkeys in player-mouse.lua must emit mpv's OSD speed
+        message (osd-auto), matching mpv's untouched default keys."""
+        mpv = system.find_program("mpv")
+        if not (os.environ.get("ANIME_HUB_REAL_TOOLS") and mpv):
+            self.skipTest("needs ANIME_HUB_REAL_TOOLS and mpv")
+        sock = player.ipc_socket_path()
+        proc = subprocess.Popen(
+            [mpv, "--no-config", "--vo=null", "--ao=null", "--osc=no", "--no-osd-bar",
+             "--term-osd=force", "--term-status-msg=", f"--input-ipc-server={sock}",
+             f"--script={player.PLAYER_MOUSE_LUA}", "av://lavfi:color=c=black:s=64x64:d=10"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+        )
+        try:
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                try:
+                    if (player.mpv_ipc(sock, ["get_property", "duration"], timeout=0.5) or {}).get("data"):
+                        break
+                except OSError:
+                    pass
+                time.sleep(0.05)
+            player.mpv_ipc(sock, ["script-message", "anime-hub-info", json.dumps({
+                "prefs": {
+                    "priority": "settings",
+                    "keys": {
+                        "bind": {"speed_up": "PGUP", "speed_down": "PGDWN"},
+                        "bind2": {"speed_reset": "r"},
+                        "free": ["]", "["],
+                        "all": {"back": "LEFT", "forward": "RIGHT"},
+                    },
+                }
+            })])
+            time.sleep(0.05)
+            player.mpv_ipc(sock, ["keypress", "PGUP"])
+            time.sleep(0.08)
+            up_speed = (player.mpv_ipc(sock, ["get_property", "speed"]) or {}).get("data")
+            player.mpv_ipc(sock, ["keypress", "PGDWN"])
+            time.sleep(0.08)
+            down_speed = (player.mpv_ipc(sock, ["get_property", "speed"]) or {}).get("data")
+            player.mpv_ipc(sock, ["keypress", "PGUP"])
+            time.sleep(0.08)
+            player.mpv_ipc(sock, ["keypress", "r"])
+            time.sleep(0.08)
+            reset_speed = (player.mpv_ipc(sock, ["get_property", "speed"]) or {}).get("data")
+            player.mpv_ipc(sock, ["quit"])
+            out, err = proc.communicate(timeout=5)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=3)
+            if isinstance(sock, str) and not sock.startswith("\\\\") and os.path.exists(sock):
+                os.unlink(sock)
+        self.assertNotIn("Lua error", (out or "") + (err or ""))
+        self.assertAlmostEqual(up_speed, 1.1, places=2)
+        self.assertAlmostEqual(down_speed, 1.0, places=2)
+        self.assertAlmostEqual(reset_speed, 1.0, places=2)
+        lines = [ln.strip() for ln in (out or "").splitlines()]
+        self.assertIn("Speed: 1.1", lines)
+        self.assertIn("Speed: 1", lines)
+
+    def test_custom_hud_silences_raw_osd_in_real_mpv(self):
+        """With Float or Dock loaded, the custom HUD silences raw mpv OSD text
+        (osd-level=0, user-data/anime-hub/hud=true) while rebound speed & skip
+        hotkeys work cleanly with zero Lua errors."""
+        mpv = system.find_program("mpv")
+        if not (os.environ.get("ANIME_HUB_REAL_TOOLS") and mpv):
+            self.skipTest("needs ANIME_HUB_REAL_TOOLS and mpv")
+        for look in player.PLAYER_LOOKS.values():
+            with self.subTest(look.name):
+                sock = player.ipc_socket_path()
+                proc = subprocess.Popen(
+                    [mpv, "--no-config", "--vo=null", "--ao=null", "--osc=no", "--no-osd-bar",
+                     "--term-osd=force", "--term-status-msg=", f"--input-ipc-server={sock}",
+                     f"--script={look}", f"--script={player.PLAYER_MOUSE_LUA}",
+                     "av://lavfi:color=c=black:s=64x64:d=30"],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                )
+                try:
+                    deadline = time.monotonic() + 10
+                    while time.monotonic() < deadline:
+                        try:
+                            if (player.mpv_ipc(sock, ["get_property", "duration"], timeout=0.5) or {}).get("data"):
+                                break
+                        except OSError:
+                            pass
+                        time.sleep(0.05)
+                    player.mpv_ipc(sock, ["script-message", "anime-hub-info", json.dumps({
+                        "prefs": {
+                            "skip": 10, "priority": "settings",
+                            "keys": {"bind": {"speed_up": "PGUP", "speed_down": "PGDWN"},
+                                     "free": ["]", "["], "all": {"back": "LEFT", "forward": "RIGHT"}},
+                        }
+                    })])
+                    osd_level = (player.mpv_ipc(sock, ["get_property", "osd-level"]) or {}).get("data")
+                    hud_flag = (player.mpv_ipc(sock, ["get_property", "user-data/anime-hub/hud"]) or {}).get("data")
+                    player.mpv_ipc(sock, ["keypress", "PGUP"])
+                    time.sleep(0.08)
+                    up_speed = (player.mpv_ipc(sock, ["get_property", "speed"]) or {}).get("data")
+                    player.mpv_ipc(sock, ["keypress", "RIGHT"])
+                    time.sleep(0.08)
+                    player.mpv_ipc(sock, ["quit"])
+                    out, err = proc.communicate(timeout=5)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.communicate(timeout=3)
+                    if isinstance(sock, str) and not sock.startswith("\\\\") and os.path.exists(sock):
+                        os.unlink(sock)
+                self.assertNotIn("Lua error", (out or "") + (err or ""))
+                self.assertEqual(osd_level, 0)
+                self.assertTrue(hud_flag)
+                self.assertAlmostEqual(up_speed, 1.1, places=2)
+                self.assertNotIn("Speed: 1.1", out or "")
 
 
 @unittest.skipUnless(os.environ.get("ANIME_HUB_REAL_TOOLS"), "set ANIME_HUB_REAL_TOOLS=1 to play for real")

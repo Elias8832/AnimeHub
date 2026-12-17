@@ -648,6 +648,7 @@ const aniMode = () => S.data?.spine?.mode === "anilist";
 /* The account's service (Decision 75): AniList or MyAnimeList, one at a time.
    AniList stays the catalog either way: show info, search, airing. */
 const acct = () => S.ani?.service === "mal" ? "MyAnimeList" : "AniList";
+const here = (cap) => (S.settings?.android ? (cap ? "This phone" : "this phone") : cap ? "The PC" : "the PC"); // where the library lives: the Android app's own phone, else the PC — never "this PC", which calls whatever screen you hold a PC (Elias, TODO 320)
 const isMal = () => S.ani?.service === "mal";
 const localMode = () => S.data?.spine?.mode === "local";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -980,6 +981,7 @@ function Home() {
   const recs = recsFor();
   body += plHomeHTML(); // pinned playlists (Decision 64)
   if (recs.length) body += `<section class="hsec"><div class="sh"><h2>Recommended for you</h2>${mut("from AniList, based on what you rated highly")}<span class="fill"></span>${arrows}</div><div class="strip hstrip recs">${recs.map(recCard).join("")}</div></section>`;
+  else if (recsWaiting()) body += recsGhost();
   else if (fresh.length) body += `<section class="hsec"><div class="sh"><h2>Ready to start</h2>${mut("on disk, not started")}<span class="fill"></span><button class="link-btn" data-a="go" data-v="library">All shows${ico("arrowr")}</button></div><div class="rdy">${fresh.map((s, k) =>
     `<button class="rc" style="--i:${k}" data-a="open" data-v="${esc(s.id)}"><span class="pw">${poster(s.title, s.poster)}</span><b>${esc(s.title)}</b><small>${epTotal(s)} episode${epTotal(s) === 1 ? "" : "s"} · disk</small></button>`).join("")}</div></section>`;
   if (!up && !L.length) {
@@ -993,10 +995,20 @@ function Home() {
 /* TODO 65: AniList's recommendations of your best-rated shows, minus what's on
    your lists (the hub ranks them); a poster opens its page, + Planning adds it. */
 function recsFor() {
-  if (!aniMode()) return [];
-  if (!S.recs || Date.now() - S.recs.at > 10 * 60e3) loadRecs();
+  if (!recsOn()) return [];
+  if ((!S.recs || Date.now() - S.recs.at > 10 * 60e3) && !loadRecs.t) loadRecs();
   const listed = new Set(S.data.spine.entries.filter((e) => e.status).map((e) => e.id));
   return (S.recs?.items || []).filter((r) => !listed.has(r.id) && !S.recsAdded?.has(r.id)).slice(0, 30);
+}
+/* Right after connecting, the spine is still the disk's while the lists load:
+   Recommended asks anyway, so its loading row shows from the start (TODO 320). */
+const recsOn = () => aniMode() || !!S.ani?.connected;
+/* TODO 320 (Elias: "if anything is currently being done, it should be shown"):
+   while the hub builds them, the row is there with ghost posters. */
+const recsWaiting = () => recsOn() && S.recs?.state === "loading" && !S.recs.items?.length;
+function recsGhost() {
+  return `<section class="hsec recw" aria-busy="true"><div class="sh"><h2>Recommended for you</h2><span class="rwait"><i class="spin"></i>loading</span></div>
+    <div class="strip hstrip recs" aria-hidden="true">${[0, 1, 2, 3, 4, 5, 6].map((k) => `<div class="rec ghost" style="--i:${k}"><span class="pw"><i class="gp"></i></span><b><i></i></b><small><i></i></small></div>`).join("")}</div></section>`;
 }
 function recCard(r, k = 0) {
   const disk = (S.data.shows || []).some((s) => s.meta?.anilist_id === r.id);
@@ -1006,15 +1018,19 @@ function recCard(r, k = 0) {
     <b>${esc(r.title)}</b><small>${r.because ? `because you liked <em>${esc(r.because.title)}</em>` : esc(facts)}</small></div>`;
 }
 let recsBusy = false;
-function loadRecs(tries = 0) {
+/* While the hub says "loading" it is asked again every 3 s, as long as Home
+   is open (it takes the lists first, then AniList); a page that comes back
+   to Home asks again. The row follows every change of state. */
+function loadRecs() {
   if (recsBusy) return;
   recsBusy = true;
   api("/api/recommendations").then((r) => {
     recsBusy = false;
-    S.recs = { at: r.state === "loading" ? 0 : Date.now(), items: r.items || [] };
-    if (r.state === "loading" && tries < 6) setTimeout(() => loadRecs(tries + 1), 3000);
-    if (S.view === "home" && r.items?.length) render();
-  }).catch(() => { recsBusy = false; S.recs = { at: Date.now(), items: S.recs?.items || [] }; });
+    const was = S.recs?.state, had = S.recs?.items?.length || 0, wait = r.state === "loading";
+    S.recs = { at: wait ? 0 : Date.now(), state: r.state, items: r.items || [] };
+    if (wait && !loadRecs.t) loadRecs.t = setTimeout(() => { loadRecs.t = null; if (S.view === "home") loadRecs(); }, 3000);
+    if (S.view === "home" && (r.items?.length || had || was !== r.state)) render();
+  }).catch(() => { recsBusy = false; S.recs = { at: Date.now(), state: "failed", items: S.recs?.items || [] }; if (S.view === "home") render(); });
 }
 /* @home:end */
 
@@ -2220,7 +2236,7 @@ function matchCard(s, i) {
 function matchTease(s) {
   const m = mst(s.id), best = (m.cands || [])[m.pick] || (m.cands || [])[0];
   return `<button class="mtease" data-a="mopen" data-v="${esc(s.id)}" data-show="${esc(s.id)}">${best ? poster(candLabel(best), best.coverImage?.extraLarge || null, { c: "t" }) : `<span class="mti">${ico("folder")}</span>`}
-    <span class="tx"><b>${best ? `Is this ${esc(candLabel(best))}?` : m.busy || !m.cands ? "Looking for it on AniList…" : "Not matched to AniList yet"}</b><small>${best ? "Check the match, pick another guess, or search" : "Search AniList, or keep it on this PC only"}</small></span>
+    <span class="tx"><b>${best ? `Is this ${esc(candLabel(best))}?` : m.busy || !m.cands ? "Looking for it on AniList…" : "Not matched to AniList yet"}</b><small>${best ? "Check the match, pick another guess, or search" : `Search AniList, or keep it on ${here()} only`}</small></span>
     <span class="btn sm">${best ? "Check" : "Search"}${ico("arrowr")}</span></button>`;
 }
 function MatchDlg() {
@@ -2245,7 +2261,7 @@ function MatchDlg() {
     <div id="mres" class="mres">${mResults(s, others)}</div>
     ${m.err ? `<div class="msg">${esc(m.err)}</div>` : ""}
   </div>
-  <div class="actions"><button class="btn" data-a="keeplocal" data-v="${esc(s.id)}" data-k="${!s.kept_local}">${s.kept_local ? "Back to Needs a look" : "Keep on this PC only"}</button>${s.path ? `<button class="btn ic" data-a="folder" data-v="${esc(s.id)}" aria-label="Open the folder" title="Open the folder">${ico("folder")}</button>` : ""}<span class="note2"></span>
+  <div class="actions"><button class="btn" data-a="keeplocal" data-v="${esc(s.id)}" data-k="${!s.kept_local}">${s.kept_local ? "Back to Needs a look" : `Keep on ${here()} only`}</button>${s.path ? `<button class="btn ic" data-a="folder" data-v="${esc(s.id)}" aria-label="Open the folder" title="Open the folder">${ico("folder")}</button>` : ""}<span class="note2"></span>
     ${many ? `<button class="btn mnx" data-a="mnext" aria-label="Next folder"><span>Next folder</span>${ico("arrowr")}</button>` : ""}${best ? `<button class="btn pri${m.busy ? " loading" : ""}" data-a="match" data-v="${esc(s.id)}"${m.busy ? " disabled" : ""}>Yes, that's it<kbd class="kb">↵</kbd></button>` : ""}</div>`;
 }
 /* The dialog's search (overhaul, 2026-11-09): results as you type (the local
@@ -2578,7 +2594,7 @@ function Lib() {
   const isPl = S.lib.tab === "PLAYLISTS" && !m.cold, plCur = isPl ? plCurrent() : null;
   const isMatch = S.lib.tab === "MATCH" && !m.cold, isUn = S.lib.tab === "UNTRACKED" && !m.cold;
   const files = d.shows.reduce((a, x) => a + epTotal(x), 0);
-  const sum = [`<span><b>${m.entries.length ? new Set(m.entries.map(libKey)).size : d.shows.length}</b> shows</span>`, files ? `<span><b>${files.toLocaleString()}</b> episode${files === 1 ? "" : "s"} on this PC</span>` : "",
+  const sum = [`<span><b>${m.entries.length ? new Set(m.entries.map(libKey)).size : d.shows.length}</b> shows</span>`, files ? `<span><b>${files.toLocaleString()}</b> episode${files === 1 ? "" : "s"} on ${here()}</span>` : "",
     (() => { const n = new Set([...m.unmatched, ...m.unclear]).size; return n ? `<span><b>${n}</b> folder${n === 1 ? "" : "s"} need a look</span>` : ""; })()].filter(Boolean).join('<i class="sep"></i>');
   const tab = (t) => `<button class="${S.lib.tab === t.k ? "on" : ""}${t.attn ? " attn" : ""}" data-a="tab" data-v="${t.k}">${t.l}${t.attn ? '<i class="att"></i>' : ""}<span class="n">${t.n}</span></button>`;
   const tabs = m.tabs.length ? `<div class="tabs" data-glide="libtabs">${m.tabs.filter((t) => !t.side).map(tab).join("")}${m.tabs.some((t) => t.side) ? '<i class="vs"></i>' : ""}${m.tabs.filter((t) => t.side).map(tab).join("")}</div>` : "";
@@ -2605,7 +2621,7 @@ function Lib() {
     main = `${fltb}${filters}${(m.cold || isUn || rail || ph) ? "" : genreTray(m)}<div id="wall"></div>`;
   }
   const solo = m.cold && isPhone() ? (loading ? `<p class="lsub">Your ${acct()} lists fill in when they're ready.</p>` : "")
-    : m.cold ? `<div class="lsolo"><div class="lhw"><h2 class="lh">On this PC<span class="n">${d.shows.length}</span></h2>${mrow}</div>${loading ? `<p class="lsub">Your ${acct()} lists fill in on the left when they're ready.</p>` : ""}</div>`
+    : m.cold ? `<div class="lsolo"><div class="lhw"><h2 class="lh">On ${here()}<span class="n">${d.shows.length}</span></h2>${mrow}</div>${loading ? `<p class="lsub">Your ${acct()} lists fill in on the left when they're ready.</p>` : ""}</div>`
     : plCur ? (mrow ? `<div class="lsolo"><div class="lhw">${mrow}</div></div>` : "")
     : (isPl || isMatch || isUn) && lhead ? `<div class="lsolo"><div class="lhw">${lhead}${mrow}</div></div>` : "";
   const plPh = plCur && isPhone(); // an open playlist on a phone: its panel is the page (Elias: the tabs crowded it); ‹ Playlists goes back
@@ -2619,7 +2635,7 @@ function Lib() {
 /* The list you're on, and how many shows it has (what the filters leave). */
 function libTitle(m) {
   const cur = m.tabs.find((t) => t.k === S.lib.tab);
-  if (m.cold || !cur) return ["On this PC", S.data.shows.length];
+  if (m.cold || !cur) return [`On ${here()}`, S.data.shows.length];
   return [cur.k === "ALL" ? "All shows" : cur.l, cur.side ? cur.n : libList(m).length];
 }
 /* The bar above the dock (phones, TODO 239): the list (its name joins once the
@@ -2831,7 +2847,7 @@ function libRail(m, sum, loading) {
     ${loading ? head(acct() + " lists") + `<div class="lghost" style="--i:${n++}" aria-hidden="true">${[58, 76, 88, 70].map((w) => `<i><b style="width:${w}px"></b><u></u></i>`).join("")}</div><div class="lload" style="--i:${n++}">${listLoad()}</div>` : ""}
     ${pl.length ? head("Yours") + pl.map(it).join("") + railPlRows(S.lib.tab === "PLAYLISTS", cur, () => n++) : ""}
     ${!m.cold && lists.some((t) => t.k === S.lib.tab) ? head("Filter") + `<div class="lflt" style="--i:${n++}">${filterCtl((t) => t[0].toUpperCase() + t.slice(1))}${gen}</div>` : ""}
-    ${head("On this PC")}${pc.map(it).join("")}<button class="lrescan" style="--i:${n++}" data-a="rescan" title="Look for new files and fetch missing metadata">${ico("refresh")}Rescan</button></aside>`;
+    ${head(`On ${here()}`)}${pc.map(it).join("")}<button class="lrescan" style="--i:${n++}" data-a="rescan" title="Look for new files and fetch missing metadata">${ico("refresh")}Rescan</button></aside>`;
 }
 /* Your playlists, under Playlists while its tab is open (Elias, 2026-11-12:
    "if I click on Playlists it should expand so I can click the playlists from
@@ -3789,7 +3805,7 @@ function frCm(id, x0, y0, targetEl = null) {
   return true;
 }
 
-function backLabel() { return S.showBack === "browse" ? "Browse" : S.showBack === "library" ? "Library" : S.showBack === "history" || S.showBack === "stats" ? "Journal" : S.showBack === "week" ? "Calendar" : "Home"; }
+function backLabel() { return S.showBack === "browse" ? "Browse" : S.showBack === "library" ? "Library" : S.showBack === "year" ? "Year in review" : S.showBack === "history" || S.showBack === "stats" ? "Journal" : S.showBack === "week" ? "Calendar" : "Home"; }
 
 /* A folder with no AniList match yet: its files, and the way to match it.
    Matched folders and online episodes open their franchise page (Fran),
@@ -3806,7 +3822,7 @@ function Det() {
   const flat = s.seasons.flatMap((x) => x.episodes), rw = S.data?.rewatches?.["sid:" + s.id] || null;
   const seaAll = sea && sea.episodes.length > 0 && sea.episodes.every((e) => slotSeen(s, e)), showAll = flat.length > 0 && flat.every((e) => slotSeen(s, e));
   const playing = isPlayingShow(s.id) ? `<span class="playing"><i class="led"></i>${S.data.now.loading ? "loading" : "playing"} · ${esc(S.data.now.label)}</span>` : "";
-  const facts = [s.path_label || s.path || s.title, `${epTotal(s)} episodes`, matched ? "AniList unreachable — showing the folder" : s.kept_local ? "on this PC only" : "not matched yet"];
+  const facts = [s.path_label || s.path || s.title, `${epTotal(s)} episodes`, matched ? "AniList unreachable — showing the folder" : s.kept_local ? `on ${here()} only` : "not matched yet"];
   return `<div class="sp2">${backBtn()}
   <div class="hero${s.poster ? " framed" : " bare"}"><div class="hl2">
     <div class="meta">${factLine(facts, e)}${playing}</div>
@@ -3900,7 +3916,7 @@ function entryHTML(f, pending) {
   /* Discovery (Decision 9): a show off the lists says so and offers the one-click add. */
   const off = !f.status && !pending ? `<p class="note offlist">Not on your list yet. <button class="btn pri" data-a="eadd">${ico("plus")}Add to Planning</button></p>` : "";
   const prog = f.local ? `<b class="flat">${fe ? fe.slots.filter((x) => x.watched).length + " / " + (fe.episodes || fe.slots.length) : show ? epWatched(show) + " / " + epTotal(show) : "—"}</b>` : stp("progress", f.progress ?? 0, "progress", media.episodes || "");
-  return `${off}${f.local ? '<p class="note">Saved on this PC only — goes to AniList when you connect.</p>' : ""}${pending ? `<p class="note">${swarn("Waiting to sync.")} Saved here; it goes to ${acct()} as soon as it answers.</p>` : ""}
+  return `${off}${f.local ? `<p class="note">Saved on ${here()} only — goes to AniList when you connect.</p>` : ""}${pending ? `<p class="note">${swarn("Waiting to sync.")} Saved here; it goes to ${acct()} as soon as it answers.</p>` : ""}
   <div class="ef"><span class="cap">status</span>${pills}</div>
   <div class="ef"><span class="cap">score${cur ? ` <b class="sv">${esc(f.score)}</b><small>/${max}</small>` : ""}</span>${score}</div>
   <div class="ef two"><div><span class="cap">progress</span>${prog}</div><div><span class="cap">rewatches</span>${stp("repeat", f.repeat ?? 0, "rewatches")}</div></div>
@@ -3917,7 +3933,7 @@ function entryStats(f, pending) {
   const total = f.media?.episodes || fe?.episodes || fe?.slots.length || (show ? epTotal(show) : 0);
   const got = Math.min(total || Infinity, rw ? rw.done.length : f.local || f.progress == null ? (fe ? fe.slots.filter((x) => x.watched).length : show ? epWatched(show) : 0) : f.progress);
   const since = f.completed_at ? "until " + f.completed_at : f.started_at ? "since " + f.started_at : "";
-  const where = pending ? '<span class="warn">waiting to sync</span>' : f.local ? "<span>on this PC</span>" : "";
+  const where = pending ? '<span class="warn">waiting to sync</span>' : f.local ? `<span>on ${here()}</span>` : "";
   const stWord = rw ? "rewatching" : statusLabel(f.status).toLowerCase();
   const bar = !total ? "" : total <= 40 && isTabletP() ? `<span class="ticks">${Array.from({ length: total }, (_, i) => `<i class="${i < got ? "s" : ""}" style="--i:${i}"></i>`).join("")}</span>`
     : `<span class="tline"><i style="width:${(100 * got / total).toFixed(1)}%"></i></span>`;
@@ -4194,6 +4210,7 @@ function loadJournal() {
     const more = r.state === "loading" || r.syncing || r.complete === false;
     if (more && jrTries++ < 40) setTimeout(() => { if (S.view === "history" || S.view === "stats") loadJournal(); }, 3000);
     else jrTries = 0;
+    if (!more) loadYearReview(null, true);
     if (S.view === "history" || S.view === "stats") render(true); else pagerStale();
   }, () => { jrBusy = false; }); // only the request: a drawing error should show, not hang on "Reading…"
 }
@@ -4317,20 +4334,278 @@ function Hist() {
     const tab = S.jTab === "stats" ? "stats" : "history";
     const chips = [[`${T.hours.toLocaleString()}<small>h</small>`, "watched"], [T.eps.toLocaleString(), "episodes"], [T.done, "completed"], [T.mean, "mean score"], [`${cur}<small>day${cur === 1 ? "" : "s"}</small>`, `streak · <em>best ${best}</em>`]]
       .map(([v, k], i) => `<div class="n" style="--i:${i}"><b class="v">${v}</b><span class="k">${k}</span></div>`).join("");
-    const hist = `<div class="jcard tl"><p class="jnote">Played on this PC</p><div class="tlg">${out || `<p class="empty">Nothing watched ${S.histRange === "all" ? "yet" : "in this range"} on this PC.</p>`}</div>
+    const hist = `<div class="jcard tl"><p class="jnote">Played on ${here()}</p><div class="tlg">${out || `<p class="empty">Nothing watched ${S.histRange === "all" ? "yet" : "in this range"} on ${here()}.</p>`}</div>
       ${hev.length > S.histMax ? `<div class="more"><button class="btn sm" data-a="histmore">Show earlier (${hev.length - S.histMax} left)</button></div>` : ""}</div>`;
     const at = tab === "stats" ? 1 : 0;
     return `<div class="jr2 phone" style="--p:${at}">${head}<div class="jchips">${chips}</div>
       <div class="jcard jweek"><div class="sh"><b>${esc(rl[0].toUpperCase() + rl.slice(1))}</b><span>${eps} episode${eps === 1 ? "" : "s"}</span></div>${jBars(bars, "days")}</div>
+      ${yirEntryCard()}
       <div class="jtabs"><span class="seg" role="tablist"><i class="jind"></i>${[["history", "History"], ["stats", "Stats"]].map(([k, l]) => `<button role="tab" class="${k === tab ? "on" : ""}" aria-selected="${k === tab}" data-a="jtab" data-v="${k}">${l}</button>`).join("")}</span></div>
       <div class="jpages"><div class="jtrack"><div class="jpane${at ? "" : " on"}" data-k="history">${hist}</div><div class="jpane${at ? " on" : ""}" data-k="stats">${most + genres + heat + st.main + st.side}</div></div></div></div>`;
   }
   return `<div class="jr2">${head}
     ${band}
-    <div class="jcols"><div class="jmain"><div class="jcard tl" style="--c:0"><div class="sh"><b>History</b><span>on this PC</span></div><div class="tlg">${out || `<p class="empty">Nothing watched ${S.histRange === "all" ? "yet" : "in this range"}.</p>`}</div>
+    <div class="jcols"><div class="jmain">${yirEntryCard()}<div class="jcard tl" style="--c:0"><div class="sh"><b>History</b><span>on ${here()}</span></div><div class="tlg">${out || `<p class="empty">Nothing watched ${S.histRange === "all" ? "yet" : "in this range"}.</p>`}</div>
       ${hev.length > S.histMax ? `<div class="more"><button class="btn sm" data-a="histmore">Show earlier (${hev.length - S.histMax} left)</button></div>` : ""}</div>
       ${st.main}</div>
       <div class="jside">${most}${genres}${heat}${st.side}</div></div></div>`;
+}
+
+/* ---------- Year in review (TODO 311, Decision 117 — Page B under Journal) ---------- */
+const YIR_MN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const YIR_FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+let yirBusy = false, yirIO = null;
+function loadYearReview(year = null, force = false) {
+  if (yirBusy && !year) return;
+  if (!force && !year && S.yir && Date.now() - S.yir.at < 120e3) return;
+  yirBusy = true;
+  const q = year ? `?year=${encodeURIComponent(year)}` : "";
+  api("/api/year-in-review" + q).then((r) => {
+    yirBusy = false;
+    if (!r) return;
+    S.yir = { ...r, at: Date.now() };
+    if (S.view === "year" || S.view === "history" || S.view === "stats") render(true); else pagerStale();
+  }, () => { yirBusy = false; });
+}
+function yirEntryCard() {
+  const y = S.yir;
+  if (!y || y.state !== "ready") return "";
+  const top1 = y.top?.[0] ? (y.media?.[y.top[0].id] || {}) : {};
+  const art = top1.banner || top1.poster || "";
+  return `<button class="yir-entry" data-a="yiropen" aria-label="Open Your ${esc(String(y.year))} in anime">${art ? `<span class="yir-eart" style="background-image:${esc(cssUrl(art))}"></span>` : ""}<b>YOUR ${esc(String(y.year))}</b><span>your year in anime</span><span class="yir-go" aria-hidden="true"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M6.2 3.3a1 1 0 0 1 1.4 0l4.2 4.2a1 1 0 0 1 0 1.4l-4.2 4.2a1 1 0 1 1-1.4-1.4L9.7 8 6.2 4.7a1 1 0 0 1 0-1.4Z"/></svg></span></button>`;
+}
+function yirDayName(iso) {
+  if (!iso) return "";
+  const [, mm, dd] = String(iso).split("-").map(Number);
+  if (!mm || !dd) return iso;
+  return `${dd} ${YIR_MN[mm - 1] || ""}`;
+}
+function yirCalm() {
+  const m = document.documentElement.dataset.motion;
+  return reduceMotion() || m === "off" || m === "calm";
+}
+function yirRoll(el, value, delay = 160) {
+  const s = Number(value).toLocaleString("en-US");
+  el.setAttribute("aria-label", s);
+  if (yirCalm()) { el.textContent = s; return; }
+  el.classList.add("yir-roll");
+  el.innerHTML = [...s].map((ch) => /\d/.test(ch)
+    ? `<span class="yir-dg"><span class="yir-dgs">${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<i>${n}</i>`).join("")}</span></span>`
+    : `<span class="yir-dgc">${ch}</span>`).join("");
+  const strips = [...el.querySelectorAll(".yir-dgs")];
+  const digits = [...s].filter((ch) => /\d/.test(ch));
+  strips.forEach((st) => { st.style.transition = "none"; st.style.transform = "translateY(0)"; });
+  const fit = () => el.querySelectorAll(".yir-dg").forEach((dg, i) => {
+    const m = document.createElement("span"); m.textContent = digits[i]; m.style.lineHeight = "1";
+    el.append(m); dg.style.width = m.getBoundingClientRect().width + "px"; m.remove();
+  });
+  fit();
+  el.offsetWidth;
+  strips.forEach((st, i) => {
+    st.style.transition = `transform ${780 + i * 100}ms cubic-bezier(.2,.8,.2,1) ${delay + i * 50}ms`;
+    st.style.transform = `translateY(${-digits[i] * 10}%)`;
+  });
+}
+function yirOpenAttrs(y, id) {
+  if (!id) return "";
+  const act = y.source === "local" ? "open" : "recopen";
+  return `data-a="${act}" data-v="${esc(String(id))}"`;
+}
+function YearReview() {
+  const y = S.yir;
+  const back = `<div class="yir-top"><button class="yir-back" data-a="go" data-v="history"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M10.7 3.3a1 1 0 0 1 0 1.4L7.4 8l3.3 3.3a1 1 0 1 1-1.4 1.4l-4-4a1 1 0 0 1 0-1.4l4-4a1 1 0 0 1 1.4 0Z"/></svg>Journal</button>${
+    (y?.available_years?.length > 1) ? `<div class="yir-years">${y.available_years.map((yr) => `<button class="${yr === y.year ? "on" : ""}" data-a="yiryear" data-v="${yr}">${yr}</button>`).join("")}</div>` : ""
+  }</div>`;
+  if (!y || y.state === "loading") return `<div class="yir-page">${back}<div class="jcard"><p class="empty"><i class="spin"></i> Building your year in anime…</p></div></div>`;
+  if (y.state !== "ready") return `<div class="yir-page">${back}<div class="jcard"><p class="empty">Nothing watched in ${esc(String(y.year || new Date().getFullYear()))} yet.</p></div></div>`;
+
+  const M = (id) => (id != null && y.media?.[String(id)]) || {};
+  const t1 = y.top?.[0] ? M(y.top[0].id) : {};
+  const sinceParts = [];
+  if (y.since) sinceParts.push(`since ${yirDayName(y.since)}`);
+  if (y.has_list_completions) sinceParts.push("includes shows marked Completed");
+  const since = sinceParts.length ? sinceParts.join(" · ") : "your year in anime";
+  const finGroups = y.finished_groups?.length ? y.finished_groups : (y.completed || []).map((id) => ({ id, count: 1 }));
+  const rwGroups = y.rewatched_groups?.length ? y.rewatched_groups : (y.rewatched || []).map((id) => ({ id, count: 1 }));
+  const posterIds = [...new Set([...(y.top || []).map((t) => t.id), ...rwGroups.map((g) => g.id), ...finGroups.map((g) => g.id)])].filter((id) => M(id).poster);
+  // The wall is the year's posters: each one lights up under the mouse and opens its show
+  // (mouse only: every show here is also in the sections below, for the keyboard).
+  const wallTiles = posterIds.length ? Array.from({ length: 48 }, (_, i) => { const id = posterIds[i % posterIds.length]; return `<button tabindex="-1" ${yirOpenAttrs(y, id)} style="background-image:${esc(cssUrl(M(id).poster))}"></button>`; }).join("") : "";
+  const heroArt = !wallTiles && (t1.banner || t1.poster) ? `<div class="yir-hero-art" style="background-image:${esc(cssUrl(t1.banner || t1.poster))}"></div>` : "";
+
+  // Most watched (#1 banner-backed feature + #2..#5 posters)
+  let topSec = "";
+  if (y.top?.length) {
+    const sea1 = y.top[0].seasons > 1 ? ` · ${y.top[0].seasons} seasons` : "";
+    const b1 = t1.banner || t1.poster || "";
+    const rest = y.top.slice(1).map((t, i) => {
+      const m = M(t.id), sea = t.seasons > 1 ? ` · ${t.seasons} seasons` : "";
+      return `<button class="yir-tcard" ${yirOpenAttrs(y, t.id)}><span class="p"${m.poster ? ` style="background-image:${esc(cssUrl(m.poster))}"` : ""}></span><span class="cap"><i>${i + 2}</i><span class="t">${esc(m.title || "")}</span><small>${t.episodes} ep${esc(sea)}</small></span></button>`;
+    }).join("");
+    topSec = `<section class="yir-sec yir-rise"><h2>Most watched</h2>
+      <div class="yir-topgrid">
+        <button class="yir-one" style="--c:${esc(t1.color || "#6b4b2f")}" ${yirOpenAttrs(y, y.top[0].id)}>
+          ${b1 ? `<span class="bg" style="background-image:${esc(cssUrl(b1))}"></span>` : ""}
+          ${t1.poster ? `<span class="p1" style="background-image:${esc(cssUrl(t1.poster))}"></span>` : ""}
+          <span class="info"><small>#1 of ${esc(String(y.year))}</small><b>${esc(t1.title || "")}</b><span>${y.top[0].episodes} episode${y.top[0].episodes === 1 ? "" : "s"}${esc(sea1)}</span></span>
+        </button>
+        ${rest}
+      </div></section>`;
+  }
+
+  // Month by month: shows finished per month (exact completion dates), or local episodes fallback
+  let monthsSec = "";
+  const finMode = y.months_mode !== "episodes";
+  const mVal = (m) => (finMode ? (m.shows || 0) : (m.episodes || 0));
+  if (y.busiest_month && mVal(y.busiest_month) > 0) {
+    const bm = y.busiest_month, best = mVal(bm);
+    const unit = finMode ? "show" : "episode";
+    monthsSec = `<section class="yir-sec yir-rise"><h2>${finMode ? "Shows finished by month" : "Month by month"} <small>${esc(YIR_FULL[bm.month - 1] || "")} was the busiest</small></h2>
+      <div class="yir-months">${(y.months || []).map((m, i) => {
+        const v = mVal(m), pm = m.top ? M(m.top) : {};
+        const h = v ? Math.max(14, (v / best) * 100) : 3;
+        // A month with a show is that show's poster: it opens the show, like every other poster here.
+        const tag = v && m.top ? "button" : "div";
+        return `<${tag} class="yir-mo${v ? "" : " yir-empty"}${m.month === bm.month ? " best" : ""}"${tag === "button" ? " " + yirOpenAttrs(y, m.top) : ""} title="${esc(YIR_FULL[m.month - 1] || "")}: ${v} ${unit}${v === 1 ? "" : "s"}${pm.title ? ` · ${esc(pm.title)}` : ""}">${v ? `<em>${v}</em>` : ""}<div class="yir-bar" style="height:${h}%;--d:${i * 45}ms;${pm.poster ? `background-image:${esc(cssUrl(pm.poster))}` : ""}"></div><span>${YIR_MN[m.month - 1]}</span></${tag}>`;
+      }).join("")}</div></section>`;
+  }
+
+  // Moments: one clear fact per card; activity log start noted once in section header
+  const momCards = [];
+  if (y.first?.id) {
+    const fm = M(y.first.id), art = fm.banner || fm.poster || "";
+    momCards.push(`<button class="yir-mom" ${yirOpenAttrs(y, y.first.id)}>${art ? `<span class="a" style="background-image:${esc(cssUrl(art))}"></span>` : ""}<span class="k">first anime · ${esc(yirDayName(y.first.date))}</span><strong class="title">${esc(fm.title || "")}</strong></button>`);
+  }
+  if (y.big_day?.episodes) {
+    const bd = y.big_day, bdm = M(bd.top), art = bdm.banner || bdm.poster || t1.banner || "";
+    momCards.push(`<button class="yir-mom" ${yirOpenAttrs(y, bd.top)}>${art ? `<span class="a" style="background-image:${esc(cssUrl(art))}"></span>` : ""}<span class="k">biggest day · ${esc(yirDayName(bd.date))}</span><b data-yroll="${bd.episodes}">${bd.episodes}</b><span class="sub">episode${bd.episodes === 1 ? "" : "s"}${bdm.title ? `, mostly ${esc(bdm.title)}` : ""}</span></button>`);
+  }
+  if (y.streak > 0) {
+    const sm = y.top?.[2] ? M(y.top[2].id) : t1, art = sm.banner || sm.poster || "";
+    momCards.push(`<div class="yir-mom">${art ? `<span class="a" style="background-image:${esc(cssUrl(art))}"></span>` : ""}<span class="k">best run</span><b data-yroll="${y.streak}">${y.streak}</b><span class="sub">day${y.streak === 1 ? "" : "s"} in a row</span></div>`);
+  }
+  if (y.days > 0) {
+    const dm = y.top?.[3] ? M(y.top[3].id) : (y.top?.[1] ? M(y.top[1].id) : t1), art = dm.banner || dm.poster || "";
+    momCards.push(`<div class="yir-mom">${art ? `<span class="a" style="background-image:${esc(cssUrl(art))}"></span>` : ""}<span class="k">days with anime</span><b data-yroll="${y.days}">${y.days}</b><span class="sub">active day${y.days === 1 ? "" : "s"}</span></div>`);
+  }
+  const momNote = y.activity_since ? ` <small>activity log since ${esc(yirDayName(y.activity_since))}</small>` : "";
+  const momSec = momCards.length ? `<section class="yir-sec yir-rise"><h2>Moments${momNote}</h2><div class="yir-moments n${momCards.length}">${momCards.join("")}</div></section>` : "";
+
+  const wallCard = (g, unit) => {
+    const m = M(g.id);
+    const seenP = new Set();
+    const items = (g.items?.length ? g.items : [g.id]).filter((id) => {
+      const p = M(id).poster;
+      if (!p || seenP.has(p)) return false;
+      seenP.add(p);
+      return true;
+    });
+    if (items.length >= 2) {
+      return `<div class="yir-fcard" data-n="${items.length}" style="--n:${items.length};--c:${esc(m.color || "#556")}">
+        <div class="yir-fwrap"><div class="yir-fposters">${items.map((id) => {
+          const pm = M(id);
+          return `<button class="yir-fp" ${yirOpenAttrs(y, id)} title="${esc(pm.title || "")}" aria-label="${esc(pm.title || "")}"><span style="background-image:${esc(cssUrl(pm.poster))}"></span></button>`;
+        }).join("")}</div></div>
+        <button class="yir-fmeta" ${yirOpenAttrs(y, g.id)}><span class="t">${esc(m.title || "")}</span><small>${g.count} ${unit}</small></button>
+      </div>`;
+    }
+    return `<button class="yir-wcard" ${yirOpenAttrs(y, g.id)}><span class="p"${m.poster ? ` style="background-image:${esc(cssUrl(m.poster))}"` : ""}></span><span class="t">${esc(m.title || "")}</span>${g.count > 1 ? `<small class="sub">${g.count} ${unit}</small>` : ""}</button>`;
+  };
+
+  // Rewatched (grouped by franchise)
+  let rwSec = "";
+  if (rwGroups.length) {
+    const rwSub = y.rewatch_episodes ? `${rwGroups.length} anime · ${y.rewatch_episodes} episode${y.rewatch_episodes === 1 ? "" : "s"}` : `${rwGroups.length} anime`;
+    rwSec = `<section class="yir-sec yir-rise"><h2>Rewatched <small>${esc(rwSub)}</small></h2>
+      <div class="yir-wall">${rwGroups.map((g) => wallCard(g, "seasons")).join("")}</div></section>`;
+  }
+
+  // Genres
+  const genSec = y.genres?.length ? `<section class="yir-sec yir-rise"><h2>What you kept coming back to</h2>
+    <div class="yir-genres">${y.genres.slice(0, 5).map(([g, n]) => `<button data-a="brgenre" data-v="${esc(g)}">${esc(g)}<small>${n}</small></button>`).join("")}</div></section>` : "";
+
+  // Finished wall (grouped by franchise, full list at the end of the page)
+  let finSec = "";
+  if (finGroups.length) {
+    const finLabel = finGroups.length !== y.finished_count
+      ? `${finGroups.length} anime · ${y.finished_count} entries`
+      : `${y.finished_count} show${y.finished_count === 1 ? "" : "s"}`;
+    finSec = `<section class="yir-sec yir-rise"><h2>Finished <small>${esc(finLabel)}</small></h2>
+      <div class="yir-wall">${finGroups.map((g) => wallCard(g, "entries")).join("")}</div></section>`;
+  }
+
+  return `<div class="yir-page">${back}
+    <div class="yir-hero">
+      ${wallTiles ? `<div class="yir-hero-wall" aria-hidden="true">${wallTiles}</div>` : heroArt}
+      <div class="yir-hero-t">
+        <p class="k">${esc(since)}</p>
+        <h1>${esc(String(y.year))}</h1>
+        <div class="yir-nums">
+          <div><b data-yroll="${y.episodes}">${y.episodes.toLocaleString("en-US")}</b><span>episodes</span></div>
+          <div><b data-yroll="${y.shows}">${y.shows}</b><span>shows</span></div>
+          <div><b data-yroll="${y.finished_count}">${y.finished_count}</b><span>finished</span></div>
+          ${y.hours ? `<div><b data-yroll="${y.hours}">${y.hours.toLocaleString("en-US")}</b><span>${y.source === "local" ? "hours" : "hours, AniList's way"}</span></div>` : ""}
+        </div>
+      </div>
+    </div>
+    ${topSec}${monthsSec}${momSec}${rwSec}${genSec}${finSec}
+  </div>`;
+}
+function yirFitWall() {
+  const page = $("#app .yir-page");
+  if (!page) return;
+  for (const wall of page.querySelectorAll(".yir-wall")) {
+    const cols = Math.max(1, getComputedStyle(wall).gridTemplateColumns.split(" ").filter(Boolean).length);
+    for (const c of wall.querySelectorAll(".yir-fcard")) {
+      const n = +c.dataset.n || 2;
+      const overflow = n > cols;
+      c.style.gridColumn = n >= cols ? "1 / -1" : "span " + n;
+      c.style.setProperty("--vis", String(Math.min(n, cols)));
+      c.classList.toggle("yir-scroll", overflow);
+      const wrap = c.querySelector(".yir-fwrap"), st = c.querySelector(".yir-fposters");
+      if (wrap && st) {
+        const sync = () => wrap.classList.toggle("end", !overflow || st.scrollLeft + st.clientWidth >= st.scrollWidth - 6);
+        sync();
+        if (!st._yirBound) {
+          st._yirBound = true;
+          st.addEventListener("scroll", () => {
+            const ov = c.classList.contains("yir-scroll");
+            wrap.classList.toggle("end", !ov || st.scrollLeft + st.clientWidth >= st.scrollWidth - 6);
+          }, { passive: true });
+          st.addEventListener("wheel", (e) => {
+            if (!c.classList.contains("yir-scroll")) return;
+            if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+            const atEnd = st.scrollLeft + st.clientWidth >= st.scrollWidth - 2;
+            const atStart = st.scrollLeft <= 0;
+            if ((e.deltaY > 0 && !atEnd) || (e.deltaY < 0 && !atStart)) {
+              e.preventDefault();
+              st.scrollLeft += e.deltaY;
+            }
+          }, { passive: false });
+        }
+      }
+    }
+  }
+}
+addEventListener("resize", () => { if (S.view === "year") yirFitWall(); });
+function yirMount(fresh) {
+  yirIO?.disconnect(); yirIO = null;
+  const page = $("#app .yir-page");
+  if (!page) return;
+  yirFitWall();
+  const calm = yirCalm();
+  if (fresh && !calm) page.querySelectorAll(".yir-hero [data-yroll]").forEach((el, i) => yirRoll(el, +el.dataset.yroll, 140 + i * 90));
+  const secs = [...page.querySelectorAll(".yir-rise")];
+  if (calm || !("IntersectionObserver" in window)) { secs.forEach((s) => s.classList.add("in")); return; }
+  yirIO = new IntersectionObserver((es) => {
+    for (const e of es) {
+      if (!e.isIntersecting) continue;
+      e.target.classList.add("in");
+      e.target.querySelectorAll("[data-yroll]").forEach((r) => yirRoll(r, +r.dataset.yroll, 140));
+      yirIO.unobserve(e.target);
+    }
+  }, { threshold: 0.12 });
+  secs.forEach((s) => yirIO.observe(s));
 }
 
 /* The Journal's big numbers count up as the page opens (Decision 38's count-ups),
@@ -4434,7 +4709,7 @@ function Stats(embed, sideC = 0.5) {
   /* c: the card's place in the Journal's opening wave (main column under History, side column after Hist's cards) */
   const card = (cls, head, body, c) => `<div class="jcard${cls ? " " + cls : ""}" style="--c:${c}"><div class="sh">${head}</div>${body}</div>`;
   return {
-    main: note + `<div class="jpair">${card("", `<b>Episodes per month</b><span>${aniMode() ? "from " + acct() : "on this PC"}</span>`, jBars(months.map(([l, v], i) => [l, v, i === months.length - 1]), "full vals", (v) => (v ? String(v) : "")), 1)}`
+    main: note + `<div class="jpair">${card("", `<b>Episodes per month</b><span>${aniMode() ? "from " + acct() : "on " + here()}</span>`, jBars(months.map(([l, v], i) => [l, v, i === months.length - 1]), "full vals", (v) => (v ? String(v) : "")), 1)}`
       + `${card("", "<b>Release years</b>", yItems.length ? jBars(yItems.map(([l, v]) => [l, v, +l === curY]), "full") : '<p class="empty">No year data yet.</p>', 1.5)}</div>`
       + `<div class="jpair">${card("", `<b>Scores you give</b>${scored.length ? `<span>mean ${mean}</span>` : ""}`, scored.length ? jBars(dist.map(([l, v]) => [l, v, false]), "full") : '<p class="empty">No scores yet.</p>', 2)}`
       + `${card("gen", "<b>Formats</b>", fmts2.length ? jRows(fmts2) : '<p class="empty">No data yet.</p>', 2.5)}</div>`,
@@ -4548,6 +4823,7 @@ function setSections(s) {
     privacy: privacyGroup(s),
     anilist: accountGroup(ani) + `<div class="group adv2${off ? " dis" : ""}"><h3>While you watch</h3>${off ? '<p class="sub">Connect an account to use these.</p>' : ""}
     ${srow("Send watched episodes", `Sends your highest watched episode to ${acct()}.`, onoff("auto_progress_sync", "Send watched episodes", s.auto_progress_sync, off))}
+    ${srow("Catch up watched episodes", `Marks episodes watched here when ${acct()} is ahead.`, onoff("auto_catch_up", "Catch up watched episodes", s.auto_catch_up !== false, off))}
     ${srow("Add shows automatically", "A first watch of a matched show adds it to Watching.", onoff("auto_add_watch", "Add shows automatically", s.auto_add_watch, off))}</div>`,
     phone: s.android ? syncGroup() : s.phone ? "" : phoneGroup(),
     data: s.android ? g("Updates", updateRows(s)) + g("About", srow("Data folder", `<code>${esc(s.data_dir)}</code>`, ""))
@@ -4596,6 +4872,7 @@ function accountGroup(ani) {
   return `<div class="group"><h3>Account</h3><p class="sub">${use ? "Show info, art and airing times come from AniList either way." : `Not connected. Everything runs on what you watch on this ${S.settings?.android ? "phone" : "PC"}.`}</p>
     ${row("AniList", al, "ani", use === "anilist")}${row("MyAnimeList", ml, "mal", use === "mal")}
     ${both ? srow("Lists from", "Your library's sections, and where watched episodes and scores go.", pick("Lists from", "acctuse", null, [["anilist", "AniList"], ["mal", "MyAnimeList"]], use)) : ""}
+    ${use && ani.connected ? srow("Refresh lists", S.alRefreshing || S.lists?.loading ? `Fetching your ${acct()} lists…` : S.lists?.stamp ? `Updated ${syncAgo(new Date(S.lists.stamp * 1000).toISOString().replace("T", " ").slice(0, 19))}.` : `Fetch your latest ${acct()} progress now.`, pkdo(`<button class="btn" data-a="alrefresh"${S.alRefreshing || S.lists?.loading ? " disabled" : ""}>${S.alRefreshing || S.lists?.loading ? "Refreshing…" : "Refresh"}</button>`)) : ""}
     ${use && ani.connected ? srow(`Compare with ${acct()}`, "The check you get when connecting, any time.", pkdo(`<button class="btn" data-a="reccheck">Compare</button>`)) : ""}</div>
   `;
 }
@@ -4618,6 +4895,7 @@ function setResults(s, tabs) {
   let html = "";
   for (const [k, label] of tabs) {
     box.innerHTML = sec[k] || "";
+    box.querySelectorAll(".srow").forEach((r, i) => { r.dataset.si = i; }); // its place in the section, for the jump
     for (const g of [...box.querySelectorAll(".group")]) {
       const h = g.querySelector("h3"), name = h?.textContent || "", rows = [...g.querySelectorAll(".srow")];
       if (setHit(words, `${label} ${name} ${setWords(name)}`)) {
@@ -4647,6 +4925,7 @@ function setResults(s, tabs) {
           }
         });
       } else if (!setHit(words, g.textContent)) { g.remove(); continue; }
+      g.querySelectorAll(".srow").forEach((r) => r.insertAdjacentHTML("beforeend", `<button class="sjump" data-a="setjump" data-v="${k}" data-i="${r.dataset.si}" aria-label="Show in ${esc(label)}" title="Show in ${esc(label)}">${ico("arrowr")}</button>`));
       if (h && name !== label) h.innerHTML = `<small>${esc(label)}</small>${esc(name)}`;
       else if (h) h.textContent = label;
     }
@@ -4688,7 +4967,7 @@ function settPage() {
   }
   /* Settings (Decision 38, regrouped in 61): one section at a time; every setting can be found from the box on top. */
   const tabs = SET_TABS.filter(([k]) => k !== "phone" || !s.phone || s.android) // a paired phone can't change the remote (Decision 43)
-    .map((t) => s.android && t[0] === "phone" ? ["phone", "PC sync", t[2]] : t); // the app syncs with a PC there (Decision 91)
+    .map((t) => s.android && t[0] === "phone" ? ["phone", "PC sync", t[2]] : t[2] === "PC" && s.android ? [t[0], t[1], "This phone"] : t); // the app syncs with a PC there (Decision 91); its System group is the phone
   if (isPhone() && !S.setOpen) return settingsList(tabs, s);
   const tab = tabs.some(([k]) => k === S.setTab) ? S.setTab : tabs[0][0], find = !!S.setQ.trim();
   let n = 1; // the side list's entrance order
@@ -4783,7 +5062,7 @@ function fontRows(s) {
   const body = row("text", "Text font", "Everything you read.")
     + row("title", "Title font", "Show names and big headings.")
     + row("num", "Numbers", "The digits in text. Big numbers use the title font.")
-    + (add || list ? srow("Your fonts", mine.length ? "Added fonts show up in every font list." : "Use any font that's on this PC.", mine.length ? `<span class="fmine">${list}${add}</span>` : pkdo(add), mine.length ? "wide" : "") : "");
+    + (add || list ? srow("Your fonts", mine.length ? "Added fonts show up in every font list." : "Use any font that's on the PC.", mine.length ? `<span class="fmine">${list}${add}</span>` : pkdo(add), mine.length ? "wide" : "") : "");
   const count = add || list ? 4 : 3;
   const tF = fontGet("text"), hF = fontGet("title"), nF = fontGet("num");
   const allDef = tF === "default" && hF === "default" && nF === "default";
@@ -5539,7 +5818,7 @@ function phoneGroup() {
   const code = r.code, mins = code ? Math.max(1, Math.ceil(code.left / 60)) : 0;
   if (code && !phoneGroup.t) phoneGroup.t = setTimeout(phoneWatch, 3000);
   const pair = !r.on ? "" : r.error ? srow(`Pair a phone${swarn("Not reachable")}`, esc(r.error), "")
-    : !r.address ? srow("Pair a phone", "This PC isn't on a network right now.", "")
+    : !r.address ? srow("Pair a phone", "The PC isn't on a network right now.", "")
     : code ? `<div class="pairbox"><div class="qr" aria-label="QR code with the pairing link">${code.qr}</div><div class="pairtxt"><b>Scan this with the phone's camera</b>
         <p>Or open <code>${esc(r.address)}</code> on the phone and type</p><p class="pcode mono">${esc(code.code.replace(/(\d{3})(\d{3})/, "$1 $2"))}</p>
         <p class="sub">Works for ${mins} more minute${mins === 1 ? "" : "s"}, for one phone. On Android it can open the Anime Hub app instead.</p><button class="btn" data-a="rmtcode">New code</button></div></div>`
@@ -5548,14 +5827,14 @@ function phoneGroup() {
      Linux: the command to open the port; Windows: one button (UAC). */
   const fw = r.firewall;
   const fwRow = !fw ? "" : fw.can_fix
-    ? srow(`Firewall${swarn("Blocks phones")}`, `${esc(fw.name)} stops phones from reaching this PC. Windows asks once to allow them.`, pkdo(`<button class="btn pri" data-a="rmtfw"${S.fwBusy ? " disabled" : ""}>${S.fwBusy ? "Waiting for Windows…" : "Allow phones"}</button>`))
-    : srow(`Firewall${swarn(fw.blocks ? "Blocks phones" : "May block phones")}`, `${fw.blocks ? `${esc(fw.name)} stops phones from reaching this PC. Run this in a terminal:` : `${esc(fw.name)} is on and its rules aren't readable. If the phone can't connect, run this in a terminal:`}<code class="cmd">${esc(fw.fix)}</code>`, pkdo(`<button class="btn pri" data-a="copy" data-v="${esc(fw.fix)}">Copy command</button>`));
+    ? srow(`Firewall${swarn("Blocks phones")}`, `${esc(fw.name)} stops phones from reaching the PC. Windows asks once to allow them.`, pkdo(`<button class="btn pri" data-a="rmtfw"${S.fwBusy ? " disabled" : ""}>${S.fwBusy ? "Waiting for Windows…" : "Allow phones"}</button>`))
+    : srow(`Firewall${swarn(fw.blocks ? "Blocks phones" : "May block phones")}`, `${fw.blocks ? `${esc(fw.name)} stops phones from reaching the PC. Run this in a terminal:` : `${esc(fw.name)} is on and its rules aren't readable. If the phone can't connect, run this in a terminal:`}<code class="cmd">${esc(fw.fix)}</code>`, pkdo(`<button class="btn pri" data-a="copy" data-v="${esc(fw.fix)}">Copy command</button>`));
   const vpnRow = code && r.vpn && !fw ? srow("Phone can't connect?", `A VPN is on (${esc(r.vpn)}). Allow LAN connections in its settings, or turn it off while pairing.`, "") : "";
   const devs = r.devices.length ? r.devices.map((d) => srow(esc(d.name), `Paired ${esc(when(d.created))} · last used ${esc(when(d.last_seen))}`, pkdo(`<button class="btn" data-a="rmtdel" data-v="${d.id}">Remove</button>`))).join("")
     : r.on ? '<p class="sub">No phones paired yet.</p>' : "";
   return `<div class="group"><h3>Phone remote</h3>
     ${srow("Phone remote", "Control playback from the phone's browser, or sync with the Anime Hub Android app.", pick("Phone remote", "rmton", null, [["on", "On"], ["off", "Off"]], r.on ? "on" : "off"))}
-    ${pair}${fwRow}${vpnRow}${r.on ? srow("Keep the PC playing", "Off: playing an episode on the phone stops mpv here. On: both play at once.", onoff("phone_play_both", "Keep the PC playing", S.settings?.phone_play_both)) : ""}${S.settings?.background_ok ? srow("When the window closes", "Keep running and Start at login are in System.", "") : ""}</div>${r.on || r.devices.length ? `<div class="group"><h3>Paired phones</h3>${devs}</div>` : ""}`;
+    ${pair}${fwRow}${vpnRow}${r.on ? srow("Keep the PC playing", "Off: playing an episode on the phone stops mpv here. On: both play at once.", onoff("phone_play_both", "Keep the PC playing", S.settings?.phone_play_both)) : ""}${S.settings?.background_ok ? (S.settings.keep_running || S.settings.start_at_login ? srow("When the window closes", "The server stays running so your phone can sync while this window is closed.", pkdo(dotTxt("On in System", "ok"))) : srow("When the window closes", "Turn on Keep running or Start at login in System so your phone can still sync when this window is closed.", pkdo('<button class="btn" data-a="setgo" data-v="Keep running after closing" data-t="data">System settings</button>'))) : ""}</div>${r.on || r.devices.length ? `<div class="group"><h3>Paired phones</h3>${devs}</div>` : ""}`;
 }
 /* Settings → PC sync in the Android app (Decision 91): pair once with the
    PC's phone remote (address + code), then the two keep watched episodes,
@@ -5574,6 +5853,7 @@ function syncGroup() {
   return `<div class="group"><h3>Sync with your PC</h3>
     ${srow(esc(p.pc || "Your PC"), "", pkdo('<button class="btn" data-a="peerforget">Unpair</button>'))}
     ${srow("Sync data", syncOn ? "Watching, playlists and list edits stay the same on both." : "Paired for PC controls, playback and downloads only.", pick("Sync data", "peersync", null, [["on", "On"], ["off", "Off"]], syncOn ? "on" : "off", { off: !!S.peerBusy }))}
+    ${syncOn ? srow("Background sync on Wi-Fi", "Syncs quietly every ~15 minutes on Wi-Fi while the app is closed. On phones that sleep apps, allow unrestricted battery for Anime Hub.", onoff("peer_bg_sync", "Background sync on Wi-Fi", S.settings?.peer_bg_sync !== false, !!S.peerBusy)) : ""}
     ${syncOn ? srow(`Sync${err ? swarn(p.vpn_blocked ? "VPN" : "Waiting") : ""}`, esc(err ? `${err} ${last}` : last), pkdo(`<button class="btn" data-a="peernow"${S.peerBusy || p.running ? " disabled" : ""}>${S.peerBusy || p.running ? "Syncing…" : "Sync now"}</button>`)) : ""}</div>`;
 }
 /* The PC's QR page, "Open in the app": the app hands over the address and
@@ -5587,7 +5867,7 @@ window.hubPairLink = (a, c) => {
   api("/api/peer").then((x) => {
     S.peer = x;
     if (S.view === "settings") render(true);
-    toast(x.paired ? "Already paired with a PC. Unpair first to switch." : "Tap Pair to sync with this PC.");
+    toast(x.paired ? "Already paired with a PC. Unpair first to switch." : "Tap Pair to sync with the PC.");
   }).catch(() => {});
 };
 async function peerDo(body, done) {
@@ -5870,7 +6150,7 @@ async function loadSettings() {
 }
 
 /* ---------- nav, search, downloads ---------- */
-const VIEWS = ["home", "library", "browse", "history", "stats", "settings", "week"];
+const VIEWS = ["home", "library", "browse", "history", "stats", "year", "settings", "week"];
 /* One list for library and AniList hits: ranked by how well the title
    matches, library first on ties; an AniList hit that is a library show
    shows once, as the library show. AniList results follow the typing
@@ -5891,8 +6171,8 @@ const SETTINGS_INDEX = [
   ["Library folder", "library", "folder path library directory browse rescan scan"], ["Extra folders", "library", "extra second another folder drive library add"], ["Rescan", "library", "rescan scan refresh metadata"], ["Show episode lengths", "library", "episode length duration minutes runtime ffprobe measure", "measure_lengths"],
   ["Hide spoilers", "library", "spoiler spoilers hide blur unwatched episode title picture", "hide_spoilers"], ["Sharper banners", "library", "upscayl upscale banner sharper quality gpu", "upscale_banners"], ["Banner look", "library", "upscayl upscale banner natural digital art tta model"], ["Playlist stacks", "library", "playlist stack hover fan wide cascade peek open cards"],
   ["VPN in the status line", "privacy", "vpn status icon", "vpn_icon"], ["Online episodes and downloads", "privacy", "vpn warn ask without streaming privacy", "vpn_warn"], ["AniSkip", "privacy", "aniskip vpn warn ask privacy", "aniskip_vpn_warn"], ["Update checks", "privacy", "update updates vpn github ip only", "update_vpn_only"],
-  ["AniList", "anilist", "anilist account connect token login disconnect"], ["MyAnimeList", "anilist", "myanimelist mal account connect login disconnect"], ["Send watched episodes", "anilist", "anilist progress sync track episodes", "auto_progress_sync"], ["Add shows automatically", "anilist", "anilist add automatically watching", "auto_add_watch"],
-  ["Phone remote", "phone", "phone remote mobile wifi pair qr android iphone ios control"], ["Sync with your PC", "phone", "sync pc computer desktop pair transfer watched history playlists"], ["Keep the PC playing", "phone", "phone play both pc mpv stop", "phone_play_both"],
+  ["AniList", "anilist", "anilist account connect token login disconnect"], ["MyAnimeList", "anilist", "myanimelist mal account connect login disconnect"], ["Refresh lists", "anilist", "anilist mal refresh lists sync update progress now"], ["Send watched episodes", "anilist", "anilist progress sync track episodes", "auto_progress_sync"], ["Catch up watched episodes", "anilist", "anilist mal catch up sync watched episodes automatically", "auto_catch_up"], ["Add shows automatically", "anilist", "anilist add automatically watching", "auto_add_watch"],
+  ["Phone remote", "phone", "phone remote mobile wifi pair qr android iphone ios control"], ["Sync with your PC", "phone", "sync pc computer desktop pair transfer watched history playlists"], ["Background sync on Wi-Fi", "phone", "background sync wifi android closed job periodic pc", "peer_bg_sync"], ["Keep the PC playing", "phone", "phone play both pc mpv stop", "phone_play_both"],
   ["Tell me about new versions", "data", "update updates version new release github", "update_check"], ["Updates from", "data", "update channel stable unstable beta nightly build"], ["Keep running after closing", "data", "keep running background server close phone tray", "keep_running"], ["Start at login", "data", "start login boot autostart server phone", "start_at_login"],
   ["mpv", "data", "mpv ani-cli upscayl tools player detected"], ["Config file", "data", "config file data folder server port"], ["Keys", "data", "keys keyboard shortcuts hotkeys"], ["First-run tour", "data", "tour setup welcome"],
 ];
@@ -5927,10 +6207,12 @@ function aniBanner(s = S.settings) {
   return `<div class="ani-bar" role="status"><i class="dot warn" aria-hidden="true"></i><span class="ab-tx"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${btn}<button class="ab-x" data-a="anidismiss" aria-label="Dismiss">${ico("close")}</button></div>`;
 }
 /* Ten plain sections (Decision 73, like GNOME's Settings): one or two words you'd look for. */
-const SET_TABS = [["player", "Player", "Watching"], ["subs", "Subtitles", "Watching"], ["skipping", "Skipping", "Watching"], ["online", "Online", "Watching"], ["appearance", "Appearance", "Your hub"], ["library", "Library", "Your hub"], ["privacy", "Privacy & VPN", "Accounts"], ["anilist", "Account", "Accounts"], ["phone", "Phone", "Accounts"], ["data", "System", "This PC"]];
+const SET_TABS = [["player", "Player", "Watching"], ["subs", "Subtitles", "Watching"], ["skipping", "Skipping", "Watching"], ["online", "Online", "Watching"], ["appearance", "Appearance", "Your hub"], ["library", "Library", "Your hub"], ["privacy", "Privacy & VPN", "Accounts"], ["anilist", "Account", "Accounts"], ["phone", "Phone", "Accounts"], ["data", "System", "PC"]];
 const COMMANDS = [
   ["Go to Home", "home start", () => nav("home"), "1"], ["Go to Library", "library shows", () => nav("library"), "2"], ["Go to Journal", "journal history stats", () => nav("history"), "3"], ["Go to Calendar", "calendar airing schedule week", () => nav("week"), "4"],
+  ["Year in review", "year in review wrapped recap", () => { nav("year"); loadYearReview(); }],
   ["Open settings", "settings preferences options", () => nav("settings"), ","], ["Rescan library", "rescan scan refresh", () => { api("/api/refresh", {}).catch(() => {}); toast("Rescanning + fetching metadata…"); setTimeout(reload, 2500); }, ""],
+  ["Refresh account lists", "refresh sync anilist mal lists catch up", () => A.alrefresh(), ""],
   ["Show downloads", "downloads queue", () => { S.menu = "dl"; paintNav(); }, ""], ["Show keys", "keys keyboard shortcuts", () => { S.menu = "keys"; paintNav(); }, "?"],
 ];
 /* One typo still finds it (TODO 175). typoEdits: fewest letter changes (a
@@ -6571,7 +6853,7 @@ function keysHere() {
   if (S.view === "settings" && $("#setq")) return [["Search settings", ["/"]]];
   return [];
 }
-const VIEW_NAME = { home: "Home", library: "Library", history: "Journal", stats: "Journal", week: "Calendar", settings: "Settings" };
+const VIEW_NAME = { home: "Home", library: "Library", history: "Journal", stats: "Journal", year: "Year in review", week: "Calendar", settings: "Settings" };
 function keysPlayer() {
   const m = S.settings?.mpv;
   if (!m) return `<section class="kg"><h3>in the player</h3><p class="kn">Loading your player keys…</p></section>`;
@@ -6624,7 +6906,7 @@ function paintSr() {
 }
 function paintNav() {
   paintTabbar(); paintSide(); paintTop();
-  const cur = S.view === "show" || S.view === "fr" ? (S.showBack === "browse" ? "browse" : "library") : S.view === "stats" ? "history" : S.view;
+  const cur = S.view === "show" || S.view === "fr" ? (S.showBack === "browse" ? "browse" : S.showBack === "year" || S.showBack === "history" || S.showBack === "stats" ? "history" : "library") : S.view === "stats" || S.view === "year" ? "history" : S.view;
   const links = $("#links");
   links.innerHTML = TABS.map(([k, n]) => `<button class="link ${cur === k ? "on" : ""}" ${cur === k ? 'aria-current="page"' : ""} data-a="go" data-v="${k}">${n}</button>`).join(""); // no key hints in the top bar (TODO 236); 1–4 still work, "keys ?" lists them
   glide(links);
@@ -6645,8 +6927,8 @@ function paintNav() {
   /* The status line (Decision 38): playing · next source · downloads · VPN · AniList sync · on the right: new version · keys. */
   const html = `${now ? `<button class="st np" ${ctx ? `data-a="open" data-v="${esc(ctx.s.id)}"` : ""}><i class="led"></i><span class="npt">playing <b>${esc(now.show)} · ${esc(now.label)}</b></span><span class="pc">${now.loading ? "loading" : "@P@%"}</span></button>${nextChip(now)}` : ""}
     <div class="rel"><button class="st dlb${dlN ? " on" : ""}" aria-label="Downloads" aria-expanded="${S.menu === "dl"}" data-a="menu" data-v="dl"><span class="dli">${ico("download")}<i style="width:@DW@%"></i></span><span>${dlN ? `<b>${dlN}</b>${dv.lead?.status === "running" ? ` · <span class="dpc">@DN@</span>%` : ""}` : "downloads"}</span></button>${S.menu === "dl" ? dlPop() : ""}</div>
-    ${vpnChip()}
-    ${S.outbox ? `<div class="rel"><button class="st sync warn" aria-expanded="${S.menu === "ob"}" data-a="obox">${ico("refresh")}${S.outbox} change${S.outbox === 1 ? "" : "s"} waiting to sync</button>${S.menu === "ob" ? obPop() : ""}</div>` : S.ani?.connected ? `<span class="st">${isMal() ? "mal" : "anilist"} synced</span>` : ""}
+    ${vpnChip()}${workChip()}
+    ${S.outbox ? `<div class="rel"><button class="st sync warn" aria-expanded="${S.menu === "ob"}" data-a="obox">${ico("refresh")}${S.outbox} change${S.outbox === 1 ? "" : "s"} waiting to sync</button>${S.menu === "ob" ? obPop() : ""}</div>` : S.ani?.connected && !S.lists?.loading ? `<span class="st">${isMal() ? "mal" : "anilist"} synced</span>` : ""}
     ${aniUpChip()}${upChip()}<div class="rel rgt"><button class="st" aria-expanded="${S.menu === "keys"}" data-a="menu" data-v="keys">keys <kbd class="kb">?</kbd></button></div>`;
   paintKeys();
   if (html === nrLast || (S.menu === "dl" && Date.now() < dlHold)) {
@@ -6703,7 +6985,7 @@ function paintTabbar() {
   const el = $("#tabbar");
   if (!el) return;
   if (!isPhone()) { if (el.firstChild) el.innerHTML = ""; return; }
-  const cur = S.view === "show" || S.view === "fr" ? (S.showBack === "browse" ? "browse" : "library") : S.view === "stats" ? "history" : S.view;
+  const cur = S.view === "show" || S.view === "fr" ? (S.showBack === "browse" ? "browse" : S.showBack === "year" || S.showBack === "history" || S.showBack === "stats" ? "history" : "library") : S.view === "stats" || S.view === "year" ? "history" : S.view;
   /* Phone polish (TODO 177, Elias picked A): one glass dock, search inside the
      pill so it sits centred; the bars above it are their own pills (TODO 239).
      Icons only, no names (Elias, TODO 236). */
@@ -6785,6 +7067,7 @@ function HomePhone() {
   const recs = recsFor();
   body += plHomeHTML(); // pinned playlists (Decision 64)
   if (recs.length) body += `<section class="hsec"><div class="sh"><h2>Recommended for you</h2><span class="fill"></span><button class="btn sm disc" data-a="deck" data-v="recs">${ico("up")}Discover</button></div><div class="strip hstrip recs">${recs.map(recCard).join("")}</div></section>`;
+  else if (recsWaiting()) body += recsGhost();
   else if (fresh.length) body += `<section class="hsec"><div class="sh"><h2>Ready to start</h2><span class="fill"></span><button class="link-btn" data-a="go" data-v="library">All shows${ico("arrowr")}</button></div><div class="rdy">${fresh.map((s, k) =>
     `<button class="rc" style="--i:${k}" data-a="open" data-v="${esc(s.id)}"><span class="pw">${poster(s.title, s.poster)}</span><b>${esc(s.title)}</b><small>${epTotal(s)} episode${epTotal(s) === 1 ? "" : "s"} · disk</small></button>`).join("")}</div></section>`;
   if (!up && !tiles.length) body = `<div class="emptyx"><div class="eico">${ico("tv")}</div><b>Nothing watched yet</b><span>${d.shows.length ? "Your library is waiting." : S.settings?.android ? "Search for a show to start watching." : "Choose your anime folder in Settings → Library."}</span>${d.shows.length ? '<button class="btn pri" data-a="go" data-v="library">Browse library</button>' : ""}</div>` + body;
@@ -7773,7 +8056,7 @@ function tourBlocks() {
       + srow("Playback", "Resumes, skips openings, plays the next one.", "")],
     ["Where's your anime?", "", `${srow("Library folder", folderLine(s, n, eps),
         `<div class="path">${libPath("tour", s)}${dirBtn("tour")}</div>`, "wide")}${DirPick("tour")}`],
-    ["Connect an account?", "", `<p class="sub">Your lists become your library.</p>${tourPickAcct(T, a, "Everything stays on this PC.")}`],
+    ["Connect an account?", "", `<p class="sub">Your lists become your library.</p>${tourPickAcct(T, a, "Everything stays on the PC.")}`],
     ["A few tools", "", toolsShown(s.tools_install || {}) ? toolsBox(s, true) : tourTools(s)],
     ["Pick your player", "", tourLooks(s)],
     ["Keep it running?", "", `<p class="sub">For the phone remote in a phone's browser. The Android app doesn't need it.</p>${bgRows(s)}`],
@@ -7886,6 +8169,8 @@ function recGap(m) {
   return out;
 }
 /* @rec:end */
+/* Where "here" is in the reconcile dialog (TODO 319): the Android app's own
+   hub is the phone; a phone showing the PC's hub talks about the PC. */
 const recEps = () => (S.rec.res.marks || []).reduce((sum, m) => sum + m.episodes, 0);
 const recPoster = (mid, sid) => {
   const e = S.data?.spine?.entries?.find((x) => x.id === mid), s = S.data?.shows?.find((x) => x.id === (sid || e?.local_show_id));
@@ -7904,7 +8189,7 @@ function Rec() {
     const one = (m.total || 0) === 1 && (m.numbers || []).length <= 1;
     const kind = FMT[S.data?.spine?.entries?.find((x) => x.id === m.media_id)?.format] || "Movie";
     const meta = one ? `Marks ${esc(["Movie", "Special", "Music"].includes(kind) ? kind.toLowerCase() : kind)}`
-      : m.numbers ? `Marks ${recRange(m.numbers)}${recGap(m).length ? ` · ${recRange(recGap(m))} not on this PC or online` : ""}` : `up to E${m.remote} on ${A2}`;
+      : m.numbers ? `Marks ${recRange(m.numbers)}${recGap(m).length ? ` · ${recRange(recGap(m))} not on ${here()} or online` : ""}` : `up to E${m.remote} on ${A2}`;
     return row(r++, m.show, m.media_id, m.show_id, meta, m.numbers ? ticks(recTicks(m)) : '<i class="rcl"></i>', `<span class="mk">+${pl(m.episodes, "episode")}</span>`);
   }).join("");
   const factRows = facts.map((f) => {
@@ -7914,21 +8199,21 @@ function Rec() {
   }).join("");
   const confRows = conf.map((c) => {
     const k = picks[c.media_id], side = (w, l, v) => `<span class="${k === w ? "keep" : ""}">${l}: ${esc(recVal(v))}</span>`;
-    return row(r++, c.title, c.media_id, c.show_id, `${side("anilist", A2, c.remote)} · ${side("local", "This PC", c.local)}`, '<i class="rcl"></i>',
-      pick(`Keep for ${c.title}`, "recset", c.media_id, [["anilist", A2], ["local", "This PC"]], k));
+    return row(r++, c.title, c.media_id, c.show_id, `${side("anilist", A2, c.remote)} · ${side("local", here(true), c.local)}`, '<i class="rcl"></i>',
+      pick(`Keep for ${c.title}`, "recset", c.media_id, [["anilist", A2], ["local", here(true)]], k));
   }).join("");
   const all = (v, l) => `<button class="rcall${n && conf.every((c) => picks[c.media_id] === v) ? " on" : ""}" data-a="recall" data-v="${v}">${l}</button>`;
   const title = eps ? "Mark what you watched" : n ? "Choose what to keep" : `${A2} connected`;
   const note = eps ? `${pl(marks.length, "show")} · ${pl(eps, "episode")}` : n ? pl(n, "show") : `${pl(facts.length, "show")} sent`;
-  const sub = eps ? `${A2} is ahead of this PC. Bright ticks get marked, faint ones are already watched here${gap ? ", outlined ones are neither on this PC nor online" : ""}.`
-    : n ? `These shows have a different status or score on ${A2} and on this PC. Pick what to keep.` : `What you watched on this PC went to ${A2}.`;
-  const sw = n && eps ? `<div class="rcrow rcsw" style="--r:${r++}"><span class="rct"><b>Mark ${eps === 1 ? "it" : `these ${eps}`} watched here</b><small>Off leaves this PC as it is.</small></span><i class="rcl"></i>${pick("Mark watched here", "recmark", null, [["1", "On"], ["0", "Off"]], mark ? "1" : "0")}</div>` : "";
+  const sub = eps ? `${A2} is ahead of ${here()}. Bright ticks get marked, faint ones are already watched here${gap ? `, outlined ones are neither on ${here()} nor online` : ""}.`
+    : n ? `These shows have a different status or score on ${A2} and on ${here()}. Pick what to keep.` : `What you watched on ${here()} went to ${A2}.`;
+  const sw = n && eps ? `<div class="rcrow rcsw" style="--r:${r++}"><span class="rct"><b>Mark ${eps === 1 ? "it" : `these ${eps}`} watched here</b><small>Off leaves ${here()} as it is.</small></span><i class="rcl"></i>${pick("Mark watched here", "recmark", null, [["1", "On"], ["0", "Off"]], mark ? "1" : "0")}</div>` : "";
   const acts = n
     ? dlFoot("", escBtn("recclose", "Skip") + `<button class="btn pri" data-a="recapply">Apply${kb("↵")}</button>`)
     : eps ? dlFoot("", escBtn("recclose", "Leave as is") + `<button class="btn pri" data-a="recapply">Mark ${eps.toLocaleString("en")} watched${kb("↵")}</button>`)
     : dlFoot("", `<button class="btn pri" data-a="recclose">Close${kb("↵")}</button>`);
   return `${dlHead(title, note)}<div class="dlb rcsub"><p class="sub">${sub}</p></div>
-  <div class="rcbody${n && eps && !mark ? " nomark" : ""}">${markRows ? cap(`ahead on ${A2}`) + markRows + sw : ""}${confRows ? cap("different status or score", `<span class="rcalls">all: ${all("anilist", A2)}${all("local", "This PC")}</span>`) + confRows : ""}${factRows ? cap("sent from this pc") + factRows : ""}</div>
+  <div class="rcbody${n && eps && !mark ? " nomark" : ""}">${markRows ? cap(`ahead on ${A2}`) + markRows + sw : ""}${confRows ? cap("different status or score", `<span class="rcalls">all: ${all("anilist", A2)}${all("local", here(true))}</span>`) + confRows : ""}${factRows ? cap(`sent from ${here()}`) + factRows : ""}</div>
   ${acts}`;
 }
 /* You finished a show (Decision 25 → 38): poster, the big title, rate it
@@ -7937,7 +8222,7 @@ function Done() {
   const c = S.modal.c, e = S.data?.spine?.entries?.find((x) => x.id === c.media_id) || null;
   const p = frMemo.get(c.media_id), nx = p ? p.entries.filter((x) => x.group === "main").find((x, i, all) => all[i - 1]?.id === c.media_id) || p.entries.find((x) => x.group === "extra" && !S.data.spine?.entries?.some((y) => y.id === x.id)) : null;
   const nxOn = nx && S.data.spine?.entries?.find((y) => y.id === nx.id);
-  const facts = [e?.episodes ? `${e.episodes} of ${e.episodes}` : "", e?.format ? fmtName(e.format) : "", S.ani?.connected ? "marked Completed on " + acct() : "saved on this PC"].filter(Boolean).map(esc).join(" · ");
+  const facts = [e?.episodes ? `${e.episodes} of ${e.episodes}` : "", e?.format ? fmtName(e.format) : "", S.ani?.connected ? "marked Completed on " + acct() : "saved on " + here()].filter(Boolean).map(esc).join(" · ");
   /* The show's banner on top (its poster when it has none), the score as the main row, what comes next under it. */
   return dlHead(esc(c.title || "a show"), facts, e?.banner || e?.poster || null, '<span class="dlcap">you finished</span>')
     + dlBody(`${srow("How was it?", "", `<div class="scrow"><div class="score" id="dn-pills" role="radiogroup" aria-label="Score">${Array.from({ length: 10 }, (_, i) => `<button role="radio" aria-checked="false" data-a="dnscore" data-v="${i + 1}">${i + 1}</button>`).join("")}</div>${isMal() ? "" : favPill(false, 'id="dn-fav" data-a="dnfav"')}</div>`, "wide")}<div id="dn-fine" hidden>${scoreSlider("dnfine", 0)}</div>
@@ -7965,7 +8250,7 @@ function paintModal(focus) {
     dlg._html = body;
     if (!same) dlg.classList.remove("swap");
     if (same) { /* keep what shows */ }
-    else if ((m.t === "tour" || m.t === "aniup") && !focus) morphHTML(dlg, body); // Update → Updating… → Ready: the same page, its words change
+    else if ((m.t === "tour" || m.t === "aniup" || m.t === "rec") && !focus) morphHTML(dlg, body); // Update → Updating… → Ready, a pick in Mark what you watched: the same page, its words change (TODO 319)
     else {
       const w0 = dlg.offsetWidth, h0 = dlg.offsetHeight; // mid-ease on a quick click: start from what shows
       dlg._size?.cancel(); dlg._size = null; dlg.style.removeProperty("overflow");
@@ -8119,6 +8404,7 @@ async function pollOauth(want = "anilist") {
   if (S.modal?.t === t) setMsg(`Still not connected — the ${name} tab may have been closed. Try again, or paste ${want === "mal" ? "the address" : "a token"} below.`);
 }
 function accountConnected(st, name) {
+  S.listsAsked = Date.now(); paintWork(); // the lists are read next: say so at once (TODO 320)
   S.ani = st; S.alData = null; toast(`${name} connected as ${st.user}`); closeModal(); aniStatusRefresh(); setTimeout(reload, 2500);
 }
 
@@ -8242,7 +8528,7 @@ function canvasArt() {
     const h = S.brOver?.data?.rows?.trending?.find((x) => x.banner);
     return h ? { blur: h.banner, sharp: null, color: h.color } : null;
   }
-  if (S.view === "history" || S.view === "stats") {
+  if (S.view === "history" || S.view === "stats" || S.view === "year") {
     const top = jTop();
     if (top) return { blur: top.poster || top.art, sharp: null, color: colorOfId(top.mid) || S.jr?.media?.[top.mid]?.color || null };
   }
@@ -8397,7 +8683,7 @@ function accentFrom(url, color) {
   if (/^https?:/.test(url)) direct(url); else read(url, false, url !== own ? () => direct(own) : null);
 }
 const ambient = paintCanvas;
-const VIEW_TITLE = { home: "", library: "Library", browse: "Browse", history: "Journal", stats: "Journal", settings: "Settings", week: "Calendar" };
+const VIEW_TITLE = { home: "", library: "Library", browse: "Browse", history: "Journal", stats: "Journal", year: "Year in review", settings: "Settings", week: "Calendar" };
 /* ---------- in-place updates (TODO 61) ----------
    A background refresh brings the open page up to date without rebuilding
    it: the new HTML is matched against the live nodes (by data-a/data-v or
@@ -8485,10 +8771,10 @@ function render(inPlace = false) {
   }
   const fresh = S.navIn; S.navIn = false; // entrance choreography belongs to navigation, not to every re-render
   if (fresh) for (const k in glideMem) if (k !== "nav") delete glideMem[k];
-  paintNav();
+  paintNav(); paintWork();
   io && io.disconnect();
   const app = $("#app");
-  const html = { home: Home, library: Lib, browse: Browse, history: Hist, stats: Stats, settings: Sett, show: Det, fr: Fran, week: Week }[S.view]();
+  const html = { home: Home, library: Lib, browse: Browse, history: Hist, stats: Stats, year: YearReview, settings: Sett, show: Det, fr: Fran, week: Week }[S.view]();
   const morph = inPlace === true && !fresh && app._view === viewKey();
   /* An in-place update leaves the entrance animation running. */
   const railTop = !fresh && app._view === viewKey() ? $(".lnav")?.scrollTop : 0; // a click in the side list keeps its place
@@ -8515,14 +8801,16 @@ function render(inPlace = false) {
   strips(); artDim();
   setEnter();
   if (fresh && app.classList.contains("nav-in") && (S.view === "history" || S.view === "stats")) jCount();
-  if (S.view === "settings" && S.setFlash) {
+  if (S.view === "year") yirMount(fresh); else { yirIO?.disconnect(); yirIO = null; }
+  if (S.view === "settings" && (S.setFlash || S.setFlash === 0)) {
     const t = S.setFlash; S.setFlash = null;
-    let r = $$("#app .srow").find((x) => x.querySelector("b")?.textContent.startsWith(t));
+    const find = () => typeof t === "number" ? $$("#app .scol .srow")[t] : $$("#app .srow").find((x) => x.querySelector("b")?.textContent.startsWith(t)); // a number: its place in the section (setjump)
+    let r = find();
     const f = r?.closest?.(".er-fold");
     if (f && !f.classList.contains("open") && f.dataset.fk) {
       foldSet(f.dataset.fk, true);
       morphHTML(app, Sett());
-      r = $$("#app .srow").find((x) => x.querySelector("b")?.textContent.startsWith(t));
+      r = find();
     }
     if (r) { r.scrollIntoView({ block: "center" }); r.classList.add("flash"); }
   }
@@ -8536,7 +8824,7 @@ function render(inPlace = false) {
   if (S.view === "fr" && frEntry()) loadAbout(frEntry().id);
   if (S.sel && S.sel.show !== selKey()) S.sel = null;
   paintSel();
-  if (S.view === "stats" || S.view === "history") loadAlData();
+  if (S.view === "stats" || S.view === "history" || S.view === "year") { loadAlData(); loadYearReview(); }
   applyFocus();
   ddReattach();
   paintPortals();
@@ -8564,7 +8852,7 @@ function clearSearch() { if (S.menu === "sr") ovDrop("sr"); S.srScope = null; S.
 /* Switching Home · Library · Journal · Calendar on a touch screen slides the page in
    from the side of the tab you went to (one transform on #app, no fill,
    so nothing stays transformed afterwards). */
-const TAB_AT = { home: 0, library: 1, browse: 2, history: 3, stats: 3, week: 4 };
+const TAB_AT = { home: 0, library: 1, browse: 2, history: 3, stats: 3, year: 3, week: 4 };
 function tabSlide(from, to) {
   if (reduceMotion() || !mq("(pointer:coarse), (max-width:700px)")) return;
   const a = TAB_AT[from], b = TAB_AT[to], app = $("#app"), page = (v) => v === "show" || v === "fr";
@@ -8764,11 +9052,52 @@ function metaLoadState(d = S.data) {
     now: d.meta_current || "",
   };
 }
-const metaLoad = (inline, row) => loadLine(metaLoadState(), inline && "This PC", row);
+const metaLoad = (inline, row) => loadLine(metaLoadState(), inline && here(true), row);
 function loadLine(t, label, row) {
   const now = t.now != null ? `<small class="lnow" title="${esc(t.now)}">${esc(t.now)}</small>` : "";
   return `<p class="ll" title="${esc(t.tip)}"><i class="dot"></i>${label ? `<span class="lw">${esc(label)}</span>` : ""}<span class="lt">${t.what}</span>${row ? now : ""}<b class="lc">${t.count}</b></p>
     <i class="lbar${t.pct == null ? " ind" : ""}" role="progressbar" aria-label="${esc(t.tip)}"${t.pct == null ? "" : ` aria-valuenow="${t.pct}" aria-valuemin="0" aria-valuemax="100"`}><b style="width:${t.pct ?? 35}%"></b></i>${row ? "" : now}`;
+}
+/* TODO 320 (Elias, 2026-12-16: "if anything is currently being done, it
+   should be shown"): what the hub works on in the background, on every page —
+   the lists of a just-connected account, the art of new folders. The PC says
+   it in the status line, the phone (no status line) in a pill beside Settings.
+   The Library shows the full line itself, so there it says nothing. A tap
+   opens the Library. */
+function workNow() {
+  const l = S.lists?.loading;
+  if (l || (S.listsAsked && Date.now() - S.listsAsked < 20e3)) {
+    const t = listLoadState();
+    return { k: "lists", what: l?.step === "match" ? "Matching shows" : `Reading ${acct()}`, count: t.count, pct: t.pct, tip: t.tip };
+  }
+  const m = S.metaNow;
+  if (m?.running && m.pending > 0) {
+    const total = Math.max(m.total || 0, m.pending), done = total - m.pending;
+    return { k: "meta", what: "Fetching art", count: total > 1 ? `${done} / ${total}` : "", pct: total ? Math.round((done * 100) / total) : null, tip: metaLoadState().tip + (m.current ? ` — now: ${m.current}` : "") };
+  }
+  return null;
+}
+const workShown = () => (S.view === "library" ? null : workNow());
+function workChip() {
+  const w = workShown();
+  return w ? `<button class="st work" data-a="go" data-v="library" title="${esc(w.tip)}"><i class="spin"></i><span>${esc(w.what.toLowerCase())}</span>${w.count ? `<b>${esc(w.count)}</b>` : ""}</button>` : "";
+}
+function paintWork() {
+  const el = $("#work");
+  if (!el) return;
+  const w = isPhone() ? workShown() : null;
+  el.classList.toggle("on", !!w);
+  el.setAttribute("aria-hidden", w ? "false" : "true");
+  el.tabIndex = w ? 0 : -1;
+  if (!w) return;
+  /* What it does, then a ring that fills as the work goes on, beside Settings on the right (Elias); the count is in the tip and the Library. */
+  if (el.dataset.k !== w.k) { el.dataset.k = w.k; el.innerHTML = '<span class="wt"></span><svg class="wring" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><circle class="wr1" cx="8" cy="8" r="6.25" pathLength="100"/></svg>'; }
+  el.title = w.count ? `${w.tip} · ${w.count}` : w.tip;
+  el.setAttribute("aria-label", w.count ? `${w.what}, ${w.count}` : w.what);
+  el.querySelector(".wt").textContent = w.what;
+  const ring = el.querySelector(".wring");
+  ring.classList.toggle("ind", w.pct == null);
+  ring.lastElementChild.style.strokeDashoffset = w.pct == null ? "" : String(100 - Math.max(4, w.pct));
 }
 /* Polls change the line in place, so the bar slides on instead of restarting. */
 function loadPatch(el, t) {
@@ -8788,6 +9117,7 @@ function loadPatch(el, t) {
 function listsWatch(l) {
   const was = S.lists;
   S.lists = l || null;
+  if (l?.loading || (S.listsAsked && l?.stamp && l.stamp !== was?.stamp)) S.listsAsked = 0; // the hub's own word takes over from the connect's hint
   if (l && was !== undefined && (was?.service !== l.service || (l.stamp && l.stamp !== was?.stamp))) {
     if ($(".lload:not(.mload)")) S.listsLanded = Date.now(); // the rows that replace the placeholders rise in
     reload();
@@ -8843,8 +9173,10 @@ async function pollNow() {
     S.dl = dls;
     if (finished) await reload(); // a finished download is a new file on disk
     else if (dlChanged) pagePatch(); // progress on the tiles
-    const sig = JSON.stringify([S.data?.now, S.outbox, S.dl, S.pcDl, S.data?.vpn]);
+    S.metaNow = now.meta || null;
+    const sig = JSON.stringify([S.data?.now, S.outbox, S.dl, S.pcDl, S.data?.vpn, workShown()]);
     if (sig !== navSig) { navSig = sig; paintNav(); }
+    paintWork();
     if (!now.playing) { if (!S.pcNow) S.live = null; } // the app keeps the PC's (pcPoll)
     else if (!S.live || S.live.ep !== now.episode_id) liveFrom(now);
     paintRemote();
@@ -9085,7 +9417,7 @@ async function ppLoad(id, version, r) {
 /* An online episode often comes as HLS (a playlist of short pieces):
    hls.js plays it, loaded the first time it's needed. */
 let hlsLoad = null;
-const ppLoadHls = () => hlsLoad || (hlsLoad = new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = "/hls.light.min.js"; sc.onload = ok; sc.onerror = () => { hlsLoad = null; no(); }; document.head.appendChild(sc); }));
+const ppLoadHls = () => hlsLoad || (hlsLoad = new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = "/hls.min.js"; sc.onload = ok; sc.onerror = () => { hlsLoad = null; no(); }; document.head.appendChild(sc); }));
 /* False when the player was closed or moved to another episode meanwhile:
    nothing is attached to it then. */
 async function ppSource(v, r, forceHls, tok = PP.tok) {
@@ -9097,7 +9429,9 @@ async function ppSource(v, r, forceHls, tok = PP.tok) {
     try { await ppLoadHls(); } catch {}
     if (PP.tok !== tok || PP.id !== id || PP.r !== r || PP.closing || ppVideo() !== v) return false;
     if (window.Hls?.isSupported()) {
-      const h = PP.hls = new Hls({ maxBufferLength: 60 });
+      /* The full build (split audio, TODO 322) would also draw captions baked into the video
+         over our own subtitles: those stay off, as the light build had them. */
+      const h = PP.hls = new Hls({ maxBufferLength: 60, enableCEA708Captions: false });
       h.on(Hls.Events.ERROR, (_, d) => { if (d.fatal && PP.hls === h) { toast("This phone couldn't play the episode.", "err"); h.destroy(); PP.hls = null; $("#pp")?.classList.remove("wait"); } });
       h.loadSource(r.src); h.attachMedia(v);
       return true;
@@ -9596,7 +9930,7 @@ function ppClose(fromBack, quiet) {
   else if (!fromBack) ovClosed("pp");
   setTimeout(reload, 400);
 }
-document.addEventListener("visibilitychange", () => { if (document.hidden && PP.id) ppReport({}); if (S.settings?.android) api("/api/peer", { op: document.hidden ? "away" : "soon" }).catch(() => {}); }); // back in the app: sync with the PC (Decision 91); away: stop waiting on it (Decision 99)
+document.addEventListener("visibilitychange", () => { if (document.hidden && PP.id) ppReport({}); if (S.settings?.android) api("/api/peer", { op: document.hidden ? "away" : "soon" }).catch(() => {}); if (!document.hidden && S.ani?.connected) api("/api/anilist/refresh", { force: false }).catch(() => {}); }); // back in the app: sync with the PC (Decision 91) and refresh lists (Decision 121); away: stop waiting on it (Decision 99)
 /* where: "pc" or "phone" to skip the phone's "Play where?" (Decision 71). */
 async function play(id, version = 0, mode, asked, fromStart, skipOk, where, rewatch = false) {
   if (recapOn() && !S.recapPass?.has(id) && recapCandidate(id)) {
@@ -9733,6 +10067,7 @@ async function setToggle(key, on) {
   if (on && !wasOn && key === "upscale_banners") foldSet("upscale", true, true);
   if (key === "hide_spoilers" && S.data) S.data.hide_spoilers = on;
   if (key === "update_check" && on) upCheck(false);
+  if (key === "auto_catch_up" && on) reload();
   if (S.view === "settings") render(true);
   if (S.modal?.t === "tour") paintModal();
 }
@@ -9886,6 +10221,8 @@ const A = {
     if (was !== v && tb && tb.getBoundingClientRect().top < 0) scrollTo({ top: scrollY + tb.getBoundingClientRect().top - 70, behavior: "smooth" });
   },
   hrange: (v) => { S.histRange = v; S.histMax = 120; lsSet("histRange", v); render(true); }, // in place: kept bars glide to their new heights, new ones grow
+  yiropen: () => { nav("year"); loadYearReview(); },
+  yiryear: (v) => { loadYearReview(+v, true); },
   histmore: () => { S.histMax += 200; render(); },
   play: (v, t) => play(v, 0, undefined, undefined, undefined, undefined, undefined, t?.dataset?.rw === "1"), playep: (v, t, e) => (t.classList.contains("ep") && (S.sel?.show === selKey() || e?.ctrlKey || e?.metaKey)) ? selToggle(v, e?.shiftKey) : play(v, +t.dataset.ver || 0),
   rwstart: async (v) => { if (await rwSet(v, true)) toast("Rewatch started"); },
@@ -10413,7 +10750,7 @@ const A = {
     t.disabled = true;
     api("/api/keep-local", { show_id: v, keep }).then((r) => {
       if (r && r.error) { t.disabled = false; toast(r.error); return; }
-      toast(keep ? "Kept on this PC only — you can still match it from its page" : "Back in Needs a look");
+      toast(keep ? `Kept on ${here()} only — you can still match it from its page` : "Back in Needs a look");
       if (keep) matchAdvance(v); else paintModal();
       reload();
     }).catch(() => { t.disabled = false; toast("Could not save — is the hub running?"); });
@@ -10450,6 +10787,12 @@ const A = {
   /* A new section node, so every section opens with the same .settings entrance. */
   settab: (v) => { if (v !== S.setTab || S.setQ) $("#app .scol")?.remove(); setClear(); S.setTab = v; render(true); scrollTo(0, 0); },
   setclear: () => { setClear(); render(true); $("#setq")?.focus(); },
+  /* From a found setting to its place in its section, flashed (TODO 316). */
+  setjump: (v, t) => {
+    setClear(); S.setTab = v; S.setFlash = +t.dataset.i;
+    if (isPhone() && !S.setOpen) { S.setOpen = true; ovOpen("set", () => A.setback()); }
+    $("#app .scol")?.remove(); render(true);
+  },
   setopen: (v) => { $("#app").classList.remove("setback"); S.setTab = v; S.setOpen = true; S.navIn = true; ovOpen("set", () => A.setback()); render(); scrollTo(0, 0); },
   setback: () => { // back to the list: it slides in from the left (Decision 94); the class only flips the entrance's direction
     const app = $("#app"); app.classList.add("setback"); clearTimeout(A.setback.t); A.setback.t = setTimeout(() => app.classList.remove("setback"), 1500);
@@ -10501,7 +10844,7 @@ const A = {
     try {
       const r = await api("/api/remote", { firewall_allow: true });
       S.remote = r;
-      toast(r.firewall_error || (r.firewall ? "Still blocked. Check Windows Firewall's settings." : "Phones can reach this PC now"), r.firewall_error ? "err" : undefined);
+      toast(r.firewall_error || (r.firewall ? "Still blocked. Check Windows Firewall's settings." : "Phones can reach the PC now"), r.firewall_error ? "err" : undefined);
     } catch { toast("Could not reach the hub.", "err"); }
     S.fwBusy = false; render(true);
   },
@@ -10581,7 +10924,7 @@ const A = {
     const r = await api("/api/auth/token", { token: tok }).catch(() => null);
     t.disabled = false;
     if (!r || r.error) return setMsg(r?.error || "Could not reach the hub.");
-    toast(`AniList connected as ${r.user}`); S.alData = null; closeModal(); aniStatusRefresh(); setTimeout(reload, 2500);
+    S.listsAsked = Date.now(); toast(`AniList connected as ${r.user}`); S.alData = null; closeModal(); aniStatusRefresh(); setTimeout(reload, 2500);
   },
   anioauth: async () => {
     /* Open the tab inside the click so the browser keeps popup permission.
@@ -10784,6 +11127,22 @@ const A = {
   recall: (v) => { for (const k of Object.keys(S.rec.pick)) S.rec.pick[k] = v; paintModal(); },
   recmark: (v) => { S.rec.mark = v === "1"; paintModal(); }, // ‹ On / Off › (TODO 226; was a switch)
   recclose: () => recDone(),
+  /* Settings → Account → Refresh lists (Decision 121): force-fetch AniList/MAL lists + catch up. */
+  alrefresh: async () => {
+    if (S.alRefreshing) return;
+    if (!S.ani?.connected) return toast("Connect an account first.");
+    S.alRefreshing = true; if (S.view === "settings") render(true);
+    try {
+      const r = await api("/api/anilist/refresh", { force: true });
+      if (!r || !r.ok) { toast(r?.error || `Could not refresh ${acct()} lists.`, "err"); }
+      else {
+        if (r.stamp) S.lists = { ...(S.lists || {}), stamp: r.stamp, loading: undefined };
+        await reload();
+        toast(r.caught_up ? `Caught up ${r.caught_up} episode${r.caught_up === 1 ? "" : "s"} from ${acct()}` : `${acct()} lists refreshed`);
+      }
+    } catch { toast(`Could not refresh ${acct()} lists.`, "err"); }
+    S.alRefreshing = false; if (S.view === "settings") render(true);
+  },
   /* Settings → Account → Compare (TODO 191): the connect check on demand. */
   reccheck: (v, t) => {
     if (S.rec) return;
@@ -10797,7 +11156,7 @@ const A = {
       if (!res || res.error) return toast(res?.error || "Could not compare — try again");
       if (!res.conflicts.length && !res.facts.length && !res.marks?.length) {
         api("/api/reconcile/dismiss", {}).catch(() => {});
-        return toast(`This PC and ${acct()} match`);
+        return toast(`${here(true)} and ${acct()} match`);
       }
       recOpen(res);
     }).catch((e) => { done(); toast(e?.message || "Could not compare — is the hub running?"); });
@@ -11922,7 +12281,7 @@ document.addEventListener("keydown", (e) => {
     if (S.sel && !inInput) { selEnd(); return; }
     if (S.q) { clearSearch(); paintNav(); q.blur(); return; }
     if (inInput) { document.activeElement.blur(); return; }
-    if (S.view === "show" || S.view === "fr") A.back(); else if (S.view === "browse" && S.br.list !== "over") { if (brOn()) A.bclear(); else brGo("over"); } else if (S.view !== "home") nav("home");
+    if (S.view === "show" || S.view === "fr") A.back(); else if (S.view === "year") nav("history"); else if (S.view === "browse" && S.br.list !== "over") { if (brOn()) A.bclear(); else brGo("over"); } else if (S.view !== "home") nav("home");
     return;
   }
   if (inInput || S.menu === "keys") return; // the keys sheet covers the page: no moving around behind it
@@ -12073,7 +12432,7 @@ function peekFresh(to) {
   const bs = getComputedStyle(document.body), top = document.body.getBoundingClientRect().top + scrollY + parseFloat(bs.paddingTop);
   if (el._sig !== sig) {
     el.innerHTML = `<div class="pkpg">${peekAs(to, PEEK_PAGE[to])}</div>`;
-    if (to === "history") loadAlData(); // render() asks for it on the Journal; it lands in pagerStale
+    if (to === "history") { loadAlData(); loadYearReview(); } // render() asks for it on the Journal; it lands in pagerStale
     const w = el.firstChild.querySelector("#wall");
     if (w) paintWall(false, w, true);
     peekIO ||= "IntersectionObserver" in window ? new IntersectionObserver((es) => es.forEach((en) => { if (en.isIntersecting) { peekIO.unobserve(en.target); applyBg(en.target); } }), { rootMargin: "300px 100%" }) : null;
@@ -12394,7 +12753,7 @@ document.addEventListener("touchstart", (e) => {
      episodes is not one: its empty space swipes back (Elias); its scrollers
      (.rels, .seg) are listed themselves. */
   const x = e.touches[0].clientX, y = e.touches[0].clientY;
-  const inApp = t.closest?.("#app") && !t.closest("input[type=range], .seg, .switch, .hstrip, .srposters, .srscope, .dgen, .gtray, .tabs, .rels, .looks, .rdy, .agenda, .crail")
+  const inApp = t.closest?.("#app") && !t.closest("input[type=range], .seg, .switch, .hstrip, .srposters, .srscope, .dgen, .gtray, .tabs, .rels, .looks, .rdy, .agenda, .crail, .jchips, .brrow")
     && !(t.closest(".strip") && !(isPhone() && t.closest(".eps") && !t.closest(".frpage")));
   if (L) {
     const el = t.closest(L.sel), sc = L.scroller(el);
@@ -12627,7 +12986,7 @@ navSeeded = true;
 aniStatusRefresh();
 /* A hand-typed or cut-off #show= link never stops the boot (L12). */
 const hashDec = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
-const hashShow = location.hash.match(/^#show=(.+)$/), hashFr = location.hash.match(/^#f=(\d+)$/), hashView = location.hash.match(/^#(library|browse|history|stats|settings|week)$/);
+const hashShow = location.hash.match(/^#show=(.+)$/), hashFr = location.hash.match(/^#f=(\d+)$/), hashView = location.hash.match(/^#(library|browse|history|stats|year|settings|week)$/);
 applyLook(); // index.html already did; this drops an unknown saved value
 applyZoom(); // before first paint, so the UI never flashes at 100 %
 reload().then(() => {
