@@ -12,7 +12,9 @@ LISTS = {"user": {"name": "me"}, "entries": [
     {"id": 2, "status": "PLANNING", "airing": "NOT_YET_RELEASED"},
     {"id": 3, "status": "PLANNING", "airing": "FINISHED"},
     {"id": 4, "status": "DROPPED", "airing": "RELEASING"},
-    {"id": 5, "status": "COMPLETED", "airing": "RELEASING"}]}
+    {"id": 5, "status": "COMPLETED", "airing": "RELEASING"},
+    {"id": 6, "status": "CURRENT", "airing": "FINISHED"},
+    {"id": 7, "status": "COMPLETED", "airing": "FINISHED"}]}
 
 
 def answer(payload):
@@ -29,7 +31,8 @@ class Schedule(unittest.TestCase):
         self.addCleanup(lambda: schedule._cache_path().unlink(missing_ok=True))
 
     def test_only_active_shows_on_active_lists(self):
-        self.assertEqual(schedule.shows(LISTS), [1, 2])
+        # 6: a finished show you're watching keeps its finale's time (TODO 323)
+        self.assertEqual(schedule.shows(LISTS), [1, 2, 6])
 
     def test_a_start_needs_an_exact_day(self):
         got = schedule.merge([], [{"id": 1, "startDate": {"year": 2027, "month": 4, "day": None}},
@@ -54,14 +57,14 @@ class Schedule(unittest.TestCase):
         self.assertEqual(req.call_count, 2)
 
     def test_another_accounts_calendar_is_not_served(self):
-        schedule._write({"key": schedule._key([1, 2]), "ts": __import__("time").time(),
+        schedule._write({"key": schedule._key([1, 2, 6]), "ts": __import__("time").time(),
                          "account_id": 111, "items": [{"id": 9, "ep": 1, "at": 1}]})
         with mock.patch.object(schedule.anilist, "load_anilist_username", return_value="me"), \
              mock.patch.object(schedule.anilist, "account_id", return_value=222), \
              mock.patch.object(schedule.anilist, "anilist_cache_stale", return_value=LISTS), \
              mock.patch.object(schedule, "_start") as start:
             self.assertEqual(schedule.schedule(), {"state": "loading", "items": []})
-        start.assert_called_once_with([1, 2], schedule._key([1, 2]), 222)
+        start.assert_called_once_with([1, 2, 6], schedule._key([1, 2, 6]), 222)
 
     def test_a_failed_build_waits_before_asking_again(self):
         self.addCleanup(setattr, schedule, "_failed_at", 0.0)
