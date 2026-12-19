@@ -838,11 +838,17 @@ function contCard({ s, t }, k) {
 }
 /* Airing shows with episodes out that you haven't seen, newest first: they sit
    first in Continue watching ("2 new"), so This week only counts down (TODO 236).
-   The show the hero features is left out. */
+   The show the hero features is left out. AniList calls a show FINISHED the
+   moment its last episode is out, so a finale that aired in the last 7 days
+   (its time from the schedule) is new too (TODO 323); after that the show is
+   an ordinary Continue watching tile. */
+const NEW_FINALE_MS = 7 * 864e5;
+const airWatched = (e) => inProg(e.status) && (e.airing === "RELEASING" || e.airing === "FINISHED"); // whose air times Home reads
 function newEps(skipId, now) {
   if (!aniMode()) return [];
-  return S.data.spine.entries.filter((e) => e.airing === "RELEASING" && inProg(e.status)).map((e) => airState(e, now))
-    .filter((x) => x.behind > 0 && !(skipId && [x.e.local_show_id, x.e.stream_show_id].some((id) => id && keyOfId(id) === keyOfId(skipId))))
+  return S.data.spine.entries.filter(airWatched).map((e) => airState(e, now))
+    .filter((x) => x.behind > 0 && (x.e.airing === "RELEASING" || (x.last?.t != null && now - x.last.t < NEW_FINALE_MS)))
+    .filter((x) => !(skipId && [x.e.local_show_id, x.e.stream_show_id].some((id) => id && keyOfId(id) === keyOfId(skipId))))
     .sort((a, b) => (b.last?.t ?? 0) - (a.last?.t ?? 0));
 }
 function newCard({ e, behind, prog }, k) {
@@ -975,7 +981,7 @@ function Home() {
     const out = newEps(up?.s.id, Date.now()), outIds = new Set(out.flatMap((x) => [x.e.local_show_id, x.e.stream_show_id].filter(Boolean).map(keyOfId)));
     const tiles = [...out.map(newCard), ...L.filter((x) => !outIds.has(showKey(x.s))).map((x, k) => contCard(x, out.length + k))];
     if (tiles.length) body += `<section class="hsec"><div class="sh"><h2>Continue watching</h2><span class="fill"></span>${arrows}</div><div class="strip hstrip">${tiles.join("")}</div></section>`;
-    if (airing.length && typeof loadSched === "function" && (!S.sched || (S.sched.at && Date.now() - S.sched.at > 30 * 60e3))) loadSched(); // air times of what's already out
+    if (aniMode() && d.spine.entries.some(airWatched) && typeof loadSched === "function" && (!S.sched || (S.sched.at && Date.now() - S.sched.at > 30 * 60e3))) loadSched(); // air times of what's already out (finales too, TODO 323)
     body += weekHTML(airing);
   }
   const recs = recsFor();
@@ -3360,9 +3366,14 @@ function Fran() {
      (TODO 183): say so, and let a click look (the play click's VPN ask). */
   const held = (p.vpn_held || []).includes(e.id) && !resolving;
   const busy = S.checkBusy === e.id;
+  /* The last load of the list failed (TODO 323): say so instead of just missing the episode. */
+  const failed = !held && !resolving && (p.list_failed || []).find((x) => x.id === e.id);
   const heldTile = held ? `<div class="ep held" tabindex="0" data-a="frcheck" role="button">
     <div class="epa"><span class="heldin">${busy ? '<i class="spin"></i>' : SHIELD_OFF}<b>${busy ? "Loading…" : "More episodes are out"}</b><small>${busy ? "" : "Load them now"}</small></span></div>
-    <div class="et"><b>Not loaded — no VPN is on</b><small>they load once a VPN is on</small></div></div>` : "";
+    <div class="et"><b>Not loaded — no VPN is on</b><small>they load once a VPN is on</small></div></div>`
+    : failed ? `<div class="ep held" tabindex="0" data-a="frcheck" role="button">
+    <div class="epa"><span class="heldin">${busy ? '<i class="spin"></i>' : ico("refresh")}<b>${busy ? "Loading…" : "More episodes are out"}</b><small>${busy ? "" : "Try again"}</small></span></div>
+    <div class="et"><b>Couldn't load them</b><small>${esc(failed.error)}</small></div></div>` : "";
   const aniS = aniState();
   const aniNote = aniS.broken ? `<p class="sub eps-note">${esc(aniS.old ? `ani-cli${aniS.st.version ? " " + aniS.st.version : ""} is too old for online episodes.` : "ani-cli needs an update for online episodes.")}${aniS.remote ? " Update it on the PC." : ' <button class="link-btn fix" data-a="aniopen">Update ani-cli ›</button>'}</p>` : "";
   const note = e.slots.length ? (aniNote && e.slots.some((x) => !x.local) ? aniNote
@@ -7060,7 +7071,7 @@ function HomePhone() {
   const sum = [L.length + (up ? 1 : 0) ? `<span><b>${L.length + (up ? 1 : 0)}</b> in progress</span>` : "", airing.length ? `<span><b>${airing.length}</b> airing</span>` : ""].filter(Boolean).join('<i class="sep"></i>');
   let body = (up ? upHero(up) : "") + aniBanner();
   // no count beside the title: the cards show how many (TODO 236, like the PC)
-  if (airing.length && (!S.sched || (S.sched.at && now - S.sched.at > 30 * 60e3))) loadSched(); // air times of what's already out, as on the PC
+  if (aniMode() && d.spine.entries.some(airWatched) && (!S.sched || (S.sched.at && now - S.sched.at > 30 * 60e3))) loadSched(); // air times of what's already out, as on the PC
   const tiles = [...out.map(newStill), ...L.filter((x) => !outIds.has(showKey(x.s))).map(contStill)];
   if (tiles.length) body += `<section class="psec"><div class="sh"><h2>Continue watching</h2></div><div class="crail">${tiles.join("")}</div></section>`;
   if (soon.length) body += `<section class="psec"><div class="sh"><h2>This week</h2><span class="fill"></span><button class="link-btn" data-a="go" data-v="week">Whole week${ico("arrowr")}</button></div>${soon.map((e) => airRow(e, now)).join("")}</section>`;
@@ -8815,7 +8826,7 @@ function render(inPlace = false) {
     if (r) { r.scrollIntoView({ block: "center" }); r.classList.add("flash"); }
   }
   /* The strip opens on the next episode, with the one before it in view — whole tiles, never a cut one. */
-  if (fresh && (S.view === "fr" || S.view === "show")) { const st = $("#app .eps.strip"), t = st?.querySelector(".ep.resume"), b = t?.previousElementSibling; if (st && t) st.scrollLeft = b ? b.offsetLeft - st.firstElementChild.offsetLeft : 0; }
+  if (fresh && (S.view === "fr" || S.view === "show")) { const st = $("#app .eps.strip"), t = st && (st.querySelector(".ep.resume") || (!st.querySelector(".ep:not(.watched):not(.held)") && st.querySelector(".ep.held"))), b = t?.previousElementSibling; /* all seen: the "More episodes are out" tile (TODO 323) */ if (st && t) st.scrollLeft = b ? b.offsetLeft - st.firstElementChild.offsetLeft : 0; }
   const t = S.view === "show" ? showById(S.showId)?.title : S.view === "fr" ? S.fr?.page?.title || frEntry()?.title : VIEW_TITLE[S.view];
   document.title = t ? `${t} · Anime Hub` : "Anime Hub";
   paintPtitle(S.view === "home" ? dayWord(new Date().getHours()) : t);

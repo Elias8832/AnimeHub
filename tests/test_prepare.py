@@ -140,6 +140,34 @@ class HeldBack(unittest.TestCase):
             self.assertFalse(pages.vpn_held(self.AIRING, None))
 
 
+class LoadFailed(unittest.TestCase):
+    """TODO 323: a background load of the episode list that failed is said
+    on the page (list_failed) instead of the new episode just missing."""
+    M = {"id": 195516, "status": "FINISHED", "episodes": 12}
+
+    def setUp(self):
+        pages._freshen_error.clear()
+        self.addCleanup(pages._freshen_error.clear)
+        self.link = {"episodes_ts": time.time() - 3 * 86400, "episodes": [str(n) for n in range(1, 12)]}
+
+    def test_a_failed_load_behind_anilist_says_why(self):
+        self.assertIsNone(pages.list_failed(self.M, self.link))
+        pages._freshen_error[195516] = (time.time(), pages._failed_why(anicli.AniCliError(
+            "ani-cli: Connection error: could not fetch https://miruro.cx/search (no HTTP response; curl exit 6)")))
+        self.assertEqual(pages.list_failed(self.M, self.link), "The site didn't answer. Check your connection.")
+
+    def test_a_load_that_worked_since_or_a_full_list_says_nothing(self):
+        pages._freshen_error[195516] = (time.time() - 60, "boom")
+        self.assertIsNone(pages.list_failed(self.M, dict(self.link, episodes_ts=time.time())))
+        self.assertIsNone(pages.list_failed(self.M, dict(self.link, episodes=self.link["episodes"] + ["12"])))
+        self.assertIsNone(pages.list_failed(self.M, None))
+        self.assertEqual(pages.list_failed(self.M, self.link), "boom")
+
+    def test_other_errors_keep_their_words(self):
+        self.assertEqual(pages._failed_why("ani-cli: no longer finds this show"), "no longer finds this show")
+        self.assertEqual(len(pages._failed_why("x" * 500)), 118)
+
+
 class Prepared(unittest.TestCase):
     """The real wait script, on a stand-in ani-cli and a stand-in mpv."""
 

@@ -515,6 +515,36 @@ test("a locally watched airing episode leaves Continue watching '1 new' even bef
   assert.equal(app.airState(rep, now).behind, 3);
 });
 
+/* TODO 323: AniList calls a show FINISHED the moment its finale is out, so the
+   finale dropped out of "1 new". It counts for 7 days, by the schedule's time. */
+test("a finale that just aired is new even though AniList says FINISHED (TODO 323)", () => {
+  const now = Date.now(), hour = 3600;
+  const ep = (n) => ({ ...episode(`stream:195516:${n}`, null), number: n });
+  const s3 = { ...show("The Apothecary Diaries Season 3", []), id: "aid:195516", kind: "stream", meta: { anilist_id: 195516 },
+    seasons: [{ key: 1, season: 1, label: "Episodes", episodes: [ep(11), ep(12)], releases: [{ id: 195516, first_ep: 1, last_ep: null, offset: 0 }] }] };
+  const entry = { id: 195516, title: "The Apothecary Diaries Season 3", airing: "FINISHED", status: "CURRENT",
+    progress: 11, episodes: 12, stream_show_id: "aid:195516", next_episode: null };
+  const sched = (finaleAt) => ({ at: now, state: "ready", items: [
+    { id: 195516, ep: 11, at: finaleAt - 7 * 86400 }, { id: 195516, ep: 12, at: finaleAt }] });
+  const make = (finaleAt, e = entry) => {
+    const app = homepage({ shows: [], streams: [s3], continue: [], history: [], spine: { entries: [e] } }, { ani: true });
+    app.S.sched = sched(finaleAt);
+    return app;
+  };
+  let app = make(Math.floor(now / 1000) - 2 * hour);
+  assert.equal(app.newEps(null, now).length, 1);
+  assert.match(app.Home(), /<span class="newtag">1 new<\/span><span class="enum">E12<\/span>/);
+  // a week on, it's an ordinary Continue watching show again
+  app = make(Math.floor(now / 1000) - 8 * 86400);
+  assert.equal(app.newEps(null, now).length, 0);
+  // no schedule yet: nothing is guessed
+  app = homepage({ shows: [], streams: [s3], continue: [], history: [], spine: { entries: [entry] } }, { ani: true });
+  assert.equal(app.newEps(null, now).length, 0);
+  // seen it: gone
+  app = make(Math.floor(now / 1000) - 2 * hour, { ...entry, progress: 12 });
+  assert.equal(app.newEps(null, now).length, 0);
+});
+
 /* TODO 320: Recommended shows itself while the hub builds it — ghost posters
    and a word on what it waits for — and goes quiet once it answered empty. */
 test("Recommended holds its place while it loads (TODO 320)", () => {

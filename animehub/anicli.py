@@ -382,6 +382,7 @@ def _clear_stream_backoffs():
         from . import pages, streaming
         streaming._resolve_failed.clear()
         pages._freshen_failed.clear()
+        pages._freshen_error.clear()
     except Exception:
         pass
 
