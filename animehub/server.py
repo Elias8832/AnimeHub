@@ -1368,12 +1368,19 @@ class Handler(BaseHTTPRequestHandler):
                     r = peersync.pc_download(mid, eps, vpn_ok=vpn_ok)
                     self.send_json(r, 400 if r.get("error") else 200)
                 elif op == "download_cancel":
-                    # Additive (TODO 250): cancel a download on the paired PC.
-                    jid = body.get("id")
-                    if not (isinstance(jid, int) and not isinstance(jid, bool)):
-                        self._bad("'id' must be an integer")
-                        return
-                    r = peersync.pc_download_cancel(jid)
+                    # Additive (TODO 250/249): cancel one or many downloads on the paired PC.
+                    if "ids" in body:
+                        jids = body.get("ids")
+                        if not isinstance(jids, list) or not jids or not all(isinstance(x, int) and not isinstance(x, bool) for x in jids):
+                            self._bad("'ids' must be a non-empty list of integers")
+                            return
+                        r = peersync.pc_download_cancel_many(jids)
+                    else:
+                        jid = body.get("id")
+                        if not (isinstance(jid, int) and not isinstance(jid, bool)):
+                            self._bad("'id' must be an integer")
+                            return
+                        r = peersync.pc_download_cancel(jid)
                     self.send_json(r, 400 if r.get("error") else 200)
                 elif op == "download_clear":
                     # Additive (TODO 250): clear finished downloads on the paired PC.
@@ -1484,6 +1491,16 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"ok": True})
                 except Exception as e:
                     self.send_json({"error": str(e)}, 400)
+        elif route == "/api/delete-files":
+            ids = body.get("episode_ids")
+            dry = body.get("dry_run", False)
+            if not isinstance(ids, list) or not ids or not all(isinstance(x, str) and x for x in ids):
+                self._bad("'episode_ids' must be a non-empty list of episode id strings")
+            elif not isinstance(dry, bool):
+                self._bad("'dry_run' must be a boolean")
+            else:
+                res = library.delete_episode_files(ids, dry_run=dry)
+                self.send_json(res, 200 if res.get("ok") else 400)
         elif route == "/api/adopt-root":
             res = settings.adopt_root()
             self.send_json(res, 200 if res.get("ok") else 400)
@@ -1673,7 +1690,22 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": "Only in the Android app."}, 400)
             else:
                 ok = android.fetch_anicli(force=True)
-                self.send_json({"ok": ok, "problem": android.problem()})
+                if ok:
+                    android.dl_check(force=True)
+                self.send_json({"ok": ok, "problem": android.problem(), "dl_ready": android.dl_status()})
+        elif route == "/api/termux-dl-check":
+            # Additive (TODO 249): live check of yt-dlp, ffmpeg and Termux storage access.
+            if not system.ANDROID:
+                self.send_json({"error": "Only in the Android app."}, 400)
+            else:
+                android.dl_check(force=True)
+                self.send_json(android.dl_status())
+        elif route == "/api/termux-dl-install":
+            # Additive (TODO 249): install python-yt-dlp + ffmpeg in Termux on the user's click.
+            if not system.ANDROID:
+                self.send_json({"error": "Only in the Android app."}, 400)
+            else:
+                self.send_json(android.dl_install_start())
         elif route == "/api/title-search":
             # The search box's instant half (Decision 68): the local title
             # list only, no AniList. ready=false until the list is here.
@@ -2066,7 +2098,13 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     self.send_json(downloader.download_enqueue(body["media_id"], eps))
             elif route == "/api/download/cancel":
-                if self._fields(body, ints=("id",)):
+                if "ids" in body:
+                    jids = body.get("ids")
+                    if not isinstance(jids, list) or not jids or not all(isinstance(x, int) and not isinstance(x, bool) for x in jids):
+                        self._bad("'ids' must be a non-empty list of integers")
+                    else:
+                        self.send_json(downloader.download_cancel_many(jids))
+                elif self._fields(body, ints=("id",)):
                     self.send_json(downloader.download_cancel(body["id"]))
             elif route == "/api/download/clear":
                 self.send_json(downloader.download_clear())

@@ -944,6 +944,8 @@ def settings_payload():
         # additive (Decision 88): the app may read the phone's files (Android's "All files access").
         "files_ok": system.ANDROID and android.files_ok(),
         "termux": android.problem() if system.ANDROID else "",
+        # additive (TODO 249): live Termux download readiness (files, library, yt-dlp/ffmpeg, storage, installer)
+        "dl_ready": android.dl_status() if system.ANDROID else None,
         # additive (Decision 87): Windows installs its tools on a click — can / missing / job
         "tools_install": _tools_payload(),
     }

@@ -530,15 +530,15 @@ def app_browsers(names):
 
 
 def folder_name(name):
-    """A show's title as one folder name. Windows also refuses < > : " \\ | ? *
-    (a lot of titles have a colon), and a trailing dot or space vanishes
-    from the name, so the path no longer finds the folder. A device name
-    (CON, NUL, COM1, "aux.txt", …) is no folder there at all, so it gets a
-    leading "_"; "." and ".." (anywhere) would be the folder itself or its
-    parent, so they become "_"."""
-    if WINDOWS:
+    """A show's title as one folder name. Windows and Android's shared storage
+    (FUSE/exFAT) refuse < > : " \\ | ? * (a lot of titles have a colon), and a
+    trailing dot or space vanishes from the name, so the path no longer finds
+    the folder. A Windows device name (CON, NUL, COM1, "aux.txt", …) is no
+    folder there at all, so it gets a leading "_"; "." and ".." (anywhere)
+    would be the folder itself or its parent, so they become "_"."""
+    if WINDOWS or ANDROID:
         name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", name).rstrip(" .")
-        if name.split(".", 1)[0].rstrip(" ").upper() in WINDOWS_DEVICE_NAMES:
+        if WINDOWS and name.split(".", 1)[0].rstrip(" ").upper() in WINDOWS_DEVICE_NAMES:
             name = "_" + name
     else:
         name = re.sub(r"[/\x00]", " ", name)
