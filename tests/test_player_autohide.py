@@ -62,6 +62,7 @@ local bound_keys = {}
 local json_values = {} -- raw text → what parse_json gives back
 local seeks = {}
 local commands = {}
+local quits = 0
 
 local function clone_shallow(v)
     if type(v) ~= "table" then return v end
@@ -132,6 +133,23 @@ local function any_overlay_visible()
     return false
 end
 
+local function shown_text()
+    local out = {}
+    for _, ov in ipairs(overlays) do
+        if ov.visible then out[#out + 1] = ov.data end
+    end
+    return table.concat(out, "\n")
+end
+
+-- What skip-credits.lua last told a player look: "label|click|idle".
+local function last_state()
+    for i = #sent_messages, 1, -1 do
+        local m = sent_messages[i]
+        if m[2] == "anime-hub-skip-state" then return m[3] .. "|" .. m[4] .. "|" .. m[5] end
+    end
+    return "none"
+end
+
 local function any_binding(prefix)
     for name, _ in pairs(bindings) do
         if name:sub(1, #prefix) == prefix then return true end
@@ -190,6 +208,8 @@ _G.mp = {
             sent_messages[#sent_messages + 1] = a
         elseif a[i] == "seek" then
             seeks[#seeks + 1] = a[i + 1]
+        elseif a[i] == "quit" then
+            quits = quits + 1
         end
     end,
     command = function() end,
@@ -834,6 +854,50 @@ elseif scenario == "seek_dot_does_not_grow_on_hover" then
         rest_d = rest_d,
         hover_d = hover_d,
     })
+elseif scenario == "skip_pill_hides_and_the_mouse_wakes_it" then
+    -- player-open.md (TODO 216): the look's skip button goes after 8 s, stays
+    -- while hovered, and the mouse (the look's anime-hub-skip-wake) brings it back.
+    emit_msg("anime-hub-skip-look")
+    emit_event("start-file")
+    emit_msg("anime-hub-segments", '{"segments":[{"kind":"op","start":5,"end":95}]}')
+    set_prop("time-pos", 10)
+    local first = last_state()
+    advance(7.9)
+    local at_7_9 = last_state()
+    advance(0.2)
+    local at_8_1 = last_state()
+    emit_msg("anime-hub-skip-wake")
+    local woken = last_state()
+    emit_msg("anime-hub-skip-hover", "1")
+    advance(12)
+    local hovered_12 = last_state()
+    emit_msg("anime-hub-skip-hover", "0")
+    advance(1.1)
+    emit_result({ first = first, at_7_9 = at_7_9, at_8_1 = at_8_1, woken = woken,
+        hovered_12 = hovered_12, left = last_state() })
+elseif scenario == "ending_pill_finishes_the_episode" then
+    -- An ending that runs to the end is "Finish episode", and its click
+    -- quits mpv as finished (the hub marks it watched).
+    local raw = "ending-finish"
+    json_values[raw] = { segments = { { kind = "ed", start = 1300, ["end"] = 1440, finish = true } } }
+    emit_event("start-file")
+    emit_msg("anime-hub-segments", raw)
+    set_prop("osd-dimensions", { w = 1280, h = 720 })
+    set_prop("time-pos", 1310)
+    local text = shown_text()
+    emit_msg("anime-hub-skip-click")
+    emit_result({ finish_label = text:find("Finish episode", 1, true) ~= nil,
+        skip_label = text:find("Skip ending", 1, true) ~= nil, quits = quits, seeks = #seeks })
+elseif scenario == "auto_skip_jumps_and_says_so" then
+    local raw = "auto-op"
+    json_values[raw] = { segments = { { kind = "op", start = 5, ["end"] = 95, auto = true } } }
+    emit_event("start-file")
+    emit_msg("anime-hub-segments", raw)
+    set_prop("osd-dimensions", { w = 1280, h = 720 })
+    set_prop("time-pos", 10)
+    local said = shown_text():find("Skipped opening", 1, true) ~= nil
+    advance(2)
+    emit_result({ seek = table.concat(seeks, " "), said = said, gone = not any_overlay_visible() })
 else
     error("unknown scenario: " .. tostring(scenario))
 end
@@ -1044,6 +1108,73 @@ class PlayerAutoHideTests(unittest.TestCase):
         self.assertAlmostEqual(deck["hover_d"], 10.0, delta=0.5)
         soft = self.run_scenario("player-soft.lua", "seek_dot_does_not_grow_on_hover")
         self.assertAlmostEqual(soft["hover_d"], 10.0, delta=0.5)
+
+    def test_skip_pill_hides_after_8_s_and_the_mouse_brings_it_back(self):
+        res = self.run_scenario("skip-credits.lua", "skip_pill_hides_and_the_mouse_wakes_it")
+        self.assertEqual(res["first"], "Skip opening|1|0")
+        self.assertEqual(res["at_7_9"], "Skip opening|1|0")
+        self.assertEqual(res["at_8_1"], "|0|1")  # gone, and the look may wake it
+        self.assertEqual(res["woken"], "Skip opening|1|0")
+        self.assertEqual(res["hovered_12"], "Skip opening|1|0")  # a hovered button stays
+        self.assertEqual(res["left"], "|0|1")  # and goes a second after the mouse left
+
+    def test_an_ending_to_the_end_is_finish_episode(self):
+        res = self.run_scenario("skip-credits.lua", "ending_pill_finishes_the_episode")
+        self.assertTrue(res["finish_label"])
+        self.assertFalse(res["skip_label"])
+        self.assertEqual(res["quits"], 1)
+        self.assertEqual(res["seeks"], 0)
+
+    def test_auto_skip_jumps_past_and_says_so_briefly(self):
+        res = self.run_scenario("skip-credits.lua", "auto_skip_jumps_and_says_so")
+        self.assertEqual(res["seek"], "95")
+        self.assertTrue(res["said"])
+        self.assertTrue(res["gone"])
+
+
+@unittest.skipUnless(LUA, "needs luajit or lua on PATH")
+class SlideCurveTests(unittest.TestCase):
+    """The skip tab and close button slide on Apple's sheet curve,
+    cubic-bezier(.32, .72, 0, 1); apple() is written in three scripts
+    (player-open.md), so each copy is checked against the curve."""
+
+    POINTS = [i / 20 for i in range(21)]
+
+    @staticmethod
+    def bezier(x, x1=0.32, y1=0.72, x2=0.0, y2=1.0):
+        def at(t, a, b):
+            return 3 * (1 - t) ** 2 * t * a + 3 * (1 - t) * t ** 2 * b + t ** 3
+        lo, hi = 0.0, 1.0
+        for _ in range(60):
+            mid = (lo + hi) / 2
+            if at(mid, x1, x2) < x:
+                lo = mid
+            else:
+                hi = mid
+        return at((lo + hi) / 2, y1, y2)
+
+    def values(self, name):
+        import re
+        src = (MPV_DIR / name).read_text(encoding="utf-8")
+        m = re.search(r"local function curve_x.*?\nlocal function apple\(x\)\n.*?\nend\n", src, re.S)
+        self.assertIsNotNone(m, f"{name}: apple() not found")
+        lua = m[0] + "for _, x in ipairs({%s}) do print(string.format('%%.6f', apple(x))) end\n" % ", ".join(map(str, self.POINTS))
+        proc = subprocess.run([LUA, "-"], input=lua, capture_output=True, text=True, timeout=15)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return [float(v) for v in proc.stdout.split()]
+
+    def test_every_copy_is_the_sheet_curve(self):
+        want = [self.bezier(x) for x in self.POINTS]
+        for name in ("player-deck.lua", "player-soft.lua", "player-mouse.lua"):
+            with self.subTest(script=name):
+                got = self.values(name)
+                self.assertEqual(len(got), len(want))
+                self.assertAlmostEqual(got[0], 0.0, delta=1e-3)
+                self.assertAlmostEqual(got[-1], 1.0, delta=1e-3)
+                self.assertEqual(got, sorted(got))  # never runs back
+                for g, w in zip(got, want):
+                    self.assertAlmostEqual(g, w, delta=2e-3)
+                self.assertGreater(got[5], 0.6)  # a quarter in, most of the way there: fast out, soft landing
 
 
 if __name__ == "__main__":

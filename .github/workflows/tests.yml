@@ -95,6 +95,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
+      # The player scripts' tests (tests/test_player_autohide.py) run the
+      # real Lua under a stand-in mpv; without LuaJIT they are skipped.
+      - name: Install LuaJIT
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends luajit
       - name: Tests
         run: python -m unittest
       - name: Check Linux desktop wrapper
