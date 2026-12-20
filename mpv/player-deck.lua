@@ -493,12 +493,14 @@ local CONTENT = {
     Chapters = function()
         local rows, now = {}, mp.get_property_number("chapter", -1)
         for i, c in ipairs(mp.get_property_native("chapter-list") or {}) do
-            local name = type(c.title) == "string" and c.title ~= "" and c.title or ("Chapter " .. i)
-            rows[#rows + 1] = { label = name, note = clock(c.time), on = i - 1 == now, stay = true,
-                run = function()
-                    if hud_mute then hud_mute("seek", 0.45); hud_mute("chapter", 0.45) end
-                    mp.commandv("seek", tostring(c.time), "absolute+exact")
-                end }
+            if c.title ~= "Episode" then
+                local name = type(c.title) == "string" and c.title ~= "" and c.title or ("Chapter " .. i)
+                rows[#rows + 1] = { label = name, note = clock(c.time), on = i - 1 == now, stay = true,
+                    run = function()
+                        if hud_mute then hud_mute("seek", 0.45); hud_mute("chapter", 0.45) end
+                        mp.commandv("seek", tostring(c.time), "absolute+exact")
+                    end }
+            end
         end
         if #rows == 0 then rows[1] = { head = "No chapters in this episode" } end
         return rows
@@ -726,7 +728,6 @@ end
 local function draw_track(ev, x, y, w, position, duration)
     st.track = { x = x, y = y, w = w, duration = duration }
     local on = (inside(x - 6, y - 10, w + 12, 24) or st.seeking) and not st.menu
-    st.fat = settle(st.fat or 0, on and 1 or 0, 0.3)
     local h = 5
     local cy = y + 2
     local color = accent()
@@ -758,7 +759,7 @@ local function draw_track(ev, x, y, w, position, duration)
             fill(ev, box(px(c.time) - 1, cy - h / 2 - 1, 2, h + 2, 0), GLASS, 0x50)
         end
     end
-    local k = 4 + 3 * st.fat
+    local k = 5
     fill(ev, box(here - 13, cy - 13, 26, 26, 13), color, 0x90, "\\blur6")
     fill(ev, box(here - k, cy - k, k * 2, k * 2, k), "FFFFFF", 0)
     hit(x - 6, y - 10, w + 12, 24, {
@@ -853,41 +854,70 @@ local function draw_dock(ev)
     local duration = mp.get_property_number("duration")
     local here = duration and duration > 0 and (position or 0) / duration or 0
 
-    -- The title sits in the top corner and leaves with the dock.
+    -- The title sits in the top corner and leaves with the dock, over a full-width top vignette.
     local off = dy() * 2
-    fill(ev, box(-120, -90 - off, 760, 170, 60), "000000", 0xB8, "\\blur50")
+    local top_a = math.floor(255 - (255 - 0x6E) * st.slide + 0.5)
+    fill(ev, box(-60, -120 - off, w + 120, 190, 0), "000000", top_a, "\\blur46")
     local title = clean(trim(tostring(info.title or mp.get_property("media-title") or ""), 44)):upper()
     write(ev, 30, 34 - off, 4, 27, WHITE, title, true, TITLE)
     if info.episode then write(ev, 30, 58 - off, 4, 16, SOFTTEXT, clean(trim(tostring(info.episode), 40))) end
 
     -- The show's colour glows behind the dock, around where you are.
+    -- Narrow windows progressively shed secondary controls so the seek bar stays usable.
     local rows_y = top + 22
     local time_w = 12 + (math.max(#clock(duration), 5) + 1) * 9.4
-    local start_x, rx = 212, w - 16 - 18
-    local vol_w = w < 1000 and 0 or 62   -- narrow windows drop the slider
+    local rx = w - 16 - 18
+    local vol_w = w < 1000 and 0 or 62   -- narrow windows drop the slider first
     local vx = rx - 160 - 30 - vol_w
-    local speaker_x = vx - 24
+    local show_skips = true
+    local show_shortcuts = true -- Audio & Subtitles buttons (still inside the Tune panel)
+    local show_speaker = true
+    local show_right_time = true
     local show_loaded = not (info.prefs and info.prefs.loaded == "off") and st.ahead
-    local loaded_w = show_loaded and 52 or 0
-    local track_x = start_x + time_w
-    local track_w = speaker_x - 24 - time_w - loaded_w - track_x
+    local mid, start_x, speaker_x, loaded_w, track_x, track_w
+    local function layout()
+        mid = show_skips and 108 or 44
+        start_x = show_skips and 212 or 84
+        local right_icons_left = show_shortcuts and (rx - 160) or (rx - 80)
+        if vol_w > 0 then
+            speaker_x = vx - 24
+        elseif show_speaker then
+            speaker_x = right_icons_left - 40
+        else
+            speaker_x = right_icons_left
+        end
+        loaded_w = show_loaded and 52 or 0
+        local rtime_w = show_right_time and time_w or 0
+        local track_right = (show_speaker and speaker_x - 24 or right_icons_left - 24) - rtime_w - loaded_w
+        track_x = start_x + time_w
+        track_w = track_right - track_x
+    end
+    layout()
+    local MIN_TRACK = 140
+    if track_w < MIN_TRACK and show_loaded then show_loaded = false; layout() end
+    if track_w < MIN_TRACK and show_shortcuts then show_shortcuts = false; layout() end
+    if track_w < MIN_TRACK and show_skips then show_skips = false; layout() end
+    if track_w < 110 and show_speaker then show_speaker = false; layout() end
+    if track_w < 90 and show_right_time then show_right_time = false; layout() end
+    track_w = math.max(24, track_w)
     fill(ev, box(track_x + track_w * here - 150, top - 12, 300, 26, 13), accent(), 0x9C, "\\blur22")
     fill(ev, box(-40, top, w + 80, DOCK + 60, 16), GLASS, GLASS_A) -- no edge line: the skip tab grows out of it
 
     local left = clock(position)
     local right = st.remaining and duration and position and ("-" .. clock(duration - position)) or clock(duration)
     write(ev, start_x, rows_y, 4, 15, WHITE, left, false, MONO)
-    local right_x = track_x + track_w + 10
-    write(ev, right_x, rows_y, 4, 15, inside(right_x, rows_y - 14, time_w, 28) and WHITE or SOFTTEXT, right, false, MONO)
-    hit(right_x, rows_y - 14, time_w, 28, { run = function() st.remaining = not st.remaining end })
-    if show_loaded then
-        write(ev, right_x + time_w - 14, rows_y, 4, 13, DIM, "+" .. clock(st.ahead), false, MONO)
+    if show_right_time then
+        local right_x = track_x + track_w + 10
+        write(ev, right_x, rows_y, 4, 15, inside(right_x, rows_y - 14, time_w, 28) and WHITE or SOFTTEXT, right, false, MONO)
+        hit(right_x, rows_y - 14, time_w, 28, { run = function() st.remaining = not st.remaining end })
+        if show_loaded then
+            write(ev, right_x + time_w - 14, rows_y, 4, 13, DIM, "+" .. clock(st.ahead), false, MONO)
+        end
     end
     draw_track(ev, track_x, rows_y - 2, track_w, position, duration)
 
     -- Button positions first: the glide needs to know where it is going.
     local step = tonumber(info.prefs and info.prefs.skip) or 10
-    local mid = 108
     local muted = mp.get_property_bool("mute")
     local function lit(...)
         for _, tab in ipairs({ ... }) do
@@ -896,25 +926,31 @@ local function draw_dock(ev)
     end
     local sound = mp.get_property_number("volume", 100)
     local sound_icon = (muted or sound <= 0) and "muted" or sound < 50 and "quiet" or "speaker"
-    local buttons = {
-        { id = "back", cx = mid - 66, w = 52, run = function()
+    local buttons = {}
+    if show_skips then
+        buttons[#buttons + 1] = { id = "back", cx = mid - 66, w = 52, run = function()
             if hud_mute then hud_mute("seek", 0.45) end
             mp.commandv("seek", tostring(-step), "relative+exact")
-        end },
-        { id = "forward", cx = mid + 66, w = 52, run = function()
+        end }
+        buttons[#buttons + 1] = { id = "forward", cx = mid + 66, w = 52, run = function()
             if hud_mute then hud_mute("seek", 0.45) end
             mp.commandv("seek", tostring(step), "relative+exact")
-        end },
-        { id = "full", cx = rx, run = function() mp.commandv("cycle", "fullscreen") end },
-        { id = "list", cx = rx - 40, run = function() open_list("Episodes", rx - 40) end, lit = st.menu and st.menu.kind == "list" },
-        { id = "tune", cx = rx - 80, run = function() open_panel("Playback", rx - 80) end, lit = lit("Playback", "Video") },
-        { id = "wave", cx = rx - 120, run = function() open_panel("Audio", rx - 120) end, lit = lit("Audio") },
-        { id = "subs", cx = rx - 160, run = function() open_panel("Subtitles", rx - 160) end, lit = lit("Subtitles") },
-        { id = sound_icon, cx = speaker_x, run = function()
+        end }
+    end
+    buttons[#buttons + 1] = { id = "full", cx = rx, run = function() mp.commandv("cycle", "fullscreen") end }
+    buttons[#buttons + 1] = { id = "list", cx = rx - 40, run = function() open_list("Episodes", rx - 40) end, lit = st.menu and st.menu.kind == "list" }
+    buttons[#buttons + 1] = { id = "tune", cx = rx - 80, run = function() open_panel("Playback", rx - 80) end,
+        lit = show_shortcuts and lit("Playback", "Video") or lit("Playback", "Video", "Audio", "Subtitles") }
+    if show_shortcuts then
+        buttons[#buttons + 1] = { id = "wave", cx = rx - 120, run = function() open_panel("Audio", rx - 120) end, lit = lit("Audio") }
+        buttons[#buttons + 1] = { id = "subs", cx = rx - 160, run = function() open_panel("Subtitles", rx - 160) end, lit = lit("Subtitles") }
+    end
+    if show_speaker then
+        buttons[#buttons + 1] = { id = sound_icon, cx = speaker_x, run = function()
             if hud_mute then hud_mute("volume", 0.35) end
             mp.commandv("cycle", "mute")
-        end },
-    }
+        end }
+    end
     local aim
     for _, b in ipairs(buttons) do
         local bw = b.w or 36
@@ -1016,7 +1052,21 @@ end
 local tab = { to = 0, from = 0, t0 = -10, dur = 0.5, text = "" }
 local tab_layer = mp.create_osd_overlay("ass-events")
 tab_layer.z = 20
+local tab_ruler = mp.create_osd_overlay("ass-events")
+tab_ruler.compute_bounds, tab_ruler.hidden = true, true
+local tab_tw = { key = nil, w = 0 }
 local TAB_H, TAB_R, TAB_FLARE = 34, 12, 12
+
+local function tab_text_width(s)
+    local key = tostring(st.w) .. "\0" .. s
+    if tab_tw.key == key then return tab_tw.w end
+    tab_ruler.res_x, tab_ruler.res_y = st.w, 720
+    tab_ruler.data = string.format("{\\an7\\pos(0,0)\\fn%s\\fs16\\b1\\bord0\\shad0}%s", "Hanken Grotesk", clean(s))
+    local b = tab_ruler:update()
+    local w = (b and b.x1 and b.x0 and b.x1 > b.x0) and (b.x1 - b.x0) or (#s * 6.2)
+    tab_tw.key, tab_tw.w = key, w
+    return w
+end
 
 local function curve_x(t) return 3 * (1 - t) ^ 2 * t * 0.32 + 3 * (1 - t) * t ^ 2 * 0 + t ^ 3 end
 local function curve_y(t) return 3 * (1 - t) ^ 2 * t * 0.72 + 3 * (1 - t) * t ^ 2 + t ^ 3 end
@@ -1060,7 +1110,7 @@ local function tab_draw()
         tab_layer:remove()
         return false
     end
-    local w = 34 + #tab.text * 6.2 + (tab.click and 22 or 0)
+    local w = tab_text_width(tab.text) + (tab.click and 57 or 34)
     local R = (st.w - 26) - TAB_FLARE
     local l, b = R - w, math.min(H, H - DOCK + dy())
     local t = b - TAB_H * v

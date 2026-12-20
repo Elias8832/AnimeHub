@@ -194,9 +194,16 @@ _G.mp = {
     end,
     command = function() end,
     create_osd_overlay = function()
-        local ov = { visible = false, data = "", z = 0, hidden = false }
+        local ov = { visible = false, data = "", z = 0, hidden = false, history = {} }
         function ov:update()
             if not self.hidden then self.visible = (self.data or "") ~= "" end
+            if self.record then self.history[#self.history + 1] = self.data or "" end
+            if self.compute_bounds then
+                local text = (self.data or ""):match("}(.*)$") or ""
+                if text == "Wider label test" then return { x0 = 0, y0 = 0, x1 = 140, y1 = 20 } end
+                if text == "Thin iiiiiiiiii" then return { x0 = 0, y0 = 0, x1 = 52, y1 = 20 } end
+                return { x0 = 0, y0 = 0, x1 = 80, y1 = 20 }
+            end
             return { x0 = 0, y0 = 0, x1 = 80, y1 = 20 }
         end
         function ov:remove()
@@ -588,6 +595,245 @@ elseif scenario == "custom_hud_lifecycle" then
         msg_has_easyread = msg_data:find("Easy-read", 1, true) ~= nil and msg_data:find("On", 1, true) ~= nil,
         hidden_at_end = not hud_ov.visible,
     })
+elseif scenario == "soft_fade_uses_smooth_curve" then
+    local function by_z(z)
+        for _, ov in ipairs(overlays) do if ov.z == z and not ov.hidden then return ov end end
+    end
+    local back_ov, front_ov = by_z(-10), by_z(0)
+    back_ov.record = true
+    set_prop("osd-dimensions", { w = 1280, h = 720 })
+    emit_event("start-file")
+    emit_event("file-loaded")
+    advance(0.4)
+    local in_alphas, seen = 0, {}
+    for _, frame in ipairs(back_ov.history) do
+        local a = frame:match("1a&H(%x%x)&")
+        if a and not seen[a] then seen[a] = true; in_alphas = in_alphas + 1 end
+    end
+    local full_alpha = back_ov.data:match("1a&H(%x%x)&") or ""
+    -- Let it fade out after HIDE_AFTER (2 s), record fade-out frames.
+    back_ov.history = {}
+    advance(3.0)
+    local out_alphas, seen_out = 0, {}
+    for _, frame in ipairs(back_ov.history) do
+        local a = frame:match("1a&H(%x%x)&")
+        if a and not seen_out[a] then seen_out[a] = true; out_alphas = out_alphas + 1 end
+    end
+    local hidden_after = not back_ov.visible and not front_ov.visible
+    -- Mid-fade reversal: fade in, start fading out, poke halfway through.
+    set_prop("mouse-pos", { x = 640, y = 300, hover = true })
+    advance(0.35)
+    advance(1.75) -- 0.10 s into the 0.28 s fade-out (total 2.10 s > HIDE_AFTER 2 s)
+    local mid_alpha = tonumber(back_ov.data:match("1a&H(%x%x)&") or "FF", 16)
+    back_ov.history = {}
+    set_prop("mouse-pos", { x = 645, y = 300, hover = true })
+    advance(0.35)
+    local max_alpha_on_reverse = 0
+    for _, frame in ipairs(back_ov.history) do
+        local a = tonumber(frame:match("1a&H(%x%x)&") or "0", 16)
+        if a > max_alpha_on_reverse then max_alpha_on_reverse = a end
+    end
+    emit_result({
+        in_alphas = in_alphas,
+        out_alphas = out_alphas,
+        full_alpha = full_alpha,
+        hidden_after = hidden_after,
+        mid_alpha = mid_alpha,
+        max_alpha_on_reverse = max_alpha_on_reverse,
+        visible_after_reverse = back_ov.visible and front_ov.visible,
+    })
+elseif scenario == "soft_taper_follows_bar_hover" then
+    local function by_z(z)
+        for _, ov in ipairs(overlays) do if ov.z == z and not ov.hidden then return ov end end
+    end
+    local tab_ov = by_z(5)
+    set_prop("osd-dimensions", { w = 1280, h = 720 })
+    set_prop("duration", 1440)
+    set_prop("time-pos", 100)
+    emit_event("start-file")
+    emit_event("file-loaded")
+    advance(0.4)
+    emit_msg("anime-hub-skip-state", "Skip opening", "1", "0")
+    advance(0.7)
+    set_prop("mouse-pos", { x = 640, y = 300, hover = true })
+    advance(0.05)
+    local idle_alpha = tonumber(tab_ov.data:match("1a&H(%x%x)&") or "FF", 16)
+    -- Hover on the right side of the seek bar near the taper.
+    set_prop("mouse-pos", { x = 1120, y = 625, hover = true })
+    advance(0.05)
+    local hover_alpha = tonumber(tab_ov.data:match("1a&H(%x%x)&") or "FF", 16)
+    emit_result({
+        idle_alpha = idle_alpha,
+        hover_alpha = hover_alpha,
+    })
+elseif scenario == "chapters_menu_hides_synthetic_episode" then
+    local function by_z(z)
+        for _, ov in ipairs(overlays) do if ov.z == z and not ov.hidden then return ov end end
+    end
+    local main_ov = by_z(0)
+    set_prop("osd-dimensions", { w = 1280, h = 720 })
+    set_prop("chapter-list", {
+        { time = 0, title = "Prologue" },
+        { time = 90, title = "Opening" },
+        { time = 180, title = "Episode" },
+        { time = 1300, title = "Ending" },
+    })
+    emit_event("start-file")
+    emit_event("file-loaded")
+    advance(0.5)
+    emit_msg("anime-hub-menu")
+    advance(0.05)
+    local down = bindings["deck-key-DOWN"] or bindings["hub-ui-key-DOWN"]
+    local enter = bindings["deck-key-ENTER"] or bindings["hub-ui-key-ENTER"]
+    for _ = 1, 6 do down() end
+    enter()
+    advance(0.05)
+    local data = (main_ov.data or "") .. "\n"
+    emit_result({
+        has_prologue = data:find("}Prologue\n", 1, true) ~= nil,
+        has_opening = data:find("}Opening\n", 1, true) ~= nil,
+        has_ending = data:find("}Ending\n", 1, true) ~= nil,
+        has_episode = data:find("}Episode\n", 1, true) ~= nil,
+    })
+elseif scenario == "deck_narrow_window_keeps_seek_bar_usable" then
+    local function by_z(z)
+        for _, ov in ipairs(overlays) do if ov.z == z and not ov.hidden then return ov end end
+    end
+    local main_ov = by_z(0)
+    set_prop("duration", 1440)
+    set_prop("time-pos", 300)
+    set_prop("demuxer-cache-state", { ["cache-duration"] = 60, ["seekable-ranges"] = { { start = 0, ["end"] = 360 } } })
+    emit_event("start-file")
+    emit_event("file-loaded")
+    local function seek_width_at(w)
+        set_prop("osd-dimensions", { w = w, h = 720 })
+        advance(0.5)
+        -- The seek track's background bar has 1a&HD0&, height 5, and sits on rows_y (y ~ 695.5..700.5).
+        local best_w = 0
+        for line in (main_ov.data or ""):gmatch("[^\n]+") do
+            if line:find("1a&HD0&", 1, true) and not line:find("\\clip", 1, true) then
+                local min_x, max_x, min_y, max_y = 1e9, -1e9, 1e9, -1e9
+                for x, y in line:gmatch("([%-]?%d+%.?%d*) ([%-]?%d+%.?%d*)") do
+                    x, y = tonumber(x), tonumber(y)
+                    if y > 685 and y < 710 then
+                        if x < min_x then min_x = x end
+                        if x > max_x then max_x = x end
+                        if y < min_y then min_y = y end
+                        if y > max_y then max_y = y end
+                    end
+                end
+                local span = max_x - min_x
+                if span > best_w and (max_y - min_y) >= 4 and (max_y - min_y) <= 6 then
+                    best_w = span
+                end
+            end
+        end
+        return best_w
+    end
+    emit_result({
+        w1280 = seek_width_at(1280),
+        w720 = seek_width_at(720),
+        w600 = seek_width_at(600),
+        w480 = seek_width_at(480),
+    })
+elseif scenario == "deck_top_vignette_spans_full_width" then
+    local function by_z(z)
+        for _, ov in ipairs(overlays) do if ov.z == z and not ov.hidden then return ov end end
+    end
+    local main_ov = by_z(0)
+    set_prop("osd-dimensions", { w = 1280, h = 720 })
+    emit_event("start-file")
+    emit_event("file-loaded")
+    advance(0.5)
+    local min_x, max_x = 1e9, -1e9
+    for line in (main_ov.data or ""):gmatch("[^\n]+") do
+        if line:find("1c&H000000&", 1, true) and line:find("\\blur46", 1, true) then
+            local body = line:match("\\p1}(.*){\\p0}") or ""
+            for x, _ in body:gmatch("([%-]?%d+%.?%d*) ([%-]?%d+%.?%d*)") do
+                x = tonumber(x)
+                if x < min_x then min_x = x end
+                if x > max_x then max_x = x end
+            end
+        end
+    end
+    emit_result({ min_x = min_x, max_x = max_x })
+elseif scenario == "skip_pill_uses_measured_text_width" then
+    local function by_z(z)
+        for _, ov in ipairs(overlays) do if ov.z == z and not ov.hidden then return ov end end
+    end
+    local is_soft = script_path:find("player-soft", 1, true) ~= nil
+    local tab_ov = by_z(is_soft and 5 or 20)
+    set_prop("osd-dimensions", { w = 1280, h = 720 })
+    emit_event("start-file")
+    emit_event("file-loaded")
+    advance(0.5)
+    local function pill_width_for(label)
+        emit_msg("anime-hub-skip-state", label, "1", "0")
+        advance(0.7)
+        -- Measure the pill's horizontal span from its drawn shape path (pos(0,0), not the local-coord icon).
+        local min_x, max_x = 1e9, -1e9
+        for line in (tab_ov.data or ""):gmatch("[^\n]+") do
+            if line:find("\\pos(0,0)", 1, true) and line:find("\\p1}", 1, true) then
+                local body = line:match("\\p1}(.*){\\p0}") or ""
+                for x, _ in body:gmatch("([%-]?%d+%.?%d*) ([%-]?%d+%.?%d*)") do
+                    x = tonumber(x)
+                    if x < min_x then min_x = x end
+                    if x > max_x then max_x = x end
+                end
+            end
+        end
+        return max_x - min_x
+    end
+    local wide_w = pill_width_for("Wider label test")
+    local thin_w = pill_width_for("Thin iiiiiiiiii")
+    emit_result({ wide_w = wide_w, thin_w = thin_w, diff = wide_w - thin_w })
+elseif scenario == "seek_dot_does_not_grow_on_hover" then
+    local function by_z(z)
+        for _, ov in ipairs(overlays) do if ov.z == z and not ov.hidden then return ov end end
+    end
+    local main_ov = by_z(0)
+    set_prop("osd-dimensions", { w = 1280, h = 720 })
+    set_prop("duration", 1440)
+    set_prop("time-pos", 720)
+    emit_event("start-file")
+    emit_event("file-loaded")
+    advance(0.5)
+    local function dot_diameter(cy_lo, cy_hi)
+        -- Find the solid white circle on the seek bar (1c&HFFFFFF&, no clip, no blur, small square bbox).
+        local best = 0
+        for line in (main_ov.data or ""):gmatch("[^\n]+") do
+            if line:find("1c&HFFFFFF&", 1, true) and line:find("\\p1}", 1, true)
+                and not line:find("\\clip", 1, true) and not line:find("\\blur", 1, true) then
+                local body = line:match("\\p1}(.*){\\p0}") or ""
+                local min_x, max_x, min_y, max_y = 1e9, -1e9, 1e9, -1e9
+                for x, y in body:gmatch("([%-]?%d+%.?%d*) ([%-]?%d+%.?%d*)") do
+                    x, y = tonumber(x), tonumber(y)
+                    if x < min_x then min_x = x end
+                    if x > max_x then max_x = x end
+                    if y < min_y then min_y = y end
+                    if y > max_y then max_y = y end
+                end
+                local w, h = max_x - min_x, max_y - min_y
+                local cy = (min_y + max_y) / 2
+                if cy >= cy_lo and cy <= cy_hi and math.abs(w - h) < 1 and w >= 7 and w <= 20 then
+                    if w > best then best = w end
+                end
+            end
+        end
+        return best
+    end
+    local is_soft = script_path:find("player-soft", 1, true) ~= nil
+    local bar_y = is_soft and 625 or 698
+    set_prop("mouse-pos", { x = 640, y = 300, hover = true })
+    advance(0.2)
+    local rest_d = dot_diameter(bar_y - 4, bar_y + 4)
+    set_prop("mouse-pos", { x = 640, y = bar_y, hover = true })
+    advance(0.4)
+    local hover_d = dot_diameter(bar_y - 4, bar_y + 4)
+    emit_result({
+        rest_d = rest_d,
+        hover_d = hover_d,
+    })
 else
     error("unknown scenario: " .. tostring(scenario))
 end
@@ -746,6 +992,58 @@ class PlayerAutoHideTests(unittest.TestCase):
         self.assertTrue(res["menu_sent"])
         self.assertTrue(res["fallback_shared"])
         self.assertFalse(res["fallback_drag"])
+
+    def test_float_fade_uses_smooth_apple_curve(self):
+        res = self.run_scenario("player-soft.lua", "soft_fade_uses_smooth_curve")
+        self.assertGreaterEqual(res["in_alphas"], 15)
+        self.assertGreaterEqual(res["out_alphas"], 15)
+        self.assertEqual(res["full_alpha"], "3C")
+        self.assertTrue(res["hidden_after"])
+        self.assertGreater(res["mid_alpha"], 0x3C)
+        self.assertLess(res["mid_alpha"], 0xFF)
+        self.assertLessEqual(res["max_alpha_on_reverse"], res["mid_alpha"] + 2)
+        self.assertTrue(res["visible_after_reverse"])
+
+    def test_float_taper_brightens_on_seek_bar_hover(self):
+        res = self.run_scenario("player-soft.lua", "soft_taper_follows_bar_hover")
+        self.assertLess(res["hover_alpha"], res["idle_alpha"])
+
+    def test_chapters_menu_omits_synthetic_episode_marker(self):
+        for script in ("player-soft.lua", "player-deck.lua"):
+            with self.subTest(script):
+                res = self.run_scenario(script, "chapters_menu_hides_synthetic_episode")
+                self.assertTrue(res["has_prologue"])
+                self.assertTrue(res["has_opening"])
+                self.assertTrue(res["has_ending"])
+                self.assertFalse(res["has_episode"])
+
+    def test_narrow_dock_window_keeps_seek_bar_usable(self):
+        res = self.run_scenario("player-deck.lua", "deck_narrow_window_keeps_seek_bar_usable")
+        self.assertGreater(res["w1280"], 450)
+        self.assertGreaterEqual(res["w720"], 140)
+        self.assertGreaterEqual(res["w600"], 140)
+        self.assertGreaterEqual(res["w480"], 100)
+
+    def test_dock_top_vignette_spans_full_width(self):
+        res = self.run_scenario("player-deck.lua", "deck_top_vignette_spans_full_width")
+        self.assertLessEqual(res["min_x"], 0)
+        self.assertGreaterEqual(res["max_x"], 1280)
+
+    def test_skip_pill_uses_measured_text_width(self):
+        for script in ("player-deck.lua", "player-soft.lua"):
+            with self.subTest(script):
+                res = self.run_scenario(script, "skip_pill_uses_measured_text_width")
+                # Both labels are ~15-16 chars, so #text*6.2 would be nearly equal,
+                # whereas the ruler reports 140 vs 52 (88 px difference).
+                self.assertGreater(res["diff"], 70)
+                self.assertLess(res["diff"], 105)
+
+    def test_seek_dot_stays_steady_size_on_hover(self):
+        deck = self.run_scenario("player-deck.lua", "seek_dot_does_not_grow_on_hover")
+        self.assertAlmostEqual(deck["rest_d"], 10.0, delta=0.5)
+        self.assertAlmostEqual(deck["hover_d"], 10.0, delta=0.5)
+        soft = self.run_scenario("player-soft.lua", "seek_dot_does_not_grow_on_hover")
+        self.assertAlmostEqual(soft["hover_d"], 10.0, delta=0.5)
 
 
 if __name__ == "__main__":
