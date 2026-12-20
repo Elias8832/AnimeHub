@@ -79,7 +79,7 @@ chmod +x AnimeHub-x86_64.AppImage
 **Important**, following install will be different for everybody and on some phones specific security settings will need to be turned off, but something like this:
 
 **Required**
-- **Termux** for online episodes (download from **[F-Droid](https://f-droid.org/packages/com.termux/)**, the Play Store version is too old, install is similar to AnimeHub)
+- **Termux** for online episodes (download from **[F-Droid](https://f-droid.org/packages/com.termux/)**, the Play Store version is too old, install is similar to AnimeHub). To also download episodes to the phone, run `pkg install -y python-yt-dlp ffmpeg && termux-setup-storage` in Termux (or use the Install button in Settings → Online episodes) and allow file access in Settings → Library.
 
 1. **Download** `AnimeHub-android.apk` from the [Releases page](https://github.com/Elias8832/AnimeHub/releases)
 2. **Open** it

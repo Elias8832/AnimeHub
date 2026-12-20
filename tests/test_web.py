@@ -849,6 +849,10 @@ JOBS = [j(1, 2, "1", "failed", { error: "No links" }), j(2, 2, "1", "queued")];
 out.retried = dlView().list.map((x) => x.id);
 JOBS = [j(1, 3, "2", "done")]; out.allDone = dlPop();
 JOBS = []; out.empty = dlPop();
+JOBS = [j(10, 1, "1", "running", { percent: 12 }), j(11, 1, "2", "queued"), j(12, 1, "3", "queued"), j(13, 1, "4", "queued"), j(14, 1, "5", "queued"), j(15, 1, "6", "failed", { error: "No links" })];
+out.manyFolded = dlPop();
+dlFold.set(1, false);
+out.manyExpanded = dlPop();
 console.log(JSON.stringify(out));
 """
         out = node_js(stub + code + run)
@@ -875,6 +879,17 @@ console.log(JSON.stringify(out));
         self.assertIn('data-a="dlclear"', out["allDone"])
         self.assertIn("Nothing downloading.", out["empty"])
         self.assertNotIn('data-a="dlclear"', out["empty"])
+        # > 3 episodes in one show start collapsed with a status summary; tapping expands all rows
+        self.assertIn('class="dqg folded" data-g="1"', out["manyFolded"])
+        self.assertIn('data-a="dlfold" data-v="1" aria-expanded="false"', out["manyFolded"])
+        self.assertIn('<small class="bad">1 failed · 4 waiting</small>', out["manyFolded"])
+        self.assertEqual(out["manyFolded"].count('class="dqr'), 0)
+        self.assertIn('aria-expanded="true"', out["manyExpanded"])
+        self.assertIn("<small>5 episodes</small>", out["manyExpanded"])
+        self.assertEqual(out["manyExpanded"].count('class="dqr'), 5)
+        self.assertIn('data-a="dlcancelmany" data-v="11,12,13,14">Cancel 4 waiting</button>', out["manyExpanded"])
+        self.assertIn('data-a="dlcancelall">Cancel all</button>', out["manyFolded"])
+        self.assertNotIn('data-a="dlcancelall"', out["allDone"])
 
     def test_journal(self):
         # built on AniList activity when connected (what you watched anywhere), else this device
@@ -963,7 +978,7 @@ console.log(JSON.stringify(out));
 
     def test_a_tour_setting_does_not_reload_the_dialog(self):
         """A switch or card updates in place; only a new page animates."""
-        self.assertIn('if ((m.t === "tour" || m.t === "aniup" || m.t === "rec") && !focus) morphHTML(dlg, body);', APP)
+        self.assertIn('if ((m.t === "tour" || m.t === "aniup" || m.t === "dlsetup" || m.t === "rec") && !focus) morphHTML(dlg, body);', APP)
         self.assertIn("tourback: () => { S.tour.step--; paintModal(true); }", APP)
         self.assertIn("if (T.step < tourBlocks().length - 1) { T.step++; return paintModal(true); }", APP)
 
@@ -972,8 +987,8 @@ console.log(JSON.stringify(out));
         self.assertIn("if (s.android) return here + rc; // the Android app has no mpv", APP)  # here: Play button, once paired (TODO 263)
         self.assertIn('${s.android ? "" : `<div class="group"><h3>Subtitle look</h3>', APP)
         self.assertIn('${s.android ? "" : srow("Mark them on the seek bar"', APP)
-        self.assertIn('return `<div class="group"><h3>Termux</h3>', APP[APP.index("if (s.android) {\n    const dlDesc"):])
-        self.assertIn('<div class="group"><h3>Downloads</h3>${srow("Download to", dlDesc', APP)  # TODO 250: the paired PC, else not yet
+        self.assertIn('return `<div class="group"><h3>Termux</h3>', APP[APP.index("if (s.android) {\n    if (s.dl_ready"):])
+        self.assertIn('<div class="group dlset"><h3>Downloads</h3>${srow("Download to", dlDesc', APP)  # TODO 249/250: this phone, or the paired PC
         self.assertIn('library: s.android && !s.files_ok ? g("Your files", filesAsk())', APP)
         self.assertIn('DirPick("settings") + (s.android ? "" : lengthRow(s))', APP)  # no mpv to measure with
         self.assertIn('data: s.android ? g("Updates", updateRows(s))', APP)  # updates in the app (Decision 88)
@@ -1990,7 +2005,7 @@ class AniCliUpgradeNoticeUI(unittest.TestCase):
         self.assertIn('const same = dlg._html === body && m.t !== "entry";', paint)
         self.assertIn('el.querySelector(".dialog")._html = body;', paint)
         self.assertLess(paint.index("if (same)"), paint.index("dlg.innerHTML = body;"))
-        self.assertIn('else if ((m.t === "tour" || m.t === "aniup" || m.t === "rec") && !focus) morphHTML(dlg, body);', paint)  # Updating… changes in place
+        self.assertIn('else if ((m.t === "tour" || m.t === "aniup" || m.t === "dlsetup" || m.t === "rec") && !focus) morphHTML(dlg, body);', paint)  # Updating… changes in place
 
     def test_notice_surfaces_and_dialog_wired(self):
         self.assertIn('"aniup"', APP.split("const DL2 = new Set(", 1)[1].split(")", 1)[0])

@@ -1615,6 +1615,31 @@ def pc_download_cancel(job_id):
     return got if isinstance(got, dict) else {"error": "The PC answered something odd."}
 
 
+def pc_download_cancel_many(job_ids):
+    """POST /api/peer {op: "download_cancel", ids}: cancel several downloads
+    on the paired PC in one call, falling back per-id for older PCs."""
+    p = peer()
+    if not p:
+        return {"error": "Not paired with a PC."}
+    _pc_stale()
+    try:
+        got, _ = _call(p["address"], "/api/download/cancel", p["token"], {"ids": list(job_ids)}, timeout=8)
+        if isinstance(got, dict) and got.get("ok"):
+            return got
+    except SyncError as e:
+        if "400" not in str(e):
+            return {"error": str(e)}
+    cancelled = 0
+    for jid in job_ids:
+        try:
+            got, _ = _call(p["address"], "/api/download/cancel", p["token"], {"id": jid}, timeout=8)
+            if isinstance(got, dict) and got.get("ok"):
+                cancelled += 1
+        except SyncError as e:
+            return {"error": str(e)}
+    return {"ok": True, "cancelled": cancelled}
+
+
 def pc_download_clear():
     """POST /api/peer {op: "download_clear"}: clear finished downloads on the
     paired PC (TODO 250)."""
