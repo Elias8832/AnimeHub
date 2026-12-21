@@ -494,7 +494,10 @@ class SyncAndAnilistFixes(unittest.TestCase):
 
         with mock.patch.object(anilist, "load_token", return_value=dict(tok)), \
              mock.patch.object(anilist, "_anilist_lists", side_effect=slow_lists):
-            anilist._list_cache_write(dict(old), "anilist")
+            # A minute old: Windows' clock can tick only every 15 ms, and a cache
+            # stamped in the same tick counts as "read meanwhile", so no fetch runs.
+            with mock.patch.object(anilist.time, "time", return_value=time.time() - 60):
+                anilist._list_cache_write(dict(old), "anilist")
             t = threading.Thread(target=anilist.anilist_user_data, kwargs={"force": True})
             t.start()
             self.assertTrue(asked.wait(5))
