@@ -17,7 +17,7 @@ from unittest import mock
 from urllib.error import HTTPError
 
 from tests import support
-from animehub import anicli, anilist, database, franchise, library, mapping, pages, player, server, settings, streaming, sync
+from animehub import anicli, anilist, database, franchise, library, mapping, pages, peersync, player, server, settings, streaming, sync
 from animehub.config import config
 
 
@@ -494,6 +494,166 @@ class Pure(unittest.TestCase):
         scan = support.match_library(c, support.use_library(c))
         page = pages.franchise_page(franchise.franchise_of(16498)[1], scan, {}, {}, {}, False)
         self.assertEqual([(o["label"], len(o["episodes"])) for o in page["other_local"]], [("Specials", 3)])
+
+
+class SourcePreferenceAndModeSwitch(unittest.TestCase):
+    """TODO 324: Disk | Online switch on downloaded shows, Settings rule on
+    Sub/Dub switch, and auto-linking Sub/Dub on first open."""
+
+    def setUp(self):
+        c = support.case("apothecary")
+        self.scan = support.match_library(c, support.use_library(c))
+        for mod, name in ((streaming, "stream_resolve_async"), (pages, "franchise_build_async"),
+                          (mapping, "refresh_entry_art")):
+            p = mock.patch.object(mod, name)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(anicli, "anicli_path", return_value="/usr/bin/ani-cli")
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _seed_link(self, mid=176301, mode="sub", count=24):
+        with database.db() as c:
+            c.execute("""INSERT OR REPLACE INTO stream_links
+                         (media_id, query, title, idx, mode, episodes, episodes_ts, meta, updated_at, matched_by)
+                         VALUES(?, 'apothecary', 'Apothecary S2', 1, ?, ?, ?, '{}', '2026-12-21T00:00:00Z', 'auto')""",
+                      (mid, mode, json.dumps([str(n) for n in range(1, count + 1)]), time.time()))
+
+    def entry(self, page, mid):
+        return next(e for e in page["entries"] if e["id"] == mid)
+
+    def test_prefer_online_flips_slot_ids_prepare_and_season_cross(self):
+        self._seed_link(176301, "dub")
+        show = support.folder(self.scan, "The Apothecary Diaries")
+        s1 = support.season(show, "Season 1")["episodes"]
+        s2 = support.season(show, "Season 2")["episodes"]
+
+        # Default: Disk wins for E1-E10
+        page = pages.franchise_view(176301)
+        e = self.entry(page, 176301)
+        self.assertEqual(e["online"]["source"], "local")
+        self.assertEqual(e["slots"][0]["source"], "local")
+        self.assertEqual(e["slots"][0]["id"], s2[0]["id"])
+
+        # Switch to Online: E1-E10 now play stream ids while keeping local metadata
+        streaming.source_pref_set(176301, "online")
+        page = pages.franchise_view(176301)
+        e = self.entry(page, 176301)
+        self.assertEqual(e["online"]["source"], "online")
+        self.assertEqual({s["source"] for s in e["slots"][:10]}, {"online"})
+        self.assertEqual(e["slots"][0]["id"], "stream:176301:1")
+        self.assertEqual(e["slots"][0]["local"]["id"], s2[0]["id"])
+
+        # prepare_next_slot warms the online episode even though E1 is on disk
+        with mock.patch.object(streaming, "prepare_page") as prep:
+            pages.prepare_next_slot(page, 176301)
+        prep.assert_called_once_with("stream:176301:1")
+
+        # Crossing from Season 1 on disk into Season 2 set to Online plays Online
+        self.assertEqual(player.next_up(s1[-1]["id"])["id"], "stream:176301:1")
+        # Playing a Season 2 disk file directly still continues on disk
+        self.assertEqual(player.next_up(s2[0]["id"])["id"], s2[1]["id"])
+
+        # Switch back to Disk
+        streaming.source_pref_set(176301, "local")
+        e = self.entry(pages.franchise_view(176301), 176301)
+        self.assertEqual(e["online"]["source"], "local")
+        self.assertEqual(e["slots"][0]["id"], s2[0]["id"])
+
+    def test_mode_switch_flips_downloaded_show_to_online_and_back_to_disk(self):
+        self._seed_link(176301, "sub")
+        self.assertEqual(settings.stream_mode_switch(), "online")
+
+        # Sub -> Dub on local Sub files switches playback to Online
+        with mock.patch.object(streaming, "stream_refresh", return_value={"ok": True, "episodes": 24}):
+            r = streaming.stream_switch_mode(176301, "dub")
+        self.assertEqual(r, {"ok": True, "mode": "dub", "episodes": 24, "source": "online", "source_changed": True})
+        self.assertEqual(streaming.source_pref_get(176301), "online")
+
+        # Dub -> Sub returns to Disk because local files match Sub
+        with mock.patch.object(streaming, "stream_refresh", return_value={"ok": True, "episodes": 24}):
+            r = streaming.stream_switch_mode(176301, "sub")
+        self.assertEqual(r, {"ok": True, "mode": "sub", "episodes": 24, "source": "local", "source_changed": True})
+        self.assertEqual(streaming.source_pref_get(176301), "local")
+
+        # Failed switch leaves both mode and source preference untouched
+        with mock.patch.object(streaming, "stream_refresh", return_value={"error": "empty"}):
+            r = streaming.stream_switch_mode(176301, "dub")
+        self.assertIn("error", r)
+        self.assertEqual(streaming.stream_link_get(176301)["mode"], "sub")
+        self.assertEqual(streaming.source_pref_get(176301), "local")
+
+    def test_mode_switch_respects_stay_on_disk_setting(self):
+        self._seed_link(176301, "sub")
+        settings.set_setting("stream_mode_switch", "local")
+        with mock.patch.object(streaming, "stream_refresh", return_value={"ok": True, "episodes": 24}):
+            r = streaming.stream_switch_mode(176301, "dub")
+        self.assertEqual(r, {"ok": True, "mode": "dub", "episodes": 24, "source": "local", "source_changed": False})
+        self.assertEqual(streaming.source_pref_get(176301), "local")
+
+    def test_mode_switch_autolinks_unlinked_show_on_first_open(self):
+        self.assertIsNone(streaming.stream_link_get(176301))
+
+        def fake_autolink(mid):
+            self._seed_link(mid, "sub")
+            return streaming.stream_link_get(mid)
+
+        with mock.patch.object(streaming, "stream_autolink", side_effect=fake_autolink) as auto, \
+                mock.patch.object(streaming, "stream_refresh", return_value={"ok": True, "episodes": 24}):
+            r = streaming.stream_switch_mode(176301, "dub")
+        auto.assert_called_once_with(176301)
+        self.assertTrue(r["ok"])
+        self.assertEqual((r["mode"], r["source"], r["source_changed"]), ("dub", "online", True))
+
+    def test_peersync_episode_for_slot_respects_source_pref(self):
+        disk_id = support.season(support.folder(self.scan, "The Apothecary Diaries"), "Season 2")["episodes"][0]["id"]
+        self.assertEqual(peersync.episode_for_slot("176301:1"), disk_id)
+        streaming.source_pref_set(176301, "online")
+        self.assertEqual(peersync.episode_for_slot("176301:1"), "stream:176301:1")
+        self.assertEqual(peersync.episode_for_slot("176301:1", online=False), disk_id)
+
+    def test_http_stream_source_and_mode_switch_setting_routes(self):
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        port = httpd.server_address[1]
+        p = mock.patch.object(config, "PORT", port)
+        p.start()
+        self.addCleanup(p.stop)
+        base = "http://127.0.0.1:%d" % port
+
+        def post(path, body):
+            req = urllib.request.Request(base + path, data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req) as r:
+                return json.loads(r.read())
+
+        res = post("/api/stream/source", {"media_id": 176301, "source": "online"})
+        self.assertEqual(res, {"ok": True, "media_id": 176301, "source": "online"})
+        with urllib.request.urlopen(base + "/api/franchise?id=176301") as r:
+            page = json.loads(r.read())
+        self.assertEqual(self.entry(page, 176301)["online"]["source"], "online")
+        with urllib.request.urlopen(base + "/api/library") as r:
+            lib = json.loads(r.read())
+        self.assertEqual(lib["source_prefs"]["176301"]["source"], "online")
+
+        # Settings route accepts stream_mode_switch
+        post("/api/settings", {"stream_mode_switch": "local"})
+        with urllib.request.urlopen(base + "/api/settings") as r:
+            st = json.loads(r.read())
+        self.assertEqual(st["stream"]["mode_switch"], "local")
+
+        # Validation rejects bogus values
+        for path, body in (("/api/stream/source", {"media_id": 176301, "source": "bogus"}),
+                           ("/api/stream/source", {"media_id": 0, "source": "online"}),
+                           ("/api/settings", {"stream_mode_switch": "nope"})):
+            req = urllib.request.Request(base + path, data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"})
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(req)
+            self.assertEqual(e.exception.code, 400)
+            e.exception.close()
 
 
 if __name__ == "__main__":

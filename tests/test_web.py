@@ -2216,3 +2216,28 @@ const api = (url, body) => new Promise((res) => pend.push(() => res({ v: body.v 
             self.assertNotIn(gone, APP)
         for gone in (".cbg", ".plcapm", ".ddcap", ".aright", ".lkcard"):
             self.assertNotIn(gone, CSS)
+
+    def test_disk_online_switch_and_immediate_sub_dub_pill(self):
+        """TODO 324: Disk | Online pill on downloaded shows, immediate Sub | Dub
+        without waiting for linked, Settings choice, and Home/context-menu parity."""
+        self.assertIn('const SLSRCS = [["local", "Disk"], ["online", "Online"]];', APP)
+        self.assertIn('const SWSRC = [["online", "Switch to online"], ["local", "Stay on disk"]];', APP)
+        # Sub/Dub pill is gated on availability (not linked), removing the first-open wait
+        self.assertIn("const canOnline = ready && e.online.available && !upcoming;", APP)
+        self.assertIn('const modeSeg = canOnline ? `<span class="seg', APP)
+        self.assertIn('const srcSeg = hasLocal && hasOnline ? `<span class="seg" role="group" aria-label="Playback source"', APP)
+        self.assertIn('data-a="ssrc"', APP)
+        self.assertIn('api("/api/stream/source", { media_id: e.id, source: v })', APP)
+        # Context menu offers "Play on disk" when playing online
+        self.assertIn('if (playOnline) rows.push(cmRow("playep", verId, "folder", "Play on disk", "O"));', APP)
+        # Settings row and search index
+        self.assertIn('Sub/Dub on downloaded shows', APP)
+        self.assertIn('"stream_mode_switch"', APP)
+        # In-place tile patching updates data-v and phone bottom Play bar
+        self.assertIn("tile.dataset.v = el.dataset.v;", APP)
+        self.assertIn("paintPortals();", APP[APP.index("function patchShow"):APP.index("function watchPatch")])
+        # Home respects per-entry source_prefs
+        self.assertIn("function applySourcePref(s, sea, ep)", APP)
+        # CSS spacing on desktop & phone wrap guard
+        self.assertIn(".sp2 .eps-head .ctl .seg+.seg{margin-left:8px}", CSS)
+        self.assertIn(".sp2.frpage .eps-head:has(.seg+.seg){flex-wrap:wrap;row-gap:8px}", CSS)

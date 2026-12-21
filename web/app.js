@@ -424,6 +424,28 @@ const allShows = () => (S.data ? [...S.data.shows, ...(S.data.streams || [])] : 
 const showById = (id) => allShows().find((x) => x.id === id) || null;
 const isStream = (s) => s?.kind === "stream";
 const streamEp = (ep) => ep.id.startsWith("stream:");
+const sourcePrefOf = (mid) => (mid ? S.data?.source_prefs?.[String(mid)] || null : null);
+const preferOnline = (mid) => sourcePrefOf(mid)?.source === "online";
+function applySourcePref(s, sea, ep) {
+  if (!s || !ep) return { s, sea, ep };
+  const k = epSlot(s, sea, ep);
+  if (!k) return { s, sea, ep };
+  const pref = sourcePrefOf(+k.split(":")[0]);
+  if (!pref) return { s, sea, ep };
+  const twins = epIndex()?.bySlot.get(k) || [];
+  let c = null;
+  if (pref.source === "online" && !streamEp(ep)) {
+    const on = twins.find(streamEp); c = on && findEpContext(on.id);
+  } else if (pref.source === "local" && streamEp(ep) && (pref.at || "") > (ep.last_played || "")) {
+    const loc = twins.find((x) => !streamEp(x)); c = loc && findEpContext(loc.id);
+  }
+  if (!c) return { s, sea, ep };
+  const newer = (ep.last_played || "") > (c.ep.last_played || "") || (!resumable(c.ep) && resumable(ep));
+  const mergedEp = newer ? { ...c.ep, position: ep.position, duration: ep.duration, last_played: ep.last_played, length: c.ep.length || ep.length } : c.ep;
+  const mergedSea = (!c.sea.titles && sea.titles) || (!c.sea.thumbs && sea.thumbs)
+    ? { ...c.sea, titles: c.sea.titles || sea.titles, thumbs: c.sea.thumbs || sea.thumbs } : c.sea;
+  return { s: c.s, sea: mergedSea, ep: mergedEp };
+}
 
 /* Asked ~180 times per Home page, and each ask walked every episode of
    every show (a tenth of a phone's tab switch). One walk per library load
@@ -553,7 +575,7 @@ function nextUpInfo() {
     .filter((ep) => { const c = findEpContext(ep.id); return c && !contHidden(c.s); })
     .sort((a, b) => (b.last_played || "").localeCompare(a.last_played || ""))[0];
   const rwTop = activeRewatches()[0] || null;
-  const rwPick = (s, sea, ep, fallback) => { const rw = !!epRw(s, ep); return { s, sea, ep, label: rw ? "Rewatching" : fallback, rewatch: rw }; };
+  const rwPick = (s, sea, ep, fallback) => { const sw = applySourcePref(s, sea, ep); const rw = !!epRw(sw.s, sw.ep); return { s: sw.s, sea: sw.sea, ep: sw.ep, label: rw ? "Rewatching" : fallback, rewatch: rw }; };
   if (rwTop && (!newest || rwTop.at > (newest.last_played || ""))) {
     return rwPick(rwTop.s, rwTop.t.sea, rwTop.t.ep, rwTop.t.kind === "resume" ? "Continue watching" : "Up next");
   }
@@ -573,7 +595,8 @@ function nextUpInfo() {
   const other = keepWatching()[0];
   if (other) return rwPick(other.s, other.t.sea, other.t.ep, other.t.kind === "resume" ? "Continue watching" : "Up next");
   const first = pickTarget(ctx.s);
-  return first ? { s: ctx.s, sea: first.sea, ep: first.ep, label: "Rewatch" } : { ...ctx, label: "Rewatch", ep: ctx.ep };
+  const pick = first ? applySourcePref(ctx.s, first.sea, first.ep) : applySourcePref(ctx.s, ctx.sea, ctx.ep);
+  return { s: pick.s, sea: pick.sea, ep: pick.ep, label: "Rewatch" };
 }
 /* Watch facts on the model, in place (marked ids only, artwork untouched):
    the show page patches itself after a mark instead of rebuilding — see
@@ -820,7 +843,10 @@ function keepWatching(skipId) {
       seen.add(showKey(q.s));
       ({ s, t } = q);
     }
-    if (t && t.kind !== "rewatch") out.push({ s, t });
+    if (t && t.kind !== "rewatch") {
+      const sw = applySourcePref(s, t.sea, t.ep);
+      out.push({ s: sw.s, t: { ...t, sea: sw.sea, ep: sw.ep } });
+    }
     if (out.length >= 8) break;
   }
   return out;
@@ -931,10 +957,12 @@ function airState(e, now) {
 }
 /* The first unwatched episode you can play: on disk first, then online. */
 function airPlayEp(e, n) {
-  for (const id of [e.local_show_id, e.stream_show_id]) {
+  const mid = e.media_id ?? e.id;
+  const order = preferOnline(mid) ? [e.stream_show_id, e.local_show_id] : [e.local_show_id, e.stream_show_id];
+  for (const id of order) {
     const s = id && showById(id);
     if (!s) continue;
-    const mine = s.seasons.filter((sea) => sea.media_id && sea.media_id === (e.media_id ?? e.id));
+    const mine = s.seasons.filter((sea) => sea.media_id && sea.media_id === mid);
     for (const sea of mine.length ? mine : s.seasons) { const ep = sea.episodes.find((x) => x.number === n); if (ep) return ep; }
   }
   return null;
@@ -3039,6 +3067,8 @@ function paintSel() {
    itself, and online episodes are just episodes. The only way a source
    ever surfaces is "Wrong episodes?", for the rare bad match. */
 const SLMODES = [["sub", "Sub"], ["dub", "Dub"]];
+const SLSRCS = [["local", "Disk"], ["online", "Online"]];
+const SWSRC = [["online", "Switch to online"], ["local", "Stay on disk"]];
 /* The Android app saves to itself (TODO 249); paired, Settings → Online episodes → Downloads can send it to the PC (Decision 115). */
 const dlWhere = () => (S.settings?.android ? (S.pcPaired && lsGet("dlWhere", null) === "pc" ? "pc" : "phone") : "local");
 const dlJobs = () => (dlWhere() === "pc" ? (S.pcDl || []) : S.dl);
@@ -3207,7 +3237,7 @@ function frUnavailable(msg) {
 }
 /* Watch state and loading badges move without rebuilding the page's
    artwork (patchShow); a different set of tiles is a full paint. */
-const frSig = () => { const e = frEntry(), p = S.fr?.page; return p ? JSON.stringify([S.fr.eid, p.building, p.entries.map((x) => [x.id, x.slots.length, x.slots.filter((y) => y.thumb).length]), p.other_local.length, e?.online]) : ""; };
+const frSig = () => { const e = frEntry(), p = S.fr?.page; return p ? JSON.stringify([S.fr.eid, p.building, p.entries.map((x) => [x.id, x.slots.length, x.slots.filter((y) => y.thumb).length]), p.other_local.length, !!e?.online?.available]) : ""; };
 let frLastSig = "";
 function frRepaint() {
   if (S.view !== "fr") return;
@@ -3268,7 +3298,9 @@ function slotTile(p, e, x, tgId, i = 0) {
   const picking = S.sel?.show === frSelKey(), picked = picking && S.sel.ids.has(x.id);
   const cls = ["ep", picking ? "pick" : "", picked ? "sel" : "", done && !part ? "watched" : "", x.id === tgId ? "resume" : "", art ? "" : "noart", loading ? "loading" : "", ok ? "" : "off", x.thumb && spoils(x) ? "spoil" : "", failJob ? "dlfail" : "", job?.indeterminate ? "dlind" : ""].filter(Boolean).join(" ");
   const files = x.local?.files || [], mins = minsOf(x.duration || x.length, e.duration), csub = x.custom_subs?.length || 0;
-  const src = x.local ? `disk · ${fileLangs({ files })}` : ok ? `online · ${e.online.mode || S.settings?.stream?.mode || "sub"}` : "not available";
+  const playOnline = x.source === "online" && ok;
+  const src = playOnline ? `online · ${e.online.mode || S.settings?.stream?.mode || "sub"}`
+    : x.local ? `disk · ${fileLangs({ files })}` : ok ? `online · ${e.online.mode || S.settings?.stream?.mode || "sub"}` : "not available";
   const subTxt = csub ? ` · ${csub === 1 ? "custom sub" : csub + " custom subs"}` : "";
   const dlMeta = !job ? "" : job.status === "running"
     ? (job.indeterminate ? `${pcDl ? "downloading on PC" : "downloading"} · ${job.size || job.time || "working…"}`
@@ -3360,8 +3392,15 @@ function Fran() {
     : (ready && e.online.available
       ? e.slots.filter((x) => x.online && !x.local && !dlJob(x.online.id)).map((x) => ({ n: x.number, t: x.online.token }))
       : []);
-  const mBusy = S.modeBusy === e.id, curMode = e.online.mode || S.settings?.stream?.mode || "sub";
-  const modeSeg = ready && linked ? `<span class="seg${mBusy ? " busy" : ""}" role="group" aria-label="Audio for online episodes" title="Audio for online episodes">${SLMODES.map(([m, l]) => `<button class="${curMode === m ? "on" : ""}" aria-pressed="${curMode === m}" data-a="smode" data-v="${m}" ${mBusy ? "disabled" : ""}>${mBusy && curMode !== m ? '<i class="spin"></i>' : ""}${l}</button>`).join("")}</span>` : "";
+  const resolving = p.resolving.includes(e.id);
+  const mBusy = S.modeBusy?.id === e.id, mTarget = mBusy ? S.modeBusy.mode : null;
+  const curMode = e.online.mode || S.settings?.stream?.mode || "sub";
+  const canOnline = ready && e.online.available && !upcoming;
+  const hasLocal = e.slots.some((x) => x.local);
+  const hasOnline = canOnline && (e.slots.some((x) => x.online) || resolving);
+  const curSrc = e.online.source === "online" ? "online" : "local";
+  const srcSeg = hasLocal && hasOnline ? `<span class="seg" role="group" aria-label="Playback source" title="Where episodes play from">${SLSRCS.map(([k, l]) => `<button class="${curSrc === k ? "on" : ""}" aria-pressed="${curSrc === k}" data-a="ssrc" data-v="${k}">${l}</button>`).join("")}</span>` : "";
+  const modeSeg = canOnline ? `<span class="seg${mBusy ? " busy" : ""}" role="group" aria-label="Audio for online episodes" title="Audio for online episodes">${SLMODES.map(([m, l]) => `<button class="${curMode === m ? "on" : ""}" aria-pressed="${curMode === m}" data-a="smode" data-v="${m}" ${mBusy ? "disabled" : ""}>${mBusy && mTarget === m ? '<i class="spin"></i>Checking…' : l}</button>`).join("")}</span>` : "";
   const local = e.slots.filter((x) => x.local).map((x) => x.number), online = e.slots.filter((x) => !x.local && x.online).map((x) => x.number);
   const span = (ns) => !ns.length ? "" : ns.length === 1 ? String(ns[0]) : `${ns[0]}–${ns[ns.length - 1]}`;
   const allDisk = local.length > 0 && local.length === e.slots.length;
@@ -3370,7 +3409,6 @@ function Fran() {
   const dlLabel = pcDl
     ? (movie ? "Download on PC" : (!e.slots.length || dlEps.length === e.slots.length) ? "Download all on PC" : `Download ${span(dlEps.map((x) => x.n))} on PC`)
     : (movie ? "Download" : dlEps.length === e.slots.length ? "Download all" : `Download ${span(dlEps.map((x) => x.n))}`);
-  const resolving = p.resolving.includes(e.id);
   /* The list is behind AniList and no VPN lets the hub look by itself
      (TODO 183): say so, and let a click look (the play click's VPN ask). */
   const held = (p.vpn_held || []).includes(e.id) && !resolving;
@@ -3405,7 +3443,7 @@ function Fran() {
     <div class="cta">${tg ? `<button class="btn pri big${goBusy ? " loading" : ""}" data-a="play" data-v="${esc(tg.x.id)}"${tg.kind === "rewatch" ? ' data-rw="1"' : ""}>${goBusy ? '<i class="spin"></i>' : ico("play")}<span>${goBusy ? "Loading…" : esc(goLabel)}</span></button><button class="btn ic ctamore" aria-label="More" data-a="frmore">${ico("dots")}</button>` : ""}<span class="grp">${dlBtn}${bulkBtn}<span id="entryacts">${entryActs(S.entry?.mid === e.id ? S.entry.f : null, false)}</span><i class="gsep"></i><button class="gb ic" aria-label="More" title="More" data-a="frmore">${ico("dots")}</button></span></div>
   </div>${framed ? `<div class="hp">${poster(title, e.poster || p.poster)}</div>` : ""}</div>
   ${p.building ? '<p class="sub frbuild"><i class="spin"></i> Finding the other seasons and movies…</p>' : ""}
-  <div class="eps-head"><div class="tabs2">${tabs || (byOrder ? frPick(p, e) : `<h2>${esc(movie ? "Movie" : "Episodes")}</h2>`)}</div><span class="srcl">${esc(srcLine)}</span><div class="ctl">${modeSeg}${e.slots.length > 4 ? `<button class="arr" data-a="strip" data-d="-1" aria-label="Scroll left">${ico("chevl")}</button><button class="arr" data-a="strip" data-d="1" aria-label="Scroll right">${ico("chevr")}</button>` : ""}</div></div>
+  <div class="eps-head"><div class="tabs2">${tabs || (byOrder ? frPick(p, e) : `<h2>${esc(movie ? "Movie" : "Episodes")}</h2>`)}</div><span class="srcl">${esc(srcLine)}</span><div class="ctl">${srcSeg}${modeSeg}${e.slots.length > 4 ? `<button class="arr" data-a="strip" data-d="-1" aria-label="Scroll left">${ico("chevl")}</button><button class="arr" data-a="strip" data-d="1" aria-label="Scroll right">${ico("chevr")}</button>` : ""}</div></div>
   ${e.slots.length ? `<div class="eps strip">${e.slots.map((x, i) => slotTile(p, e, x, tg && tg.x.id, i)).join("")}${heldTile}</div>` : ""}${note}
   </div>
   ${frOrder(p, e)}
@@ -3776,7 +3814,7 @@ function cmOther(id) {
   const to = pw === "phone" ? "pc" : "phone";
   return cmRow("playon", id, to === "pc" ? "tv" : "phone", to === "pc" ? "Play on the PC" : "Play on this phone", "", "", `data-where="${to}"`);
 }
-function cmItems({ id, ep, files, verId, online, onlineId, dlId, mode, other, local, dl, dlAlt, fix, playable = true, watched = ep.watched, csubs = ep.custom_subs || [] }) {
+function cmItems({ id, ep, files, verId, online, onlineId, dlId, mode, other, local, playOnline = false, dl, dlAlt, fix, playable = true, watched = ep.watched, csubs = ep.custom_subs || [] }) {
   const vpn = S.data?.vpn, vpnTag = !vpn?.known ? "" : vpn.active ? '<span class="v ok">vpn ✓</span>' : '<span class="v warn">no vpn</span>';
   const res = resumable(ep), rows = [], pcDl = dlWhere() === "pc";
   if (playable) rows.push(cmRow("playep", id, "play", res ? `Resume at ${fmtTime(ep.position)}` : "Play", "↵"));
@@ -3784,7 +3822,10 @@ function cmItems({ id, ep, files, verId, online, onlineId, dlId, mode, other, lo
   if (playable) rows.push(cmOther(id));
   if (files.length > 1) files.forEach((fl, i) => rows.push(cmRow("playep", verId, "play", `Play ${esc(fl.label)}`, "", "", `data-ver="${i}"`)));
   const modeWord = (m) => (m === "dub" ? "dubbed" : "subbed");
-  if (local && online) rows.push(cmRow("playmode", onlineId, "radio", `Play ${modeWord(mode)} online`, "O", "", `data-m="${mode}"`));
+  if (local && online) {
+    if (playOnline) rows.push(cmRow("playep", verId, "folder", "Play on disk", "O"));
+    else rows.push(cmRow("playmode", onlineId, "radio", `Play ${modeWord(mode)} online`, "O", "", `data-m="${mode}"`));
+  }
   if (online) rows.push(cmRow("playmode", onlineId, "cc", `Play ${modeWord(other)}${local ? " online" : ""}`, "A", "", `data-m="${other}"`));
   const done = watched && !res;
   const mid = [cmRow("mark", id, done ? "undo" : "check", done ? "Mark as unwatched" : "Mark as watched", "W", "", `data-w="${!done}" data-warn="1"`)];
@@ -3813,7 +3854,8 @@ function frCm(id, x0, y0, targetEl = null) {
   const pos = x.thumb ? "50% 50%" : e.poster || p?.poster ? "50% 22%" : "50% 50%";
   const part = resumable(x), pct = part && x.duration ? (100 * x.position) / x.duration : 0;
   const mins = minsOf(x.duration || x.length, e.duration);
-  const src = x.local ? `disk · ${fileLangs({ files })}` : online ? `online · ${mode}` : "not available";
+  const playOnline = x.source === "online" && online;
+  const src = playOnline ? `online · ${mode}` : x.local ? `disk · ${fileLangs({ files })}` : online ? `online · ${mode}` : "not available";
   const fact = part ? `${fmtLeft(x.duration, x.position)} left · ${src}` : `${mins ? mins + " min · " : ""}${src}`;
   const hasTitle = !!(x.title && !spoils(x));
   const eyebrow = movie ? (hasTitle ? "Movie" : (e.year ? String(e.year) : "")) : hasTitle ? `Episode ${String(x.number).padStart(2, "0")}` : e.label || "";
@@ -3822,7 +3864,7 @@ function frCm(id, x0, y0, targetEl = null) {
   const pcDl = dlWhere() === "pc", dlId = x.online?.id || `stream:${e.id}:${x.number}`;
   /* The PC downloads only what is out: the same episodes as the page's Download on PC (M21). */
   const pcOk = e.slots.some((s) => s.online) ? !!x.online : x.number <= (e.aired || 0);
-  const rows = cmItems({ id: x.id, ep: x, files, verId: x.local?.id, online, onlineId: x.online?.id, dlId, mode, other, local: !!x.local, playable: playableSlot(e, x),
+  const rows = cmItems({ id: x.id, ep: x, files, verId: x.local?.id, online, onlineId: x.online?.id, dlId, mode, other, local: !!x.local, playOnline, playable: playableSlot(e, x),
     watched: slotDone(e, x), dl: pcDl ? pcOk && !dlJob(dlId) : (online && !x.local && !dlJob(x.online.id)),
     dlAlt: !!(S.settings?.android && S.pcPaired) && (pcDl ? !!(online && !x.local) : pcOk), fix: !!S.data.stream_ready && !!x.online });
   m.innerHTML = cmWrap(head, rows);
@@ -5793,6 +5835,7 @@ function subsGroup(s) {
   const fontHelp = s.phone ? "Add fonts on your PC." : 'Any font you added shows up here. <button class="lnk" data-a="fontpick">Add a font</button>';
   return `<div class="group"><h3>Audio and subtitle tracks</h3>
     ${srow("Sub or dub", "For online episodes. Each episode's menu can play the other one.", pick("Sub or dub", "spref", "stream_mode", SLMODES, st.mode, { off: !s.tools?.["ani-cli"] }))}
+    ${srow("Sub/Dub on downloaded shows", "When switching Sub or Dub on a show with files on disk.", pick("Sub/Dub on downloaded shows", "spref", "stream_mode_switch", SWSRC, st.mode_switch || "online", { off: !s.tools?.["ani-cli"] }))}
     ${srow("Remember audio and subtitles", "Switch tracks once and the show's next episodes use the same ones.", onoff("remember_tracks", "Remember audio and subtitles", s.remember_tracks !== false))}
     ${s.android ? "" : srow("Preferred audio", "Default audio language for multi-track files before track memory takes over.", mpick(m, "alang", "Preferred audio", SUB_ALANGS))
       + srow("Preferred subtitles", "Default subtitle language for multi-track files.", mpick(m, "slang", "Preferred subtitles", SUB_SLANGS))
@@ -6227,7 +6270,7 @@ const SETTINGS_INDEX = [
   ["Profile", "player", "mpv player profile preset default save anime hub youtube netflix prime video amazon vlc plain"], ["Fullscreen", "player", "mpv fullscreen window player config"], ["Starting volume", "player", "mpv volume start remember last"], ["Player design", "player", "mpv controls design skin osc interface anime hub controls"], ["Player layout", "player", "mpv look layout design style float dock skin"],
   ["Season reminder", "player", "recap recaps season before previous remind remember new season popup last episode", "recap_ask"], ["Remind me after", "player", "recap reminder season before months wait remember"],
   ["Smooth controls while playing", "player", "mpv smooth lag laggy video sync display refresh"], ["Loaded part on the seek bar", "player", "mpv buffer cache loaded preload seek bar"], ["Seek bar preview", "player", "mpv thumbnail preview seek bar hover online stream thumbfast"], ["Skip length", "player", "mpv skip buttons jump seconds forward back length arrow keys"], ["Click (fullscreen)", "player", "mpv mouse click pause picture fullscreen"], ["Click (windowed)", "player", "mpv mouse click pause picture windowed non fullscreen"], ["Double-click", "player", "mpv mouse double click fullscreen"], ["Scroll wheel", "player", "mpv mouse scroll wheel volume seek"], ["Right click", "player", "mpv mouse right click menu context pause fullscreen"], ["Right double-click", "player", "mpv mouse right double click menu pause fullscreen"], ["Play / pause", "player", "mpv keys hotkeys shortcuts keyboard bind keybind input space mouse button middle side"], ["Back 10 s", "player", "mpv keys jump seek 10 seconds j l second key"], ["Forward 1 min", "player", "mpv keys jump seek minute up down"], ["Next chapter", "player", "mpv keys chapter page up down"], ["Next frame", "player", "mpv keys frame step period comma"], ["Normal speed", "player", "mpv keys speed reset backspace"], ["Subtitles on / off", "player", "mpv keys subtitles visibility hide show captions c v"], ["Easy-read on / off", "player", "mpv keys easy read readable bionic subtitles toggle hotkey shortcut"], ["Back to the start", "player", "mpv keys jump percent number 1 2 3 4 5 6 7 8 9 point home 0 start"], ["Skip opening or ending", "player", "mpv keys skip intro opening ending credits s netflix"], ["Next episode", "player", "mpv keys next previous episode shift n p"], ["Finish episode", "player", "mpv keys finish episode watched enter"], ["Who wins", "player", "mpv input.conf priority config settings override clash conflict"],
-  ["Sub or dub", "subs", "sub dub audio language online japanese english"], ["Remember audio and subtitles", "subs", "audio subtitle subs track language dual remember", "remember_tracks"], ["Preferred audio", "subs", "mpv audio language alang japanese english german default track"], ["Preferred subtitles", "subs", "mpv subtitle language slang english german japanese spanish french off default track"], ["Hide [SDH] cues", "subs", "mpv subtitle sdh closed caption music sighs hearing impaired filter strip"], ["Profile", "subs", "mpv subtitle profile preset default save anime hub easy read yellow contrast boxed"], ["Styled subtitles", "subs", "mpv subtitle styled ass keep scale restyle replace override strip plain signs songs"], ["Easy-read subtitles", "subs", "mpv subtitle easy read readable bionic adhd focus first letter bigger bold word starts lexend atkinson letter spacing contrast"], ["Word starts", "subs", "easy read bionic bigger first letter bold word starts"], ["Softer word tails", "subs", "easy read dim fade softer word tails"], ["Readability font", "subs", "easy read lexend atkinson hyperlegible dyslexia font"], ["Letter spacing", "subs", "easy read letter spacing tracking crowding"], ["Calm contrast", "subs", "easy read warm contrast box glare"], ["Font", "subs", "mpv subtitle font typeface family lexend atkinson"], ["Size", "subs", "mpv subtitle size scale exact px slider bigger smaller extra"], ["Bold", "subs", "mpv subtitle bold weight thick"], ["Colour", "subs", "mpv subtitle colour color custom hex white warm yellow cyan green grey"], ["Outline", "subs", "mpv subtitle outline border thick thin none"], ["Outline colour", "subs", "mpv subtitle outline border colour color custom hex black charcoal blue white"], ["Edge softness", "subs", "mpv subtitle blur edge soft sharp gaussian"], ["Line spacing", "subs", "mpv subtitle line spacing gap tight relaxed wide"], ["Background", "subs", "mpv subtitle background box shadow drop dim solid"], ["Position", "subs", "mpv subtitle position height bottom raised high top margin"],
+  ["Sub or dub", "subs", "sub dub audio language online japanese english"], ["Sub/Dub on downloaded shows", "subs", "sub dub local disk online switch downloaded source play"], ["Remember audio and subtitles", "subs", "audio subtitle subs track language dual remember", "remember_tracks"], ["Preferred audio", "subs", "mpv audio language alang japanese english german default track"], ["Preferred subtitles", "subs", "mpv subtitle language slang english german japanese spanish french off default track"], ["Hide [SDH] cues", "subs", "mpv subtitle sdh closed caption music sighs hearing impaired filter strip"], ["Profile", "subs", "mpv subtitle profile preset default save anime hub easy read yellow contrast boxed"], ["Styled subtitles", "subs", "mpv subtitle styled ass keep scale restyle replace override strip plain signs songs"], ["Easy-read subtitles", "subs", "mpv subtitle easy read readable bionic adhd focus first letter bigger bold word starts lexend atkinson letter spacing contrast"], ["Word starts", "subs", "easy read bionic bigger first letter bold word starts"], ["Softer word tails", "subs", "easy read dim fade softer word tails"], ["Readability font", "subs", "easy read lexend atkinson hyperlegible dyslexia font"], ["Letter spacing", "subs", "easy read letter spacing tracking crowding"], ["Calm contrast", "subs", "easy read warm contrast box glare"], ["Font", "subs", "mpv subtitle font typeface family lexend atkinson"], ["Size", "subs", "mpv subtitle size scale exact px slider bigger smaller extra"], ["Bold", "subs", "mpv subtitle bold weight thick"], ["Colour", "subs", "mpv subtitle colour color custom hex white warm yellow cyan green grey"], ["Outline", "subs", "mpv subtitle outline border thick thin none"], ["Outline colour", "subs", "mpv subtitle outline border colour color custom hex black charcoal blue white"], ["Edge softness", "subs", "mpv subtitle blur edge soft sharp gaussian"], ["Line spacing", "subs", "mpv subtitle line spacing gap tight relaxed wide"], ["Background", "subs", "mpv subtitle background box shadow drop dim solid"], ["Position", "subs", "mpv subtitle position height bottom raised high top margin"],
   ["Skip openings", "skipping", "skip opening op intro chapter mpv"], ["Skip endings", "skipping", "skip ending credits ed outro chapter mpv"], ["Mark them on the seek bar", "skipping", "mpv timeline chapters marks opening ending seek bar", "mpv_marks"], ["Skip times from AniSkip", "skipping", "aniskip skip times opening ending privacy", "aniskip"],
   ["Quality", "online", "quality resolution 1080 720 stream download"], ["Load the next episode early", "online", "prepare next episode speed faster ready", "prepare_online"], ["Preload while watching", "online", "mpv cache buffer preload ram memory unlimited online stream seek preview back"], ["ani-cli", "online", "ani-cli update version install streaming"],
   ["Accent colour", "appearance", "colour color accent theme follow"], ["Text font", "appearance", "font fonts typeface text letters serif"], ["Title font", "appearance", "font fonts typeface title heading"], ["Your fonts", "appearance", "font fonts import add installed system pc upload ttf otf woff own remove"], ["Zoom", "appearance", "zoom size scale bigger smaller"],
@@ -9340,15 +9383,20 @@ function patchShow(build = Det) {
      node itself survives — only the class and the state children follow the
      watch state. Swapping the art node out would blank the tile until the
      lazy observer re-applies the background. */
-  const next = new Map([...fresh.querySelectorAll(".ep[data-v]")].map((el) => [el.dataset.v, el]));
-  for (const tile of cur.querySelectorAll(".ep[data-v]")) {
-    const el = next.get(tile.dataset.v);
-    if (!el) continue;
+  const curTiles = [...cur.querySelectorAll(".ep[data-v]")], freshTiles = [...fresh.querySelectorAll(".ep[data-v]")];
+  const next = new Map(freshTiles.map((el) => [el.dataset.v, el]));
+  const sameCount = curTiles.length === freshTiles.length;
+  curTiles.forEach((tile, idx) => {
+    const el = next.get(tile.dataset.v) || (sameCount ? freshTiles[idx] : null);
+    if (!el) return;
     const art = tile.querySelector(".epimg");
     tile.className = el.className;
+    tile.dataset.v = el.dataset.v;
+    tile.dataset.a = el.dataset.a;
     tile.innerHTML = el.innerHTML;
     if (art) tile.querySelector(".epimg")?.replaceWith(art);
-  }
+  });
+  paintPortals();
   /* Keep keyboard focus on the control that acted (its node may be new). */
   const ae = document.activeElement;
   const key = ae && ae.closest ? ae.closest("#app [data-a]") : null;
@@ -11004,13 +11052,40 @@ const A = {
       }).catch(() => toast("Could not check — is the hub running?")).finally(() => { S.checkBusy = null; frLoad(e.id); });
     });
   },
+  ssrc: (v) => {
+    const e = frEntry();
+    if (!e || (e.online.source || "local") === v) return;
+    e.online.source = v;
+    for (const x of e.slots) {
+      const useOn = v === "online" && !!x.online;
+      x.id = useOn ? x.online.id : (x.local?.id || x.online?.id);
+      x.source = useOn ? "online" : (x.local ? "local" : x.online ? "online" : null);
+    }
+    frRepaint();
+    api("/api/stream/source", { media_id: e.id, source: v }).then((r) => {
+      if (r && r.error) toast(r.error);
+      else refreshData();
+    }).catch(() => toast("Could not switch — is the hub running?")).finally(() => frLoad(e.id));
+  },
   smode: (v) => {
     const e = frEntry();
-    if (!e || S.modeBusy || (e.online.mode || "sub") === v) return;
-    S.modeBusy = e.id; pagePatch();
-    api("/api/stream/mode", { media_id: e.id, mode: v }).then((r) => {
-      if (r.error) toast(r.error); else toast(v === "dub" ? "Online episodes are dubbed now" : "Online episodes are subbed now");
-    }).catch(() => toast("Could not switch — is the hub running?")).finally(() => { S.modeBusy = null; frLoad(e.id); });
+    if (!e || S.modeBusy || (e.online.mode || S.settings?.stream?.mode || "sub") === v) return;
+    vpnGate(() => {
+      S.modeBusy = { id: e.id, mode: v }; pagePatch();
+      api("/api/stream/mode", { media_id: e.id, mode: v }).then((r) => {
+        S.modeBusy = null;
+        if (r && r.error) {
+          if (r.anicli_update) { openAniUp({ err: r.error, retryLabel: "Try again", retry: () => A.smode(v) }); return; }
+          toast(r.error);
+        } else {
+          const msg = r?.source_changed && r.source === "online" ? (v === "dub" ? "Playing online (Dub)" : "Playing online (Sub)")
+            : r?.source_changed && r.source === "local" ? (v === "dub" ? "Back on disk (Dub)" : "Back on disk (Sub)")
+            : (v === "dub" ? "Online episodes are dubbed now" : "Online episodes are subbed now");
+          toast(msg);
+          refreshData();
+        }
+      }).catch(() => { S.modeBusy = null; toast("Could not switch — is the hub running?"); }).finally(() => frLoad(e.id));
+    });
   },
   selep: (v) => selToggle(v),
   selmode: () => { if (S.sel?.show === selKey()) return selEnd(); S.sel = { show: selKey(), ids: new Set(), anchor: null }; pagePatch(); paintSel(); },

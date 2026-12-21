@@ -71,6 +71,16 @@ AUTOMATION_DEFAULTS = {"auto_progress_sync": True, "auto_add_watch": False,
 # or automatic, one choice for openings and one for endings.
 SKIP_MODES = ("off", "prompt", "auto")
 
+# What switching Sub/Dub on a downloaded show does (TODO 324): switch that
+# show to online playback (and back to disk when picking the disk language),
+# or stay on disk files until the user flips the Disk | Online switch.
+STREAM_MODE_SWITCH = ("online", "local")
+
+
+def stream_mode_switch():
+    v = get_setting("stream_mode_switch")
+    return v if v in STREAM_MODE_SWITCH else "online"
+
 
 # mpv options the hub can set (Decision 45): each is on, off, or "own" =
 # left to the user's mpv.conf. Setting → (default, flag when on, flag when off).
@@ -936,7 +946,9 @@ def settings_payload():
         # ani-cli bridge preferences: quality + default audio for new links.
         "stream": {**anicli.stream_prefs(), "version": anicli.anicli_version(),
                    "check": anicli.anicli_check(), **anicli.anicli_status(),
-                   "qualities": list(anicli.STREAM_QUALITIES)},
+                   "qualities": list(anicli.STREAM_QUALITIES),
+                   # additive (TODO 324): switching Sub/Dub on a downloaded show
+                   "mode_switch": stream_mode_switch()},
         # additive (Decision 88): the hub runs inside the Android app; with no
         # PC, every episode plays in the phone player. termux: why ani-cli
         # can't be reached in Termux, "" when it can.

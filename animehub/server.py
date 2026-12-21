@@ -1083,7 +1083,9 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/play":
             if "slot" in body and "id" not in body:
                 # Additive (TODO 263): the Android app starts an episode here by its AniList slot.
-                eid = peersync.episode_for_slot(body["slot"], online=body.get("mode") in anicli.STREAM_MODES)
+                force_online = True if body.get("mode") in anicli.STREAM_MODES else (
+                    True if body.get("source") == "online" else (False if body.get("source") == "local" else None))
+                eid = peersync.episode_for_slot(body["slot"], online=force_online)
                 if not eid:
                     self._bad("'slot' must look like \"<AniList id>:<episode>\"")
                     return
@@ -1153,6 +1155,7 @@ class Handler(BaseHTTPRequestHandler):
             # ani-cli bridge preferences: closed vocabularies.
             custom_sub = ("mpv_sub_size", "mpv_sub_color", "mpv_sub_outline_color", "mpv_sub_font")
             choices = {"stream_quality": anicli.STREAM_QUALITIES, "stream_mode": anicli.STREAM_MODES,
+                       "stream_mode_switch": settings.STREAM_MODE_SWITCH,
                        "skip_op": settings.SKIP_MODES, "skip_ed": settings.SKIP_MODES,
                        **{key: settings.MPV_MODES for key in settings.MPV_OPTIONS},
                        "mpv_look": tuple(settings.PLAYER_LOOKS),
@@ -2081,6 +2084,15 @@ class Handler(BaseHTTPRequestHandler):
                     self._bad("'mode' must be one of: %s" % ", ".join(anicli.STREAM_MODES))
                 else:
                     self.send_json(streaming.stream_switch_mode(body["media_id"], body["mode"]))
+            elif route == "/api/stream/source":
+                if not self._fields(body, strings=("source",), ints=("media_id",)):
+                    return
+                if body["media_id"] <= 0:
+                    self._bad("'media_id' must be a positive integer")
+                elif body["source"] not in streaming.SOURCE_PREFS:
+                    self._bad("'source' must be one of: %s" % ", ".join(streaming.SOURCE_PREFS))
+                else:
+                    self.send_json(streaming.source_pref_set(body["media_id"], body["source"]))
             elif route == "/api/download":
                 eps = body.get("episodes")
                 if not self._fields(body, ints=("media_id",)):

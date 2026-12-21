@@ -1474,14 +1474,16 @@ def now_extra(ep_id):
     return out
 
 
-def episode_for_slot(slot, online=False):
+def episode_for_slot(slot, online=None):
     """The PC's side of "Play on the PC" from the app: its own episode for an
-    AniList slot. A file on disk first, then its online episode; an entry it
-    has neither of plays online (ani-cli links it on the way). online: the
-    online episode even when a file is there (a Sub/Dub pick)."""
+    AniList slot. A file on disk first, unless online=True (a Sub/Dub pick) or
+    online is None and the PC's per-entry preference is set to Online
+    (TODO 324); an entry it has neither of plays online (ani-cli links it on
+    the way)."""
     if not isinstance(slot, str) or not SLOT_RE.match(slot):
         return None
-    if online:
+    mid = int(slot.split(":", 1)[0])
+    if online is True or (online is None and streaming.source_pref_get(mid) == "online"):
         return "stream:" + slot
     ids = slot_map().get(slot, [])
     return next((i for i in ids if not i.startswith("stream:")), None) or (ids[0] if ids else "stream:" + slot)
