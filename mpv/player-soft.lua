@@ -52,6 +52,18 @@ local function rr(x, y, w, h, r, hole)
         l, t + r, l, t + r - c, l + r - c, t, l + r, t)
 end
 
+local function disc(x, y, r)
+    -- A circle, unsnapped (rr snaps to screen pixels): at the seek bar's
+    -- height its edges sit on the bar's own.
+    local c = r * 0.5523
+    return string.format("m %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f "
+        .. "b %.2f %.2f %.2f %.2f %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f",
+        x, y - r, x + c, y - r, x + r, y - c, x + r, y,
+        x + r, y + c, x + c, y + r, x, y + r,
+        x - c, y + r, x - r, y + c, x - r, y,
+        x - r, y - c, x - c, y - r, x, y - r)
+end
+
 local function poly(points)
     local out = {}
     for i = 1, #points, 2 do
@@ -184,6 +196,9 @@ local ICONS = {
     end,
     chev_r = function() return pen(2.5, 9, 5.5, 15.5, 12, 9, 18.5) end,
     chev_l = function() return pen(2.5, 15, 5.5, 8.5, 12, 15, 18.5) end,
+    loop = function()
+        return curve(2.2, 12, 12, 7.5, 40, 320) .. pen(2.2, 18.1, 3.4, 17.75, 7.2, 14, 6.85)
+    end,
     shot = function()
         return outline(3, 6.5, 18, 13, 3.8, 2.1) .. pen(2.2, 9.2, 5.2, 14.8, 5.2) .. outline(8.5, 9.5, 7, 7, 3.5, 1.9)
     end,
@@ -225,7 +240,7 @@ end
 local function tab_lift() return 31 * (ui.tab_v or 0) end
 
 local function text(x, y, an, size, color, s, font, bold, base)
-    return string.format("{\\an%d\\pos(%.1f,%.1f)\\fn%s\\fs%d\\b%d\\bord0\\shadow1\\4c&H000000&\\4a&H%s&\\1c&H%s&\\1a&H%s&}%s",
+    return string.format("{\\an%d\\pos(%.1f,%.1f)\\fn%s\\fs%d\\b%d\\bord0\\shad1\\4c&H000000&\\4a&H%s&\\1c&H%s&\\1a&H%s&}%s",
         an, snap(x), snap(y), font or UI, size, bold and 1 or 0, alpha(math.max(150, base or 0)), color, alpha(base or 0), s)
 end
 
@@ -240,7 +255,9 @@ local function mix(a, b, t)
 end
 
 local function escape(s)
-    return (tostring(s or ""):gsub("\\", "\\\\"):gsub("{", "\\{"):gsub("}", "\\}"):gsub("[\r\n]+", " "))
+    -- libass has no \\ escape: a zero-width no-break space after each
+    -- backslash keeps \N, \n and \h in names literal (as mpv's osc.lua does).
+    return (tostring(s or ""):gsub("\\", "\\\239\187\191"):gsub("{", "\\{"):gsub("}", "\\}"):gsub("[\r\n]+", " "))
 end
 
 local hud_mute, hud_show_msg -- defined in the hotkey HUD section below
@@ -383,16 +400,17 @@ local function lens(a, b, cy, h, swell, at)
 end
 
 -- The skip pill sits next to the line, never on it. Cut, not shortened: the
--- bar keeps its scale.
-local function cut(x) return ui.tab_left and math.min(x, ui.tab_left) or x end
+-- bar keeps its scale. ui.bar_cut: where draw_bar stops the bar this frame.
+local function cut(x) return ui.bar_cut and math.min(x, ui.bar_cut) or x end
 
 -- "BBGGRR" into numbers, and back.
 local function rgb(hex)
     return tonumber(hex:sub(5, 6), 16), tonumber(hex:sub(3, 4), 16), tonumber(hex:sub(1, 2), 16)
 end
 
-local function bar_look(x)
+local function bar_look(x, played)
     -- What draw_bar's layers add up to at x: red, green, blue, strength 0-1.
+    -- played: true/false gives that look whatever the playing position.
     local b = ui.bar
     local r, g, bl, o = 255, 255, 255, (255 - 190) / 255
     if not b or not b.duration or b.duration <= 0 then return r, g, bl, (255 - 200) / 255 end
@@ -401,12 +419,13 @@ local function bar_look(x)
     for _, seg in ipairs(segments) do
         if t >= seg.start and t < seg.stop then mark = true end
     end
+    if b.join and x >= b.join.from then mark = b.join.mark end -- the piece run on under the taper
     if mark then
         r, g, bl = rgb(accent())
         o = (255 - 102) / 255
     end
     local tr, tg, tb = r, g, bl
-    if t <= (ui.drag_to or mp.get_property_number("time-pos") or 0) then return tr, tg, tb, 1 end
+    if played or (played == nil and t <= (ui.drag_to or mp.get_property_number("time-pos") or 0)) then return tr, tg, tb, 1 end
     if not info.prefs or info.prefs.loaded ~= "off" then
         for _, range in ipairs(ui.loaded or {}) do
             if t >= range.start and t < range["end"] then
@@ -431,7 +450,7 @@ local function bar_look(x)
     return r, g, bl, o
 end
 
-local function draw_bar(ev, x0, x1, position, duration, heat, hover_x)
+local function draw_bar(ev, x0, x1, position, duration, heat, hover_x, knob)
     local w, cy = x1 - x0, BAR_Y + BAR_H / 2
     ui.bar = { x0 = x0, x1 = x1, duration = duration }
     if not duration or duration <= 0 then
@@ -440,6 +459,7 @@ local function draw_bar(ev, x0, x1, position, duration, heat, hover_x)
     end
     local pos = math.max(0, math.min(position or 0, duration))
     local color, head = accent(), x0 + w * pos / duration
+    ui.bar.head = head
     local swell = 0
     local ranges = (not info.prefs or info.prefs.loaded ~= "off") and ui.loaded or {}
     -- Only under the mouse: chasing the playing position would never settle,
@@ -447,36 +467,69 @@ local function draw_bar(ev, x0, x1, position, duration, heat, hover_x)
     local at = hover_x and spring("bar:x", hover_x, 0.3) or head
     if not hover_x then springs["bar:x"] = nil end
     local h = BAR_H
+    -- Near the skip pill the knob shrinks to the bar's own height, reached
+    -- just as it touches the taper, then runs into it like the bar does.
+    local kr, cut_x, shrink = 5, ui.tab_left, 1
+    if cut_x then
+        local s = math.max(0, math.min(1, (cut_x - head - h / 2) / 20))
+        kr = h / 2 + (5 - h / 2) * s * s * (3 - 2 * s)
+        shrink = kr / 5
+    end
+    ui.bar_cut = cut_x
+    local list = {}
     for _, p in ipairs(bar_pieces(duration)) do
         local a, b = x0 + w * p.from / duration, x0 + w * p.to / duration - 3
-        if b - a > 0.5 then
-            local tint, outline = p.mark and color or "FFFFFF", lens(a, b, cy, h, swell, at)
-            ev[#ev + 1] = shape(outline, tint, p.mark and 102 or 190)
-            for _, r in ipairs(ranges) do -- what mpv has loaded so far
-                local from, to = math.max(a, x0 + w * r.start / duration), math.min(b, x0 + w * r["end"] / duration)
-                if to > from then
-                    ev[#ev + 1] = shape(outline, "FFFFFF", 164, string.format("\\clip(%.1f,0,%.1f,720)", from, cut(to)))
-                end
+        if b - a > 0.5 and not (cut_x and a >= cut_x - h and #list > 0) then
+            list[#list + 1] = { a = a, b = b, mark = p.mark }
+        end
+    end
+    if cut_x and #list > 0 then
+        -- No round end beside the skip pill's taper, it shows as a dark
+        -- notch: the piece under the taper's start runs on past it flat, and
+        -- one that would start just short of it was left out above.
+        local last = list[#list]
+        last.b = math.max(last.b, cut_x + h)
+        ui.bar.join = { from = last.a, mark = last.mark }
+    end
+    for _, p in ipairs(list) do
+        local a, b = p.a, p.b
+        local tint, outline = p.mark and color or "FFFFFF", lens(a, b, cy, h, swell, at)
+        ev[#ev + 1] = shape(outline, tint, p.mark and 102 or 190)
+        for _, r in ipairs(ranges) do -- what mpv has loaded so far
+            local from, to = math.max(a, x0 + w * r.start / duration), math.min(b, x0 + w * r["end"] / duration)
+            if to > from then
+                ev[#ev + 1] = shape(outline, "FFFFFF", 164, string.format("\\clip(%.1f,0,%.1f,720)", from, cut(to)))
             end
-            local ahead = hover_x and math.min(b, hover_x)
-            if ahead and ahead > a then -- how far a click would land
-                ev[#ev + 1] = shape(outline, tint, 150, string.format("\\clip(%.1f,0,%.1f,720)", a - 2, cut(ahead)))
-            end
-            local fill = math.min(b, head)
-            if fill > a then
-                ev[#ev + 1] = shape(outline, tint, 0, string.format("\\clip(%.1f,0,%.1f,720)", a - 2, cut(fill)))
-            end
+        end
+        local ahead = hover_x and math.min(b, hover_x)
+        if ahead and ahead > a then -- how far a click would land
+            ev[#ev + 1] = shape(outline, tint, 150, string.format("\\clip(%.1f,0,%.1f,720)", a - 2, cut(ahead)))
+        end
+        local fill = math.min(b, head)
+        if fill > a then
+            ev[#ev + 1] = shape(outline, tint, 0, string.format("\\clip(%.1f,0,%.1f,720)", a - 2, cut(fill)))
         end
     end
     if hover_x and heat > 0.02 then -- rounds off where the preview ends
         local k = math.max(0.1, h / 2 + swell)
         ev[#ev + 1] = shape(rr(hover_x - k, cy - k, k * 2, k * 2, k), "FFFFFF", 0)
     end
+    -- The knob and its glow go in `knob`, past the bar's cut: a straight clip
+    -- through the glow shows as a hard edge. The glow shrinks with the knob
+    -- and fades as the knob runs into the taper.
     if heat > 0.02 then
-        local k = 5
+        -- A steady size, faded in with the hover (growing it read as a jump).
         local fade_h = math.min(1, math.max(0, heat))
-        ev[#ev + 1] = shape(rr(head - 15, cy - 15, 30, 30, 15), color, 255 - 130 * fade_h, "\\blur7")
-        ev[#ev + 1] = shape(rr(head - k, cy - k, k * 2, k * 2, k), "FFFFFF", math.floor(255 * (1 - fade_h) + 0.5))
+        local sunk = cut_x and math.max(0, math.min(1, (cut_x + kr - head) / (2 * kr))) or 1
+        local g = 15 * shrink
+        knob = knob or ev
+        if sunk > 0.01 then
+            knob[#knob + 1] = shape(rr(head - g, cy - g, g * 2, g * 2, g), color, 255 - 130 * fade_h * sunk, "\\blur" .. math.floor(7 * shrink + 0.5))
+        end
+        ui.bar.knob = { x = head, r = kr, o = fade_h }
+        -- Beside the skip pill tab_draw draws the knob, over the taper it
+        -- runs into.
+        if not cut_x then knob[#knob + 1] = shape(disc(head, cy, kr), "FFFFFF", math.floor(255 * (1 - fade_h) + 0.5)) end
     end
 end
 
@@ -576,6 +629,7 @@ local function picks(title, prop, list)
         items[#items + 1] = { text = p[1], on = current == p[2] or (tonumber(current) and tonumber(current) == tonumber(p[2])),
             run = function()
                 if prop == "speed" and hud_mute then hud_mute("speed", 0.35) end
+                if prop == "video-aspect-override" and hud_mute then hud_mute("aspect", 0.35) end
                 mp.set_property(prop, p[2])
             end }
     end
@@ -585,7 +639,10 @@ end
 local function shift(prop, limit)
     local v = mp.get_property_number(prop, 0)
     return { slider = true, title = "Delay", value = v, limit = limit, step = 0.05, shown = string.format("%+.2f", v),
-        set = function(n) mp.set_property_number(prop, math.max(-limit, math.min(limit, math.floor(n * 20 + 0.5) / 20))) end }
+        set = function(n)
+            if prop == "sub-delay" and hud_mute then hud_mute("sub-delay", 0.35) end
+            mp.set_property_number(prop, math.max(-limit, math.min(limit, math.floor(n * 20 + 0.5) / 20)))
+        end }
 end
 
 local function sleep_row()
@@ -1023,16 +1080,18 @@ local function draw_front()
     local on_bar = ui.mouse.hover ~= false and ui.mouse.y >= BAR_Y - 12 and ui.mouse.y <= BAR_Y + BAR_H + 12
         and ui.mouse.x >= SIDE + inset and ui.mouse.x <= w - SIDE - inset - extra
     ui.bar_hover_x = on_bar and ui.mouse.x or nil
-    local bar_from = #ev + 1
+    local bar_from, knob = #ev + 1, {}
     draw_bar(ev, SIDE + inset, w - SIDE - inset - extra, ui.drag_to or position, duration,
-        spring("hover:bar", (on_bar or ui.drag_to) and 1 or 0), ui.bar_hover_x)
-    if ui.tab_left then
+        spring("hover:bar", (on_bar or ui.drag_to) and 1 or 0), ui.bar_hover_x, knob)
+    if ui.bar_cut then
         for i = bar_from, #ev do
             if not ev[i]:find("\\clip", 1, true) then
-                ev[i] = ev[i]:gsub("^{", string.format("{\\clip(0,0,%.1f,720)", ui.tab_left), 1)
+                ev[i] = ev[i]:gsub("^{", string.format("{\\clip(0,0,%d,720)", ui.bar_cut), 1)
             end
         end
     end
+    -- After the cut: a straight clip through the glow shows as a hard edge.
+    for _, e in ipairs(knob) do ev[#ev + 1] = e end
 
     local volume = mp.get_property_number("volume", 100)
     local muted = mp.get_property_bool("mute")
@@ -1274,7 +1333,7 @@ local function tab_path(L, R, cy, hh, m)
     -- shape, so the taper can't lag. m = 0 closes it into a plain round end.
     local function mix(a, b) return a + (b - a) * m end
     local k = 0.55
-    local x0, y0 = mix(L, L - TAB_NECK), mix(0, BAR_H / 2)
+    local x0, y0 = mix(L, L - TAB_NECK - 1), mix(0, BAR_H / 2)
     local c1x, c1y = mix(L, L - TAB_NECK * 0.25), mix(hh * k, BAR_H / 2)
     local c2x, ex = mix(L + hh * (1 - k), L + 1), L + hh
     return string.format("m %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f l %.2f %.2f "
@@ -1286,7 +1345,6 @@ local function tab_path(L, R, cy, hh, m)
         ex, cy + hh, c2x, cy + hh, c1x, cy + c1y, x0, cy + y0)
 end
 
--- 1 while the seek bar is there to join, 0 when the pill stands alone.
 local function tab_glue()
     local to = ui.want and 1 or 0
     local g = tab.glue
@@ -1349,27 +1407,50 @@ local function tab_draw()
     local base = math.floor(255 * (1 - math.min(1, v / 0.2)))
     local path, ev = tab_path(L, R, cy, hh, glue), {}
     local fill = over and accent() or "F1F3F3"
-    local function piece(x0, x1, color, a)
+    local function opa(o) return math.max(0, math.min(255, math.floor(255 - 255 * o * (1 - base / 255) + 0.5))) end
+    local function layer(x0, color, a) -- the outline from x0 on
         ev[#ev + 1] = string.format("{\\an7\\pos(0,0)\\clip(m %.3f %d l %.3f %d %.3f %d %.3f %d)\\bord0\\shad0\\1c&H%s&\\1a&H%02X&\\p1}%s{\\p0}",
-            x0, cy - 20, x1, cy - 20, x1, cy + 20, x0, cy + 20, color, a, path)
+            x0, cy - 24, R + 2, cy - 24, R + 2, cy + 24, x0, cy + 24, color, a, path)
     end
     if glue > 0.02 then
-        -- The taper starts as whatever the bar is where it meets it, and
-        -- turns into the pill one screen pixel at a time.
-        local px, r0, g0, b0, o0 = 1 / ui.scale, bar_look(X - 1)
-        local r1, g1, b1 = rgb(fill)
-        local x0, x1 = math.floor(X / px) * px, math.ceil((L + hh * 0.6) / px) * px
-        local n = math.floor((x1 - x0) / px + 0.5)
-        for i = 1, n do
-            local k = (i - 0.5) / n
-            k = 1 - (1 - k * k * (3 - 2 * k)) * glue
-            piece(x0 + (i - 1) * px, x0 + i * px,
-                string.format("%02X%02X%02X", b0 + (b1 - b0) * k, g0 + (g1 - g0) * k, r0 + (r1 - r0) * k),
-                math.max(base, math.floor(255 * (1 - (o0 + (1 - o0) * k)))))
+        -- The taper starts as whatever the bar is where it meets it, then
+        -- layers of the pill's colour stack up into the pill. Stacked, not
+        -- side by side: edge-to-edge strips leave thin seams between them.
+        -- The played colour flows in over a few units, from when the knob
+        -- touches the taper: switching at once jumps the whole neck's colour.
+        local r0, g0, b0, o0 = bar_look(X - 1, false)
+        local head = ui.bar and ui.bar.head
+        if head then
+            local p = math.max(0, math.min(1, (head - X + BAR_H / 2) / 9))
+            p = p * p * (3 - 2 * p)
+            local r1, g1, b1, o1 = bar_look(X - 1, true)
+            r0, g0, b0, o0 = r0 + (r1 - r0) * p, g0 + (g1 - g0) * p, b0 + (b1 - b0) * p, o0 + (o1 - o0) * p
         end
-        piece(x1, R + 1, fill, base)
+        -- From the screen pixel where the bar's whole-unit \clip ends (libass
+        -- rounds it there): sharing that pixel leaves a faint line.
+        local edge = math.floor(ui.bar_cut and ui.bar_cut * ui.scale + 0.5 or X * ui.scale + 0.5) / ui.scale
+        layer(edge, string.format("%02X%02X%02X", math.floor(b0 + 0.5), math.floor(g0 + 0.5), math.floor(r0 + 0.5)), opa(o0))
+        local x0, x1 = X, L + hh * 0.6
+        local n, done = math.max(8, math.min(48, math.ceil((x1 - x0) * ui.scale))), 0
+        for i = 1, n do
+            local t = i / n
+            local k = 1 - (1 - t * t * (3 - 2 * t)) * glue
+            if done < 1 then
+                layer(x0 + (x1 - x0) * (i - 1) / n, fill, opa(1 - (1 - k) / (1 - done)))
+                done = k
+            end
+        end
     else
-        piece(L - 1, R + 1, fill, base)
+        layer(L - 1, fill, base)
+    end
+    local kb = ui.bar and ui.bar.knob
+    if kb and kb.r > 0.1 then
+        -- The knob, over the taper: it fades on its way in, gone within the
+        -- neck (a slower fade leaves a pale ghost on the played colour).
+        local o = math.max(0, math.min(1, (X + 10 - kb.x) / 10))
+        o = o * o * (3 - 2 * o)
+        o = o * (kb.o or 1)
+        if o > 0.01 then ev[#ev + 1] = shape(disc(kb.x, cy, kb.r), "FFFFFF", 255 - 255 * o) end
     end
     local a = math.floor(255 * (1 - math.max(0, math.min(1, (v - 0.5) / 0.5))))
     ev[#ev + 1] = string.format("{\\an4\\pos(%.2f,%.2f)\\clip(%.2f,0,%.2f,720)\\fn%s\\fs16\\b1\\bord0\\shad0\\1c&H17181B&\\1a&H%02X&}%s",
@@ -1471,15 +1552,18 @@ end
 
 -- Subtitles step up out of the way while the controls show.
 local SUB_LIFT = 15
-local sub_home = nil
+local sub_home, sub_lifted = nil, nil
 
 local function lift_subs(on)
     if on and not sub_home then
         sub_home = mp.get_property_number("sub-pos", 100)
-        mp.set_property_number("sub-pos", math.min(sub_home, 100 - SUB_LIFT))
+        sub_lifted = math.min(sub_home, 100 - SUB_LIFT)
+        mp.set_property_number("sub-pos", sub_lifted)
     elseif not on and sub_home then
-        mp.set_property_number("sub-pos", sub_home)
-        sub_home = nil
+        -- Keep a move made meanwhile (r/R): shift home by it instead of undoing it.
+        local moved = mp.get_property_number("sub-pos", sub_lifted) - sub_lifted
+        mp.set_property_number("sub-pos", math.max(0, math.min(150, sub_home + moved)))
+        sub_home, sub_lifted = nil, nil
     end
 end
 
@@ -2304,6 +2388,36 @@ hud_on_pos = function(t)
     if type(t) == "number" then hud.last_pos = t end
 end
 
+-- mpv's own keys the HUD answers for at osd-level 0 (Decision 118): z/x sub
+-- delay, l A-B loop, A aspect. The same facts mpv's OSD line gave.
+local function fmt_delay(v)
+    local r = math.floor(v * 100 + 0.5) / 100
+    if math.abs(r) < 0.005 then return "0.0 s" end
+    return (string.format("%+.2f", r):gsub("(%.%d)0$", "%1")) .. " s"
+end
+
+local ASPECTS = { { 16 / 9, "16:9" }, { 4 / 3, "4:3" }, { 2.35, "21:9" }, { 21 / 9, "21:9" },
+    { 16 / 10, "16:10" }, { 1.85, "1.85:1" }, { 2.39, "2.39:1" }, { 1, "1:1" } }
+
+local function fmt_aspect(v)
+    v = tonumber(v)
+    if not v or v < 0 then return "Auto" end -- "no" (-2) and the file's own (-1)
+    if v == 0 then return "Square pixels" end
+    for _, a in ipairs(ASPECTS) do
+        if math.abs(v - a[1]) < 0.006 then return a[2] end
+    end
+    return string.format("%.2f:1", v)
+end
+
+local function ab_text()
+    local a, b = mp.get_property_native("ab-loop-a"), mp.get_property_native("ab-loop-b")
+    a, b = type(a) == "number" and a or nil, type(b) == "number" and b or nil
+    if a and b then return clock(a) .. " – " .. clock(b) end
+    if a then return "A set (" .. clock(a) .. ")" end
+    if b then return "B set (" .. clock(b) .. ")" end
+    return "Off"
+end
+
 hud_reset = function()
     hud.ready_at = mp.get_time() + 0.65
     hud.seek_sum, hud.seek_at, hud.seek_msg_at = 0, -10, -10
@@ -2315,6 +2429,9 @@ hud_reset = function()
     hud.prev.aid = mp.get_property("aid")
     hud.prev.sub_vis = mp.get_property_bool("sub-visibility", true)
     hud.prev.chapter = mp.get_property_number("chapter", -1)
+    hud.prev.sub_delay = mp.get_property_number("sub-delay", 0)
+    hud.prev.ab = ab_text()
+    hud.prev.aspect = fmt_aspect(mp.get_property_native("video-aspect-override"))
     if hud_hide then hud_hide:kill(); hud_hide = nil end
     if hud_timer then hud_timer:kill(); hud_timer = nil end
     if hud_seek_check then hud_seek_check:kill(); hud_seek_check = nil end
@@ -2387,6 +2504,9 @@ end)
 mp.observe_property("sid", "string", function(_, v)
     local prev = hud.prev.sid
     hud.prev.sid = v
+    -- The hub gives a custom subtitle its saved delay a moment after the
+    -- switch: that belongs to the track change, not a z/x press.
+    if v ~= prev then hud_mute("sub-delay", 1.2) end
     if mp.get_time() < hud.ready_at or prev == nil or v == prev then return end
     if hud_is_muted("subs") then return end
     if not v or v == "no" then hud_show_msg("subs", "Subtitles", "Off")
@@ -2397,7 +2517,13 @@ mp.observe_property("sub-visibility", "bool", function(_, v)
     local prev = hud.prev.sub_vis
     hud.prev.sub_vis = v
     if mp.get_time() < hud.ready_at or prev == nil or v == prev then return end
-    if (ui.easy_read and ui.easy_read.on) or hud_is_muted("sub-vis") or hud_is_muted("subs") then return end
+    -- Easy-read on from Settings arrives in info, not as a live message; it
+    -- hides and restores native subs itself and sends its own HUD for `v` —
+    -- but not for picture subtitles (PGS/VobSub), which it leaves alone.
+    local er = ui.easy_read or (type(info.easy_read) == "table" and info.easy_read)
+    local codec = mp.get_property("current-tracks/sub/codec")
+    local picture = codec == "hdmv_pgs_subtitle" or codec == "dvd_subtitle" or codec == "dvb_subtitle" or codec == "xsub"
+    if (er and er.on and not picture) or hud_is_muted("sub-vis") or hud_is_muted("subs") then return end
     hud_show_msg("subs", "Subtitles", v and "On" or "Off")
 end)
 
@@ -2408,6 +2534,32 @@ mp.observe_property("aid", "string", function(_, v)
     if hud_is_muted("audio") then return end
     if not v or v == "no" then hud_show_msg("audio", "Audio", "Off")
     else hud_show_msg("audio", "Audio", track_label("audio") or ("Track " .. v)) end
+end)
+
+mp.observe_property("sub-delay", "number", function(_, v)
+    if type(v) ~= "number" then return end
+    local prev = hud.prev.sub_delay
+    hud.prev.sub_delay = v
+    if mp.get_time() < hud.ready_at or prev == nil or math.abs(v - prev) < 0.0005 then return end
+    if hud_is_muted("sub-delay") then return end
+    hud_show_msg("subs", "Sub delay", fmt_delay(v))
+end)
+
+local function on_ab_loop()
+    local now_ab, prev = ab_text(), hud.prev.ab
+    hud.prev.ab = now_ab
+    if mp.get_time() < hud.ready_at or prev == nil or now_ab == prev then return end
+    hud_show_msg("loop", "A-B loop", now_ab)
+end
+mp.observe_property("ab-loop-a", "native", on_ab_loop)
+mp.observe_property("ab-loop-b", "native", on_ab_loop)
+
+mp.observe_property("video-aspect-override", "native", function(_, v)
+    local shown, prev = fmt_aspect(v), hud.prev.aspect
+    hud.prev.aspect = shown
+    if mp.get_time() < hud.ready_at or prev == nil or shown == prev then return end
+    if hud_is_muted("aspect") then return end
+    hud_show_msg("film", "Aspect", shown)
 end)
 
 mp.observe_property("chapter", "number", function(_, v)

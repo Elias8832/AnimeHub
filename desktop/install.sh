@@ -66,7 +66,7 @@ echo "Installed: $BIN/anime-hub (+ launcher entry 'Anime Hub')"
 
 # The window needs one of these browsers (CHROMIUM_FAMILY in src/main.rs);
 # without one, the app can't open.
-for b in chromium chromium-browser google-chrome-stable google-chrome brave helium-browser microsoft-edge; do
+for b in chromium chromium-browser google-chrome-stable google-chrome brave brave-browser helium-browser microsoft-edge ungoogled-chromium thorium-browser vivaldi-stable vivaldi; do
   command -v "$b" >/dev/null 2>&1 && exit 0
 done
 echo "" >&2

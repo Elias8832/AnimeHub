@@ -78,6 +78,45 @@ class LibraryRootTests(unittest.TestCase):
         os.symlink(self.lib, link)
         self.assertEqual(settings.browse_dirs(str(link) + "/Frieren/..")["path"], str(link))
 
+    # --- mkdir ----------------------------------------------------------
+
+    def test_make_dir_creates_folder_and_returns_its_listing(self):
+        res = settings.make_dir(str(self.lib), "  My Anime アニメ  ")
+        created = self.lib / "My Anime アニメ"
+        self.assertTrue(created.is_dir())
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["created"], str(created))
+        self.assertEqual(res["path"], str(created))
+        self.assertEqual(res["parent"], str(self.lib))
+        self.assertEqual(res["dirs"], [])
+        self.assertIn("Home", [p["label"] for p in res["places"]])
+        self.assertIn("My Anime アニメ", [d["name"] for d in settings.browse_dirs(str(self.lib))["dirs"]])
+
+    def test_make_dir_rejects_bad_names_and_parents(self):
+        for bad in ("", "   ", ".", "..", "a/b", "a\\b", "bad\x00name", "bad\nname"):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                settings.make_dir(str(self.lib), bad)
+        for bad_parent in ("relative", str(self.tmp / "nope"), str(self.lib / "notes.txt")):
+            with self.assertRaises(ValueError, msg=bad_parent):
+                settings.make_dir(bad_parent, "NewFolder")
+
+    def test_make_dir_rejects_existing_folder_and_file(self):
+        with self.assertRaisesRegex(ValueError, "folder.*already exists"):
+            settings.make_dir(str(self.lib), "Frieren")
+        with self.assertRaisesRegex(ValueError, "file.*already exists"):
+            settings.make_dir(str(self.lib), "notes.txt")
+
+    def test_check_folder_name_windows_and_android_rules(self):
+        with patch.object(system, "WINDOWS", True), patch.object(system, "ANDROID", False):
+            for bad in ("Anime: S1", "A<B", "A|B", "A?B", "A*B", 'A"B', "Anime.", "CON", "nul.txt", "COM1"):
+                with self.assertRaises(ValueError, msg=bad):
+                    system.check_folder_name(bad)
+            self.assertEqual(system.check_folder_name("  Anime 2026  "), "Anime 2026")
+        with patch.object(system, "WINDOWS", False), patch.object(system, "ANDROID", True):
+            for bad in ("Anime: S1", "Anime."):
+                with self.assertRaises(ValueError, msg=bad):
+                    system.check_folder_name(bad)
+
     # --- set ------------------------------------------------------------
 
     def test_set_root_creates_config_and_applies_live(self):
@@ -181,6 +220,28 @@ class LibraryRootTests(unittest.TestCase):
         code, res = self.request("/api/library-root", {"path": str(self.lib), "adopt": True})
         self.assertEqual((code, res["library_root"]), (200, str(self.lib)))
         self.assertEqual(self.request("/api/settings")[1]["library_root"], str(self.lib))
+
+    def test_mkdir_route(self):
+        self.serve()
+        self.assertEqual(self.request("/api/browse/mkdir", {})[0], 400)
+        self.assertEqual(self.request("/api/browse/mkdir", {"parent": str(self.lib), "name": 123})[0], 400)
+        code, res = self.request("/api/browse/mkdir", {"parent": str(self.lib), "name": "   "})
+        self.assertEqual(code, 400)
+        self.assertIn("folder name", res["error"])
+        code, res = self.request("/api/browse/mkdir", {"parent": str(self.lib), "name": "../escape"})
+        self.assertEqual(code, 400)
+        code, res = self.request("/api/browse/mkdir", {"parent": str(self.lib), "name": "Downloads"})
+        self.assertEqual(code, 200)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["path"], str(self.lib / "Downloads"))
+        self.assertTrue((self.lib / "Downloads").is_dir())
+        # Duplicate rejected
+        code, res = self.request("/api/browse/mkdir", {"parent": str(self.lib), "name": "Downloads"})
+        self.assertEqual(code, 400)
+        self.assertIn("already exists", res["error"])
+        # Created folder can immediately be selected as the library root
+        code, res = self.request("/api/library-root", {"path": str(self.lib / "Downloads"), "adopt": True})
+        self.assertEqual((code, res["library_root"]), (200, str(self.lib / "Downloads")))
 
 
 if __name__ == "__main__":

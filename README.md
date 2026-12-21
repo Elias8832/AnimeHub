@@ -145,6 +145,7 @@ Anime/
 ### Internet:
 - [AniList](https://anilist.co): info, art, your list.
 - [ani.zip](https://api.ani.zip): episode titles and pictures.
+- Crunchyroll's and TheTVDB's image servers: the episode pictures themselves, at the links AniList and ani.zip give.
 - [MyAnimeList](https://myanimelist.net): your list, only if you connect it.
 - [AniSkip](https://aniskip.com): only if you turn it on, skipping times
 - YouTube/Dailymotion: a show's trailer picture, if it has a trailer. Trailers and "watch on" links open in your browser only on your click.
@@ -167,6 +168,7 @@ Anime/
 ### Phone-sync
 
 - The Android app talks straight to the PC you paired it with, over your own network. No server in between, and nothing about the sync goes to AniList.
+- When the PC uses a system HTTP(S) proxy, the phone stream relay sends requests through that proxy; the stream host is still checked before sending, though DNS-rebinding IP pinning cannot apply behind a proxy.
 
 ## Streaming/downloading/hosting/etc.-notice
 
@@ -189,6 +191,7 @@ GPL-3.0. See [LICENSE](LICENSE).
 - The phone player streams with [hls.js](https://github.com/video-dev/hls.js), Apache 2.0 (text in `web/vendor/`).
 - Online episodes and downloads by your own [ani-cli](https://github.com/pystardust/ani-cli).
 - The Android app runs the same Python code through [Chaquopy](https://chaquo.com/chaquopy/) (MIT) and starts ani-cli through [Termux](https://termux.dev). Python's and Chaquopy's licence texts ship inside the app.
+- The Windows package bundles Python's embeddable build (PSF licence, `python/LICENSE-python.txt`) and Mozilla's CA root certificates from [certifi](https://github.com/certifi/python-certifi) (MPL 2.0, `python/LICENSE-certifi.txt`).
 - Sharper banners by [Upscayl](https://upscayl.org), if you install it.
 - Playlist icons: [Lucide](https://lucide.dev), ISC licence (text in `web/icons/LICENSE-lucide.txt`).
 - Fonts: [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk), [Inter](https://github.com/rsms/inter) (its digits), [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), [Barlow Condensed](https://github.com/jpt/barlow), [Lexend](https://github.com/googlefonts/lexend) and [Atkinson Hyperlegible](https://github.com/google/fonts/tree/main/ofl/atkinsonhyperlegible), all under the SIL Open Font License 1.1 (licence texts in `web/fonts/`). `mpv/fonts/` holds the same fonts as plain TTF files for the player's controls and subtitles.

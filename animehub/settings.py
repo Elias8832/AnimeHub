@@ -1036,6 +1036,28 @@ def browse_dirs(path=None):
     }
 
 
+def make_dir(parent, name):
+    """Create a subfolder inside an existing browsed folder and return its
+    browse listing so the picker steps straight into it."""
+    base = _user_dir(parent)
+    clean = system.check_folder_name(name)
+    target = base / clean
+    if target.exists() or target.is_symlink():
+        if target.is_dir():
+            raise ValueError(f"A folder named “{clean}” already exists here.")
+        raise ValueError(f"A file named “{clean}” already exists here.")
+    try:
+        target.mkdir()
+    except FileExistsError:
+        raise ValueError(f"A folder or file named “{clean}” already exists here.")
+    except PermissionError:
+        raise ValueError(f"Can't create a folder in {base}: permission denied.")
+    except OSError as e:
+        raise ValueError(f"Can't create folder: {e.strerror or e}.")
+    listing = browse_dirs(str(target))
+    return {"ok": True, "created": str(target), **listing}
+
+
 # Two settings saved at once (the PC and a phone) must not both rewrite the
 # file from the same old copy, nor share the temp file.
 _config_lock = threading.Lock()

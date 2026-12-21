@@ -101,6 +101,8 @@ def _ufw_verdict(rules, port, iface, net):
                 continue
         target = re.search(r"-j (\S+)", line)
         target = target.group(1) if target else ""
+        if target == "ufw-user-limit" and "--hitcount" in line:
+            continue  # `ufw limit`'s rate line: it fires only on a flood; the accept after it decides
         if target in ("ACCEPT", "ufw-user-limit-accept"):
             return True
         if target in ("DROP", "REJECT", "ufw-user-limit"):
@@ -162,8 +164,11 @@ def _firewalld_open(listing, port):
     """`firewall-cmd --list-all` text: does the zone let TCP `port` in?
     True / False; None when the zone opens it some other way we can't read
     (rich rules, services) — then we don't warn."""
-    fields = {}
+    fields, rich = {}, False
     for line in listing.splitlines():
+        if line.strip().startswith("rule "):
+            rich = True  # firewall-cmd prints each rich rule on its own line under "rich rules:"
+            continue
         k, sep, v = line.strip().partition(":")
         if sep:
             fields[k.strip()] = v.strip()
@@ -174,7 +179,7 @@ def _firewalld_open(listing, port):
         lo, _, hi = num.partition("-")
         if proto == "tcp" and lo.isdigit() and (not hi or hi.isdigit()) and int(lo) <= port <= int(hi or lo):
             return True
-    if fields.get("rich rules"):
+    if rich or fields.get("rich rules"):
         return None
     return False
 

@@ -76,6 +76,65 @@ def utf8_stdio():
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
+def ca_bundle():
+    """Windows: path to a bundled Mozilla CA file beside python.exe (the
+    Windows zip ships python/cacert.pem), else certifi if installed, else
+    None. Off Windows always None."""
+    if not WINDOWS:
+        return None
+    if sys.executable:
+        bundled = Path(sys.executable).resolve().parent / "cacert.pem"
+        if bundled.is_file():
+            return str(bundled)
+    try:
+        import certifi
+        path = certifi.where()
+        if path and Path(path).is_file():
+            return str(path)
+    except Exception:
+        pass
+    return None
+
+
+def install_ca_bundle(bundle=None):
+    """Windows: add the bundled CA roots on top of Windows's certificate store
+    for default HTTPS contexts (TODO 326). Clean Windows 11 installs ship only
+    ~15 cached root CAs and fetch the rest lazily through CryptoAPI; Python's
+    OpenSSL never triggers that fetch, so HTTPS to scoop.sh, AniList, GitHub
+    and ani.zip failed with CERTIFICATE_VERIFY_FAILED. Loading via
+    load_verify_locations(cafile=...) instead of SSL_CERT_FILE keeps Windows's
+    own ROOT/CA stores, works in Unicode paths, and doesn't leak into child
+    processes. No-op off Windows or when no bundle is found."""
+    if not WINDOWS:
+        return False
+    path = str(bundle) if bundle else ca_bundle()
+    if not path or not Path(path).is_file():
+        return False
+    import ssl
+    orig = ssl.create_default_context
+    if getattr(orig, "_animehub_ca", None) == path:
+        return True
+    base = getattr(orig, "_animehub_ca_orig", orig)
+
+    def create_default_context(purpose=ssl.Purpose.SERVER_AUTH, *, cafile=None, capath=None, cadata=None):
+        ctx = base(purpose=purpose, cafile=cafile, capath=capath, cadata=cadata)
+        if (purpose == ssl.Purpose.SERVER_AUTH
+                and cafile is None and capath is None and cadata is None
+                and not os.environ.get("SSL_CERT_FILE") and not os.environ.get("SSL_CERT_DIR")):
+            try:
+                ctx.load_verify_locations(cafile=path)
+            except (OSError, ssl.SSLError):
+                pass
+        return ctx
+
+    create_default_context._animehub_ca = path
+    create_default_context._animehub_ca_orig = base
+    if ssl._create_default_https_context is orig:
+        ssl._create_default_https_context = create_default_context
+    ssl.create_default_context = create_default_context
+    return True
+
+
 def _patiently(attempt, seconds):
     """Windows: run `attempt` until it gets past a file lock, trying every
     few milliseconds for up to `seconds`. A lock is short but comes back
@@ -507,13 +566,21 @@ def _show_in_file_manager(folder):
 # comes with Windows, so an app window is almost always possible.
 _WINDOWS_BROWSERS = (
     ("LOCALAPPDATA", "Chromium", "Application", "chrome.exe"),
+    ("PROGRAMFILES", "Chromium", "Application", "chrome.exe"),
     ("PROGRAMFILES", "Google", "Chrome", "Application", "chrome.exe"),
     ("PROGRAMFILES(X86)", "Google", "Chrome", "Application", "chrome.exe"),
     ("LOCALAPPDATA", "Google", "Chrome", "Application", "chrome.exe"),
     ("PROGRAMFILES", "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
     ("LOCALAPPDATA", "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+    ("PROGRAMFILES", "imput", "Helium", "Application", "chrome.exe"),
+    ("LOCALAPPDATA", "imput", "Helium", "Application", "chrome.exe"),
     ("PROGRAMFILES(X86)", "Microsoft", "Edge", "Application", "msedge.exe"),
     ("PROGRAMFILES", "Microsoft", "Edge", "Application", "msedge.exe"),
+    ("LOCALAPPDATA", "Thorium", "Application", "thorium.exe"),
+    ("PROGRAMFILES", "Thorium", "Application", "thorium.exe"),
+    ("PROGRAMFILES", "Thorium", "thorium.exe"),
+    ("LOCALAPPDATA", "Vivaldi", "Application", "vivaldi.exe"),
+    ("PROGRAMFILES", "Vivaldi", "Application", "vivaldi.exe"),
 )
 
 
@@ -547,6 +614,28 @@ def folder_name(name):
 
 WINDOWS_DEVICE_NAMES = frozenset(["CON", "PRN", "AUX", "NUL"] + ["COM%d" % i for i in range(1, 10)]
                                  + ["LPT%d" % i for i in range(1, 10)])
+
+
+def check_folder_name(name):
+    """Validate one folder name typed by the user in the folder picker.
+    Returns the stripped name or raises ValueError with a UI-ready reason."""
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("Enter a folder name.")
+    if name in (".", ".."):
+        raise ValueError("Choose a different folder name.")
+    if "/" in name or "\\" in name:
+        raise ValueError("Folder names can't contain / or \\.")
+    if any(ord(c) < 32 for c in name):
+        raise ValueError("Folder name has an unsupported character.")
+    if WINDOWS or ANDROID:
+        if re.search(r'[<>:"|?*]', name):
+            raise ValueError('Folder names can\'t contain < > : " | ? *.')
+        if name.endswith("."):
+            raise ValueError("Folder names can't end with a dot.")
+        if WINDOWS and name.split(".", 1)[0].rstrip(" ").upper() in WINDOWS_DEVICE_NAMES:
+            raise ValueError(f'"{name}" is a reserved name on Windows.')
+    return name
 
 
 def pictures_dir():

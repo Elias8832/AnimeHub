@@ -68,16 +68,33 @@ def _local_banner(aid):
     """The hub's own copy of an AniList entry's banner (a matched folder's
     or a linked release's), so the show page shows the same picture as Home
     — upscaled when Settings → Sharper banners is on."""
-    with database.db() as c:
-        row = c.execute("SELECT banner FROM shows_meta WHERE anilist_id=? AND banner IS NOT NULL LIMIT 1",
-                        (aid,)).fetchone()
-    for name in ((row[0],) if row else ()) + (f"/img/stream-{aid}.banner.jpg",):
-        if (config.POSTERS / name.rsplit("/", 1)[-1]).is_file():
-            return library.img_url(name)
-    return None
+    return _local_banners([aid]).get(aid)
 
 
-def _entry_facts(m):
+def _local_banners(aids):
+    """_local_banner for many entries, read in one go: a franchise page is
+    rebuilt on every poll while it resolves, and a connection per entry
+    costs seconds on Windows (TODO 305)."""
+    aids = list(dict.fromkeys(aids))
+    saved = {}
+    if aids:
+        with database.db() as c:
+            for i in range(0, len(aids), 500):
+                part = aids[i:i + 500]
+                for aid, banner in c.execute("SELECT anilist_id, banner FROM shows_meta WHERE anilist_id IN (%s) "
+                                             "AND banner IS NOT NULL" % ",".join("?" * len(part)), part):
+                    saved.setdefault(aid, banner)
+    out = {}
+    for aid in aids:
+        for name in ((saved[aid],) if aid in saved else ()) + (f"/img/stream-{aid}.banner.jpg",):
+            if (config.POSTERS / name.rsplit("/", 1)[-1]).is_file():
+                out[aid] = library.img_url(name)
+                break
+    return out
+
+
+def _entry_facts(m, banners=None):
+    """banners: _local_banners for the page's entries, when it has them."""
     t = m.get("title") or {}
     nxt = m.get("nextAiringEpisode") or {}
     return {"id": m["id"], "title": t.get("english") or t.get("romaji"), "romaji": t.get("romaji"),
@@ -90,7 +107,8 @@ def _entry_facts(m):
             "score": m.get("averageScore"),
             "duration": m.get("duration"), "overview": anilist.strip_html(m.get("description")),
             "poster": (m.get("coverImage") or {}).get("extraLarge"),
-            "banner": (_local_banner(m["id"]) if m.get("bannerImage") else None) or m.get("bannerImage"),
+            "banner": ((banners.get(m["id"]) if banners is not None else _local_banner(m["id"]))
+                       if m.get("bannerImage") else None) or m.get("bannerImage"),
             "color": (m.get("coverImage") or {}).get("color")}  # additive (TODO 60): the accent
 
 
@@ -280,6 +298,7 @@ def franchise_page(entries, scan, links, rows, arts, online_ok=True, missed=froz
                 other.append({"show_id": s["id"], "season": mapping.season_key(sea), "label": sea["label"],
                               "folder": s["title"], "episodes": loose})
     ep_csubs = {ep["id"]: ep["custom_subs"] for s in scan for sea in s["seasons"] for ep in sea["episodes"] if ep.get("custom_subs")}
+    banners = _local_banners([m["id"] for m in list(entries) + ([root] if root else []) if m.get("bannerImage")])
     out = []
     for m in entries:
         no = line.index(m["id"]) + 1 if m["id"] in line else None
@@ -288,7 +307,7 @@ def franchise_page(entries, scan, links, rows, arts, online_ok=True, missed=froz
         avail = bool(links.get(mid)) or reachable
         prefer_online = (source_prefs or {}).get(mid) == "online" and avail
         rw = (rewatches or {}).get(f"aid:{mid}")
-        out.append(dict(_entry_facts(m), group="main" if no else "extra", season=no,
+        out.append(dict(_entry_facts(m, banners), group="main" if no else "extra", season=no,
                         label=entry_label(m, roots, no),
                         online={"linked": mid in links, "available": avail,
                                 "mode": (links.get(mid) or {}).get("mode"),
@@ -306,7 +325,7 @@ def franchise_page(entries, scan, links, rows, arts, online_ok=True, missed=froz
         main[0][0]["label"] = (franchise._titles(main[0][1]) or [main[0][0]["label"]])[0]
     elif len(main) > 1 and all(_title_rest(m, roots) is None for _, m in main[1:]):
         main[0][0]["label"] = franchise._titles(main[0][1])[0]
-    facts = _entry_facts(root) if root else {}
+    facts = _entry_facts(root, banners) if root else {}
     return {"title": facts.get("title"), "poster": facts.get("poster"), "banner": facts.get("banner"),
             "entries": out, "other_local": other, "order": watch_order(entries)}  # order: additive (TODO 132)
 
@@ -396,7 +415,10 @@ def entry_watched(mid, watched, numbers=None):
         show = {"seasons": [{"episodes": eps, "releases": [
             {"id": mid, "first_ep": 1, "last_ep": None, "offset": 0, "total": entry["episodes"]}]}]}
         try:
-            synced = progress.anilist_track_show(show, manual=True)
+            # `only`, as the folder page's marks: an entry the user set to
+            # Rewatching on AniList gets the episode marked, not the first
+            # run's finale (Decision 107).
+            synced = progress.anilist_track_show(show, manual=True, only={x["id"] for x in slots})
         except Exception as e:
             util.log("entry sync failed: %s" % e)
     return {"ok": True, "episodes": len(slots), "ids": ids, "watched": bool(watched), "synced": synced}

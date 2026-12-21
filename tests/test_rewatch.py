@@ -226,7 +226,7 @@ class RewatchBackendTests(unittest.TestCase):
 
     def test_bulk_marks_a_matched_shows_entry_rewatch(self):
         """A matched folder's rewatch runs under aid:<entry>; a season mark
-        goes into that run and keeps the watched facts."""
+        goes into that run, keeps the watched facts, and syncs to AniList (P8-features-5)."""
         eps = [{"id": "f%d" % i, "number": i, "watched": 1} for i in (1, 2, 3)]
         show = {"id": "folder", "title": "SPY", "seasons": [{"episodes": eps}]}
         unit = {"media_id": 140960}
@@ -235,14 +235,28 @@ class RewatchBackendTests(unittest.TestCase):
              mock.patch.object(progress.mapping, "unit_of_episode",
                                side_effect=lambda s, eid: (unit, int(eid[1:]))), \
              mock.patch.object(progress, "rewatch_maybe_complete") as done, \
-             mock.patch.object(progress, "anilist_track_show") as track:
+             mock.patch.object(progress, "anilist_track_show", return_value={"progress": 2}) as track:
             r = progress.bulk_watched("folder", season=0, ids=["f1", "f2"])
-        self.assertEqual(r, {"ok": True, "episodes": 2, "watched": True, "synced": None})
+        self.assertEqual(r, {"ok": True, "episodes": 2, "watched": True, "synced": {"progress": 2}})
         self.assertEqual(progress.rewatch_get("aid:140960")["done"], [1, 2])
         done.assert_called_once_with("f2")
-        track.assert_not_called()  # the run is the record, not a new watch
+        track.assert_called_once_with(show, manual=True, only={"f1", "f2"})
         with database.db() as c:
             self.assertIsNone(c.execute("SELECT 1 FROM episodes WHERE id LIKE 'f%'").fetchone())
+
+    def test_single_manual_mark_during_rewatch_syncs_to_anilist(self):
+        """P8-features-5: set_watched during an active rewatch syncs from both
+        franchise and folder show pages."""
+        eps = [{"id": "f%d" % i, "number": i, "watched": 1} for i in (1, 2, 3)]
+        show = {"id": "folder", "title": "SPY", "seasons": [{"episodes": eps}]}
+        progress.rewatch_start("aid:140960")
+        with mock.patch.object(library, "episode_by_id", return_value=(show, eps[0])), \
+             mock.patch.object(progress.mapping, "unit_of_episode",
+                               side_effect=lambda s, eid: ({"media_id": 140960}, int(eid[1:]))), \
+             mock.patch.object(progress, "rewatch_maybe_complete"), \
+             mock.patch.object(progress, "anilist_track_show", return_value={"progress": 1}) as track:
+            progress.set_watched("f1", True)
+        track.assert_called_once_with(show, manual=True, only={"f1"})
 
     def test_bulk_unwatch_of_a_season_ends_the_entry_rewatch(self):
         eps = [{"id": "f%d" % i, "number": i, "watched": 1} for i in (1, 2)]

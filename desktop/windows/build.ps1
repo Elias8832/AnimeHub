@@ -3,7 +3,8 @@
 # Result: AnimeHub-windows-x64.zip, one AnimeHub\ folder with
 #   AnimeHub.exe   the desktop wrapper (window + hub)
 #   python\        Python's official embeddable build - users install no Python,
-#                  with its license (LICENSE-python.txt, the PSF license)
+#                  with its license (LICENSE-python.txt, the PSF license) and
+#                  Mozilla's CA roots (cacert.pem, LICENSE-certifi.txt, MPL-2.0)
 #   app\           hub.py, animehub\, web\, mpv\, LICENSE
 #   README.txt     what to install next to it (mpv, Git for Windows, ani-cli)
 #   Add to Start menu.cmd   puts a Start-menu shortcut to AnimeHub.exe
@@ -13,6 +14,9 @@
 $ErrorActionPreference = "Stop"
 $PyVersion = "3.12.10"
 $PySha256 = "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"  # python.org's MD5 cross-checked 2026-10-25
+$CertifiVersion = "2026.11.20"
+$CertifiUrl = "https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-$CertifiVersion-py3-none-any.whl"
+$CertifiSha256 = "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f"
 
 $Repo = (Resolve-Path "$PSScriptRoot\..\..").Path
 $Out = Join-Path $Repo "desktop\target"
@@ -35,6 +39,18 @@ if ((Get-FileHash $PyZip -Algorithm SHA256).Hash -ne $PySha256) {
     throw "$PyZip does not match the pinned SHA-256 - removed, run again"
 }
 
+$CertifiWhl = Join-Path $Tools "certifi-$CertifiVersion-py3-none-any.whl"
+if (-not (Test-Path $CertifiWhl)) {
+    New-Item -ItemType Directory -Force $Tools | Out-Null
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest $CertifiUrl -OutFile "$CertifiWhl.part" -UseBasicParsing
+    Move-Item "$CertifiWhl.part" $CertifiWhl
+}
+if ((Get-FileHash $CertifiWhl -Algorithm SHA256).Hash -ne $CertifiSha256) {
+    Remove-Item $CertifiWhl
+    throw "$CertifiWhl does not match the pinned SHA-256 - removed, run again"
+}
+
 if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 New-Item -ItemType Directory -Force "$Stage\app" | Out-Null
 Copy-Item (Join-Path $Out "release\anime-hub-desktop.exe") "$Stage\AnimeHub.exe"
@@ -45,6 +61,18 @@ $Pth = Get-ChildItem "$Stage\python\python*._pth" | Select-Object -First 1
 Add-Content $Pth.FullName "../app" -Encoding Ascii
 # The PSF license travels with the Python it covers (the Android build ships the same file).
 Copy-Item (Join-Path $Repo "android\licenses\LICENSE-python.txt") "$Stage\python\LICENSE-python.txt"
+# Clean Windows installs keep ~15 cached root CAs and rely on CryptoAPI's lazy
+# fetch, which Python's OpenSSL never triggers: bundle Mozilla's CA roots
+# beside python.exe so HTTPS works out of the box on a fresh PC (TODO 326).
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+$Whl = [IO.Compression.ZipFile]::OpenRead($CertifiWhl)
+try {
+    $CaEntry = $Whl.GetEntry("certifi/cacert.pem")
+    $LicEntry = $Whl.Entries | Where-Object { $_.FullName -like "certifi-*.dist-info/*/LICENSE" -or $_.FullName -like "certifi-*.dist-info/LICENSE" } | Select-Object -First 1
+    if (-not $CaEntry -or -not $LicEntry) { throw "certifi wheel missing cacert.pem or LICENSE" }
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($CaEntry, "$Stage\python\cacert.pem", $true)
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($LicEntry, "$Stage\python\LICENSE-certifi.txt", $true)
+} finally { $Whl.Dispose() }
 foreach ($item in "hub.py", "animehub", "web", "mpv", "LICENSE") {
     Copy-Item -Recurse (Join-Path $Repo $item) "$Stage\app\"
 }
@@ -56,7 +84,6 @@ Get-Content (Join-Path $PSScriptRoot "start-menu.cmd") | Set-Content "$Stage\Add
 if (Test-Path $Zip) { Remove-Item $Zip }
 # Entry by entry, named with "/": Windows PowerShell 5.1's CreateFromDirectory
 # writes "\" separators, which unzippers outside Windows warn about.
-Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $Base = Split-Path $Stage -Parent
 $Archive = [IO.Compression.ZipFile]::Open($Zip, [IO.Compression.ZipArchiveMode]::Create)
 try {

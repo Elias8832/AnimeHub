@@ -122,6 +122,34 @@ class Install(unittest.TestCase):
         self.assertIn("Git for Windows didn't install", tools._job["error"])
         self.assertEqual(tools._job["steps"][0]["state"], "failed")
 
+    def test_a_step_past_its_time_ends_everything_it_started(self):
+        # P7-sys-3: Scoop's children (7z, aria2c) hold the output pipe, so
+        # the time limit must end the whole job, not PowerShell alone.
+        import io
+        class Proc:
+            pid = 42
+            def __init__(self): self.stdout = io.BytesIO(b"")
+            kill = mock.Mock()
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def wait(self): return 0
+
+        class Now:  # the time limit, run at once
+            def __init__(self, _secs, fn, args): self.fn, self.args = fn, args
+            def start(self): self.fn(*self.args)
+            def cancel(self): pass
+
+        proc = Proc()
+        with mock.patch.object(system, "WINDOWS", True), \
+             mock.patch.object(tools.subprocess, "Popen", return_value=proc) as popen, \
+             mock.patch.object(system, "job_start", return_value=7), \
+             mock.patch.object(system, "job_end") as end, mock.patch.object(system, "job_close") as close, \
+             mock.patch.object(tools.threading, "Timer", Now):
+            tools._run(["powershell.exe", "-c", "scoop install git"])
+        self.assertTrue(popen.call_args.kwargs["creationflags"] & system.SUSPENDED)
+        end.assert_called_once_with(7)
+        close.assert_called_once_with(7)
+
     def test_scoops_installer_is_looked_at_before_it_runs(self):
         class Reply:
             def __init__(self, body): self.body = body
@@ -132,8 +160,11 @@ class Install(unittest.TestCase):
         with mock.patch.object(system, "powershell", return_value="powershell.exe"):
             with mock.patch.object(tools, "urlopen", return_value=Reply(b"<html>blocked</html>")):
                 self.assertRaises(ValueError, tools._command, "scoop")
-            with mock.patch.object(tools, "urlopen", side_effect=OSError):
+            with mock.patch.object(tools, "urlopen", side_effect=OSError("cert verify failed")):
+                tools.log_path().parent.mkdir(parents=True, exist_ok=True)
+                tools.log_path().write_text("", encoding="utf-8")
                 self.assertRaises(ValueError, tools._command, "scoop")
+                self.assertIn("cert verify failed", tools.log_path().read_text(encoding="utf-8"))
             from http.client import IncompleteRead
             with mock.patch.object(tools, "urlopen", side_effect=IncompleteRead(b"")):
                 self.assertRaises(ValueError, tools._command, "scoop")

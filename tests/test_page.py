@@ -63,6 +63,16 @@ class Entries(unittest.TestCase):
                          ["Bakemonogatari", "Nisemonogatari", "Monogatari Series Second Season"])
 
 
+    def test_saved_banners_are_read_in_one_go(self):
+        """P8-features-6: one connection for the page's banners, not one per
+        entry (the page is rebuilt on every poll while it resolves)."""
+        entries = franchise.build_franchise(5081, support.anilist)
+        self.assertGreater(sum(1 for m in entries if m.get("bannerImage")), 5)
+        with mock.patch.object(database, "db", wraps=database.db) as db:
+            pages.franchise_page(entries, [], {}, {}, {}, online_ok=False)
+        self.assertEqual(db.call_count, 1)
+
+
 class View(unittest.TestCase):
     """The Apothecary Diaries: Season 1 and E1–E10 of Season 2 on disk."""
 
@@ -159,9 +169,23 @@ class View(unittest.TestCase):
                 mock.patch.object(settings, "automation_enabled", return_value=False), \
                 mock.patch.object(anilist, "anilist_cache_read", return_value=cache), \
                 mock.patch.object(sync, "outbox_pending_for", return_value=0), \
-                mock.patch.object(sync, "outbox_enqueue", side_effect=lambda mid, patch=None: sent.append((mid, patch))):
+                mock.patch.object(sync, "outbox_enqueue", side_effect=lambda mid, patch=None, **kw: sent.append((mid, patch))):
             self.assertEqual(pages.entry_watched(176301, True, [1, 2, 13])["synced"], {"progress": 13})
         self.assertEqual(sent, [(176301, {"progress": 13})])
+
+    def test_marking_a_repeating_entry_sends_the_episode_not_the_old_finale(self):
+        # P8-features-2: Rewatching set on AniList, no local run; the first
+        # run's marks are all here. Like the folder page: E3 sends 3.
+        pages.entry_watched(176301, True, list(range(1, 11)))
+        sent = []
+        cache = {"entries": [{"id": 176301, "status": "REPEATING", "progress": 2, "episodes": 24}]}
+        with mock.patch.object(anilist, "anilist_connected", return_value=True), \
+                mock.patch.object(settings, "automation_enabled", return_value=False), \
+                mock.patch.object(anilist, "anilist_cache_read", return_value=cache), \
+                mock.patch.object(sync, "outbox_pending_for", return_value=0), \
+                mock.patch.object(sync, "outbox_enqueue", side_effect=lambda mid, patch=None, **kw: sent.append((mid, patch))):
+            self.assertEqual(pages.entry_watched(176301, True, [3])["synced"], {"progress": 3})
+        self.assertEqual(sent, [(176301, {"progress": 3})])
 
     def test_library_cards_know_their_franchise(self):
         cards = franchise.tag_franchises([{"id": 200929}, {"id": "folder", "media_id": 176301}, {"id": "x", "media_id": None}])
@@ -509,6 +533,10 @@ class SourcePreferenceAndModeSwitch(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         p = mock.patch.object(anicli, "anicli_path", return_value="/usr/bin/ani-cli")
+        p.start()
+        self.addCleanup(p.stop)
+        # S7-1: the switch probes one episode for a real source
+        p = mock.patch.object(anicli, "anicli_has_source", return_value=True)
         p.start()
         self.addCleanup(p.stop)
 

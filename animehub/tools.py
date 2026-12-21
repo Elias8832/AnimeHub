@@ -419,7 +419,14 @@ def _command(step):
     try:
         with urlopen(Request(SCOOP_URL, headers={"User-Agent": "anime-hub/1.0"}), timeout=30) as r:
             raw = r.read(SCOOP_MAX + 1)
-    except (OSError, HTTPException):
+    except (OSError, HTTPException) as e:
+        detail = str(e) or type(e).__name__
+        util.log("tools install: scoop fetch failed: %s" % detail)
+        try:
+            with open(log_path(), "a", encoding="utf-8", errors="replace") as log:
+                log.write("\n> fetch %s\n%s\n" % (SCOOP_URL, detail))
+        except OSError:
+            pass
         raise ValueError("Could not reach scoop.sh. Check the internet connection.")
     if len(raw) > SCOOP_MAX or b"Scoop" not in raw or b"<html" in raw[:300].lower():
         raise ValueError("The download from scoop.sh didn't look like Scoop's installer.")
@@ -440,9 +447,13 @@ def _run(argv):
     with open(log_path(), "a", encoding="utf-8", errors="replace") as log:
         log.write("\n> %s\n" % cmd_label)
         log.flush()
+        spawn = system.quiet()
+        if system.WINDOWS:  # in a job of its own, so the time limit ends what Scoop started too
+            spawn["creationflags"] = spawn.get("creationflags", 0) | system.SUSPENDED
         with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              bufsize=0, **system.quiet()) as proc:
-            stop = threading.Timer(STEP_LIMIT, proc.kill)
+                              bufsize=0, **spawn) as proc:
+            job = system.job_start(proc) if system.WINDOWS else None
+            stop = threading.Timer(STEP_LIMIT, _stop, (proc, job))
             stop.start()
             dec = codecs.getincrementaldecoder("utf-8")("replace")
             buf = ""
@@ -505,7 +516,26 @@ def _run(argv):
                 proc.wait()
             finally:
                 stop.cancel()
+                if job:
+                    system.job_close(job)
     return ("Last output: " + " ".join(lines[-3:])[:400]) if lines else ""
+
+
+def _stop(proc, job):
+    """A step past its time: end PowerShell and every process it started
+    (7z, aria2c, an installer). They hold the output pipe too, so killing
+    PowerShell alone would leave the read above waiting for good."""
+    if job:
+        system.job_end(job)
+    elif system.WINDOWS:
+        try:
+            system.kill_tree(proc.pid)
+        except OSError:
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
 
 
 # ---------- the Start menu (TODO 220) ----------

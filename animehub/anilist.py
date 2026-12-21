@@ -94,7 +94,7 @@ Media(id:$id,type:ANIME){
  id format episodes popularity favourites
  nextAiringEpisode{ airingAt episode timeUntilAiring }
  studios(isMain:true){ nodes{ name } }
- mediaListEntry{ status score(format:$fmt) progress repeat startedAt{year month day} completedAt{year month day} }
+ mediaListEntry{ status score(format:$fmt) score100: score(format:POINT_100) progress repeat startedAt{year month day} completedAt{year month day} }
 }
 Viewer{ mediaListOptions{scoreFormat} favourites{ anime(perPage:50){ pageInfo{hasNextPage} nodes{id} } } }
 }"""
@@ -127,15 +127,25 @@ def score_from100(s100, fmt):
     8.5 (POINT_10_DECIMAL), 9 (POINT_10), 4 (POINT_5). None when unknown."""
     if s100 is None or fmt not in _SCORE_MAX:
         return None
-    score = round(float(s100) * _SCORE_MAX[fmt] / 100.0, 1 if fmt == "POINT_10_DECIMAL" else 0)
-    return score if fmt == "POINT_10_DECIMAL" else int(score)
+    scaled = float(s100) * _SCORE_MAX[fmt] / 100.0
+    if fmt == "POINT_10_DECIMAL":
+        return math.floor(scaled * 10.0 + 0.5) / 10.0
+    return int(math.floor(scaled + 0.5))
+
+
+_viewer_score_formats = {}
 
 
 def _score_format():
     # Any age: the user's scoring format rarely changes, and falling back to
     # POINT_10 after 15 min offline would save an 8/10 as 8/100.
     cached = anilist_cache_stale()
-    return (cached or {}).get("score_format") or "POINT_10"
+    if cached and cached.get("score_format"):
+        return cached["score_format"]
+    acc = account_id("anilist")
+    if acc is not None and str(acc) in _viewer_score_formats:
+        return _viewer_score_formats[str(acc)]
+    return "POINT_10"
 
 
 def _fuzzy_date_str(fd):
@@ -244,6 +254,33 @@ def entry_state_from_lists(media_id):
 
 
 _list_cache_lock = threading.Lock()
+_recent_patches = {}  # (which, str(account)) -> {media_id: (patched_at, state_copy)}
+_RECENT_PATCH_TTL = 120.0
+
+
+def _apply_state_to_lists(cached, media_id, state):
+    """Apply a confirmed entry state onto a cached lists dict in place.
+    Returns True if the entry existed and was updated."""
+    ent = (state or {}).get("entry") if isinstance(state, dict) else None
+    if not ent or not ent.get("status"):
+        return False
+    row = next((x for x in cached.get("entries") or [] if x.get("id") == media_id), None)
+    if row is None:
+        return False
+    row["status"] = ent["status"]
+    for k in ("progress", "repeat", "started_at", "completed_at"):
+        if k in ent:
+            row[k] = ent[k] if ent[k] is not None or k.endswith("_at") else 0
+    fmt = state.get("score_format") or cached.get("score_format") or "POINT_10"
+    if ent.get("score") is not None and fmt in _SCORE_MAX:
+        row["score100"] = round(float(ent["score"]) * 100.0 / _SCORE_MAX[fmt])
+        row["score"] = score_from100(row["score100"], "POINT_10")  # the list query reads POINT_10
+    elif "score" in ent:  # cleared (MyAnimeList answers no score as None)
+        row["score100"] = row["score"] = 0
+    if state.get("is_favourite") is not None:
+        favs = [i for i in cached.get("favourites") or [] if i != media_id]
+        cached["favourites"] = favs + [media_id] if state["is_favourite"] else favs
+    return True
 
 
 def list_cache_apply(media_id, state):
@@ -257,30 +294,29 @@ def list_cache_apply(media_id, state):
         return
     with _list_cache_lock:
         cached = anilist_cache_stale()
-        if not cached:
-            return
-        row = next((x for x in cached.get("entries") or [] if x.get("id") == media_id), None)
-        if row is None:
-            if not picked():  # a paused service's lists are read when it's in use again
-                threading.Thread(target=_list_refetch, daemon=True).start()
-            return
-        row["status"] = ent["status"]
-        for k in ("progress", "repeat", "started_at", "completed_at"):
-            if k in ent:
-                row[k] = ent[k] if ent[k] is not None or k.endswith("_at") else 0
-        fmt = state.get("score_format") or cached.get("score_format") or "POINT_10"
-        if ent.get("score") is not None and fmt in _SCORE_MAX:
-            row["score100"] = round(float(ent["score"]) * 100.0 / _SCORE_MAX[fmt])
-            row["score"] = round(row["score100"] / 10.0)  # the list query reads POINT_10
-        elif "score" in ent:  # cleared (MyAnimeList answers no score as None)
-            row["score100"] = row["score"] = 0
-        if state.get("is_favourite") is not None:
-            favs = [i for i in cached.get("favourites") or [] if i != media_id]
-            cached["favourites"] = favs + [media_id] if state["is_favourite"] else favs
-        path = cache_path("mal" if cached.get("service") == "mal" else "anilist")
-        tmp = path.with_suffix(".patch.tmp")
-        tmp.write_text(json.dumps(cached), encoding="utf-8")  # keeps _ts: the list's own age
-        system.replace(tmp, path)
+        which = ("mal" if cached.get("service") == "mal" else "anilist") if cached else (service() or "anilist")
+        acc = account_id(which)
+        now = time.time()
+        bucket = _recent_patches.setdefault((which, str(acc)), {})
+        bucket[media_id] = (now, json.loads(json.dumps(state)))
+        for mid in [k for k, (t, _) in bucket.items() if now - t > _RECENT_PATCH_TTL]:
+            bucket.pop(mid, None)
+        if cached:
+            if not _apply_state_to_lists(cached, media_id, state):
+                if not picked():  # a paused service's lists are read when it's in use again
+                    threading.Thread(target=_list_refetch, daemon=True).start()
+            else:
+                path = cache_path(which)
+                tmp = path.with_suffix(".patch.tmp")
+                tmp.write_text(json.dumps(cached), encoding="utf-8")  # keeps _ts: the list's own age
+                system.replace(tmp, path)
+    # Advance auto-catch-up's high-water mark for our own confirmed push so an
+    # intentional local unwatch right after is never re-ticked (S2-sync-1).
+    if ent.get("progress") is not None:
+        try:
+            sync.note_catch_up_seen(media_id, ent.get("status"), ent.get("progress"), which=which, acc=acc)
+        except Exception as e:
+            util.log("catch-up mark not updated: %s" % e)
 
 
 def _list_refetch():
@@ -314,6 +350,16 @@ def anilist_entry_state(media_id):
     if not m:
         return None
     st = m.get("mediaListEntry") or {}
+    viewer_fmt = (((data.get("Viewer") or {}).get("mediaListOptions") or {}).get("scoreFormat"))
+    score = st.get("score")
+    if viewer_fmt in _SCORE_MAX:
+        acc = account_id("anilist")
+        if acc is not None:
+            _viewer_score_formats[str(acc)] = viewer_fmt
+        if viewer_fmt != fmt:
+            fmt = viewer_fmt
+            if st.get("score100") is not None:
+                score = score_from100(st.get("score100"), fmt)
     out = {
         "media_id": m["id"],
         "format": m.get("format"),
@@ -332,7 +378,7 @@ def anilist_entry_state(media_id):
         "score_max": _SCORE_MAX.get(fmt, 10),
         "entry": {
             "status": st.get("status"),
-            "score": st.get("score"),
+            "score": score,
             "progress": st.get("progress"),
             "repeat": st.get("repeat") or 0,
             "started_at": _fuzzy_date_str(st.get("startedAt")),
@@ -575,6 +621,8 @@ def anilist_entry_save(media_id, patch):
     # ValueError (mutation rejected → backoff) propagate to the caller:
     # outbox_flush must SEE them — swallowing them into an error dict made
     # the flush delete rejected rows as if sent (found live 2026-10-16).
+    prev_row = database.cache_get_ts(_state_key(media_id))
+    prev = prev_row[0] if prev_row and isinstance(prev_row[0], dict) and _state_fits(prev_row[0]) else None
     if anilist_mutation(q, {"id": media_id}) is None:
         return {"error": "AniList rejected the update"}
     forget_entry_state(media_id)
@@ -582,6 +630,17 @@ def anilist_entry_save(media_id, patch):
         fresh = anilist_entry_state(media_id)
     except AniListAuthError as e:
         return {"error": e.reason}
+    except (AniListTransientError, ValueError):
+        # The write already committed on AniList: never let a failed confirming
+        # read re-queue/re-send it later (same contract as mal.entry_save).
+        base = dict(prev) if isinstance(prev, dict) else {"media_id": media_id}
+        ent = dict(base.get("entry") or {})
+        for k in ("status", "score", "progress", "repeat", "started_at", "completed_at"):
+            if k in patch:
+                ent[k] = None if (k.endswith("_at") and patch[k] == "") else patch[k]
+        fmt = base.get("score_format") or _score_format()
+        fresh = {**base, "media_id": media_id, "score_format": fmt,
+                 "score_max": _SCORE_MAX.get(fmt, 10), "entry": ent, "stale": True}
     list_cache_apply(media_id, fresh)
     return fresh
 
@@ -1127,7 +1186,28 @@ def _anilist_status():
             "expires_at": tok.get("expires_at"), "expired": expired}
 
 
-def auth_status():
+_discarded_lock = threading.Lock()
+_discarded_pending = 0
+
+
+def note_discarded(n):
+    """Remember queued-outbox changes discarded when switching accounts so the
+    UI shows one toast after connect (Decisions 24/75, X4-1) even across OAuth."""
+    global _discarded_pending
+    if n and n > 0:
+        with _discarded_lock:
+            _discarded_pending += int(n)
+
+
+def pop_discarded():
+    global _discarded_pending
+    with _discarded_lock:
+        n = _discarded_pending
+        _discarded_pending = 0
+        return n
+
+
+def auth_status(consume_discarded=False):
     """Connection state for the UI. The token itself never appears here —
     only who is connected and until when (Decision 20 redaction rule).
     The top level is the service in use; additive (Decision 75): `service`,
@@ -1139,11 +1219,17 @@ def auth_status():
             "client_id_configured": bool(config.ANILIST_CLIENT_ID),
             "redirect_uri": f"http://localhost:{config.PORT}/auth/callback"}
     if which == "mal":
-        return {**base, "connected": m["connected"], "user": m["user"], "user_id": m["user_id"],
-                "expires_at": None, "expired": not m["connected"]}
-    if which == "anilist":
-        return {**base, **al}
-    return {**base, "connected": False}
+        out = {**base, "connected": m["connected"], "user": m["user"], "user_id": m["user_id"],
+               "expires_at": None, "expired": not m["connected"]}
+    elif which == "anilist":
+        out = {**base, **al}
+    else:
+        out = {**base, "connected": False}
+    if consume_discarded and out.get("connected"):
+        disc = pop_discarded()
+        if disc:
+            out["discarded"] = disc
+    return out
 
 
 _AUTH_PENDING_TS = 0.0
@@ -1214,6 +1300,7 @@ def auth_finish(access_token, expires_in=None, require_pending=False):
     # (the 60 s loop picks it up now that a valid token exists); a
     # DIFFERENT account's intents are discarded — never sent across.
     discarded = sync.outbox_discard_other_accounts(viewer.get("id"))
+    note_discarded(discarded)
     # Decision 14: a (re)connect is a reconciliation event — the dialog
     # compares local watch state/curation against the account until the
     # user applies or dismisses.
@@ -1297,7 +1384,7 @@ def refresh_user_data(force=False, max_age=600):
         util.log("AniList lists not refreshed: %s" % e)
 
 
-def _list_cache_write(out, which, expected_account=None):
+def _list_cache_write(out, which, expected_account=None, started_at=None):
     # Atomic: request threads read this file concurrently, and a torn read
     # would briefly flip the spine into local mode.
     path = cache_path(which)
@@ -1306,6 +1393,22 @@ def _list_cache_write(out, which, expected_account=None):
         cur = account_id(which)
         if expected_account is not None and cur is not None and str(cur) != str(expected_account):
             return out  # account switched while this fetch was in flight
+        if out.get("public_only"):
+            # Refused token fell back to public read (missing private entries, S2-sync-3):
+            # never clobber a good authenticated cache for the same account.
+            existing = _cache_raw(which)
+            if (existing and not existing.get("public_only")
+                    and (cur is None or str(existing.get("_account_id")) == str(cur))):
+                return out
+        if started_at is not None:
+            # Re-apply any confirmed saves folded in while this full list read
+            # was in flight, so the older snapshot never overwrites them.
+            bucket = _recent_patches.get((which, str(cur))) or {}
+            for mid, (pat_ts, st) in list(bucket.items()):
+                if ts - pat_ts > _RECENT_PATCH_TTL:
+                    bucket.pop(mid, None)
+                elif pat_ts >= started_at:
+                    _apply_state_to_lists(out, mid, st)
         payload = {**out, "_ts": ts}
         if cur is not None:
             payload["_account_id"] = cur
@@ -1397,12 +1500,16 @@ def anilist_user_data(force=False, max_age=600, catch_up=True):
         report = _progress(which)
         report("list")
         expected = account_id(which)
+        fetch_started = time.time()
         try:
             out = mal.user_data(report) if which == "mal" else _anilist_lists()
-            wrote = _list_cache_write(out, which, expected_account=expected)
+            wrote = _list_cache_write(out, which, expected_account=expected, started_at=fetch_started)
         finally:
             lists_loading.pop(which, None)
-    if catch_up:
+    # A "Lists from" switch or another login while this read ran: these lists
+    # aren't the ones catch-up keys its marks under now (D1-delta-5).
+    switched = service() != which or (expected is not None and str(account_id(which)) != str(expected))
+    if catch_up and not switched and not (isinstance(wrote, dict) and wrote.get("public_only")):
         try:
             sync.auto_catch_up(wrote)
         except Exception as e:
@@ -1412,9 +1519,9 @@ def anilist_user_data(force=False, max_age=600, catch_up=True):
 
 def _lists_request():
     """The list read: by id with the token when the login has them, else by
-    name without (old token files). A token AniList refuses here doesn't
-    stop the read: it is asked again without one (public entries only), and
-    the account's own reads raise the reconnect prompt."""
+    name without (old token files). A token AniList refuses here falls back to
+    an anonymous read marked `_public_only` so private entries aren't silently
+    treated as unlisted (S2-sync-3)."""
     tok = load_token() or {}
     uid = tok.get("user_id")
     payload = ({"query": ANILIST_USER_QUERY_ID, "variables": {"id": uid}} if isinstance(uid, int)
@@ -1422,17 +1529,23 @@ def _lists_request():
     token = tok.get("access_token")
     if token and tok.get("expires_at") is not None and tok["expires_at"] < time.time():
         token = None
+    refused = False
     if token:
         try:
             return anilist_request(payload, token=token)
         except HTTPError as e:
             if e.code not in (400, 401):
                 raise
-    return anilist_request(payload)
+            refused = True
+    res = anilist_request(payload)
+    if refused and isinstance(res, dict):
+        res = {**res, "_public_only": True}
+    return res
 
 
 def _anilist_lists():
     data = _lists_request()
+    public_only = bool(isinstance(data, dict) and data.get("_public_only"))
     u = data["data"]["User"]
     entries = {}
     for lst in (data["data"].get("MediaListCollection") or {}).get("lists", []):
@@ -1489,4 +1602,6 @@ def _anilist_lists():
         "entries": list(entries.values()),
         "favourites": [n["id"] for n in (((u.get("favourites") or {}).get("anime") or {}).get("nodes") or [])],
     }
+    if public_only:
+        out["public_only"] = True
     return out
