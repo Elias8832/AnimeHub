@@ -571,6 +571,8 @@ _WINDOWS_BROWSERS = (
     ("LOCALAPPDATA", "Google", "Chrome", "Application", "chrome.exe"),
     ("PROGRAMFILES", "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
     ("LOCALAPPDATA", "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+    ("PROGRAMFILES", "imput", "Helium", "Application", "chrome.exe"),
+    ("LOCALAPPDATA", "imput", "Helium", "Application", "chrome.exe"),
     ("PROGRAMFILES(X86)", "Microsoft", "Edge", "Application", "msedge.exe"),
     ("PROGRAMFILES", "Microsoft", "Edge", "Application", "msedge.exe"),
 )

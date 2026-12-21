@@ -117,13 +117,15 @@ const CHROMIUM_FAMILY: [&str; 7] = [
 #[cfg(windows)]
 const CHROMIUM_FAMILY: [&str; 4] = ["chromium.exe", "chrome.exe", "brave.exe", "msedge.exe"];
 #[cfg(windows)]
-const WINDOWS_BROWSERS: [(&str, &str); 8] = [
+const WINDOWS_BROWSERS: [(&str, &str); 10] = [
     ("LOCALAPPDATA", r"Chromium\Application\chrome.exe"),
     ("PROGRAMFILES", r"Google\Chrome\Application\chrome.exe"),
     ("PROGRAMFILES(X86)", r"Google\Chrome\Application\chrome.exe"),
     ("LOCALAPPDATA", r"Google\Chrome\Application\chrome.exe"),
     ("PROGRAMFILES", r"BraveSoftware\Brave-Browser\Application\brave.exe"),
     ("LOCALAPPDATA", r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+    ("PROGRAMFILES", r"imput\Helium\Application\chrome.exe"),
+    ("LOCALAPPDATA", r"imput\Helium\Application\chrome.exe"),
     ("PROGRAMFILES(X86)", r"Microsoft\Edge\Application\msedge.exe"),
     ("PROGRAMFILES", r"Microsoft\Edge\Application\msedge.exe"),
 ];

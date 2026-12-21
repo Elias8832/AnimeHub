@@ -315,11 +315,15 @@ class WindowsDesktopTests(unittest.TestCase):
         edge = self.d / "x86" / "Microsoft" / "Edge" / "Application"
         edge.mkdir(parents=True)
         (edge / "msedge.exe").write_text("")
+        helium = self.d / "local" / "imput" / "Helium" / "Application"
+        helium.mkdir(parents=True)
+        (helium / "chrome.exe").write_text("")
         with patch.dict(os.environ, {"PROGRAMFILES(X86)": str(self.d / "x86"), "PROGRAMFILES": str(self.d / "none"),
-                                     "LOCALAPPDATA": str(self.d / "none")}), \
+                                     "LOCALAPPDATA": str(self.d / "local")}), \
                 patch.object(system.shutil, "which", return_value=None):
             found = system.app_browsers(("chromium", "msedge"))
-        self.assertEqual([Path(p).name for p in found], ["msedge.exe"])
+        self.assertEqual([Path(p).name for p in found], ["chrome.exe", "msedge.exe"])
+        self.assertIn("Helium", found[0])
 
     def test_short_name_or_nothing_for_paths_with_spaces(self):
         self.assertEqual(system.space_free_path(r"C:\AnimeHub\mpv\skip-credits.lua"), r"C:\AnimeHub\mpv\skip-credits.lua")

@@ -210,6 +210,7 @@ class Desktop(unittest.TestCase):
         look for the same browsers, in the same order (Helium included)."""
         rs = (support.ROOT / "desktop/src/main.rs").read_text(encoding="utf-8")
         sh = (support.ROOT / "desktop/install.sh").read_text(encoding="utf-8")
+        from animehub import system
         from animehub.config import APP_BROWSERS
         block = re.search(r'#\[cfg\(unix\)\]\nconst CHROMIUM_FAMILY: \[&str; \d+\] = \[(.*?)\];', rs, re.S).group(1)
         wrapper = tuple(re.findall(r'"([^"]+)"', block))
@@ -219,3 +220,8 @@ class Desktop(unittest.TestCase):
         self.assertEqual(install, APP_BROWSERS)
         self.assertIn("no Chromium-family browser found", sh)
         self.assertIn('Command::new("notify-send")', rs)
+        wblock = re.search(r'const WINDOWS_BROWSERS: \[\(&str, &str\); \d+\] = \[(.*?)\];', rs, re.S).group(1)
+        win_wrapper = tuple((var, rel) for var, rel in re.findall(r'\("([^"]+)",\s*r"([^"]+)"\)', wblock))
+        win_hub = tuple((var, "\\".join(rel)) for var, *rel in system._WINDOWS_BROWSERS)
+        self.assertEqual(win_wrapper, win_hub)
+        self.assertIn(("LOCALAPPDATA", r"imput\Helium\Application\chrome.exe"), win_wrapper)
