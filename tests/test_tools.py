@@ -130,8 +130,11 @@ class Install(unittest.TestCase):
         with mock.patch.object(system, "powershell", return_value="powershell.exe"):
             with mock.patch.object(tools, "urlopen", return_value=Reply(b"<html>blocked</html>")):
                 self.assertRaises(ValueError, tools._command, "scoop")
-            with mock.patch.object(tools, "urlopen", side_effect=OSError):
+            with mock.patch.object(tools, "urlopen", side_effect=OSError("cert verify failed")):
+                tools.log_path().parent.mkdir(parents=True, exist_ok=True)
+                tools.log_path().write_text("", encoding="utf-8")
                 self.assertRaises(ValueError, tools._command, "scoop")
+                self.assertIn("cert verify failed", tools.log_path().read_text(encoding="utf-8"))
             from http.client import IncompleteRead
             with mock.patch.object(tools, "urlopen", side_effect=IncompleteRead(b"")):
                 self.assertRaises(ValueError, tools._command, "scoop")
