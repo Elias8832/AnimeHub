@@ -91,12 +91,22 @@ MPV_OPTIONS = {"mpv_fullscreen": ("on", "--fs", "--no-fs"),
                # While playing, mpv only redraws its overlay with a new video
                # frame: 24 times a second, however fast the screen is. Synced to
                # the display it redraws every refresh (Decision 55).
-               "mpv_smooth": ("on", "--video-sync=display-vdrop", "--video-sync=audio")}
+               "mpv_smooth": ("on", "--video-sync=display-vdrop", "--video-sync=audio"),
+               # mpv decodes on the processor unless told otherwise, too much
+               # for a weak PC (Decision 124). auto-safe: only the methods mpv
+               # trusts, and back to the processor for what the chip can't do.
+               "mpv_hwdec": ("on", "--hwdec=auto-safe", "--hwdec=no")}
 
 
 def mpv_mode(key):
     v = get_setting(key)
-    return v if v in MPV_MODES else MPV_OPTIONS[key][0]
+    if v in MPV_MODES:
+        return v
+    # Someone who set hwdec in mpv.conf had a reason (a driver that breaks the
+    # picture): theirs stays until a choice is made in Settings.
+    if key == "mpv_hwdec" and system.mpv_conf_sets("hwdec"):
+        return "own"
+    return MPV_OPTIONS[key][0]
 
 
 # Settings → mpv beyond on/off/own (Decision 53). Setting → (default, choices).

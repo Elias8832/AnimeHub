@@ -4,6 +4,7 @@ highest-watched progress push plus Decision 5A's consent-gated auto-add, both
 playback-driven, outbox-backed, and guarded by the same container rules as
 reconciliation (one release ⇔ one season)."""
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -273,7 +274,7 @@ class SettingsRouteTests(unittest.TestCase):
         self.post({"update_channel": "stable"})
 
     def test_mpv_options(self):
-        design = ["--osc=no", "--no-osd-bar", "--video-sync=display-vdrop"]
+        design = ["--osc=no", "--no-osd-bar", "--video-sync=display-vdrop", "--hwdec=auto-safe"]
         self.assertEqual(settings.mpv_flags(), ["--fs", *design])  # fullscreen and our controls by default
         code, body = self.post({"mpv_fullscreen": "off", "mpv_marks": False})
         self.assertEqual(code, 200)
@@ -283,13 +284,30 @@ class SettingsRouteTests(unittest.TestCase):
         self.assertEqual(settings.mpv_flags(), design)  # fullscreen left to mpv.conf
         self.assertEqual(self.post({"mpv_fullscreen": "maybe"})[0], 400)
         self.post({"mpv_design": "off"})
-        self.assertEqual(settings.mpv_flags(), ["--osc=yes", "--osd-bar", "--video-sync=display-vdrop"])  # mpv's plain controls
-        self.post({"mpv_design": "own", "mpv_smooth": "off"})
-        self.assertEqual(settings.mpv_flags(), ["--video-sync=audio"])  # the user's own skin, mpv's own timing
-        self.post({"mpv_smooth": "own"})
+        self.assertEqual(settings.mpv_flags(), ["--osc=yes", "--osd-bar", "--video-sync=display-vdrop", "--hwdec=auto-safe"])  # mpv's plain controls
+        self.post({"mpv_design": "own", "mpv_smooth": "off", "mpv_hwdec": "off"})
+        self.assertEqual(settings.mpv_flags(), ["--video-sync=audio", "--hwdec=no"])  # the user's own skin, mpv's own timing
+        self.post({"mpv_smooth": "own", "mpv_hwdec": "own"})
         self.assertEqual(settings.mpv_flags(), [])
-        self.post({"mpv_smooth": "on"})
+        self.post({"mpv_smooth": "on", "mpv_hwdec": "on"})
         self.post({"mpv_fullscreen": "on", "mpv_design": "on", "mpv_marks": True})
+
+    def test_hardware_decoding_leaves_a_choice_in_mpv_conf(self):
+        """Decision 124: on by default, but hwdec set in the user's own
+        mpv.conf stays theirs until Settings says otherwise."""
+        with database.db() as c:
+            c.execute("DELETE FROM settings WHERE key='mpv_hwdec'")
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"MPV_HOME": tmp}):
+            conf = Path(tmp) / "mpv.conf"
+            self.assertEqual(settings.mpv_mode("mpv_hwdec"), "on")  # no file
+            for text, mode in (("fullscreen=yes\n# hwdec=no\nhwdec-codecs=all\n", "on"),
+                               ("fullscreen=yes\nhwdec=no\n", "own"), ("[hq]\n  hwdec = nvdec\n", "own")):
+                conf.write_text(text, encoding="utf-8")
+                self.assertEqual(settings.mpv_mode("mpv_hwdec"), mode, text)
+            self.assertFalse([f for f in settings.mpv_flags() if "hwdec" in f])
+            self.addCleanup(self.post, {"mpv_hwdec": "on"})
+            self.post({"mpv_hwdec": "on"})
+            self.assertIn("--hwdec=auto-safe", settings.mpv_flags())
 
     def test_player_choices(self):
         """Decision 53: "My config" sends nothing; choices are a closed list."""

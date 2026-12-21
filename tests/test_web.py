@@ -315,7 +315,7 @@ class BrowseTab(unittest.TestCase):
         self.assertIn("(o?.err && !o.data)", APP)
 
     def test_back_lands_where_you_were(self):
-        self.assertIn('if (from === "browse" || from === "history") navKeep();', APP)
+        self.assertIn('if (from === "browse" || from === "history" || (from === "library" && view !== from)) navKeep();', APP)
         self.assertIn('history.scrollRestoration = "manual"', APP)
 
     def test_browse_gaps_search_entities_show_extras_and_phone(self):
@@ -2323,7 +2323,7 @@ console.log(JSON.stringify([html, f([])]));""")
     def test_it_keeps_its_place(self):
         self.assertIn("histMount(); strips(); artDim();", APP)
         self.assertIn("if (Math.abs(st.scrollLeft - (S.jhX || 0)) > 1) st.scrollLeft = S.jhX || 0;", APP)
-        self.assertIn('if (from === "browse" || from === "history") navKeep();', APP)
+        self.assertIn('if (from === "browse" || from === "history" || (from === "library" && view !== from)) navKeep();', APP)
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
@@ -2369,6 +2369,7 @@ const window = { IntersectionObserver: 1 }, $ = () => ({});
 class IntersectionObserver { constructor(f) { this.f = f; } observe() { setTimeout(() => this.f([{ isIntersecting: true }]), 1); } disconnect() { this.f = () => {}; } }
 const api = () => { calls++; return answer(); };
 let brIO = null;
+const brGrow = () => false; // nothing to add to: the page is drawn (test_light_load has the other way)
 const brPaint = () => { paints++; brWatch(); };
 (async () => {
   answer = () => new Promise(() => {}); // a slow page: one paint to say "Loading…", not one per frame

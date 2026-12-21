@@ -1137,7 +1137,7 @@ function brLoad(more) {
     const have = new Set(c.items.map((x) => x.id));
     c.items.push(...(r.items || []).filter((x) => !have.has(x.id))); c.page = r.page; c.has_next = !!r.has_next;
   }).catch((e) => brFail(c, e))
-    .finally(() => { c.busy = false; if (S.view === "browse") brPaint(); });
+    .finally(() => { c.busy = false; if (S.view === "browse" && !(more && S.brc[brKey(brSpec())] === c && brGrow())) brPaint(); });
   return c;
 }
 function brLoadOver() {
@@ -1286,9 +1286,28 @@ function brEntityHead(ent, c) {
     <div class="brent-body">${isPerson && info?.image ? `<span class="brent-pic">${poster(name, info.image)}</span>` : ""}
       <div class="brent-tx"><h1 class="hd">${esc(name)}</h1>${sub ? `<div class="brent-sub">${esc(sub)}</div>` : ""}${bio ? `<p class="brent-bio">${esc(shortBio ? bio.slice(0, 260).replace(/\s+\S*$/, "") + "…" : bio)}${bio.length > 260 ? ` <button class="link-btn" data-a="brbio">${S.br.bioOpen ? "Show less" : "Read more"}</button>` : ""}</p>` : ""}</div></div></div>`;
 }
+function brCards(c, st, from = 0) {
+  const L = S.br.list, noYear = !brEntity() && brSeasonList() && !!brSea();
+  const ranked = L === "all" && brSort() === "score" && !brOn(); // the places on AniList, as the Overview's Top rated row shows them
+  return c.items.slice(from).map((x, i) => brCard(x, from + i, { st, rank: ranked ? from + i + 1 : 0, noYear, person: L === "person" })).join("");
+}
+/* The next page goes in at the end of the list. Drawing the whole page again for
+   it cost more with every page loaded, twice each time (asked, then arrived):
+   the longer you scrolled, the longer it stuck. False: draw the page instead. */
+function brGrow() {
+  const key = brKey(brSpec()), c = S.brc[key], w = $("#brmain .brwall"), more = $("#brmain .brmore");
+  if (S.view !== "browse" || !c || c.err || !w || !more || w.dataset.k !== key) return false;
+  const have = w.getElementsByClassName("brc").length;
+  if (!have || have > c.items.length) return false;
+  for (const ph of [...w.getElementsByClassName("brphc")]) ph.remove();
+  w.insertAdjacentHTML("beforeend", (have < c.items.length ? brCards(c, brStatus(), have) : "") + (c.busy ? BR_PH.repeat(7) : ""));
+  wallLearn(w, have);
+  if (c.has_next) more.firstElementChild.textContent = c.busy ? "Loading…" : "Show more"; else more.remove();
+  brWatch();
+  return true;
+}
 function brGridHTML(st) {
   const L = S.br.list, c = brLoad(), ent = brEntity(), sea = !ent && brSeasonList() ? brSea() : null, q = !ent ? (S.br.q || "").trim() : "";
-  const ranked = L === "all" && brSort() === "score" && !brOn(); // the places on AniList, as the Overview's Top rated row shows them
   const title = ent ? (L === "person" ? "Roles" : "Anime") : sea ? brSeaLabel(sea) : q ? `“${q}”` : (BR_LISTS.find(([k]) => k === L) || [0, ""])[1];
   /* The app's own round arrows, before the title: they stay under the pointer as you step (no pills naming the
      neighbours, Elias: "this looks bad"); the season they go to is their tooltip. */
@@ -1307,7 +1326,7 @@ function brGridHTML(st) {
   let body;
   if (!c.items.length && c.err) body = brErr(c);
   else if (!c.items.length && !c.busy && c.page) body = `<div class="emptyx brnone"><div class="eico">${ico("search")}</div><b>Nothing matches</b><span>${ent ? "No anime listed on AniList." : "No show on AniList has all of these."}</span>${ent ? "" : `<button class="btn" data-a="bclear">Clear filters</button>`}</div>`;
-  else body = `<div class="wall brwall">${c.items.map((x, i) => brCard(x, i, { st, rank: ranked ? i + 1 : 0, noYear: !!sea, person: L === "person" })).join("")}${c.busy ? BR_PH.repeat(c.items.length ? 7 : 21) : ""}</div>
+  else body = `<div class="wall brwall" data-k="${esc(brKey(brSpec()))}">${brCards(c, st)}${c.busy ? BR_PH.repeat(c.items.length ? 7 : 21) : ""}</div>
     ${c.has_next && c.items.length ? `<div class="brmore"><button class="btn" data-a="bmore">${c.busy ? "Loading…" : "Show more"}</button></div>` : ""}${c.err && c.items.length ? `<p class="brnote">${c.due ? (brTickOn(), `AniList is busy — ${brWhen(c)}`) : esc(c.err)} <button class="link-btn" data-a="bmore">Try now</button></p>` : ""}`;
   return (ent ? brEntityHead(ent, c) : "") + head + body;
 }
@@ -1401,6 +1420,7 @@ function brPaint(fade) {
     const d = $(`.brw .fdrop[data-k="${fk}"]`);
     if (d && !d.classList.contains("open")) { d.classList.add("open", "now"); d.querySelector(".fdb")?.setAttribute("aria-expanded", "true"); setTimeout(() => d.classList.toggle("now", false), 250); }
   }
+  wallLearn($("#brmain .brwall"));
   if (fade) for (const w of $$("#brmain .brwall, #brmain .brrow")) { w.classList.toggle("fade", false); void w.offsetWidth; w.classList.add("fade"); }
   brWatch();
 }
@@ -1414,8 +1434,8 @@ function brWatch() {
   brIO = new IntersectionObserver(([en]) => {
     if (!en.isIntersecting) return;
     const was = !!S.brc[brKey(brSpec())]?.busy;
-    if (brLoad(true).busy && !was) brPaint();
-  }, { rootMargin: "600px 0px" });
+    if (brLoad(true).busy && !was && !brGrow()) brPaint();
+  }, { rootMargin: "1400px 0px" }); // two screens early, so the end is rarely seen
   brIO.observe(m);
 }
 function brGo(list, push = true, sort = "") {
@@ -2961,6 +2981,22 @@ function gtrayFit() {
   if (t && b) b.hidden = !S.genOpen && t.scrollHeight <= t.clientHeight + 2;
 }
 const wallCards = (m) => m.cold ? S.data.shows.map(showCard) : S.lib.tab === "PLAYLISTS" ? plWall() : S.lib.tab === "UNTRACKED" ? m.untracked.map(showCard) : libList(m).map(entryCard);
+/* New cards are drawn in full once, off screen too, so the browser knows their
+   real height before it may skip them (CSS .card.full). from: the first new one. */
+function wallLearn(w, from = 0) {
+  if (!w || mq("(pointer:coarse)")) return;
+  const cs = [...w.children].slice(from);
+  for (const c of cs) c.classList.add("full");
+  requestAnimationFrame(() => requestAnimationFrame(() => { for (const c of cs) c.classList.remove("full"); }));
+}
+addEventListener("resize", () => { clearTimeout(wallLearn.t); wallLearn.t = setTimeout(() => $$("#wall, #brmain .brwall").forEach((w) => wallLearn(w)), 250); });
+/* Back to a place further down (S.wallTo, set by nav and applyNav): enough
+   cards to reach it, and a screen more, have to be there at once. n: how many
+   are in already; they say how tall the others will be. */
+function wallReach(w, n, total) {
+  if (!S.wallTo || n >= total || !w.offsetHeight) return n;
+  return Math.max(n, Math.min(total, Math.ceil(((S.wallTo * 1.05 + 2 * innerHeight) * n) / w.offsetHeight)));
+}
 function paintWall(fade, w = $("#wall"), still) {
   if (!w || plDrag?.on) return;
   const m = libModel();
@@ -2977,18 +3013,24 @@ function paintWall(fade, w = $("#wall"), still) {
   if (lv && S.lib.tab !== "UNTRACKED") for (const el of pk ? [pk.querySelector(".lph .n")] : $$("#app .lph .n, .libbar .lnm i")) if (el) el.textContent = cards.length;
   w.className = "wall" + (S.lib.tab === "PLAYLISTS" && !m.cold ? (plc ? (plc.view === "posters" ? " plposters" : " plrows") + (plc.dim ? " pldim" : "") : " plgrid") : "") + lv + (fx ? " fade" : "");
   if (plc) w.style.setProperty("--plc", plColor(plc)); else w.style.removeProperty("--plc"); // the rows take the playlist's colour
-  if (still) { w.innerHTML = cards.slice(0, 24).join("") || empty; return; } // the pager's copy: what's in sight
+  if (still) { // the pager's copy: what's in sight
+    w.innerHTML = cards.slice(0, 24).join("") || empty;
+    const n = wallReach(w, 24, cards.length);
+    if (n > 24) w.insertAdjacentHTML("beforeend", cards.slice(24, n).join(""));
+    return;
+  }
   clearTimeout(paintWall.more);
   /* A fresh wall shows its first screenful at once and the rest in batches
      over the next frames — building all ~300 cards in one go froze the page
      change (TODO 126; phones first, Decision 44). */
   if ((fx || !w.firstChild) && cards.length > 36) {
     const coarse = mq("(pointer:coarse)"), head = coarse ? 24 : 36;
-    w.innerHTML = cards.slice(0, head).join("");
-    let i = head;
-    const more = () => { if (!w.isConnected) return; w.insertAdjacentHTML("beforeend", cards.slice(i, i + 30).join("")); i += 30; if (i < cards.length) paintWall.more = setTimeout(more, 24); };
-    paintWall.more = setTimeout(more, coarse ? 380 : 650); // after the page has settled
-  } else if (fx || !w.firstChild) w.innerHTML = html || empty; else morphHTML(w, html || empty);
+    w.innerHTML = cards.slice(0, head).join(""); wallLearn(w);
+    let i = wallReach(w, head, cards.length);
+    if (i > head) { w.insertAdjacentHTML("beforeend", cards.slice(head, i).join("")); wallLearn(w, head); }
+    const more = () => { if (!w.isConnected) return; w.insertAdjacentHTML("beforeend", cards.slice(i, i + 30).join("")); wallLearn(w, i); i += 30; if (i < cards.length) paintWall.more = setTimeout(more, 24); };
+    if (i < cards.length) paintWall.more = setTimeout(more, coarse ? 380 : 650); // after the page has settled
+  } else if (fx || !w.firstChild) { w.innerHTML = html || empty; wallLearn(w); } else morphHTML(w, html || empty);
   gtrayFit();
 }
 
@@ -5308,7 +5350,7 @@ function motionLine() {
   const os = /Windows/.test(navigator.userAgent) ? "Windows" : "Your system";
   return matchMedia("(prefers-reduced-motion:reduce)").matches
     ? `${os} has animations turned off, so Full and Calm stay still. Always moves anyway.`
-    : `Calm drops drifting and pulsing. Always moves even when ${os === "Windows" ? os : "the system"} turns animations off.`;
+    : `Calm drops pulsing. Always moves even when ${os === "Windows" ? os : "the system"} turns animations off.`;
 }
 function lookSeg(k, opts, label) {
   const cur = k === "grain" ? (grainGet() ? "on" : "off") : lookGet(k);
@@ -5503,11 +5545,12 @@ function playerGroup(s) {
     ctl: foldStat("7 settings"),
     body: mouseBody,
   }) : "";
-  return `${here}<div class="group"><h3>Player profile</h3><p class="sub">Switches everything below but the season reminder.${pf.reset}</p>
+  return `${here}<div class="group"><h3>Player profile</h3><p class="sub">Switches everything below but hardware decoding and the season reminder.${pf.reset}</p>
     ${pf.row}</div>
     <div class="group"><h3>When an episode starts</h3><p class="sub">Your mpv.conf always loads. A choice here wins over it; My config leaves it to your file.</p>
     ${srow("Fullscreen", "Start every episode in fullscreen.", mpvSeg(m, "fullscreen", "Fullscreen"))}
-    ${srow("Starting volume", "Where I left it: the volume the last episode ended on.", mpick(m, "start_volume", "Starting volume", [["own", "My config"], ["last", "Where I left it"], ["25", "25"], ["50", "50"], ["75", "75"], ["100", "100"]]))}</div>
+    ${srow("Starting volume", "Where I left it: the volume the last episode ended on.", mpick(m, "start_volume", "Starting volume", [["own", "My config"], ["last", "Where I left it"], ["25", "25"], ["50", "50"], ["75", "75"], ["100", "100"]]))}
+    ${srow("Hardware decoding", "The graphics chip decodes the video, so a slower PC plays without stutter.", mpvSeg(m, "hwdec", "Hardware decoding"))}</div>
     <div class="group"><h3>Controls</h3><p class="sub">From the next episode on.</p>
     ${srow("Player design", "Anime Hub's own controls, mpv's plain ones, or your own skin.", mpick(m, "design", "Player design", [["on", "Anime Hub"], ["off", "mpv's own"], ["own", "My config"]]))}
     ${hub && (m.looks || []).length ? srow("Player layout", PLAYER_LINES[m.look] || "", pick("Player layout", "spref", "mpv_look", m.looks.map((v) => [v, PLAYER_LOOKS[v] || v]), m.look), "prev", `<span class="choice pkprev" aria-hidden="true">${PL_LOOKS[m.look]?.() || ""}</span>`) : ""}
@@ -6447,7 +6490,7 @@ const srRank = (t, ql) => { const l = String(t || "").toLowerCase(), i = l.index
 const SETTINGS_INDEX = [
   ["Profile", "player", "mpv player profile preset default save anime hub youtube netflix prime video amazon vlc plain"], ["Fullscreen", "player", "mpv fullscreen window player config"], ["Starting volume", "player", "mpv volume start remember last"], ["Player design", "player", "mpv controls design skin osc interface anime hub controls"], ["Player layout", "player", "mpv look layout design style float dock skin"],
   ["Season reminder", "player", "recap recaps season before previous remind remember new season popup last episode", "recap_ask"], ["Remind me after", "player", "recap reminder season before months wait remember"],
-  ["Smooth controls while playing", "player", "mpv smooth lag laggy video sync display refresh"], ["Loaded part on the seek bar", "player", "mpv buffer cache loaded preload seek bar"], ["Seek bar preview", "player", "mpv thumbnail preview seek bar hover online stream thumbfast"], ["Skip length", "player", "mpv skip buttons jump seconds forward back length arrow keys"], ["Click (fullscreen)", "player", "mpv mouse click pause picture fullscreen"], ["Click (windowed)", "player", "mpv mouse click pause picture windowed non fullscreen"], ["Double-click", "player", "mpv mouse double click fullscreen"], ["Scroll wheel", "player", "mpv mouse scroll wheel volume seek"], ["Right click", "player", "mpv mouse right click menu context pause fullscreen"], ["Right double-click", "player", "mpv mouse right double click menu pause fullscreen"], ["Play / pause", "player", "mpv keys hotkeys shortcuts keyboard bind keybind input space mouse button middle side"], ["Back 10 s", "player", "mpv keys jump seek 10 seconds j l second key"], ["Forward 1 min", "player", "mpv keys jump seek minute up down"], ["Next chapter", "player", "mpv keys chapter page up down"], ["Next frame", "player", "mpv keys frame step period comma"], ["Normal speed", "player", "mpv keys speed reset backspace"], ["Subtitles on / off", "player", "mpv keys subtitles visibility hide show captions c v"], ["Easy-read on / off", "player", "mpv keys easy read readable bionic subtitles toggle hotkey shortcut"], ["Back to the start", "player", "mpv keys jump percent number 1 2 3 4 5 6 7 8 9 point home 0 start"], ["Skip opening or ending", "player", "mpv keys skip intro opening ending credits s netflix"], ["Next episode", "player", "mpv keys next previous episode shift n p"], ["Finish episode", "player", "mpv keys finish episode watched enter"], ["Who wins", "player", "mpv input.conf priority config settings override clash conflict"],
+  ["Smooth controls while playing", "player", "mpv smooth lag laggy video sync display refresh"], ["Hardware decoding", "player", "mpv hwdec gpu graphics card stutter slow pc choppy performance"], ["Loaded part on the seek bar", "player", "mpv buffer cache loaded preload seek bar"], ["Seek bar preview", "player", "mpv thumbnail preview seek bar hover online stream thumbfast"], ["Skip length", "player", "mpv skip buttons jump seconds forward back length arrow keys"], ["Click (fullscreen)", "player", "mpv mouse click pause picture fullscreen"], ["Click (windowed)", "player", "mpv mouse click pause picture windowed non fullscreen"], ["Double-click", "player", "mpv mouse double click fullscreen"], ["Scroll wheel", "player", "mpv mouse scroll wheel volume seek"], ["Right click", "player", "mpv mouse right click menu context pause fullscreen"], ["Right double-click", "player", "mpv mouse right double click menu pause fullscreen"], ["Play / pause", "player", "mpv keys hotkeys shortcuts keyboard bind keybind input space mouse button middle side"], ["Back 10 s", "player", "mpv keys jump seek 10 seconds j l second key"], ["Forward 1 min", "player", "mpv keys jump seek minute up down"], ["Next chapter", "player", "mpv keys chapter page up down"], ["Next frame", "player", "mpv keys frame step period comma"], ["Normal speed", "player", "mpv keys speed reset backspace"], ["Subtitles on / off", "player", "mpv keys subtitles visibility hide show captions c v"], ["Easy-read on / off", "player", "mpv keys easy read readable bionic subtitles toggle hotkey shortcut"], ["Back to the start", "player", "mpv keys jump percent number 1 2 3 4 5 6 7 8 9 point home 0 start"], ["Skip opening or ending", "player", "mpv keys skip intro opening ending credits s netflix"], ["Next episode", "player", "mpv keys next previous episode shift n p"], ["Finish episode", "player", "mpv keys finish episode watched enter"], ["Who wins", "player", "mpv input.conf priority config settings override clash conflict"],
   ["Sub or dub", "subs", "sub dub audio language online japanese english"], ["Sub/Dub on downloaded shows", "subs", "sub dub local disk online switch downloaded source play"], ["Remember audio and subtitles", "subs", "audio subtitle subs track language dual remember", "remember_tracks"], ["Preferred audio", "subs", "mpv audio language alang japanese english german default track"], ["Preferred subtitles", "subs", "mpv subtitle language slang english german japanese spanish french off default track"], ["Hide [SDH] cues", "subs", "mpv subtitle sdh closed caption music sighs hearing impaired filter strip"], ["Profile", "subs", "mpv subtitle profile preset default save anime hub easy read yellow contrast boxed"], ["Styled subtitles", "subs", "mpv subtitle styled ass keep scale restyle replace override strip plain signs songs"], ["Easy-read subtitles", "subs", "mpv subtitle easy read readable bionic adhd focus first letter bigger bold word starts lexend atkinson letter spacing contrast"], ["Word starts", "subs", "easy read bionic bigger first letter bold word starts"], ["Softer word tails", "subs", "easy read dim fade softer word tails"], ["Readability font", "subs", "easy read lexend atkinson hyperlegible dyslexia font"], ["Letter spacing", "subs", "easy read letter spacing tracking crowding"], ["Calm contrast", "subs", "easy read warm contrast box glare"], ["Font", "subs", "mpv subtitle font typeface family lexend atkinson"], ["Size", "subs", "mpv subtitle size scale exact px slider bigger smaller extra"], ["Bold", "subs", "mpv subtitle bold weight thick"], ["Colour", "subs", "mpv subtitle colour color custom hex white warm yellow cyan green grey"], ["Outline", "subs", "mpv subtitle outline border thick thin none"], ["Outline colour", "subs", "mpv subtitle outline border colour color custom hex black charcoal blue white"], ["Edge softness", "subs", "mpv subtitle blur edge soft sharp gaussian"], ["Line spacing", "subs", "mpv subtitle line spacing gap tight relaxed wide"], ["Background", "subs", "mpv subtitle background box shadow drop dim solid"], ["Position", "subs", "mpv subtitle position height bottom raised high top margin"],
   ["Skip openings", "skipping", "skip opening op intro chapter mpv"], ["Skip endings", "skipping", "skip ending credits ed outro chapter mpv"], ["Mark them on the seek bar", "skipping", "mpv timeline chapters marks opening ending seek bar", "mpv_marks"], ["Skip times from AniSkip", "skipping", "aniskip skip times opening ending privacy", "aniskip"],
   ["Quality", "online", "quality resolution 1080 720 stream download"], ["Load the next episode early", "online", "prepare next episode speed faster ready", "prepare_online"], ["Preload while watching", "online", "mpv cache buffer preload ram memory unlimited online stream seek preview back"], ["ani-cli", "online", "ani-cli update version install streaming"],
@@ -7908,7 +7951,6 @@ const PAGE_MARKS = [["pg-fr", ".frpage"], ["pg-sfr", ".sp2.frpage"], ["pg-uph", 
   ["pg-back", ".sp2 .backbtn:not([data-a=rmtclose]), .set2 .sback"]];
 function pageMarks(app = $("#app")) {
   for (const [cls, sel] of PAGE_MARKS) document.body.classList.toggle(cls, !!app.querySelector(sel));
-  cvRestSoon(); // a page can hide the art (pg-sfr, pg-uph)
   cvLook(); // and a show page on a phone blurs it more (pg-sfr)
 }
 /* The show page's Play row as a strip like the remote's (Elias, TODO 239: "still
@@ -9144,9 +9186,8 @@ function swapLayer(cls, url) {
   if (canvasNow[cls] === url) return;
   canvasNow[cls] = url;
   const [a, b] = $$("#canvas ." + cls), on = a.classList.contains("out") ? b : a, off = on === a ? b : a;
-  if (url) { off.style.backgroundImage = cssUrl(url); off.classList.remove("out", "rest"); cvPicture(off, url); }
+  if (url) { off.style.backgroundImage = cssUrl(url); off.classList.remove("out"); cvPicture(off, url); }
   on.classList.add("out");
-  cvRestSoon();
 }
 /* Touch screens: the blurred art is drawn once per picture into a small canvas
    in its layer (CSS #canvas.cvc, TODO 224); the screen only scales and fades it.
@@ -9205,22 +9246,6 @@ if (mq("(pointer:coarse)") && typeof ResizeObserver === "function") {
   });
   for (const el of $$("#canvas .cv-blur")) { const c = document.createElement("canvas"); el.append(c); ro.observe(c); }
 }
-/* The sharp art drifts for good, and it kept drifting while faded out: on
-   every page the screen was asked for a new frame 60 times a second with
-   nothing to show (a phone never came to rest). A layer nobody can see now
-   holds still ("rest"); it moves again the moment it starts to fade in. */
-const cvRest = () => $$("#canvas .cv-art").forEach((el) => {
-  if (el.getAnimations().some((a) => a.transitionProperty === "opacity")) return; // mid-fade: its end comes back here
-  el.classList.toggle("rest", getComputedStyle(el).opacity === "0");
-});
-function cvRestSoon() { clearTimeout(cvRestSoon.t); cvRestSoon.t = setTimeout(cvRest, 1400); }
-{
-  const cv = $("#canvas");
-  cv.addEventListener("transitionrun", (e) => { if (e.propertyName === "opacity") e.target.classList.remove("rest"); });
-  for (const ev of ["transitionend", "transitioncancel"]) cv.addEventListener(ev, (e) => { if (e.propertyName === "opacity") cvRestSoon(); });
-  addEventListener("resize", cvRestSoon);
-  cvRestSoon();
-}
 function paintCanvas(art = canvasArt()) { // art: a back swipe brings the page before's in with the slide
   cvLook();
   const mode = lookGet("art");
@@ -9229,25 +9254,59 @@ function paintCanvas(art = canvasArt()) { // art: a back swipe brings the page b
   swapLayer("cv-art", mode === "full" ? art?.sharp : null);
   accentFrom(art?.blur || art?.sharp, art?.color);
 }
+/* A slow device goes without two effects (html.lean): the accent changes in one
+   step instead of fading (each of the five steps restyles the whole page, a
+   ~90 ms stall), and a poster is just there when its picture is in, instead of
+   fading and zooming for 0.9 s (scrolling a wall of them ran dozens at once,
+   most of what made it choppy). Slow is measured, in two ways: three accent steps over
+   LEAN_MS, where a fast step takes a slow one back, and scrolling that keeps
+   missing frames (scrollPace). One busy moment on a fast PC counts for neither. */
+const LEAN_MS = 24, lean = { on: false, slow: 0 };
+function goLean() { lean.on = true; document.documentElement.classList.add("lean"); }
+function leanVote(slow) {
+  lean.slow = Math.max(0, lean.slow + (slow ? 1 : -1));
+  if (lean.slow >= 3) goLean();
+  return slow;
+}
+/* Frames are timed while the page scrolls: 8 of 30 that took over 30 ms is slow. */
+const pace = { f: 0, last: 0, until: 0, n: 0, slow: 0 };
+function scrollPace() {
+  pace.until = performance.now() + 150;
+  if (pace.f || lean.on) return;
+  pace.last = 0;
+  pace.f = requestAnimationFrame(paceStep);
+}
+function paceStep(t) {
+  if (pace.last) {
+    pace.n++;
+    if (t - pace.last > 30 && ++pace.slow >= 8) goLean();
+    if (pace.n >= 30) pace.n = pace.slow = 0;
+  }
+  pace.last = t;
+  pace.f = !lean.on && t < pace.until ? requestAnimationFrame(paceStep) : 0;
+}
 /* AniList's colour first (works in every browser); else a hue read from the
    art — privacy browsers (Helium, Brave…) block that read, so it's the fallback. */
 /* Library hover (html.amb-now): the CSS fade would restyle the whole page on
    every frame (~15 ms with a full wall), so the colour steps there instead:
    5 steps over 0.4 s, still a fade, a fraction of the work. */
 let ambStep = 0;
+/* One step's restyle, done on the spot so it can be timed (the frame would do it anyway). */
+const ambCost = (root) => { const t = performance.now(); getComputedStyle(root).getPropertyValue("--amb"); return performance.now() - t; };
 function ambFade(to) {
   const root = document.documentElement;
   clearInterval(ambStep);
-  /* Where the colour only steps once (touch screens, reduced motion) the
-     colour now on screen isn't needed, and asking for it made the browser
-     style the whole new page on the spot. */
-  const from = !to || reduceMotion() || mq("(pointer:coarse)") ? "" : getComputedStyle(root).getPropertyValue("--amb").trim();
+  /* Where the colour only steps once (touch screens, reduced motion, a weak
+     PC) the colour now on screen isn't needed, and asking for it made the
+     browser style the whole new page on the spot. */
+  const from = !to || lean.on || reduceMotion() || mq("(pointer:coarse)") ? "" : getComputedStyle(root).getPropertyValue("--amb").trim();
   if (!from) return to ? root.style.setProperty("--amb", to) : root.style.removeProperty("--amb");
   let k = 0;
   ambStep = setInterval(() => {
     k++;
     root.style.setProperty("--amb", k >= 5 ? to : `color-mix(in oklch, ${to} ${k * 20}%, ${from})`);
-    if (k >= 5) clearInterval(ambStep);
+    if (k >= 5) return clearInterval(ambStep);
+    if (leanVote(ambCost(root) > LEAN_MS)) k = 4; // too slow to fade: the next step is the last
   }, 80);
 }
 /* The phone's status bar (theme-color) takes a deep tone of the page's
@@ -9397,7 +9456,7 @@ function render(inPlace = false) {
   app._view = viewKey();
   if (S.view === "fr") frLastSig = frSig();
   if (S.view === "library") { paintWall(!!S.fadeNext); S.fadeNext = false; startMetaWatch(); }
-  if (S.view === "browse") brWatch();
+  if (S.view === "browse") { if (!morph) wallLearn($("#brmain .brwall")); brWatch(); }
   lazyBg();
   $$("#app [data-glide]").forEach(glide);
   histMount(); strips(); artDim();
@@ -9463,7 +9522,8 @@ function tabSlide(from, to) {
   if (!cls) return;
   app.classList.remove("enter", "tab-l", "tab-r"); void app.offsetWidth; app.classList.add(cls);
 }
-const tabScroll = {};
+const tabScroll = {}; // tab → where you left it; list: the Library list that was open
+const libAt = () => S.lib.tab + (S.lib.tab === "PLAYLISTS" ? "/" + (S.lib.pl ?? "") : "");
 /* quiet: the tab pager already showed the page sliding in, so it is drawn
    with no entrance at all (no fade, no slide, nothing rising). */
 /* A tab a swipe brought in was already on screen as its copy: it stays as it
@@ -9477,14 +9537,19 @@ function nav(view, fn, quiet) {
   frOpenTok++; // a show page still waiting to open (openFranchise) doesn't pull you back
   const from = S.view;
   if (TAB_AT[from] != null) tabScroll[from] = scrollY;
-  if (from === "browse" || from === "history") navKeep(); // back to Browse or the Journal lands where you were in it
+  if (from === "browse" || from === "history" || (from === "library" && view !== from)) navKeep(); // back lands where you were in it
+  if (from === "library") tabScroll.list = libAt();
   const go = () => {
     const prev = S.view;
     backSave();
     S.navIn = true; S.navQuiet = !!quiet; S.view = view; clearSearch(); fIdx = -1; S.jhX = 0;
     if (view === "library" && !quiet) S.fadeNext = true;
     if (fn) fn(prev);
-    render(); scrollTo(0, view === "browse" && (prev === "fr" || prev === "show") ? tabScroll.browse || 0 : TAB_AT[view] != null && TAB_AT[from] != null && isPhone() ? tabScroll[view] || 0 : 0); pushNav();
+    const page = prev === "fr" || prev === "show";
+    const kept = page && (view === "browse" || (view === "library" && tabScroll.list === libAt())); // another list of the Library starts at its top
+    const y = kept || (TAB_AT[view] != null && TAB_AT[from] != null && isPhone()) ? tabScroll[view] || 0 : 0;
+    S.wallTo = y; render(); S.wallTo = 0;
+    scrollTo(0, y); pushNav();
   };
   if (quiet) { go(); return calmIn($("#app")); }
   dip(go);
@@ -12798,7 +12863,6 @@ function applyLook() {
   a === "follow" ? d.style.removeProperty("--fixed") : d.style.setProperty("--fixed", a);
   $('link[rel="icon"]')?.setAttribute("href", accentIcon(a));
   applyFonts();
-  cvRestSoon();
 }
 function applyFonts() {
   const d = document.documentElement, t = fontGet("text"), h = fontGet("title"), n = fontGet("num");
@@ -12940,7 +13004,7 @@ function paintTop() {
   if (!el) { el = document.createElement("button"); el.id = "totop"; el.dataset.a = "totop"; el.setAttribute("aria-label", "Back to top"); el.innerHTML = ico("up"); document.body.append(el); }
   el.classList.toggle("on", S.view === "library" && scrollY > 500);
 }
-addEventListener("scroll", () => { document.body.classList.toggle("sc", scrollY > 8); document.body.classList.toggle("sc2", scrollY > 84); paintTop(); artDim(); sbQueue(true); }, { passive: true }); // the dock keeps its size while you scroll (Elias, TODO 236)
+addEventListener("scroll", () => { document.body.classList.toggle("sc", scrollY > 8); document.body.classList.toggle("sc2", scrollY > 84); paintTop(); artDim(); sbQueue(true); scrollPace(); }, { passive: true }); // the dock keeps its size while you scroll (Elias, TODO 236)
 /* Floating desktop overlay scrollbar (#sbar): native html scrolling stays intact,
    while the opaque browser gutter is hidden on fine pointers so #canvas, #nav and
    #status reach the edge cleanly. */
@@ -13275,7 +13339,7 @@ function peekFresh(to) {
     el.innerHTML = `<div class="pkpg">${peekAs(to, PEEK_PAGE[to])}</div>`;
     if (to === "history") { loadAlData(); loadYearReview(); } // render() asks for it on the Journal; it lands in pagerStale
     const w = el.firstChild.querySelector("#wall");
-    if (w) paintWall(false, w, true);
+    if (w) { S.wallTo = tabScroll[to] || 0; paintWall(false, w, true); S.wallTo = 0; }
     peekIO ||= "IntersectionObserver" in window ? new IntersectionObserver((es) => es.forEach((en) => { if (en.isIntersecting) { peekIO.unobserve(en.target); applyBg(en.target); } }), { rootMargin: "300px 100%" }) : null;
     for (const b of el.querySelectorAll("[data-bg]")) (bgSeen.has(b.dataset.bg) || !peekIO ? applyBg(b) : peekIO.observe(b));
     el.querySelectorAll("[data-glide]").forEach(glide);
@@ -13800,7 +13864,7 @@ function applyNav(h, quiet) {
     if (h.pl && !(S.data.playlists || []).some((p) => p.id === h.pl)) h.pl = null; // deleted since
     S.lib.tab = h.lt; if (h.pl !== undefined) S.lib.pl = h.pl; S.plq = ""; S.plJust2 = null; saveLib(); S.fadeNext = true;
   }
-  clearSearch(); S.navQuiet = !!quiet; render(stay);
+  clearSearch(); S.wallTo = h.scroll || 0; S.navQuiet = !!quiet; render(stay); S.wallTo = 0;
   if (stay && wasPl !== !!plCurrent()) plSlide(wasPl ? "plout" : "plin");
   if (S.view === "fr") frLoad(h.fr);
   history.replaceState(h, "", navUrl());
