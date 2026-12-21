@@ -368,6 +368,7 @@ class Unavailable(unittest.TestCase):
         pages._freshen_failed.clear()
         streaming._resolve_failed.clear()
         self.addCleanup(pages._freshen_failed.clear)
+        self.addCleanup(pages._freshen_error.clear)
         self.addCleanup(streaming._resolve_failed.clear)
         with mock.patch.object(anicli, "anicli_path", return_value="/x/ani-cli"), \
                 mock.patch.object(settings, "site_ok", return_value=True):
@@ -381,6 +382,7 @@ class Unavailable(unittest.TestCase):
                 time.sleep(0.03)
                 self.assertEqual(ref.call_count, 1)
                 self.assertIn(888001, pages._freshen_failed)
+                self.assertEqual(pages._freshen_error[888001][1], "down")  # the show page says why (TODO 323)
             pages._freshen_failed[888001] = time.time() - pages.FRESHEN_RETRY
             with mock.patch.object(streaming, "stream_refresh", return_value={"ok": True}) as ref:
                 pages.stream_freshen_async(888001)
@@ -390,6 +392,7 @@ class Unavailable(unittest.TestCase):
                     time.sleep(0.01)
                 self.assertEqual(ref.call_count, 1)
                 self.assertNotIn(888001, pages._freshen_failed)
+                self.assertNotIn(888001, pages._freshen_error)
 
             with mock.patch.object(streaming, "stream_link_get", return_value=None), \
                     mock.patch.object(streaming, "stream_missed_ids", return_value=set()), \

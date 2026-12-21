@@ -159,6 +159,9 @@ DL_PERCENT_RE = re.compile(r"\[download\]\s+(\d+(?:\.\d+)?)%")
 # The same line's size and time left ("of ~ 412.34MiB … ETA 02:03"): the downloads list shows them.
 DL_SIZE_RE = re.compile(r"\bof\s+~?\s*(\d+(?:\.\d+)?)\s*([KMGT])i?B")
 DL_ETA_RE = re.compile(r"\bETA\s+(\d+(?::\d+)+)")
+# ffmpeg -loglevel error -stats fallback (when ani-cli muxes separate audio or runs without yt-dlp).
+FFMPEG_SIZE_RE = re.compile(r"\bsize=\s*(\d+(?:\.\d+)?)\s*(Ki?B|Mi?B|Gi?B|kB|mB|gB|B)\b", re.I)
+FFMPEG_TIME_RE = re.compile(r"\btime=(\d+):(\d+):(\d+)")
 STREAM_QUALITIES = ("best", "1080", "720", "480", "360", "worst")
 STREAM_MODES = ("sub", "dub")
 # Airing shows gain episodes; the show page re-asks ani-cli after this long.
@@ -383,6 +386,7 @@ def _clear_stream_backoffs():
         from . import pages, streaming
         streaming._resolve_failed.clear()
         pages._freshen_failed.clear()
+        pages._freshen_error.clear()
     except Exception:
         pass
 
@@ -787,11 +791,12 @@ def anicli_unsupported_message(check):
             + ") — update ani-cli.")
 
 
-def anicli_spawn(args, env, stdout, stderr):
+def anicli_spawn(args, env, stdout, stderr, download_dest=None):
     """Start ani-cli in its own process group with a pty as stdin: without a
     terminal on stdin, ani-cli swaps ANI_CLI_MENU for rofi/dmenu whenever
     either is installed. The pty stays open until anicli_release. Windows
-    has no pty (and no rofi/dmenu): stdin is empty there."""
+    has no pty (and no rofi/dmenu): stdin is empty there. `download_dest`:
+    an ani-cli -d run into that folder (Android runs those its own way)."""
     exe = anicli_path()
     if not exe and system.ANDROID:
         if not android.fetch_anicli(force=True):
@@ -809,6 +814,8 @@ def anicli_spawn(args, env, stdout, stderr):
         # Settings and the tour say so too, but a play click is where it's felt.
         raise AniCliError(anicli_too_old_message(), needs_upgrade=True)
     if system.ANDROID:
+        if download_dest is not None:
+            return android.TermuxDownload(args, env, download_dest)  # output read as it grows (TODO 249)
         return android.TermuxRun(args, env, stdout, stderr)  # one Termux job, Popen-shaped
     try:
         argv = [*system.script_argv(exe), *args]

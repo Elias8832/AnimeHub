@@ -31,7 +31,7 @@ SEEN_EVERY = 60
 # Routes a paired phone may not use: they change the PC itself (folders,
 # the AniList account, opening files there) or the remote's own pairing.
 BLOCKED = ("/api/browse", "/api/library-root", "/api/library-extra", "/api/adopt-root",
-           "/api/open", "/api/open-folder", "/api/auth/start", "/api/auth/callback",
+           "/api/open", "/api/open-folder", "/api/delete-files", "/api/auth/start", "/api/auth/callback",
            "/api/auth/token", "/api/auth/logout", "/auth/callback",
            "/api/auth/mal/start", "/api/auth/mal/paste", "/auth/mal/callback", "/api/auth/use", "/api/remote", "/api/anicli-get", "/api/anicli-check", "/api/anicli-upgrade", "/api/tools-install", "/api/update-check", "/api/update-install", "/api/update-restart",
            "/api/fonts/import", "/api/fonts/add", "/api/fonts/delete", "/api/fonts/system",

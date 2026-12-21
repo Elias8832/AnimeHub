@@ -12,7 +12,6 @@ local ROW_Y = 670                 -- centre of the button row
 local SIDE = 40                   -- left and right edge of the bar
 local ZONE_Y = 606                -- below this the mouse is on the controls
 local HIDE_AFTER = 2              -- seconds without the mouse moving
-local FADE_STEP = 0.2
 local UI, TITLE = "Hanken Grotesk", "Barlow Condensed"
 local MENU_ROWS = 9
 
@@ -426,6 +425,14 @@ local function bar_look(x)
             end
         end
     end
+    if ui.bar_hover_x and x <= ui.bar_hover_x then
+        local top = (255 - 150) / 255 -- hover preview over what is there
+        local all = top + o * (1 - top)
+        r = (tr * top + r * o * (1 - top)) / all
+        g = (tg * top + g * o * (1 - top)) / all
+        bl = (tb * top + bl * o * (1 - top)) / all
+        o = all
+    end
     return r, g, bl, o
 end
 
@@ -471,9 +478,10 @@ local function draw_bar(ev, x0, x1, position, duration, heat, hover_x)
         ev[#ev + 1] = shape(rr(hover_x - k, cy - k, k * 2, k * 2, k), "FFFFFF", 0)
     end
     if heat > 0.02 then
-        local k = math.max(0.1, 8 * heat)
-        ev[#ev + 1] = shape(rr(head - 15, cy - 15, 30, 30, 15), color, 255 - 130 * math.min(1, heat), "\\blur7")
-        ev[#ev + 1] = shape(rr(head - k, cy - k, k * 2, k * 2, k), "FFFFFF", 0)
+        local k = 5
+        local fade_h = math.min(1, math.max(0, heat))
+        ev[#ev + 1] = shape(rr(head - 15, cy - 15, 30, 30, 15), color, 255 - 130 * fade_h, "\\blur7")
+        ev[#ev + 1] = shape(rr(head - k, cy - k, k * 2, k * 2, k), "FFFFFF", math.floor(255 * (1 - fade_h) + 0.5))
     end
 end
 
@@ -721,12 +729,14 @@ local CONTENT = {
     Chapters = function()
         local rows, now = {}, mp.get_property_number("chapter", -1)
         for i, c in ipairs(mp.get_property_native("chapter-list") or {}) do
-            local name = type(c.title) == "string" and c.title ~= "" and c.title or ("Chapter " .. i)
-            rows[#rows + 1] = { label = name, note = clock(c.time), on = i - 1 == now, stay = true,
-                run = function()
-                    if hud_mute then hud_mute("seek", 0.45); hud_mute("chapter", 0.45) end
-                    mp.commandv("seek", tostring(c.time), "absolute+exact")
-                end }
+            if c.title ~= "Episode" then
+                local name = type(c.title) == "string" and c.title ~= "" and c.title or ("Chapter " .. i)
+                rows[#rows + 1] = { label = name, note = clock(c.time), on = i - 1 == now, stay = true,
+                    run = function()
+                        if hud_mute then hud_mute("seek", 0.45); hud_mute("chapter", 0.45) end
+                        mp.commandv("seek", tostring(c.time), "absolute+exact")
+                    end }
+            end
         end
         if #rows == 0 then rows[1] = { head = "No chapters in this episode" } end
         return rows
@@ -1021,9 +1031,10 @@ local function draw_front()
     local inset = 14 + math.max(#left, #right) * 9.5
     local on_bar = ui.mouse.hover ~= false and ui.mouse.y >= BAR_Y - 12 and ui.mouse.y <= BAR_Y + BAR_H + 12
         and ui.mouse.x >= SIDE + inset and ui.mouse.x <= w - SIDE - inset - extra
+    ui.bar_hover_x = on_bar and ui.mouse.x or nil
     local bar_from = #ev + 1
     draw_bar(ev, SIDE + inset, w - SIDE - inset - extra, ui.drag_to or position, duration,
-        spring("hover:bar", (on_bar or ui.drag_to) and 1 or 0), on_bar and ui.mouse.x or nil)
+        spring("hover:bar", (on_bar or ui.drag_to) and 1 or 0), ui.bar_hover_x)
     if ui.tab_left then
         for i = bar_from, #ev do
             if not ev[i]:find("\\clip", 1, true) then
@@ -1233,7 +1244,21 @@ end
 local tab = { to = 0, from = 0, t0 = -10, dur = 0.5, text = "" }
 local tab_layer = mp.create_osd_overlay("ass-events")
 tab_layer.z = 5 -- under the bar's hover preview
+local tab_ruler = mp.create_osd_overlay("ass-events")
+tab_ruler.compute_bounds, tab_ruler.hidden = true, true
+local tab_tw = { key = nil, w = 0 }
 local TAB_H, TAB_NECK = 34, 16
+
+local function tab_text_width(s)
+    local key = tostring(ui.w) .. "\0" .. s
+    if tab_tw.key == key then return tab_tw.w end
+    tab_ruler.res_x, tab_ruler.res_y = ui.w, 720
+    tab_ruler.data = string.format("{\\an7\\pos(0,0)\\fn%s\\fs16\\b1\\bord0\\shad0}%s", "Hanken Grotesk", escape(s))
+    local b = tab_ruler:update()
+    local w = (b and b.x1 and b.x0 and b.x1 > b.x0) and (b.x1 - b.x0) or (#s * 6.2)
+    tab_tw.key, tab_tw.w = key, w
+    return w
+end
 
 local function curve_x(t) return 3 * (1 - t) ^ 2 * t * 0.32 + 3 * (1 - t) * t ^ 2 * 0 + t ^ 3 end
 local function curve_y(t) return 3 * (1 - t) ^ 2 * t * 0.72 + 3 * (1 - t) * t ^ 2 + t ^ 3 end
@@ -1308,7 +1333,7 @@ local function tab_draw()
         end
         return false
     end
-    local full = 36 + #tab.text * 6.2 + (tab.click and 22 or 0)
+    local full = tab_text_width(tab.text) + (tab.click and 58 or 36)
     local cy = BAR_Y + BAR_H / 2
     -- The line's end swells and runs on to the right, over the time and the
     -- loaded figure, until it fills their place.
@@ -1402,6 +1427,7 @@ end
 
 local fade_timer, hide_timer
 local want = false
+local fade_anim = { from = 0, to = 0, t0 = -10, dur = 0.24 }
 
 local function rescale_mouse()
     if not ui.raw_mouse then return end
@@ -1419,22 +1445,37 @@ ui.tab_sync = tab_sync
 ui.tab_redraw = function() if ui.opacity > 0 then redraw() end end
 
 local function fade()
-    local target = want and 1 or 0
+    fade_timer = nil
+    local target, now = want and 1 or 0, mp.get_time()
     ui.want = want
-    if ui.opacity == target then
-        if fade_timer then fade_timer:kill() fade_timer = nil end
-        if target == 0 then
-            back:remove()
-            front:remove()
-            hover_layer:remove()
-        end
+    if fade_anim.to ~= target then
+        fade_anim.from, fade_anim.to, fade_anim.t0, fade_anim.dur = ui.opacity, target, now, target == 1 and 0.22 or 0.28
+    end
+    local k = (now - fade_anim.t0) / fade_anim.dur
+    ui.opacity = k >= 1 and target or fade_anim.from + (fade_anim.to - fade_anim.from) * apple(k)
+    if ui.opacity <= 0 and target == 0 then
+        ui.opacity = 0
+        back:remove()
+        front:remove()
+        hover_layer:remove()
+        clear_thumb()
+        tab_sync()
         set_bindings()
         return
     end
-    ui.opacity = want and math.min(1, ui.opacity + FADE_STEP) or math.max(0, ui.opacity - FADE_STEP)
-    tab_sync()
     draw_back()
-    if ui.opacity > 0 then redraw() end
+    if ui.opacity > 0 then
+        last_draw = now
+        draw_front()
+        draw_hover()
+        keep_moving()
+        tab_sync()
+    end
+    if k < 1 then
+        fade_timer = mp.add_timeout(FRAME, fade)
+    else
+        set_bindings()
+    end
 end
 
 -- Subtitles step up out of the way while the controls show.
@@ -1458,8 +1499,10 @@ local function set_visible(on)
     if not on and hide_timer then hide_timer:kill() hide_timer = nil end
     if want == on and (on or ui.opacity == 0) then return end
     want = on
+    ui.want = on
+    fade_anim.from, fade_anim.to, fade_anim.t0, fade_anim.dur = ui.opacity, on and 1 or 0, mp.get_time(), on and 0.22 or 0.28
     lift_subs(on)
-    if not fade_timer then fade_timer = mp.add_periodic_timer(0.03, fade) end
+    if not fade_timer then fade_timer = mp.add_timeout(FRAME, fade) end
 end
 
 local function poke()

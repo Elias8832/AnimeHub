@@ -1094,3 +1094,116 @@ def curation_set(ref, patch):
         c.execute(f"INSERT INTO curation({','.join(cols)}) VALUES({','.join('?' for _ in cols)})"
                   f" ON CONFLICT(ref) DO UPDATE SET {sets}", vals)
     return curation_get(ref)
+
+
+def _inside_root(path, real_roots):
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return None
+    for root in real_roots:
+        try:
+            resolved.relative_to(root)
+            if resolved != root:
+                return root
+        except ValueError:
+            pass
+    return None
+
+
+def _prune_empty_dirs(folder, root):
+    """Remove empty show/season folders up to (never including) the library root."""
+    cur = folder
+    while True:
+        try:
+            if cur.resolve() == root:
+                return
+            cur.rmdir()
+        except OSError:
+            return
+        cur = cur.parent
+
+
+def delete_episode_files(episode_ids, dry_run=False):
+    """Delete local video file(s) (plus ani-cli's matching .vtt sidecar) for
+    the given local episode IDs. Keeps watched marks and AniList progress;
+    refuses anything outside the configured library folders. With dry_run=True,
+    returns the exact file count and byte size on disk without deleting."""
+    want = {str(x) for x in (episode_ids or []) if isinstance(x, str) and x}
+    if not want:
+        return {"error": "No episodes selected."}
+    real_roots = []
+    for _, r in roots():
+        try:
+            if r.is_dir():
+                real_roots.append(r.resolve())
+        except OSError:
+            pass
+    if not real_roots:
+        return {"error": "No library folder is accessible right now."}
+    scan = scan_library()
+    matched = []
+    for s in scan:
+        for sea in s.get("seasons", ()):
+            for ep in sea.get("episodes", ()):
+                if ep.get("id") in want:
+                    matched.append(ep)
+    if not matched:
+        return {"error": "No local files found for those episodes."}
+    deleted_eps = 0
+    deleted_files = 0
+    sub_files = 0
+    freed_bytes = 0
+    errors = []
+    prune = []
+    for ep in matched:
+        rels = [f["rel"] for f in (ep.get("files") or []) if f.get("rel")]
+        if not rels and ep.get("rel"):
+            rels = [ep["rel"]]
+        ep_ok = False
+        for rel in rels:
+            p = abs_path(rel)
+            if p is None:
+                continue
+            root = _inside_root(p, real_roots)
+            if root is None or p.is_symlink() or not p.is_file():
+                errors.append(f"Skipped {p.name}: not a regular file inside your library.")
+                continue
+            try:
+                size = p.stat().st_size
+                if not dry_run:
+                    p.unlink()
+                    prune.append((p.parent, root))
+                freed_bytes += size
+                deleted_files += 1
+                ep_ok = True
+                # Clean up the matching .vtt subtitle ani-cli -d saves beside the video.
+                vtt = p.with_suffix(".vtt")
+                if not vtt.is_symlink() and vtt.is_file() and _inside_root(vtt, real_roots) is not None:
+                    try:
+                        freed_bytes += vtt.stat().st_size
+                        if not dry_run:
+                            vtt.unlink()
+                        sub_files += 1
+                    except OSError:
+                        pass
+            except PermissionError:
+                errors.append(f"Could not delete {p.name} — close it in the player first.")
+            except OSError as e:
+                errors.append(f"Could not delete {p.name}: {e}")
+        if ep_ok:
+            deleted_eps += 1
+    if dry_run:
+        if not deleted_files:
+            return {"error": errors[0] if errors else "No local files found for those episodes."}
+        return {"ok": True, "dry_run": True, "episodes": deleted_eps, "files": deleted_files,
+                "subs": sub_files, "bytes": freed_bytes}
+    for folder, root in prune:
+        _prune_empty_dirs(folder, root)
+    if deleted_files:
+        with _scan_lock:
+            _scan_memo["sig"] = None
+    if not deleted_files:
+        return {"error": errors[0] if errors else "Could not delete any files."}
+    return {"ok": True, "deleted": deleted_eps, "files": deleted_files,
+            "freed_bytes": freed_bytes, **({"errors": errors} if errors else {})}

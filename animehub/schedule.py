@@ -1,5 +1,6 @@
 """The airing calendar's data (TODO 106): AniList's published schedule for
-what's airing or announced on your lists, Dropped and Completed left out.
+what's airing or announced on your lists, Dropped and Completed left out,
+plus finished shows you're still watching (TODO 323).
 
 Only dates AniList states: every scheduled episode with its time, and the
 exact start day of a show not out yet (nothing for one with only a month or
@@ -39,9 +40,17 @@ def _cache_path():
     return config.DATA / "schedule.json"
 
 
+# A show you're watching keeps its air times once AniList calls it FINISHED:
+# the status flips the moment the finale is out, and Home's "1 new" needs
+# that finale's time (TODO 323). The schedule only reaches BACK, so an old
+# finished show adds no airings.
+WATCHING = ("CURRENT", "REPEATING", "PAUSED")
+
+
 def shows(data):
     return sorted(e["id"] for e in data.get("entries") or []
-                  if e.get("airing") in ACTIVE and e.get("status") not in ("DROPPED", "COMPLETED"))
+                  if (e.get("airing") in ACTIVE and e.get("status") not in ("DROPPED", "COMPLETED"))
+                  or (e.get("airing") == "FINISHED" and e.get("status") in WATCHING))
 
 
 def _key(ids):

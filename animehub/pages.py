@@ -434,7 +434,9 @@ def drop_premature_links(force=False):
 
 _freshening = set()
 _freshen_failed = {}  # media_id -> unix ts; stops frLoad's 400ms poll from re-spawning a failing refresh
+_freshen_error = {}  # media_id -> (unix ts, what went wrong): the show page says it (TODO 323)
 FRESHEN_RETRY = 60
+_OFFLINE = ("connection error", "curl exit", "name resolution", "could not resolve", "timed out", "unreachable")
 
 
 BEHIND_TTL = 30 * 60  # a list missing an aired episode: the site may have it by now
@@ -458,6 +460,28 @@ def vpn_held(m, link):
     return streaming.release_aired(m) > len(link["episodes"]) and list_stale(m, link)
 
 
+def _failed_why(err):
+    """A failed episode-list load in a few words for the show page."""
+    msg = str(err).strip()
+    if any(w in msg.lower() for w in _OFFLINE):
+        return "The site didn't answer. Check your connection."
+    msg = msg.split("\n")[0].removeprefix("ani-cli: ").strip()
+    return (msg[:117] + "…") if len(msg) > 120 else msg or "Loading them failed."
+
+
+def list_failed(m, link):
+    """Why the last background load of the online episode list failed, while
+    AniList says more episodes are out than it holds and no load has worked
+    since (TODO 323: a failed load was silent, the new episode just missing).
+    None otherwise."""
+    if not link or not m:
+        return None
+    err = _freshen_error.get(m["id"])
+    if not err or err[0] <= (link.get("episodes_ts") or 0):
+        return None
+    return err[1] if streaming.release_aired(m) > len(link["episodes"]) else None
+
+
 def stream_freshen_async(media_id):
     """Ask ani-cli again for an entry's online episodes once its list is
     stale (airing entries gain episodes), in the background."""
@@ -473,11 +497,14 @@ def stream_freshen_async(media_id):
             r = streaming.stream_refresh(media_id)
             if isinstance(r, dict) and r.get("error"):
                 _freshen_failed[media_id] = time.time()
+                _freshen_error[media_id] = (time.time(), _failed_why(r["error"]))
             else:
                 _freshen_failed.pop(media_id, None)
+                _freshen_error.pop(media_id, None)
         except Exception as e:
             util.log("refreshing %s failed: %s" % (media_id, e))
             _freshen_failed[media_id] = time.time()
+            _freshen_error[media_id] = (time.time(), _failed_why(e))
         finally:
             _freshening.discard(media_id)
 
@@ -543,5 +570,7 @@ def franchise_view(mid, background=True, peek=False):
     failed = _build_failed.get(mid) if building and not entries and mid not in _building else None
     return dict(page, id=fid, selected=mid, building=building or mid in _building,
                 vpn_held=[mid] if sel and vpn_held(sel, links.get(mid)) else [],
+                # additive (TODO 323): [{id, error}] when the last load of the list failed
+                list_failed=[{"id": mid, "error": why}] if (why := list_failed(sel, links.get(mid))) else [],
                 resolving=sorted(i for i in ids if i in streaming._resolving or i in _freshening), stream_ready=online_ok,
                 unavailable=failed[1] if failed else None)

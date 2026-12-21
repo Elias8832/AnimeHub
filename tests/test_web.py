@@ -440,6 +440,54 @@ console.log(JSON.stringify((() => {{ {body} }})()));
         # The Library shows the full line itself: no second word there.
         self.assertEqual(self.work('S.lists = { loading: { step: "list" } }; S.view = "library"; return [workShown(), workChip()];'), [None, ""])
         self.assertIn('data-a="go" data-v="library"', self.work('S.lists = { loading: { step: "list" } }; return workChip();'))
+        # Tools installation shows in the status line once you move past the tour (and hides on Settings/tour).
+        ti_js = 'S.settings = { tools_install: { job: { state: "working", steps: [{ id: "scoop", name: "Scoop", state: "ok" }, { id: "git", name: "Git for Windows", state: "working", phase: "Downloading", detail: "PortableGit.7z.exe (66.5 MB)", percent: 50 }] } } };'
+        w = self.work(ti_js + " return workNow();")
+        self.assertEqual((w["k"], w["what"], w["count"], w["pct"]), ("tools", "Installing Git for Windows", "2 / 2", 75))
+        self.assertIn("PortableGit.7z.exe (66.5 MB)", w["tip"])
+        self.assertIn('data-a="setgo" data-t="data" data-v="Tools"', self.work(ti_js + " return workChip();"))
+        self.assertIsNone(self.work(ti_js + ' S.view = "settings"; return workShown();'))
+        self.assertIsNone(self.work(ti_js + ' S.modal = { t: "tour" }; return workShown();'))
+
+    def test_tools_box_shows_step_progress_phase_detail_and_log(self):
+        start, end = APP.index("const toolsPicked = "), APP.index("function tourTools(")
+        src = f"""
+const S = {{ toolSkip: {{}}, toolsLogOpen: false }};
+const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const dotTxt = (t, c = "ok") => `<span class="chip"><i class="dot ${{c}}"></i>${{t}}</span>`;
+const pkdo = (x) => `<div class="pk pkdo">${{x}}</div>`;
+const srow = (a, b, c, cls = "") => `<div class="srow ${{cls}}"><div><b>${{a}}</b><p>${{b}}</p></div><span class="sline"></span><div class="ctl">${{c}}</div></div>`;
+const pick = () => "";
+const $ = () => null;
+{APP[start:end]}
+const s = {{ tools_install: {{ can: true, groups: [], job: {{
+  state: "working", elapsed: 24,
+  log: ["> scoop install git", "Downloading PortableGit.7z.exe (66.5 MB)..."],
+  steps: [
+    {{ id: "scoop", name: "Scoop", state: "ok", version: "0.5.2" }},
+    {{ id: "git", name: "Git for Windows", state: "working", phase: "Downloading", detail: "PortableGit.7z.exe (66.5 MB)", percent: null }},
+    {{ id: "mpv", name: "mpv", state: "wait" }}
+  ]
+}} }} }};
+const closed = toolsBox(s, true);
+S.toolsLogOpen = true;
+const opened = toolsBox(s, true);
+console.log(JSON.stringify({{ closed, opened }}));
+"""
+        out = subprocess.run(["node", "-"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        res = json.loads(out.stdout)
+        self.assertIn("Step 2 of 3", res["closed"])
+        self.assertIn("0:24", res["closed"])
+        self.assertIn("Downloading…", res["closed"])
+        self.assertIn("PortableGit.7z.exe (66.5 MB)", res["closed"])
+        self.assertIn("0.5.2", res["closed"])
+        self.assertIn("Waiting", res["closed"])
+        self.assertIn("Show output", res["closed"])
+        self.assertNotIn('<pre class="tlog"', res["closed"])
+        self.assertIn("Hide output", res["opened"])
+        self.assertIn('<pre class="tlog"', res["opened"])
+        self.assertIn("Downloading PortableGit.7z.exe (66.5 MB)...", res["opened"])
 
     def test_it_shows_on_every_page(self):
         self.assertIn('<button id="work" data-a="go" data-v="library"', HTML)
@@ -850,6 +898,10 @@ JOBS = [j(1, 2, "1", "failed", { error: "No links" }), j(2, 2, "1", "queued")];
 out.retried = dlView().list.map((x) => x.id);
 JOBS = [j(1, 3, "2", "done")]; out.allDone = dlPop();
 JOBS = []; out.empty = dlPop();
+JOBS = [j(10, 1, "1", "running", { percent: 12 }), j(11, 1, "2", "queued"), j(12, 1, "3", "queued"), j(13, 1, "4", "queued"), j(14, 1, "5", "queued"), j(15, 1, "6", "failed", { error: "No links" })];
+out.manyFolded = dlPop();
+dlFold.set(1, false);
+out.manyExpanded = dlPop();
 console.log(JSON.stringify(out));
 """
         out = node_js(stub + code + run)
@@ -876,6 +928,17 @@ console.log(JSON.stringify(out));
         self.assertIn('data-a="dlclear"', out["allDone"])
         self.assertIn("Nothing downloading.", out["empty"])
         self.assertNotIn('data-a="dlclear"', out["empty"])
+        # > 3 episodes in one show start collapsed with a status summary; tapping expands all rows
+        self.assertIn('class="dqg folded" data-g="1"', out["manyFolded"])
+        self.assertIn('data-a="dlfold" data-v="1" aria-expanded="false"', out["manyFolded"])
+        self.assertIn('<small class="bad">1 failed · 4 waiting</small>', out["manyFolded"])
+        self.assertEqual(out["manyFolded"].count('class="dqr'), 0)
+        self.assertIn('aria-expanded="true"', out["manyExpanded"])
+        self.assertIn("<small>5 episodes</small>", out["manyExpanded"])
+        self.assertEqual(out["manyExpanded"].count('class="dqr'), 5)
+        self.assertIn('data-a="dlcancelmany" data-v="11,12,13,14">Cancel 4 waiting</button>', out["manyExpanded"])
+        self.assertIn('data-a="dlcancelall">Cancel all</button>', out["manyFolded"])
+        self.assertNotIn('data-a="dlcancelall"', out["allDone"])
 
     def test_journal(self):
         # built on AniList activity when connected (what you watched anywhere), else this device
@@ -964,7 +1027,7 @@ console.log(JSON.stringify(out));
 
     def test_a_tour_setting_does_not_reload_the_dialog(self):
         """A switch or card updates in place; only a new page animates."""
-        self.assertIn('if ((m.t === "tour" || m.t === "aniup" || m.t === "rec") && !focus) morphHTML(dlg, body);', APP)
+        self.assertIn('if ((m.t === "tour" || m.t === "aniup" || m.t === "dlsetup" || m.t === "rec") && !focus) morphHTML(dlg, body);', APP)
         self.assertIn("tourback: () => { S.tour.step--; paintModal(true); }", APP)
         self.assertIn("if (T.step < tourBlocks().length - 1) { T.step++; return paintModal(true); }", APP)
 
@@ -975,8 +1038,8 @@ console.log(JSON.stringify(out));
         self.assertIn("noMpv = s.android || wifiPhone(s)", APP)
         self.assertIn('${noMpv ? "" : `<div class="group"><h3>Subtitle look</h3>', APP)
         self.assertIn('${s.android || wifiPhone(s) ? "" : srow("Mark them on the seek bar"', APP)
-        self.assertIn('return `<div class="group"><h3>Termux</h3>', APP[APP.index("if (s.android) {\n    const dlDesc"):])
-        self.assertIn('<div class="group"><h3>Downloads</h3>${srow("Download to", dlDesc', APP)  # TODO 250: the paired PC, else not yet
+        self.assertIn('return `<div class="group"><h3>Termux</h3>', APP[APP.index("if (s.android) {\n    if (s.dl_ready"):])
+        self.assertIn('<div class="group dlset"><h3>Downloads</h3>${srow("Download to", dlDesc', APP)  # TODO 249/250: this phone, or the paired PC
         self.assertIn('library: s.android && !s.files_ok ? g("Your files", filesAsk())', APP)
         self.assertIn('DirPick("settings") + (s.android || wifiPhone(s) ? "" : lengthRow(s))', APP)  # no mpv to measure with
         self.assertIn('data: s.android ? g("Updates", updateRows(s))', APP)  # updates in the app (Decision 88)
@@ -1014,6 +1077,14 @@ console.log(JSON.stringify(out));
     def test_tour_lists_what_it_found(self):
         self.assertIn('<div class="group"><h3>Found</h3>${tourFound(s, a, n, ok)}</div>', APP)
         self.assertIn('`mpv${s.mpv_version ? " " + s.mpv_version : ""} found`', APP)
+
+    def test_tour_summary_shows_a_running_tool_install(self):
+        """Page 4 says "you can keep going": the last page says Installing, not Not found."""
+        fn = APP[APP.index("function toolJobRow("):APP.index("function tourFound(")]
+        self.assertIn('j.state === "working" && (st === "wait" || st === "working")', fn)
+        self.assertIn('dotTxt("Installing…", "live")', fn)
+        self.assertIn('toolJobRow(s, "mpv", "Player") || row(', APP)
+        self.assertIn('toolJobRow(s, "ani-cli", "Online episodes") || row(', APP)
 
     def test_home_recommendations(self):
         self.assertIn('api("/api/recommendations")', APP)
@@ -1993,7 +2064,7 @@ class AniCliUpgradeNoticeUI(unittest.TestCase):
         self.assertIn('const same = dlg._html === body && m.t !== "entry";', paint)
         self.assertIn('el.querySelector(".dialog")._html = body;', paint)
         self.assertLess(paint.index("if (same)"), paint.index("dlg.innerHTML = body;"))
-        self.assertIn('else if ((m.t === "tour" || m.t === "aniup" || m.t === "rec") && !focus) morphHTML(dlg, body);', paint)  # Updating… changes in place
+        self.assertIn('else if ((m.t === "tour" || m.t === "aniup" || m.t === "dlsetup" || m.t === "rec") && !focus) morphHTML(dlg, body);', paint)  # Updating… changes in place
 
     def test_notice_surfaces_and_dialog_wired(self):
         self.assertIn('"aniup"', APP.split("const DL2 = new Set(", 1)[1].split(")", 1)[0])

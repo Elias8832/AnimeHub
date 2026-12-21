@@ -3,10 +3,13 @@ Termux runs each job with the local bash, and a fake ani-cli calls the
 hub's menu helper and player the way the real one does, so the whole trip
 is checked: the hub's scripts go in, ani-cli's files come back."""
 
+import json
+import os
 import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -14,6 +17,7 @@ from unittest import mock
 
 from tests import support  # noqa: F401
 from animehub import android, anicli, downloader, phoneplay, prepare, settings, streaming, system, update
+from animehub.config import config
 
 FAKE_ANICLI = r"""#!/bin/sh
 # fake ani-cli for the tests: the settings and menus the hub checks for
@@ -21,6 +25,51 @@ FAKE_ANICLI = r"""#!/bin/sh
 version_number="5.2.0"
 printf '%s\n' "$*" >"$TMPDIR/args-seen"
 env >"$TMPDIR/env-seen"
+dl=0; ep=1
+for a; do
+  case "$a" in
+    -d|--download) dl=1 ;;
+    -e) want_ep=1 ;;
+    *) if [ "$want_ep" = 1 ]; then ep="$a"; want_ep=0; fi ;;
+  esac
+done
+if [ "$dl" = 1 ]; then
+  printf '%s\n' "$ANI_CLI_DOWNLOAD_DIR" >"$TMPDIR/dl-dir"
+  mode=$(cat "$TMPDIR/dl-mode" 2>/dev/null)
+  case "$mode" in
+    fail)
+      printf '\033[1;31mEpisode not released!\033[0m\n' >&2
+      exit 1
+      ;;
+    ytfail)
+      printf 'ERROR: HTTP Error 403: Forbidden\n' >&2
+      exit 0
+      ;;
+    empty)
+      : >"$ANI_CLI_DOWNLOAD_DIR/Sousou no Frieren Episode $ep.mp4"
+      exit 0
+      ;;
+    ffmpeg)
+      printf 'frame= 100 fps=60 q=-1.0 size=   45056KiB time=00:01:58.42 bitrate=3117.1kbits/s speed=8.7x\r'
+      while [ ! -e "$TMPDIR/dl-go" ]; do sleep 0.05; done
+      printf 'video-bytes' >"$ANI_CLI_DOWNLOAD_DIR/Sousou no Frieren Episode $ep.mp4"
+      exit 0
+      ;;
+    hang)
+      sleep 60 &
+      printf '%s\n' "$!" >"$TMPDIR/dl-child"
+      printf '[download]  50.0%% of ~ 300.00MiB at 10.00MiB/s ETA 02:03\r'
+      printf 'partial' >"$ANI_CLI_DOWNLOAD_DIR/Sousou no Frieren Episode $ep.mp4.part"
+      wait
+      exit 0
+      ;;
+  esac
+  printf '[download]  50.0%% of ~ 300.00MiB at 10.00MiB/s ETA 02:03\r'
+  while [ ! -e "$TMPDIR/dl-go" ]; do sleep 0.05; done
+  printf '[download] 100.0%% of ~ 300.00MiB at 10.00MiB/s ETA 00:00\n'
+  printf 'video-bytes' >"$ANI_CLI_DOWNLOAD_DIR/Sousou no Frieren Episode $ep.mp4"
+  exit 0
+fi
 printf '1 Sousou no Frieren\n2 Sousou no Frieren Movie\n' | "$ANI_CLI_MENU" "Select anime: " >/dev/null \
   || { printf '\033[1;31mInvalid anime selection\033[0m\n' >&2; exit 1; }
 printf '1\n2\n3\n' | "$ANI_CLI_MENU" "Select episode: " >/dev/null
@@ -46,10 +95,18 @@ class FakeTermux:
         # Termux's own tools, not this machine's PATH (which may hold a real ani-cli)
         self.tools = self.root / "tools"
         self.tools.mkdir()
-        for tool in ("sh", "bash", "base64", "mktemp", "cat", "rm", "chmod", "mv", "env", "awk", "grep", "sed"):
+        for tool in ("sh", "bash", "base64", "mktemp", "cat", "rm", "chmod", "mv", "env", "awk", "grep", "sed", "sleep", "kill"):
             found = shutil.which(tool)
             if found:
                 (self.tools / tool).symlink_to(found)
+        for name in ("yt-dlp", "ffmpeg"):
+            p = self.bin / name
+            p.write_text("#!/bin/sh\nexit 0\n")
+            p.chmod(0o755)
+        for name, mark in (("termux-wake-lock", "wl-on"), ("termux-wake-unlock", "wl-off")):
+            p = self.bin / name
+            p.write_text(f'#!/bin/sh\nprintf 1 >>"$TMPDIR/{mark}"\n')
+            p.chmod(0o755)
         if anicli:
             p = self.bin / "ani-cli"
             p.write_text(FAKE_ANICLI)
@@ -317,8 +374,12 @@ class AndroidRules(Base):
             prepare.request("k", LINK, "1", "sub", None, {})
         timer.assert_not_called()
 
-    def test_no_downloads_yet(self):
-        self.assertIn("error", downloader.download_enqueue(1, ["1"]))
+    def test_downloads_need_file_access(self):
+        with mock.patch.object(android, "files_probe", return_value=False):
+            self.assertEqual(downloader.download_enqueue(1, ["1"]), {"error": downloader.NO_FILES, "dl_setup": "files"})
+
+    def test_android_folder_name_strips_fuse_forbidden_chars(self):
+        self.assertEqual(system.folder_name('Re:ZERO? "Part 1" '), "Re ZERO   Part 1")
 
     def test_get_ani_cli_points_to_termux(self):
         self.assertIn("Termux", anicli.fetch_anicli()["error"])
@@ -723,6 +784,196 @@ class Workflow(unittest.TestCase):
         # cargo test builds and runs them, cargo check would only compile.
         job = self.ci[self.ci.index("\n  linux:"):self.ci.index("\n  linux-oldest-python:")]
         self.assertIn("cargo test --manifest-path desktop/Cargo.toml", job)
+
+
+DL_LINK = {"media_id": 1, "query": "frieren", "title": "Sousou no Frieren", "idx": 1, "mode": "sub",
+           "episodes": ["1", "2"], "meta": {}}
+
+
+def _until(check, timeout=15):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        got = check()
+        if got:
+            return got
+        time.sleep(0.05)
+    return check()
+
+
+class PhoneDownloads(Base):
+    """TODO 249: a download runs as one long Termux job into the library
+    folder on the phone's storage, its log read as it grows."""
+
+    def setUp(self):
+        super().setUp()
+        android.dl_probe_reset()
+        self.addCleanup(android.dl_probe_reset)
+        d = tempfile.mkdtemp(prefix="phone-lib-")
+        self.addCleanup(shutil.rmtree, d, True)
+        self.lib = Path(d)
+        self.dest = self.lib / "Sousou no Frieren"
+        for target, attr, value in ((streaming, "stream_link_get", lambda mid: DL_LINK),
+                                    (downloader, "_dl_adopt", lambda *a: None),
+                                    (downloader, "CANCEL_GRACE", 0.05)):
+            p = mock.patch.object(target, attr, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def job(self):
+        return {"media_id": 1, "token": "1", "mode": "sub", "show": "Frieren", "dest": str(self.dest),
+                "status": "running", "percent": 0, "error": None}
+
+    def start(self, job):
+        t = threading.Thread(target=downloader._dl_run, args=(job,), daemon=True)
+        t.start()
+        self.addCleanup(t.join, 20)
+        return t
+
+    def test_progress_shows_while_it_runs_and_the_file_lands(self):
+        job = self.job()
+        t = self.start(job)
+        self.assertTrue(_until(lambda: job["percent"] == 50.0), job)
+        self.assertEqual((job.get("size"), job.get("eta")), ("300 MB", "02:03"))
+        self.assertEqual(job["status"], "running")
+        (self.termux.tmp / "dl-go").write_text("")
+        t.join(20)
+        self.assertEqual(job["status"], "done", job)
+        # ani-cli wrote straight into the library folder; the log and stop file went; wake lock released.
+        self.assertEqual((self.termux.tmp / "dl-dir").read_text().strip(), str(self.dest))
+        self.assertEqual(sorted(os.listdir(self.dest)), ["Sousou no Frieren Episode 1.mp4"])
+        self.assertTrue((self.termux.tmp / "wl-on").is_file())
+        self.assertTrue((self.termux.tmp / "wl-off").is_file())
+        self.assertTrue(any("-d" in job_ and "set -m" in job_ and "PYTHONUNBUFFERED=1" in job_ for job_ in self.termux.jobs))
+
+    def test_ffmpeg_fallback_reports_size_and_time_without_yt_dlp(self):
+        (self.termux.bin / "yt-dlp").unlink()
+        (self.termux.tmp / "dl-mode").write_text("ffmpeg")
+        job = self.job()
+        t = self.start(job)
+        self.assertTrue(_until(lambda: job.get("indeterminate") and job.get("size") == "44 MB"), job)
+        self.assertEqual(job.get("time"), "01:58")
+        (self.termux.tmp / "dl-go").write_text("")
+        t.join(20)
+        self.assertEqual(job["status"], "done", job)
+        self.assertNotIn("indeterminate", job)
+
+    def test_cancel_stops_ani_cli_and_what_it_started(self):
+        (self.termux.tmp / "dl-mode").write_text("hang")
+        job = self.job()
+        t = self.start(job)
+        self.assertTrue(_until(lambda: job["percent"] == 50.0 and job.get("proc")), job)
+        child = int(_until(lambda: (self.termux.tmp / "dl-child").is_file()
+                           and (self.termux.tmp / "dl-child").read_text().strip()))
+        job["cancel"] = True
+        downloader._dl_stop(job, job["proc"])
+        t.join(20)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(job["status"], "cancelled", job)
+
+        def gone():
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                return True
+            return Path(f"/proc/{child}/stat").is_file() and " Z " in Path(f"/proc/{child}/stat").read_text()
+        self.assertTrue(_until(gone, 5), "yt-dlp's stand-in outlived the cancel")
+        self.assertFalse(self.dest.exists(), os.listdir(self.dest) if self.dest.exists() else None)
+
+    def test_ani_clis_error_reaches_the_list(self):
+        (self.termux.tmp / "dl-mode").write_text("fail")
+        job = self.job()
+        self.start(job).join(20)
+        self.assertEqual(job["status"], "failed")
+        self.assertEqual(job["error"], "E1 isn't out yet.")
+        self.assertFalse(self.dest.exists())
+
+    def test_yt_dlp_error_never_says_couldnt_play(self):
+        (self.termux.tmp / "dl-mode").write_text("ytfail")
+        job = self.job()
+        self.start(job).join(20)
+        self.assertEqual(job["status"], "failed")
+        self.assertIn("HTTP Error 403", job["error"])
+        self.assertNotIn("Couldn't play", job["error"])
+
+    def test_zero_byte_file_is_rejected(self):
+        (self.termux.tmp / "dl-mode").write_text("empty")
+        job = self.job()
+        self.start(job).join(20)
+        self.assertEqual(job["status"], "failed")
+        self.assertIn("Couldn't download E1", job["error"])
+
+    def test_termux_without_storage_access_names_the_fix(self):
+        self.dest.mkdir()
+        self.dest.chmod(0o555)
+        self.addCleanup(self.dest.chmod, 0o755)
+        job = self.job()
+        self.start(job).join(20)
+        self.assertEqual(job["status"], "failed")
+        self.assertIn("termux-setup-storage", job["error"])
+
+    def test_no_download_tools_in_termux_names_python_yt_dlp(self):
+        (self.termux.bin / "yt-dlp").unlink()
+        (self.termux.bin / "ffmpeg").unlink()
+        job = self.job()
+        self.start(job).join(20)
+        self.assertEqual(job["status"], "failed")
+        self.assertIn("pkg install -y python-yt-dlp ffmpeg", job["error"])
+        self.assertFalse(self.dest.exists())
+
+    def test_live_dl_check_and_preflight_setup_codes(self):
+        with mock.patch.object(android, "files_probe", return_value=True), \
+             mock.patch.object(config, "LIBRARY", None):
+            self.assertEqual(downloader.download_enqueue(1, ["1"])["dl_setup"], "library")
+        with mock.patch.object(android, "files_probe", return_value=True), \
+             mock.patch.object(config, "LIBRARY", self.lib):
+            st = android.dl_check(dest=self.lib, force=True)
+            self.assertTrue((st["ytdlp"], st["ffmpeg"], st["storage"]) == (True, True, True))
+            self.assertTrue(android.dl_status()["ok"])
+            # Missing both tools → structured preflight error before queuing
+            (self.termux.bin / "yt-dlp").unlink()
+            (self.termux.bin / "ffmpeg").unlink()
+            android.dl_probe_reset()
+            r = downloader.download_enqueue(1, ["1"])
+            self.assertEqual(r["dl_setup"], "tools")
+            self.assertIn("python-yt-dlp", r["error"])
+
+    def test_dl_install_runs_pkg_python_yt_dlp_ffmpeg(self):
+        (self.termux.bin / "yt-dlp").unlink()
+        (self.termux.bin / "ffmpeg").unlink()
+        pkg = self.termux.bin / "pkg"
+        pkg.write_text(
+            f'#!/bin/sh\n'
+            f'printf "%s\\n" "$*" >>"{self.termux.tmp}/pkg-calls"\n'
+            f'if [ "$1" = "install" ]; then\n'
+            f'  printf "#!/bin/sh\\nexit 0\\n" >"{self.termux.bin}/yt-dlp" && chmod +x "{self.termux.bin}/yt-dlp"\n'
+            f'  printf "#!/bin/sh\\nexit 0\\n" >"{self.termux.bin}/ffmpeg" && chmod +x "{self.termux.bin}/ffmpeg"\n'
+            f'fi\n'
+            f'exit 0\n'
+        )
+        pkg.chmod(0o755)
+        with mock.patch.object(android, "files_probe", return_value=True), \
+             mock.patch.object(config, "LIBRARY", self.lib):
+            self.assertEqual(android.dl_install_start(), {"ok": True})
+            self.assertTrue(_until(lambda: android.dl_install_job()["state"] != "working", 10))
+            self.assertEqual(android.dl_install_job()["state"], "done", android.dl_install_job())
+            self.assertIn("python-yt-dlp ffmpeg", (self.termux.tmp / "pkg-calls").read_text())
+            self.assertTrue(android.dl_status()["ok"])
+
+    def test_a_job_left_by_a_closed_app_is_stopped_at_the_next_start(self):
+        (self.termux.tmp / "dl-mode").write_text("hang")
+        self.dest.mkdir()
+        run = android.TermuxDownload(["-d", "-e", "1", "frieren"], anicli.anicli_env(DL_LINK), self.dest)
+        self.assertTrue(_until(lambda: run.log.is_file() and run.log.stat().st_size > 0))
+        settings.set_setting(downloader.RUNNING_KEY, json.dumps(
+            {"media_id": 1, "token": "1", "show": "Frieren", "dest": str(self.dest), "had_file": False, "created": True}))
+        with mock.patch.object(downloader, "RECOVER_AGAIN", 3):
+            downloader.recover()
+            self.assertEqual(run.wait(15), 143)  # ani-cli got TERM
+            self.assertTrue(_until(lambda: not self.dest.exists(), 8),
+                            os.listdir(self.dest) if self.dest.exists() else None)
+        with downloader._dl_cv:
+            downloader._downloads[:] = [j for j in downloader._downloads if j.get("error") != downloader.CLOSED]
+
 
 if __name__ == "__main__":
     unittest.main()

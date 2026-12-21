@@ -841,11 +841,17 @@ function contCard({ s, t }, k) {
 }
 /* Airing shows with episodes out that you haven't seen, newest first: they sit
    first in Continue watching ("2 new"), so This week only counts down (TODO 236).
-   The show the hero features is left out. */
+   The show the hero features is left out. AniList calls a show FINISHED the
+   moment its last episode is out, so a finale that aired in the last 7 days
+   (its time from the schedule) is new too (TODO 323); after that the show is
+   an ordinary Continue watching tile. */
+const NEW_FINALE_MS = 7 * 864e5;
+const airWatched = (e) => inProg(e.status) && (e.airing === "RELEASING" || e.airing === "FINISHED"); // whose air times Home reads
 function newEps(skipId, now) {
   if (!aniMode()) return [];
-  return S.data.spine.entries.filter((e) => e.airing === "RELEASING" && inProg(e.status)).map((e) => airState(e, now))
-    .filter((x) => x.behind > 0 && !(skipId && [x.e.local_show_id, x.e.stream_show_id].some((id) => id && keyOfId(id) === keyOfId(skipId))))
+  return S.data.spine.entries.filter(airWatched).map((e) => airState(e, now))
+    .filter((x) => x.behind > 0 && (x.e.airing === "RELEASING" || (x.last?.t != null && now - x.last.t < NEW_FINALE_MS)))
+    .filter((x) => !(skipId && [x.e.local_show_id, x.e.stream_show_id].some((id) => id && keyOfId(id) === keyOfId(skipId))))
     .sort((a, b) => (b.last?.t ?? 0) - (a.last?.t ?? 0));
 }
 function newCard({ e, behind, prog }, k) {
@@ -978,7 +984,7 @@ function Home() {
     const out = newEps(up?.s.id, Date.now()), outIds = new Set(out.flatMap((x) => [x.e.local_show_id, x.e.stream_show_id].filter(Boolean).map(keyOfId)));
     const tiles = [...out.map(newCard), ...L.filter((x) => !outIds.has(showKey(x.s))).map((x, k) => contCard(x, out.length + k))];
     if (tiles.length) body += `<section class="hsec"><div class="sh"><h2>Continue watching</h2><span class="fill"></span>${arrows}</div><div class="strip hstrip">${tiles.join("")}</div></section>`;
-    if (airing.length && typeof loadSched === "function" && schedDue()) loadSched(); // air times of what's already out
+    if (aniMode() && d.spine.entries.some(airWatched) && typeof loadSched === "function" && schedDue()) loadSched(); // air times of what's already out (finales too, TODO 323)
     body += weekHTML(airing);
   }
   const recs = recsFor();
@@ -3029,11 +3035,13 @@ function paintSel() {
   const fe = S.view === "fr" ? frEntry() : null, pcDl = dlWhere() === "pc";
   const ok = !!(fe && (pcDl ? (fe.aired > 0 || fe.slots.some((x) => x.online)) : (S.data.stream_ready && fe.online.available)));
   const dl = ok ? eps.filter((x) => pcDl ? !dlJob(x.online?.id || `stream:${fe.id}:${x.number}`) : (x.online && !x.local && !dlJob(x.online.id))) : [];
+  const loc = (!S.settings?.phone || S.settings?.android) ? eps.filter((x) => (S.view === "fr" ? !!x.local : true)) : [];
   if (!bar) { bar = document.createElement("div"); bar.id = "selbar"; bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", "Selected episodes"); document.body.append(bar); }
   bar.innerHTML = `<b>${n} selected</b><button class="link-btn" data-a="selall">Select season</button><span class="fill"></span><i class="selbr"></i>
     <button class="btn" data-a="selmark" data-w="true" ${n ? "" : "disabled"}>${ico("check")}Mark watched</button>
     <button class="btn" data-a="selmark" data-w="false" ${n ? "" : "disabled"}>${ico("undo")}Mark unwatched</button>
     ${ok ? `<button class="btn" data-a="seldl" ${dl.length ? "" : "disabled"}>${ico("download")}${pcDl ? "Download on PC" : "Download"}${dl.length ? " " + dl.length : ""}</button>` : ""}
+    ${loc.length ? `<button class="btn danger" data-a="seldel">${ico("trash")}Delete ${loc.length}</button>` : ""}
     <button class="btn" data-a="selmode" aria-label="Stop selecting">${ico("close")}</button>`;
 }
 /* @detail:end */
@@ -3042,11 +3050,11 @@ function paintSel() {
    itself, and online episodes are just episodes. The only way a source
    ever surfaces is "Wrong episodes?", for the rare bad match. */
 const SLMODES = [["sub", "Sub"], ["dub", "Dub"]];
-/* Where downloads go (TODO 250; ready for phone downloads in TODO 249):
-   "pc" on a paired Android app, "phone" on an unpaired one, "local" on PC/web remote. */
-const dlWhere = () => (S.settings?.android ? (S.pcPaired ? "pc" : "phone") : "local");
+/* The Android app saves to itself (TODO 249); paired, Settings → Online episodes → Downloads can send it to the PC (Decision 115). */
+const dlWhere = () => (S.settings?.android ? (S.pcPaired && lsGet("dlWhere", null) === "pc" ? "pc" : "phone") : "local");
 const dlJobs = () => (dlWhere() === "pc" ? (S.pcDl || []) : S.dl);
 const dlJob = (id) => dlJobs().find((j) => `stream:${j.media_id}:${j.token}` === id && (j.status === "running" || j.status === "queued"));
+const dlFailed = (id) => { const all = dlJobs().filter((j) => `stream:${j.media_id}:${j.token}` === id); const last = all[all.length - 1]; return last?.status === "failed" ? last : null; };
 const epLoading = (id) => id === S.loadingEp || (!!S.data.now?.loading && S.data.now.episode_id === id);
 const dlBtn = (mid, eps, label) => `<button class="dl-btn" data-a="dlmany" data-v="${mid}" data-eps="${esc(JSON.stringify(eps))}">${ico("download")}${label}</button>`;
 
@@ -3265,17 +3273,24 @@ function slotTile(p, e, x, tgId, i = 0) {
   const pct = x.duration ? Math.min(100, (100 * x.position) / x.duration) : 0, part = resumable(x), done = slotDone(e, x);
   const pcDl = dlWhere() === "pc";
   const ok = playableSlot(e, x), loading = slotIds(x).some(epLoading);
-  const job = pcDl ? dlJob(x.online?.id || `stream:${e.id}:${x.number}`) : (x.online && !x.local && dlJob(x.online.id));
+  const dlKeyId = x.online?.id || `stream:${e.id}:${x.number}`;
+  const job = pcDl ? dlJob(dlKeyId) : (x.online && !x.local && dlJob(x.online.id));
+  const failJob = !job && (pcDl ? dlFailed(dlKeyId) : (x.online && !x.local && dlFailed(x.online.id)));
   const picking = S.sel?.show === frSelKey(), picked = picking && S.sel.ids.has(x.id);
-  const cls = ["ep", picking ? "pick" : "", picked ? "sel" : "", done && !part ? "watched" : "", x.id === tgId ? "resume" : "", art ? "" : "noart", loading ? "loading" : "", ok ? "" : "off", x.thumb && spoils(x) ? "spoil" : ""].filter(Boolean).join(" ");
+  const cls = ["ep", picking ? "pick" : "", picked ? "sel" : "", done && !part ? "watched" : "", x.id === tgId ? "resume" : "", art ? "" : "noart", loading ? "loading" : "", ok ? "" : "off", x.thumb && spoils(x) ? "spoil" : "", failJob ? "dlfail" : "", job?.indeterminate ? "dlind" : ""].filter(Boolean).join(" ");
   const files = x.local?.files || [], mins = minsOf(x.duration || x.length, e.duration), csub = x.custom_subs?.length || 0;
   const src = x.local ? `disk · ${fileLangs({ files })}` : ok ? `online · ${e.online.mode || S.settings?.stream?.mode || "sub"}` : "not available";
   const subTxt = csub ? ` · ${csub === 1 ? "custom sub" : csub + " custom subs"}` : "";
-  const meta = loading ? "loading…" : job ? (job.status === "running" ? `${pcDl ? "downloading on PC" : "downloading"} · ${Math.floor(job.percent)}%` : pcDl ? "waiting on PC" : "waiting to download")
+  const dlMeta = !job ? "" : job.status === "running"
+    ? (job.indeterminate ? `${pcDl ? "downloading on PC" : "downloading"} · ${job.size || job.time || "working…"}`
+      : job.percent > 0 ? `${pcDl ? "downloading on PC" : "downloading"} · ${Math.floor(job.percent)}%`
+      : pcDl ? "starting on PC…" : "starting…")
+    : pcDl ? "waiting on PC" : "waiting to download";
+  const meta = loading ? "loading…" : job ? dlMeta : failJob ? "download failed"
     : part ? `${fmtLeft(x.duration, x.position)} left · ${src}${subTxt}` : `${mins ? mins + " min · " : ""}${src}${subTxt}`;
   const movie = e.format === "MOVIE" && e.slots.length <= 1;
   return tileHTML({ cls, a: ok ? "playep" : "unavail", v: x.id, i, art, pos, num: movie ? "Movie" : "E" + String(x.number).padStart(2, "0"),
-    pct: part ? pct : 0, dlPct: job?.status === "running" ? job.percent : null, loading, watched: done && !part, picking, picked,
+    pct: part ? pct : 0, dlPct: job?.status === "running" ? (job.indeterminate ? 100 : job.percent) : null, loading, watched: done && !part, picking, picked,
     title: (!spoils(x) && x.title) || (movie ? e.label : "Episode " + x.number), meta, menu: `Episode ${x.number} menu` });
 }
 /* Files of the franchise's folders that are no entry ("Specials"): plain
@@ -3371,9 +3386,14 @@ function Fran() {
      (TODO 183): say so, and let a click look (the play click's VPN ask). */
   const held = (p.vpn_held || []).includes(e.id) && !resolving;
   const busy = S.checkBusy === e.id;
+  /* The last load of the list failed (TODO 323): say so instead of just missing the episode. */
+  const failed = !held && !resolving && (p.list_failed || []).find((x) => x.id === e.id);
   const heldTile = held ? `<div class="ep held" tabindex="0" data-a="frcheck" role="button">
     <div class="epa"><span class="heldin">${busy ? '<i class="spin"></i>' : SHIELD_OFF}<b>${busy ? "Loading…" : "More episodes are out"}</b><small>${busy ? "" : "Load them now"}</small></span></div>
-    <div class="et"><b>Not loaded — no VPN is on</b><small>they load once a VPN is on</small></div></div>` : "";
+    <div class="et"><b>Not loaded — no VPN is on</b><small>they load once a VPN is on</small></div></div>`
+    : failed ? `<div class="ep held" tabindex="0" data-a="frcheck" role="button">
+    <div class="epa"><span class="heldin">${busy ? '<i class="spin"></i>' : ico("refresh")}<b>${busy ? "Loading…" : "More episodes are out"}</b><small>${busy ? "" : "Try again"}</small></span></div>
+    <div class="et"><b>Couldn't load them</b><small>${esc(failed.error)}</small></div></div>` : "";
   const aniS = aniState();
   const aniNote = aniS.broken ? `<p class="sub eps-note">${esc(aniS.old ? `ani-cli${aniS.st.version ? " " + aniS.st.version : ""} is too old for online episodes.` : "ani-cli needs an update for online episodes.")}${aniS.remote ? " Update it on the PC." : ' <button class="link-btn fix" data-a="aniopen">Update ani-cli ›</button>'}</p>` : "";
   const note = e.slots.length ? (aniNote && e.slots.some((x) => !x.local) ? aniNote
@@ -3560,6 +3580,7 @@ function frMore(x0, y0, targetEl = null) {
     e.slots.some((x) => playableSlot(e, x)) ? cmRow("selmode", "", "checkc", picking ? "Stop selecting" : "Select episodes", "S") : "",
     !S.settings?.phone && e.slots.length ? cmRow("subsea", String(e.id), "cc", "Custom subtitles", "", subN ? `<span class="v">${subN}</span>` : "") : "",
     folders.length ? cmRow("folder", folders[0].show_id, "folder", "Open the folder", "F") : "",
+    (!S.settings?.phone || S.settings?.android) && localN ? cmRow("delsea", String(e.id), "trash", localN === 1 ? "Delete local file" : `Delete ${localN} local files`, "", "", 'data-warn="1"') : "",
   ].filter(Boolean);
   const fix = [
     ...folders.map((l) => cmRow("pinopen", "", "tv", `Wrong season? <small>${esc(l.season_label)}</small>`, "", "", `data-s="${esc(l.show_id)}" data-k="${esc(l.season)}" data-l="${esc(l.folder + " · " + l.season_label)}"`)),
@@ -3766,7 +3787,7 @@ function cmOther(id) {
   const to = pw === "phone" ? "pc" : "phone";
   return cmRow("playon", id, to === "pc" ? "tv" : "phone", to === "pc" ? "Play on the PC" : "Play on this phone", "", "", `data-where="${to}"`);
 }
-function cmItems({ id, ep, files, verId, online, onlineId, dlId, mode, other, local, dl, fix, playable = true, watched = ep.watched, csubs = ep.custom_subs || [] }) {
+function cmItems({ id, ep, files, verId, online, onlineId, dlId, mode, other, local, dl, dlAlt, fix, playable = true, watched = ep.watched, csubs = ep.custom_subs || [] }) {
   const vpn = S.data?.vpn, vpnTag = !vpn?.known ? "" : vpn.active ? '<span class="v ok">vpn ✓</span>' : '<span class="v warn">no vpn</span>';
   const res = resumable(ep), rows = [], pcDl = dlWhere() === "pc";
   if (playable) rows.push(cmRow("playep", id, "play", res ? `Resume at ${fmtTime(ep.position)}` : "Play", "↵"));
@@ -3786,6 +3807,9 @@ function cmItems({ id, ep, files, verId, online, onlineId, dlId, mode, other, lo
     if (csubs.length) end.push(cmRow("subrmep", id, "trash", csubs.length === 1 ? "Remove custom subtitle" : `Remove custom subtitles (${csubs.length})`, "", "", 'data-warn="1"'));
   }
   if (dl) end.push(cmRow("dlep", dlId || onlineId, "download", pcDl ? "Download on PC" : "Download", "D", pcDl ? "" : vpnTag));
+  /* A paired Android app: the other place too, as Play does (TODO 249, Decision 115). */
+  if (dlAlt) end.push(cmRow("dlep", dlId || onlineId, "download", pcDl ? "Download to this phone" : "Download on PC", "", pcDl ? vpnTag : "", `data-where="${pcDl ? "phone" : "pc"}"`));
+  if (local && (!S.settings?.phone || S.settings?.android)) end.push(cmRow("delep", verId || id, "trash", files.length > 1 ? `Delete ${files.length} files` : "Delete file", "", "", 'data-warn="1"'));
   if (fix) end.push(cmRow("srcfix", "", "search", local ? "Wrong online episodes?" : "Wrong episode?"));
   return [rows, mid, end].filter((g) => g.length).map((g) => g.join("")).join('<div class="sep"></div>');
 }
@@ -3810,7 +3834,8 @@ function frCm(id, x0, y0, targetEl = null) {
   /* The PC downloads only what is out: the same episodes as the page's Download on PC (M21). */
   const pcOk = e.slots.some((s) => s.online) ? !!x.online : x.number <= (e.aired || 0);
   const rows = cmItems({ id: x.id, ep: x, files, verId: x.local?.id, online, onlineId: x.online?.id, dlId, mode, other, local: !!x.local, playable: playableSlot(e, x),
-    watched: slotDone(e, x), dl: pcDl ? pcOk && !dlJob(dlId) : (online && !x.local && !dlJob(x.online.id)), fix: !!S.data.stream_ready && !!x.online });
+    watched: slotDone(e, x), dl: pcDl ? pcOk && !dlJob(dlId) : (online && !x.local && !dlJob(x.online.id)),
+    dlAlt: !!(S.settings?.android && S.pcPaired) && (pcDl ? !!(online && !x.local) : pcOk), fix: !!S.data.stream_ready && !!x.online });
   m.innerHTML = cmWrap(head, rows);
   cmShow(m, x0, y0, targetEl, cmAccent(e.color || p?.color || ""));
   return true;
@@ -5927,16 +5952,53 @@ async function remoteSet(body) {
   render(true);
 }
 const QLABEL = { best: "Best available", worst: "Smallest" };
+function dlSetupRows(s, compact = false) {
+  const r = s.dl_ready || {}, j = r.install_job || {}, busy = j.state === "working";
+  const cmd = (t) => `<div class="tcmd"><code>${esc(t)}</code><button class="btn sm" data-a="copy" data-v="${esc(t)}">Copy</button></div>`;
+  if (compact && r.ok) {
+    const tools = r.ytdlp && r.ffmpeg ? "yt-dlp + ffmpeg in Termux" : r.ytdlp ? "yt-dlp in Termux" : "ffmpeg in Termux";
+    return srow("Phone downloads", `Ready (${tools}). Saves into your library folder.`, pkdo(`<button class="btn" data-a="dlrecheck"${S.dlCheckBusy ? " disabled" : ""}>${S.dlCheckBusy ? "Checking…" : "Check again"}</button>${dotTxt("Ready", "ok")}`));
+  }
+  const rows = [];
+  if (!compact || !r.files_ok) rows.push(srow("Android file access", r.files_ok ? "Allowed." : "Needed so Anime Hub can save and play episodes in your library folder.", pkdo(r.files_ok ? dotTxt("Allowed", "ok") : '<button class="btn pri" data-a="askfiles">Allow file access</button>')));
+  if (!compact || !r.library_ok) rows.push(srow("Library folder", r.library_ok ? esc(s.library_root || "Chosen.") : "Choose where downloaded episodes are saved.", pkdo(r.library_ok ? dotTxt("Set", "ok") : '<button class="btn pri" data-a="dlsetlib">Choose folder</button>')));
+  if (!r.checked) {
+    rows.push(srow("Termux downloads", S.dlCheckBusy ? "Checking Termux…" : "Check yt-dlp, ffmpeg and storage access in Termux.", pkdo(`<button class="btn" data-a="dlrecheck"${S.dlCheckBusy ? " disabled" : ""}>${S.dlCheckBusy ? "Checking…" : "Check now"}</button>`)));
+  } else if (r.problem) {
+    rows.push(srow("Termux", esc(r.problem), pkdo(`<button class="btn" data-a="dlrecheck"${S.dlCheckBusy ? " disabled" : ""}>${S.dlCheckBusy ? "Checking…" : "Check again"}</button>`)));
+  } else {
+    const haveTools = r.ytdlp && r.ffmpeg;
+    if (!compact || !r.tools_ok) {
+      const desc = haveTools ? "yt-dlp and ffmpeg installed." : r.tools_ok ? `${r.ytdlp ? "yt-dlp" : "ffmpeg"} installed; installing both is best for all streams.` : "Needs yt-dlp and ffmpeg in Termux.";
+      const ctl = haveTools ? dotTxt("Ready", "ok") : `<button class="btn${r.tools_ok ? "" : " pri"}" data-a="dlinstall"${busy ? " disabled" : ""}>${busy ? "Installing…" : "Install in Termux"}</button>`;
+      rows.push(srow("yt-dlp & ffmpeg", desc, pkdo(ctl))
+        + (j.state === "failed" && j.error ? `<p class="note">${swarn("Install failed.")} ${esc(j.error)}</p>` : "")
+        + (!haveTools ? cmd(TERMUX_DL_TOOLS) : ""));
+    }
+    if (!compact || !r.storage) {
+      rows.push(srow("Termux storage access", r.storage ? "Termux can write to your library folder." : "Run this once in Termux and allow Android's prompt:", pkdo(r.storage ? dotTxt("Ready", "ok") : `<button class="btn" data-a="dlrecheck"${S.dlCheckBusy ? " disabled" : ""}>${S.dlCheckBusy ? "Checking…" : "Check again"}</button>`))
+        + (!r.storage ? cmd(TERMUX_DL_STORAGE) : ""));
+    }
+  }
+  return rows.join("");
+}
+function dlCheckSoon() {
+  if (!S.settings?.android || S.dlCheckBusy || S.dlCheckedOnce) return;
+  S.dlCheckedOnce = true;
+  A.dlrecheck(true);
+}
 function streamGroup(s) {
   const st = s.stream || {}, off = !s.tools?.["ani-cli"], a = aniState(s);
   if (s.android) {
-    const dlDesc = S.pcPaired
-      ? `Queued on ${esc(S.peer?.pc || "your paired PC")} (uses its library folder, quality and VPN). Phone downloads aren't in the app yet.`
-      : "Phone downloads aren't in the app yet. Pair with a PC in PC sync to download there.";
+    if (s.dl_ready && !s.dl_ready.checked) setTimeout(dlCheckSoon, 0);
+    const dlPc = dlWhere() === "pc", r = s.dl_ready || {};
+    const dlDesc = dlPc ? `Queued on ${esc(S.peer?.pc || "your paired PC")}, in its library folder.` : "Saves into your library folder on this phone for offline playback.";
+    const dlTo = S.pcPaired ? pick("Download to", "dlwhere", null, [["phone", "This phone"], ["pc", "The PC"]], dlPc ? "pc" : "phone") : dotTxt(r.ok ? "This phone" : "Needs setup", r.ok ? "ok" : "warn");
     return `<div class="group"><h3>Termux</h3><p class="sub">Anime Hub finds online episodes with ani-cli, which runs in the Termux app.</p>${termuxBox(s)}</div>
     <div class="group ${termuxReady(s) ? "" : "off"}"><h3>Online episodes</h3><p class="sub">Sub or dub is in Subtitles, the VPN warning in Privacy &amp; VPN.</p>
-    ${srow("Quality", "For watching.", pick("Quality", "spref", "stream_quality", (st.qualities || []).map((q) => [q, QLABEL[q] || q + "p"]), st.quality, { off: !termuxReady(s) }))}</div>
-    <div class="group"><h3>Downloads</h3>${srow("Download to", dlDesc, pkdo(dotTxt(S.pcPaired ? "The PC" : "Not paired", S.pcPaired ? "ok" : "")))}</div>`;
+    ${srow("Quality", "For watching and downloading.", pick("Quality", "spref", "stream_quality", (st.qualities || []).map((q) => [q, QLABEL[q] || q + "p"]), st.quality, { off: !termuxReady(s) }))}</div>
+    <div class="group dlset"><h3>Downloads</h3>${srow("Download to", dlDesc, pkdo(dlTo))}${dlPc ? "" : dlSetupRows(s, true)}
+    <div id="dlset-box" class="dlset-box">${dlEmbeddedHTML()}</div></div>`;
   }
   const bad = !off && st.check?.ok === false; // anicli_check: this ani-cli lacks a setting/menu the bridge uses
   const aniDesc = off
@@ -6091,6 +6153,7 @@ async function dirSet(path) {
   if (!S.dir) return;
   if (!r.ok) { S.dir.confirm = false; S.dir.err = r.error || "Could not use this folder."; paintDir(); return; }
   S.dir = null;
+  S.dlCheckedOnce = false;
   toast("Library folder set — scanning…");
   await loadSettings();
   await refreshAndWatch();
@@ -6175,6 +6238,7 @@ async function loadSettings() {
     if (nowSig !== wasSig && (S.view === "home" || S.view === "fr" || S.view === "settings")) render(true);
     if (S.settings?.android && S.pcPaired === undefined) pcPoll();
   }
+  if (S.settings?.tools_install?.job?.state === "working" && !S.toolsPolling) ensureToolsPoll();
   return S.settings;
 }
 
@@ -6339,6 +6403,17 @@ const alSearchable = () => aniMode() || !!S.data?.stream_ready;
 const dlKey = (j) => `${j.media_id}:${j.token}`;
 const dlLive = (j) => j.status === "running" || j.status === "queued";
 const dlGone = new Set(); // cancelled here: hidden before the hub says so
+const dlFold = new Map(); // media_id -> explicit collapsed state (TODO 249)
+const dlIsFolded = (m, js) => js.length > 1 && (dlFold.has(m) ? dlFold.get(m) : js.length > 3);
+function dlGroupMeta(js, folded) {
+  if (!folded) return `${js.length} episodes`;
+  const f = js.filter((j) => j.status === "failed").length, q = js.filter((j) => j.status === "queued").length, d = js.filter((j) => j.status === "done").length;
+  const parts = [];
+  if (f) parts.push(`${f} failed`);
+  if (q) parts.push(`${q} waiting`);
+  if (d) parts.push(`${d} done`);
+  return parts.join(" · ") || `${js.length} episodes`;
+}
 let dlHold = 0, dlHoldT = 0; // while a row slides off, polls only patch numbers
 function dlView() {
   const jobs = dlJobs(), one = new Map();
@@ -6358,7 +6433,11 @@ function dlShow(mid) {
 const dlEp = (j, movie) => (movie ? "Movie" : `Episode ${j.token}`);
 /* The numbers of the running one, for the @D…@ marks. */
 function dlNums(lead) {
-  const run = lead?.status === "running", p = run ? Math.max(0, Math.min(100, lead.percent || 0)) : 0;
+  const run = lead?.status === "running";
+  if (run && lead.indeterminate) {
+    return { w: 100, n: null, m: [lead.size, lead.time].filter(Boolean).join(" · ") || "Downloading", ind: true };
+  }
+  const p = run ? Math.max(0, Math.min(100, lead.percent || 0)) : 0;
   return { w: p, n: Math.floor(p), m: run ? [lead.size, lead.eta ? lead.eta + " left" : null].filter(Boolean).join(" · ") || "Starting" : "Starting" };
 }
 function dlRow(j, movie) {
@@ -6370,23 +6449,31 @@ function dlRow(j, movie) {
 }
 function dlPop() {
   const pc = dlWhere() === "pc", { list, lead } = dlView();
-  const fin = list.some((j) => !dlLive(j)), d = lead && dlShow(lead.media_id);
+  const fin = list.some((j) => !dlLive(j)), liveN = list.filter(dlLive).length, d = lead && dlShow(lead.media_id);
   const acc = d && accentGet() === "follow" ? hexAccent(d.color) : null;
-  let h = lead ? `<div class="dqh" data-k="${esc(dlKey(lead))}"${d.art ? ` style="--art:${esc(cssUrl(d.art))}"` : ""}><span class="dqp"${d.poster || d.art ? ` style="background-image:${esc(cssUrl(d.poster || d.art))}"` : ""}></span>
+  const ind = !!(lead?.status === "running" && lead.indeterminate);
+  let h = lead ? `<div class="dqh${ind ? " ind" : ""}" data-k="${esc(dlKey(lead))}"${d.art ? ` style="--art:${esc(cssUrl(d.art))}"` : ""}><span class="dqp"${d.poster || d.art ? ` style="background-image:${esc(cssUrl(d.poster || d.art))}"` : ""}></span>
       <div class="dqi"><span class="dqc">${pc ? "On the PC" : "Now"} · ${dlEp(lead, d.movie)}</span><h3${(lead.show || "").length > 26 ? ' class="long"' : ""}>${esc(lead.show || "")}</h3><div class="dqb"><i style="width:@DW@%"></i></div>
-      <div class="dqm"><span class="dqmt">@DM@</span><button class="dqa" data-a="dlcancel" data-v="${lead.id}">Cancel</button></div></div><b class="dqpc" aria-hidden="true">@DN@<small>%</small></b></div>`
+      <div class="dqm"><span class="dqmt">@DM@</span><button class="dqa" data-a="dlcancel" data-v="${lead.id}">Cancel</button></div></div>${ind ? "" : `<b class="dqpc" aria-hidden="true">@DN@<small>%</small></b>`}</div>`
     : `<div class="dqhd"><h2>Downloads</h2>${pc ? "<span>on the PC</span>" : ""}</div>`;
   const rest = list.filter((j) => j !== lead), mids = [];
   for (const j of rest) if (!mids.includes(j.media_id)) mids.push(j.media_id);
   /* Shows still downloading first, in queue order; then the newest finished. */
   const ids = (m) => rest.filter((j) => j.media_id === m).map((j) => j.id), live = (m) => rest.some((j) => j.media_id === m && dlLive(j));
   mids.sort((a, b) => live(b) - live(a) || (live(a) ? Math.min(...ids(a)) - Math.min(...ids(b)) : Math.max(...ids(b)) - Math.max(...ids(a))));
+  for (const k of [...dlFold.keys()]) if (!list.some((j) => j.media_id === k)) dlFold.delete(k);
   if (rest.length) h += `<div class="dqs">${mids.map((m) => {
     const js = rest.filter((j) => j.media_id === m).sort((a, b) => parseFloat(a.token) - parseFloat(b.token)), sd = dlShow(m);
-    return `<div class="dqg" data-g="${m}"><div class="dqgh"><span class="dqth"${sd.art ? ` style="background-image:${esc(cssUrl(sd.art))}"` : ""}></span><b>${esc(js[0].show || "")}</b>${js.length > 1 ? `<small>${js.length} episodes</small>` : ""}</div>${js.map((j) => dlRow(j, sd.movie)).join("")}</div>`;
+    const multi = js.length > 1, folded = dlIsFolded(m, js), hasFail = js.some((j) => j.status === "failed");
+    const qIds = js.filter((j) => j.status === "queued").map((j) => j.id);
+    const head = multi
+      ? `<button type="button" class="dqgh dqg-btn" data-a="dlfold" data-v="${m}" aria-expanded="${!folded}"><span class="dqth"${sd.art ? ` style="background-image:${esc(cssUrl(sd.art))}"` : ""}></span><b>${esc(js[0].show || "")}</b><small${hasFail && folded ? ' class="bad"' : ""}>${dlGroupMeta(js, folded)}</small>${ico("chevr", "dqchv")}</button>`
+      : `<div class="dqgh"><span class="dqth"${sd.art ? ` style="background-image:${esc(cssUrl(sd.art))}"` : ""}></span><b>${esc(js[0].show || "")}</b></div>`;
+    const bulk = !folded && qIds.length >= 2 ? `<div class="dqg-act"><button type="button" class="dqa bad" data-a="dlcancelmany" data-v="${qIds.join(",")}">Cancel ${qIds.length} waiting</button></div>` : "";
+    return `<div class="dqg${folded ? " folded" : ""}" data-g="${m}">${head}${bulk}${folded ? "" : js.map((j) => dlRow(j, sd.movie)).join("")}</div>`;
   }).join("")}</div>`;
   else if (!lead) h += `<p class="dqempty">${pc || S.data?.stream_ready ? `Nothing downloading.${mq("(pointer:coarse)") ? "" : `<small>Press <kbd class="kb">D</kbd> on a show page.</small>`}` : "Install ani-cli to download episodes."}</p>`;
-  if (fin) h += `<div class="dqf"><button class="dqa" data-a="dlclear">Clear finished</button></div>`;
+  if (liveN >= 2 || fin) h += `<div class="dqf">${liveN >= 2 ? `<button class="dqa bad" data-a="dlcancelall">Cancel all</button>` : ""}${fin ? `<button class="dqa" data-a="dlclear">Clear finished</button>` : ""}</div>`;
   return `<div class="pop dq${lead ? "" : " nolead"}"${acc ? ` style="--acc:${acc}"` : ""}>${h}</div>`;
 }
 /* What changed since the last paint, so the next full paint can animate
@@ -6427,6 +6514,174 @@ function dlOut(el) {
   dlHold = Math.max(dlHold, Date.now() + 400);
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("gone")));
   return 380;
+}
+/* Phones hide the bottom status line (TODO 249): announce finished/failed
+   downloads with a toast, show a compact pill in the top bar, and open
+   Decision 116's queue as a bottom sheet or inside Settings → Downloads. */
+const dlTold = new Set();
+let dlBaseline = false;
+function dlTell(prev, next) {
+  if (!isPhone()) return;
+  const jobs = next || [];
+  if (!dlBaseline) {
+    dlBaseline = true;
+    if (!S.dlAsked) { for (const j of jobs) if (j.status === "done" || j.status === "failed") dlTold.add(j.id); return; }
+  }
+  const was = new Map((prev || []).map((j) => [j.id, j.status]));
+  for (const j of jobs) {
+    const ended = j.status === "done" || j.status === "failed";
+    if (!ended || dlTold.has(j.id)) continue;
+    const st = was.get(j.id);
+    if (st !== "running" && st !== "queued" && !(st == null && S.dlAsked)) continue;
+    dlTold.add(j.id);
+    const ep = /^\d+$/.test(j.token) ? "E" + String(j.token).padStart(2, "0") : "E" + j.token;
+    if (j.status === "done") toast(`${j.show} · ${ep} downloaded`, "ok", "Saved on this phone");
+    else { toast(`${j.show} · ${ep} didn't download`, "err", j.error || "Tap the download pill at the top to retry."); clearTimeout(toast.h); toast.h = setTimeout(() => $("#toast").classList.remove("on"), 9000); }
+  }
+}
+function dlFill(tpl, dn) {
+  return tpl.replaceAll("@DW@", dn.w).replaceAll("@DN@", dn.n ?? "").replaceAll("@DM@", esc(dn.m));
+}
+let dlLastSheetTpl = "", dlLastEmbedTpl = "";
+function dlEmbeddedHTML(dv = dlView(), dn = dlNums(dv.lead)) {
+  dlLastEmbedTpl = dlPop().replace('<div class="pop dq', '<div class="dq dqembed');
+  return dlFill(dlLastEmbedTpl, dn);
+}
+function DlDlg() {
+  const dv = dlView(), dn = dlNums(dv.lead);
+  dlLastSheetTpl = dlPop().replace('<div class="pop dq', '<div class="dq dqsheet');
+  return dlFill(dlLastSheetTpl, dn);
+}
+function DlSetupDlg() {
+  const s = S.settings || {}, r = s.dl_ready || {}, m = S.modal || {};
+  const ready = !!r.ok;
+  const sub = ready ? "Everything is ready to save episodes to this phone." : "One-time setup to download episodes into your library folder.";
+  const btns = ready
+    ? escBtn("close", "Close") + (m.retry ? `<button class="btn pri" data-a="dlsetupgo">Download now${kb("↵")}</button>` : `<button class="btn pri" data-a="close">Done${kb("↵")}</button>`)
+    : escBtn("close", "Close") + `<button class="btn pri" data-a="dlrecheck"${S.dlCheckBusy ? " disabled" : ""}>${S.dlCheckBusy ? "Checking…" : "Check again"}</button>`;
+  return dlHead("Download to this phone", sub)
+    + dlBody(`${m.err && !ready ? `<div class="msg" style="margin:0 0 12px">${esc(m.err)}</div>` : ""}${dlSetupRows(s, false)}`, "anib")
+    + dlFoot("", btns);
+}
+function openDlSetup(opts = {}) {
+  openModal({ t: "dlsetup", ...opts });
+  if (S.settings?.android) A.dlrecheck(true);
+}
+function fmtBytes(b) {
+  if (!b || b < 0) return "";
+  if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(1)} GB`;
+  if (b >= 1024 ** 2) return `${Math.round(b / 1024 ** 2)} MB`;
+  if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+  return `${b} B`;
+}
+function delRange(nums) {
+  const xs = [...new Set(nums.filter((n) => typeof n === "number" && Number.isFinite(n)))].sort((a, b) => a - b);
+  if (!xs.length) return "";
+  if (xs.length === 1) return `Episode ${xs[0]}`;
+  const runs = [];
+  for (const n of xs) {
+    const last = runs[runs.length - 1];
+    if (last && n === last[1] + 1) last[1] = n; else runs.push([n, n]);
+  }
+  if (runs.length <= 2) return `Episodes ${runs.map(([a, b]) => (a === b ? a : `${a}–${b}`)).join(", ")}`;
+  return `${xs.length} episodes`;
+}
+function delMetricHTML(m) {
+  const n = (m.ids || []).length, where = S.settings?.android ? "this phone" : "disk";
+  if (m.info) {
+    const sz = fmtBytes(m.info.bytes), [num, unit] = sz ? sz.split(" ") : ["", ""];
+    const fn = m.info.files || n, sn = m.info.subs || 0;
+    const files = `${fn} video file${fn === 1 ? "" : "s"}${sn ? ` · ${sn} subtitle${sn === 1 ? "" : "s"}` : ""}`;
+    return `${num ? `<b class="delb">${esc(num)}${unit ? `<small>${esc(unit)}</small>` : ""}</b>` : ""}<div class="delc"><span>${num ? `Freed on ${where}` : `Removing from ${where}`}</span><small>${files}</small></div>`;
+  }
+  return `<div class="delc left"><span>Removing from ${where}</span><small>${n} episode${n === 1 ? "" : "s"}</small></div>`;
+}
+function DelEpDlg() {
+  const m = S.modal || {}, n = (m.ids || []).length;
+  const where = S.settings?.android ? "from this phone" : "from disk";
+  const head = dlHead(esc(m.title || (n === 1 ? "Delete episode" : `Delete ${n} episodes`)), esc(m.sub || ""), m.art || null, `<span class="dlcap">Remove ${where}</span>`, "var(--bad)");
+  const body = `<div class="delm" id="delm">${delMetricHTML(m)}</div>
+    <ul class="delk"><li><i class="deli ok">${ico("check")}</i><span>Watched progress stays</span></li></ul>`;
+  const btn = `<button class="btn danger" data-a="delepgo"${m.busy ? " disabled" : ""}>${m.busy ? '<i class="spin"></i><span>Deleting…</span>' : `${ico("trash")}<span>${n === 1 ? "Delete file" : `Delete ${n} files`}</span>`}${kb("↵")}</button>`;
+  return head + dlBody(body, "delbody") + dlFoot("", escBtn("close", "Cancel") + btn);
+}
+function openDelEp(ids, opts = {}, after) {
+  if (!ids.length) return;
+  const m = { t: "delep", ids, ...(typeof opts === "string" ? { title: opts } : opts), after };
+  openModal(m);
+  api("/api/delete-files", { episode_ids: ids, dry_run: true }).then((r) => {
+    if (!r?.ok || S.modal !== m) return;
+    m.info = r;
+    const el = $("#delm");
+    if (el) el.innerHTML = delMetricHTML(m);
+  }).catch(() => {});
+}
+const DL_RING_C = 72.26; // 2 * pi * 11.5
+function paintDlChip(dv = dlView(), dn = dlNums(dv.lead)) {
+  const chip = $("#dlchip");
+  if (!chip) return;
+  const list = dv.list, show = isPhone() && list.length > 0;
+  chip.hidden = !show;
+  document.body.classList.toggle("dlchip-on", show);
+  if (!show) return;
+  const live = list.filter(dlLive), fail = list.filter((j) => j.status === "failed"), done = list.filter((j) => j.status === "done");
+  const starting = dv.lead && (dn.ind || dv.lead.status !== "running" || !dv.lead.percent);
+  const mode = dv.lead ? (starting ? "ind" : "live") : fail.length ? "fail" : "done";
+  const label = dv.lead
+    ? (dn.ind ? `Downloading (${dv.lead.size || "working"})` : `Downloading (${live.length}, ${dn.n}%)`)
+    : fail.length ? `${fail.length} download${fail.length === 1 ? "" : "s"} failed`
+    : `${done.length} download${done.length === 1 ? "" : "s"} done`;
+  const off = mode === "live" ? (DL_RING_C * (1 - dn.w / 100)).toFixed(2)
+    : mode === "ind" ? (DL_RING_C * 0.72).toFixed(2) : "0";
+  chip.className = `dlchip ${mode}`;
+  chip.setAttribute("aria-label", label);
+  if (chip.dataset.mode !== mode) {
+    chip.dataset.mode = mode;
+    chip.innerHTML = `<svg class="dlring" viewBox="0 0 28 28" aria-hidden="true"><circle class="trk" cx="14" cy="14" r="11.5"/><circle class="arc" cx="14" cy="14" r="11.5" stroke-dasharray="${DL_RING_C}" stroke-dashoffset="${off}"/></svg>${ico(mode === "done" ? "check" : "download", "dlic")}`;
+  } else {
+    const arc = chip.querySelector(".arc");
+    if (arc && mode === "live") arc.setAttribute("stroke-dashoffset", off);
+  }
+}
+function patchDlViews(dv = dlView(), dn = dlNums(dv.lead)) {
+  const raw = dlPop();
+  for (const [sel, cls, seed] of [["#dlset-box", "dqembed", dlLastEmbedTpl], ["#modal .overlay[data-t=dl] .dqsheet", "dqsheet", dlLastSheetTpl]]) {
+    const host = $(sel);
+    if (!host) continue;
+    const box = host.matches(".dq") ? host.parentElement : host;
+    if (box._dlTpl === undefined && seed) box._dlTpl = seed;
+    const tpl = raw.replace('<div class="pop dq', `<div class="dq ${cls}`);
+    if (box._dlTpl === tpl) {
+      for (const i of box.querySelectorAll(".dqb i")) i.style.width = dn.w + "%";
+      const big = box.querySelector(".dqpc"), mt = box.querySelector(".dqmt");
+      if (big && dn.n != null) big.firstChild.textContent = dn.n;
+      if (mt) mt.textContent = dn.m;
+    } else if (Date.now() >= dlHold && !pull?.live) {
+      const sc = box.querySelector(".dqs")?.scrollTop || 0;
+      const tmp = document.createElement("div");
+      tmp.innerHTML = dlFill(tpl, dn);
+      const next = tmp.firstElementChild;
+      const curDq = host.matches(".dq") ? host : box.querySelector(".dq");
+      const curH = curDq?.querySelector(":scope > .dqh, :scope > .dqhd"), nextH = next?.querySelector(":scope > .dqh, :scope > .dqhd");
+      const curS = curDq?.querySelector(":scope > .dqs"), nextS = next?.querySelector(":scope > .dqs");
+      const curF = curDq?.querySelector(":scope > .dqf"), nextF = next?.querySelector(":scope > .dqf");
+      if (curDq && curH && nextH && curS && nextS && curH.className === nextH.className && curH.dataset.k === nextH.dataset.k && (!!curF) === (!!nextF)) {
+        // Only the list rows changed (e.g. collapse/expand or a queued episode): swap .dqs without flashing the hero
+        curS.replaceWith(nextS);
+      } else if (host.matches(".dq")) {
+        host.replaceWith(next);
+      } else {
+        box.innerHTML = "";
+        box.append(next);
+      }
+      box._dlTpl = tpl;
+      const dqs = box.querySelector(".dqs");
+      if (dqs) dqs.scrollTop = sc;
+    } else {
+      clearTimeout(dlHoldT);
+      dlHoldT = setTimeout(paintNav, Math.max(80, dlHold - Date.now() + 20));
+    }
+  }
 }
 /* The sync chip's list (TODO 14): what is queued for AniList, why it is
    still waiting, and a cancel per change — the local change stays. */
@@ -6494,7 +6749,7 @@ const dotTxt = (t, c = "ok") => `<span class="chip${c === "live" || c === "warn"
 const setLink = (tab, row, label) => `<button class="lnk" data-a="setgo" data-t="${tab}" data-v="${esc(row)}">${label} settings ›</button>`;
 const whoTxt = (u) => `<span class="who"><i class="avatar">${esc((u || "?")[0].toUpperCase())}</i>${esc(u || "")}</span>`;
 /* The pop-ups drawn this way (paintModal gives them the .dl2 frame). */
-const DL2 = new Set(["vpn", "skp", "nxt", "tip", "up", "aniup", "where", "src", "pin", "ani", "mal", "tour", "pln", "fonts", "done", "peer", "subs"]);
+const DL2 = new Set(["vpn", "skp", "nxt", "tip", "up", "aniup", "dl", "dlsetup", "delep", "where", "src", "pin", "ani", "mal", "tour", "pln", "fonts", "done", "peer", "subs"]);
 
 /* ---------- custom subtitles (episode + whole-season batch) ---------- */
 const readB64 = (file) => new Promise((ok, no) => {
@@ -6993,6 +7248,8 @@ function paintNav() {
       oldDq.addEventListener("animationend", drop, { once: true }); setTimeout(drop, 450);
     }
   }
+  paintDlChip(dv, dn);
+  patchDlViews(dv, dn);
 }
 
 /* ---------- phone and tablet layout (Decision 44) ---------- */
@@ -7092,7 +7349,7 @@ function HomePhone() {
   const sum = [L.length + (up ? 1 : 0) ? `<span><b>${L.length + (up ? 1 : 0)}</b> in progress</span>` : "", airing.length ? `<span><b>${airing.length}</b> airing</span>` : ""].filter(Boolean).join('<i class="sep"></i>');
   let body = (up ? upHero(up) : "") + aniBanner();
   // no count beside the title: the cards show how many (TODO 236, like the PC)
-  if (airing.length && schedDue(now)) loadSched(); // air times of what's already out, as on the PC
+  if (aniMode() && d.spine.entries.some(airWatched) && schedDue(now)) loadSched(); // air times of what's already out, as on the PC
   const tiles = [...out.map(newStill), ...L.filter((x) => !outIds.has(showKey(x.s))).map(contStill)];
   if (tiles.length) body += `<section class="psec"><div class="sh"><h2>Continue watching</h2></div><div class="crail">${tiles.join("")}</div></section>`;
   if (soon.length) body += `<section class="psec"><div class="sh"><h2>This week</h2><span class="fill"></span><button class="link-btn" data-a="go" data-v="week">Whole week${ico("arrowr")}</button></div>${soon.map((e) => airRow(e, now)).join("")}</section>`;
@@ -7924,7 +8181,7 @@ function openCm(id, x, y, targetEl = null) {
   const fact = part ? `${fmtLeft(ep.duration, ep.position)} left · disk · ${lang}` : `${mins ? mins + " min · " : ""}disk · ${lang}`;
   const hasTitle = !!(title && !spoils(ep));
   const head = cmHead({ eyebrow: hasTitle ? epCode(sea, ep) : sea.label || "", title: hasTitle ? title : `Episode ${String(ep.number).padStart(2, "0")}`, fact, art, kind: "still", pos, pct, spoil: !!(rt && spoils(ep)) });
-  m.innerHTML = cmWrap(head, cmItems({ id, ep, files: ep.files || [], verId: id, online: false, watched: slotSeen(s, ep) }));
+  m.innerHTML = cmWrap(head, cmItems({ id, ep, files: ep.files || [], verId: id, online: false, local: true, watched: slotSeen(s, ep) }));
   cmShow(m, x, y, targetEl, accentHex(s) || "");
 }
 
@@ -7991,21 +8248,103 @@ const IMP_BTN = '<button class="btn sm" data-a="ext" data-v="https://github.com/
 /* Each group is a choice (Elias: ani-cli and yt-dlp must be optional); Downloads needs Online episodes. */
 const toolsPicked = (ti) => (ti.groups || []).filter((g) => S.toolSkip?.[g.id] !== true).map((g) => g.id);
 const TOOL_HINT = { play: "mpv · the video player, required", online: "ani-cli · streams episodes you don't own", download: "yt-dlp · saves streamed episodes as files" };
+const STEP_DESC = {
+  scoop: "User-folder package manager — no admin rights needed.",
+  git: "Bash runtime and Git for Windows.",
+  extras: "Scoop bucket containing mpv.",
+  mpv: "Video player.",
+  "ani-cli": "Online episode streaming.",
+  "yt-dlp": "Episode downloads.",
+};
+const toolsDur = (sec) => (sec == null ? "" : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`);
 const toolsBtn = (ti, cls) => { const failed = ti.job?.state === "failed";
   return `<button class="${cls}" data-a="toolsinstall"${toolsPicked(ti).length || failed ? "" : " disabled"}>${failed ? "Try again" : "Install"}</button>`; };
 const toolsShown = (ti) => ti.can && (ti.groups?.length || ["working", "failed"].includes(ti.job?.state));
+function toolsScrollLog() {
+  const el = $(".tlog");
+  if (!el) return;
+  const nearEnd = !el.dataset.stick || el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  el.dataset.stick = "1";
+  if (nearEnd) el.scrollTop = el.scrollHeight;
+}
+async function ensureToolsPoll(announce = false) {
+  if (S.toolsPolling) return;
+  S.toolsPolling = true;
+  const paint = () => {
+    if (S.modal?.t === "tour") paintModal();
+    else if (S.view === "settings") render(true);
+    else { paintNav(); paintWork(); }
+    if (S.toolsLogOpen) toolsScrollLog();
+  };
+  try {
+    do {
+      await loadSettings();
+      paint();
+      if (S.settings?.tools_install?.job?.state !== "working") break;
+      await sleep(700);
+    } while (S.settings?.tools_install?.job?.state === "working");
+    await loadSettings();
+    if (typeof refreshData === "function") await refreshData().catch(() => {});
+    paint();
+    const j = S.settings?.tools_install?.job;
+    if (j?.state === "failed") toast(j.error || "Something didn't install.", "err");
+    else if (j?.state === "done" || (announce && j)) toast("Tools installed");
+  } finally {
+    S.toolsPolling = false;
+  }
+}
 /* In the tour, Install takes Continue's place in the dialog's own buttons (inTour). */
 function toolsBox(s, inTour) {
   const ti = s.tools_install || {}, j = ti.job || {}, busy = j.state === "working", failed = j.state === "failed";
   if (!toolsShown(ti)) return "";
-  const word = { ok: ["Done", "ok"], working: ["installing…", "live"], failed: ["Failed", "warn"] };
   const picked = toolsPicked(ti);
+  const steps = j.steps || [], total = steps.length;
+  const doneN = steps.filter((x) => x.state === "ok").length;
+  const curIdx = steps.findIndex((x) => x.state === "working");
+  const failIdx = steps.findIndex((x) => x.state === "failed");
+  const cur = curIdx >= 0 ? steps[curIdx] : null;
+  let prog = "";
+  if ((busy || failed) && total) {
+    const stepNo = failed ? (failIdx >= 0 ? failIdx + 1 : Math.min(doneN + 1, total)) : Math.min(doneN + 1, total);
+    const pct = Math.min(100, Math.round(((doneN + (cur?.percent != null ? cur.percent / 100 : 0)) / total) * 100));
+    const head = failed ? `Stopped at step ${stepNo} of ${total}` : `Step ${stepNo} of ${total}`;
+    const elap = toolsDur(j.elapsed);
+    prog = `<div class="tprog"><div class="thead"><span>${esc(head)}</span>${elap ? `<span class="telap">${esc(elap)}</span>` : ""}</div>`
+      + `<span class="tibar${busy && cur?.percent == null ? " ind" : ""}${failed ? " tbad" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${doneN}"><b style="width:${pct}%"></b></span></div>`;
+  }
+  const stepRow = (x) => {
+    const st = x.state;
+    const cls = st === "working" ? "on tstep-live" : st === "ok" ? "tstep-ok" : st === "failed" ? "tstep-bad" : "tstep-wait";
+    const desc = st === "working" ? esc(x.detail || STEP_DESC[x.id] || "")
+      : st === "failed" && x.detail ? esc(x.detail) : "";
+    let ctl;
+    if (st === "ok") {
+      const ver = x.version ? `<span class="tver">${esc(x.version)}</span>` : "";
+      ctl = ver + dotTxt(x.phase === "Already installed" ? "Already installed" : "Done", "ok");
+    } else if (st === "working") {
+      const ph = x.phase || "Installing";
+      ctl = dotTxt(x.percent != null ? `${esc(ph)} · ${x.percent}%` : `${esc(ph)}…`, "live");
+    } else if (st === "failed") {
+      ctl = dotTxt("Failed", "warn");
+    } else {
+      ctl = `<span class="chip twait">${failed ? "Not run" : "Waiting"}</span>`;
+    }
+    return srow(esc(x.name), desc, pkdo(ctl), cls);
+  };
   const rows = busy || failed
-    ? (j.steps || []).map((x) => srow(esc(x.name), "", pkdo(word[x.state] ? dotTxt(...word[x.state]) : ""))).join("")
+    ? steps.map(stepRow).join("")
     : ti.groups.map((g) => srow(esc(g.name), esc(TOOL_HINT[g.id] || ""), pick(`Install ${g.name}`, "toolpick", g.id, [["on", "Install"], ["off", "Skip"]], picked.includes(g.id) ? "on" : "off"))).join("");
-  const foot = busy ? "Installing… you can keep going." : failed ? j.error || "Something didn't install." : "No admin rights needed. The rest can come later.";
+  const logLines = (busy || failed) && Array.isArray(j.log) ? j.log : [];
+  const logToggle = logLines.length
+    ? `<button class="btn tlog-btn" data-a="toolslog" aria-expanded="${S.toolsLogOpen ? "true" : "false"}">${S.toolsLogOpen ? "Hide output" : "Show output"}</button>` : "";
+  const logView = logLines.length && S.toolsLogOpen
+    ? `<pre class="tlog" aria-live="off">${esc(logLines.join("\n"))}</pre>` : "";
+  const failStep = failIdx >= 0 ? steps[failIdx] : null;
+  const foot = busy ? "You can keep going — setup continues in the background."
+    : failed ? (failStep?.detail ? `${failStep.name} didn't install.` : j.error || "Something didn't install.")
+    : "No admin rights needed. The rest can come later.";
   const btn = busy || inTour ? "" : toolsBtn(ti, "btn pri sm");
-  return `<div class="tinst">${rows}<div class="tfoot"><p class="${failed ? "swarn" : ""}">${esc(foot)}</p>${btn}</div></div>`;
+  return `<div class="tinst">${prog}${rows}${logView}<div class="tfoot"><p class="${failed ? "swarn" : ""}">${esc(foot)}</p>${logToggle}${btn}</div></div>`;
 }
 function tourTools(s) {
   const st = s.stream || {}, ani = s.tools?.["ani-cli"], up = s.tools?.upscayl, need = st.needs?.length ? `${ani && !st.outdated ? "." : ""} It also needs ${st.needs.join(", ")}.` : "";
@@ -8019,12 +8358,38 @@ function tourTools(s) {
       : tourRow("opt", "Sharper banners", "Optional: install Upscayl for sharper show banners.", UPSCAYL_BTN),
   ].join("");
 }
+/* A tool the one-click setup is still on (page 4 says "you can keep going"): the summary says so, not "Not found". */
+function toolJobRow(s, id, k) {
+  const j = s.tools_install?.job || {}, st = s.tools?.[id] ? "" : (j.steps || []).find((x) => x.id === id)?.state;
+  if (j.state === "working" && (st === "wait" || st === "working")) return srow(k, `${id} · finishes in the background.`, pkdo(dotTxt("Installing…", "live")));
+  if (st === "failed") return srow(k, esc(j.error || `${id} didn't install.`), pkdo(dotTxt("Failed", "warn")), "bad");
+  return "";
+}
+/* Installed through Get mpv / Get Upscayl (in the browser, outside the hub): the tools page asks the hub
+   again when the window is back in front, and every few seconds while it shows something missing, so
+   "Optional" turns into "Found" without leaving the page. Repaints only when a tool appeared or went. */
+const toolSig = (s) => `${!!s?.tools?.mpv}|${!!s?.tools?.upscayl}`;
+const toolsPage = () => !S.settings?.android && ((S.modal?.t === "tour" && S.tour?.step === 3) || (!S.modal && S.view === "settings"));
+let toolsAsking = false;
+async function toolsRecheck(pollOnly) {
+  const s = S.settings;
+  if (toolsAsking || document.hidden || !s || !toolsPage() || (s.tools?.mpv && s.tools?.upscayl)) return;
+  if (pollOnly && S.modal?.t !== "tour") return; // Settings asks again only on focus: it's a long page to redraw
+  toolsAsking = true;
+  const was = toolSig(s);
+  try { await loadSettings(); } finally { toolsAsking = false; }
+  if (toolSig(S.settings) === was || !toolsPage()) return;
+  if (S.modal?.t === "tour") paintModal(); else render(true);
+}
+addEventListener("focus", () => toolsRecheck(false));
+document.addEventListener("visibilitychange", () => toolsRecheck(false));
+setInterval(() => toolsRecheck(true), 5000);
 function tourFound(s, a, n, ok) {
   const row = tourRow, T = S.tour || {};
   return [
     row(ok ? "ok" : "bad", "Library", ok ? `${s.library_root} · ${n} show${n === 1 ? "" : "s"}` : s.library_root ? `${s.library_root} · can't be read` : "no folder chosen yet", "", ok ? "" : "Not set"),
-    row(s.tools?.mpv ? "ok" : "bad", "Player", s.tools?.mpv ? `mpv${s.mpv_version ? " " + s.mpv_version : ""} found` : "mpv not found — install it to play files", "", s.tools?.mpv ? "" : "Not found"),
-    row(s.tools?.["ani-cli"] ? "ok" : "opt", "Online episodes", s.tools?.["ani-cli"] ? aniLine(s) : "not set up, optional"),
+    toolJobRow(s, "mpv", "Player") || row(s.tools?.mpv ? "ok" : "bad", "Player", s.tools?.mpv ? `mpv${s.mpv_version ? " " + s.mpv_version : ""} found` : "mpv not found — install it to play files", "", s.tools?.mpv ? "" : "Not found"),
+    toolJobRow(s, "ani-cli", "Online episodes") || row(s.tools?.["ani-cli"] ? "ok" : "opt", "Online episodes", s.tools?.["ani-cli"] ? aniLine(s) : "not set up, optional"),
     tourAcct(a, T),
   ].join("");
 }
@@ -8112,13 +8477,15 @@ const tourPickAcct = (T, a, skipLine) => a.connected ? tourSvcRows(a)
 const tourSwitches = (s, a) => `<div class="group"><h3>While you watch</h3>${srow("Send watched episodes", `Sends your highest watched episode to ${acct()}.`, onoff("auto_progress_sync", "Send watched episodes", s.auto_progress_sync, !a.connected))}${srow("Add shows automatically", "A first watch of a matched show adds it to Watching.", onoff("auto_add_watch", "Add shows automatically", s.auto_add_watch, !a.connected))}</div>`;
 /* Termux commands (Decision 88), the same words the hub's errors use. */
 const TERMUX_INSTALL = "pkg upgrade -y && pkg install -y ani-cli";
+const TERMUX_DL_TOOLS = "pkg install -y python-yt-dlp ffmpeg"; // Termux packages yt-dlp as python-yt-dlp (TODO 249)
+const TERMUX_DL_STORAGE = "termux-setup-storage";
 const TERMUX_ALLOW = "mkdir -p ~/.termux && echo allow-external-apps=true >> ~/.termux/termux.properties && termux-reload-settings";
 const termuxReady = (s) => !!s.tools?.["ani-cli"] && !s.termux && !s.stream?.outdated && s.stream?.check?.ok !== false;
 /* Online episodes on Android: ready, or the setup steps with a live check. */
 /* Android (Decision 88): the app may not read the phone's files until Android's "All files access" is on. */
 const filesAsk = () => srow("Your anime files", "To play episodes saved on this phone, Anime Hub needs Android's file access. Online episodes work without it.", pkdo('<button class="btn pri" data-a="askfiles">Allow file access</button>'));
 /* Back from Android's file-access screen: fresh settings, same page (the tour keeps its step). */
-window.hubFilesBack = () => loadSettings().then(() => { if (S.modal) paintModal(); else render(true); }).catch(() => {});
+window.hubFilesBack = () => loadSettings().then(() => { if (S.modal?.t === "dlsetup") A.dlrecheck(true); else if (S.modal) paintModal(); else render(true); }).catch(() => {});
 function termuxBox(s) {
   const cmd = (t) => `<div class="tcmd"><code>${esc(t)}</code><button class="btn sm" data-a="copy" data-v="${esc(t)}">Copy</button></div>`;
   const a = aniState(s);
@@ -8270,12 +8637,14 @@ function Done() {
    place: nothing replays and focus stays. Closing fades out before the node is removed. */
 function paintModal(focus) {
   const m = S.modal, el = $("#modal");
+  document.documentElement.classList.toggle("modal-open", !!m);
+  document.body.classList.toggle("modal-open", !!m);
   if (!m) {
     const o = el.querySelector(".overlay:not(.leave)");
     if (o) { o.classList.add("leave"); setTimeout(() => { if (!S.modal) el.innerHTML = ""; }, 200); }
     return;
   }
-  const body = (isPhone() && m.t !== "tour" ? grab : "") + { ani: AniDlg, mal: MalDlg, tour: Tour, rec: Rec, done: Done, src: SrcDlg, vpn: VpnDlg, skp: SkpDlg, tip: TipDlg, up: UpDlg, aniup: AniUpDlg, pin: PinDlg, pln: PlNameDlg, plfd: PlFindDlg, fonts: FontDlg, subs: SubDlg, where: WhereDlg, peer: PeerDlg, recap: RecapDlg, nxt: NextDlg, entry: EntryDlg, match: MatchDlg }[m.t]();
+  const body = (isPhone() && m.t !== "tour" ? grab : "") + { ani: AniDlg, mal: MalDlg, tour: Tour, rec: Rec, done: Done, src: SrcDlg, vpn: VpnDlg, skp: SkpDlg, tip: TipDlg, up: UpDlg, aniup: AniUpDlg, dl: DlDlg, dlsetup: DlSetupDlg, delep: DelEpDlg, pin: PinDlg, pln: PlNameDlg, plfd: PlFindDlg, fonts: FontDlg, subs: SubDlg, where: WhereDlg, peer: PeerDlg, recap: RecapDlg, nxt: NextDlg, entry: EntryDlg, match: MatchDlg }[m.t]();
   const cur = el.querySelector(".overlay:not(.leave)");
   if (cur && cur.dataset.t === m.t) {
     const dlg = cur.querySelector(".dialog");
@@ -8285,7 +8654,7 @@ function paintModal(focus) {
     dlg._html = body;
     if (!same) dlg.classList.remove("swap");
     if (same) { /* keep what shows */ }
-    else if ((m.t === "tour" || m.t === "aniup" || m.t === "rec") && !focus) morphHTML(dlg, body); // Update → Updating… → Ready, a pick in Mark what you watched: the same page, its words change (TODO 319)
+    else if ((m.t === "tour" || m.t === "aniup" || m.t === "dlsetup" || m.t === "rec") && !focus) morphHTML(dlg, body); // Update → Updating… → Ready, download setup, or a pick in Mark what you watched: the same page, its words change (TODO 249, 319)
     else {
       const w0 = dlg.offsetWidth, h0 = dlg.offsetHeight; // mid-ease on a quick click: start from what shows
       dlg._size?.cancel(); dlg._size = null; dlg.style.removeProperty("overflow");
@@ -8304,6 +8673,7 @@ function paintModal(focus) {
   } else {
     el.innerHTML = `<div class="overlay" data-t="${m.t}" ${m.t === "tour" ? "" : 'data-a="scrim"'}><div class="dialog ${m.t === "rec" ? "recon dl2" : m.t === "recap" || m.t === "plfd" ? m.t + " dl2" : m.t === "entry" || m.t === "match" ? m.t : DL2.has(m.t) ? "dl2" : ""}" role="dialog" aria-modal="true" aria-labelledby="dt" tabindex="-1">${body}</div></div>`;
     el.querySelector(".dialog")._html = body;
+    if (m.t === "dl") el.querySelector(".dialog")._dlTpl = dlLastSheetTpl;
   }
   if (m.t === "entry" && S.entry?.mid && !entryLoadedFor()) loadEntry(S.entry.mid); // the editor's own pick (Decision 83)
   else if (m.t === "entry" && S.entry?.f) entryPaint(S.entry.f, !!(S.entry.res?.pending || S.entry.res?.queued));
@@ -8855,7 +9225,7 @@ function render(inPlace = false) {
     if (r) { r.scrollIntoView({ block: "center" }); r.classList.add("flash"); }
   }
   /* The strip opens on the next episode, with the one before it in view — whole tiles, never a cut one. */
-  if (fresh && (S.view === "fr" || S.view === "show")) { const st = $("#app .eps.strip"), t = st?.querySelector(".ep.resume"), b = t?.previousElementSibling; if (st && t) st.scrollLeft = b ? b.offsetLeft - st.firstElementChild.offsetLeft : 0; }
+  if (fresh && (S.view === "fr" || S.view === "show")) { const st = $("#app .eps.strip"), t = st && (st.querySelector(".ep.resume") || (!st.querySelector(".ep:not(.watched):not(.held)") && st.querySelector(".ep.held"))), b = t?.previousElementSibling; /* all seen: the "More episodes are out" tile (TODO 323) */ if (st && t) st.scrollLeft = b ? b.offsetLeft - st.firstElementChild.offsetLeft : 0; }
   const t = S.view === "show" ? showById(S.showId)?.title : S.view === "fr" ? S.fr?.page?.title || frEntry()?.title : VIEW_TITLE[S.view];
   document.title = t ? `${t} · Anime Hub` : "Anime Hub";
   paintPtitle(S.view === "home" ? dayWord(new Date().getHours()) : t);
@@ -9113,6 +9483,15 @@ function loadLine(t, label, row) {
    The Library shows the full line itself, so there it says nothing. A tap
    opens the Library. */
 function workNow() {
+  const ti = S.settings?.tools_install?.job;
+  if (ti?.state === "working") {
+    const steps = ti.steps || [], cur = steps.find((x) => x.state === "working"), done = steps.filter((x) => x.state === "ok").length;
+    const what = cur ? `Installing ${cur.name}` : "Installing tools";
+    const count = steps.length ? `${Math.min(done + 1, steps.length)} / ${steps.length}` : "";
+    const pct = steps.length ? Math.round(((done + (cur?.percent != null ? cur.percent / 100 : 0)) / steps.length) * 100) : null;
+    const tip = cur ? `${cur.name}: ${cur.phase || "Installing"}${cur.detail ? ` — ${cur.detail}` : ""}` : "Installing tools";
+    return { k: "tools", what, count, pct, tip };
+  }
   const l = S.lists?.loading;
   if (l || (S.listsAsked && Date.now() - S.listsAsked < 20e3)) {
     const t = listLoadState();
@@ -9125,10 +9504,17 @@ function workNow() {
   }
   return null;
 }
-const workShown = () => (S.view === "library" ? null : workNow());
+const workShown = () => {
+  const w = workNow();
+  if (!w) return null;
+  if (w.k === "tools") return S.modal?.t === "tour" || S.view === "settings" ? null : w;
+  return S.view === "library" ? null : w;
+};
 function workChip() {
   const w = workShown();
-  return w ? `<button class="st work" data-a="go" data-v="library" title="${esc(w.tip)}"><i class="spin"></i><span>${esc(w.what.toLowerCase())}</span>${w.count ? `<b>${esc(w.count)}</b>` : ""}</button>` : "";
+  if (!w) return "";
+  const act = w.k === "tools" ? 'data-a="setgo" data-t="data" data-v="Tools"' : 'data-a="go" data-v="library"';
+  return `<button class="st work" ${act} title="${esc(w.tip)}"><i class="spin"></i><span>${esc(w.what.toLowerCase())}</span>${w.count ? `<b>${esc(w.count)}</b>` : ""}</button>`;
 }
 function paintWork() {
   const el = $("#work");
@@ -9216,6 +9602,7 @@ async function pollNow() {
     S.artWorking = !!now.art?.working;
     if (now.art && now.art.stamp !== S.artStamp) { S.artStamp = now.art.stamp; swapArt(now.art.changed); }
     const dls = now.downloads || [], done = (l) => l.filter((j) => j.status === "done").length;
+    dlTell(S.dl, dls);
     const finished = done(dls) > done(S.dl);
     const dlChanged = JSON.stringify(dls) !== JSON.stringify(S.dl);
     S.dl = dls;
@@ -9234,8 +9621,8 @@ async function pollNow() {
     if (now.next_prompt) maybeNextPrompt(now.next_prompt);
     else if (S.modal?.t === "nxt") closeModal(); // answered elsewhere
   } catch {}
-  const pcDlLive = (S.pcDl || []).some((j) => j.status === "running" || j.status === "queued");
-  pollSoon(S.rmtOpen || S.data?.now || S.pcNow || pcDlLive || S.lists?.loading ? 1000 : S.artWorking ? 1500 : 2000); // while playing: Home follows mpv within a second; idle: a sync with the phone or PC shows within 2 s (Decision 99)
+  const dlLiveAny = [...(S.dl || []), ...(S.pcDl || [])].some((j) => j.status === "running" || j.status === "queued");
+  pollSoon(S.rmtOpen || S.data?.now || S.pcNow || dlLiveAny || S.lists?.loading ? 1000 : S.artWorking ? 1500 : 2000); // while playing: Home follows mpv within a second; idle: a sync with the phone or PC shows within 2 s (Decision 99)
 }
 /* A banner was upscaled (or put back) under the same name: point every
    copy of its URL at the new ?v= stamp — the data the page draws from and
@@ -10110,20 +10497,21 @@ async function rwSet(ref, active, restore) {
   return r;
 }
 /* Queue ani-cli downloads; they land in the library folder as ordinary files.
-   On Android: paired with a PC queues on the PC via /api/peer (TODO 250);
-   unpaired honestly says phone downloads aren't in the app yet (TODO 249). */
+   On Android: the phone's own library through Termux (TODO 249), or the
+   paired PC's via /api/peer (TODO 250), as dlWhere says. */
 async function download(mid, eps, asked, where) {
   const w = where || dlWhere();
   if (w === "pc") return pcDownload(mid, eps);
-  if (S.settings?.android) return toast("Downloads to this phone aren't in the Android app yet. Pair with a PC to download there.");
   if (!asked) return vpnGate(() => download(mid, eps, true, w));
+  S.dlAsked = Date.now();
   const r = await api("/api/download", { media_id: mid, episodes: eps }).catch(() => null);
   if (!r || r.error) {
     if (r?.anicli_update) return openAniUp({ err: r.error, retryLabel: "Download now", retry: () => download(mid, eps, true, w) });
-    return toast(r?.error || "Could not reach the hub.");
+    if (r?.dl_setup) return openDlSetup({ err: r.error, retry: () => download(mid, eps, true, w) });
+    return toast(r?.error || "Could not reach the hub.", "err");
   }
   toast(r.queued ? `Downloading ${r.queued} episode${r.queued === 1 ? "" : "s"}` : "Already downloaded or downloading");
-  pollSoon(300);
+  pollSoon(250);
 }
 /* Queue downloads on the paired PC from the Android app (TODO 250).
    The PC checks its own VPN first (like pcPlay, TODO 274). */
@@ -10405,8 +10793,104 @@ const A = {
   playon: (v, t) => play(v, 0, undefined, false, undefined, undefined, t.dataset.where),
   pcplay: (v) => play(v, 0, undefined, false, undefined, undefined, "pc"), // the remote's episodes, app on the PC (TODO 263)
   unavail: (v, t, e) => (S.sel?.show === selKey() || e?.ctrlKey || e?.metaKey) ? selToggle(v, e?.shiftKey) : toast(S.data.stream_ready ? "This episode isn't available to watch online." : "Install ani-cli to watch this online."),
-  dlep: (v) => { const [, mid, ep] = v.split(":"); download(+mid, [ep]); },
+  dlep: (v, t) => { const [, mid, ep] = v.split(":"); download(+mid, [ep], false, t?.dataset?.where); },
   dlmany: (v, t) => download(+v, JSON.parse(t.dataset.eps || "[]")),
+  delep: (v) => {
+    const f = S.view === "fr" ? frFind(v) : null;
+    const ctx = !f ? findEpContext(v) : null;
+    if (f) {
+      const { e, x } = f, p = S.fr?.page, epT = x.title && !spoils(x) ? ` · ${x.title}` : "";
+      openDelEp([v], {
+        title: e.title || p?.title || "",
+        sub: `Episode ${x.number}${epT}`,
+        art: x.thumb || e.banner || p?.banner || e.poster || p?.poster || null,
+      });
+    } else if (ctx) {
+      const { s, sea, ep } = ctx;
+      openDelEp([v], {
+        title: s.title,
+        sub: epCode(sea, ep),
+        art: epThumbOf(sea.thumbs, ep) || s.banner || s.poster || null,
+      });
+    } else openDelEp([v], { title: "Delete episode" });
+  },
+  delsea: () => {
+    const e = frEntry(), p = S.fr?.page;
+    const slots = (e?.slots || []).filter((x) => x.local?.id);
+    if (slots.length) openDelEp(slots.map((x) => x.local.id), {
+      title: e.title || p?.title || "",
+      sub: delRange(slots.map((x) => x.number)),
+      art: e.banner || p?.banner || e.poster || p?.poster || null,
+    });
+  },
+  seldel: () => {
+    const eps = selEps();
+    if (S.view === "fr") {
+      const e = frEntry(), p = S.fr?.page, slots = eps.filter((x) => x.local?.id);
+      if (slots.length) openDelEp(slots.map((x) => x.local.id), {
+        title: e?.title || p?.title || "",
+        sub: delRange(slots.map((x) => x.number)),
+        art: (slots.length === 1 ? slots[0].thumb : null) || e?.banner || p?.banner || e?.poster || p?.poster || null,
+      }, selEnd);
+    } else {
+      const s = showById(S.showId);
+      if (eps.length) openDelEp(eps.map((x) => x.id), {
+        title: s?.title || "",
+        sub: delRange(eps.map((x) => x.number)),
+        art: s?.banner || s?.poster || null,
+      }, selEnd);
+    }
+  },
+  delepgo: async () => {
+    const m = S.modal;
+    if (!m || m.t !== "delep" || m.busy) return;
+    m.busy = true; paintModal();
+    const r = await api("/api/delete-files", { episode_ids: m.ids }).catch(() => null);
+    if (!r || !r.ok) { m.busy = false; paintModal(); return toast(r?.error || "Could not delete the file.", "err"); }
+    const after = m.after;
+    closeModal();
+    after?.();
+    const freed = fmtBytes(r.freed_bytes);
+    toast(`Deleted ${r.deleted} episode${r.deleted === 1 ? "" : "s"}${freed ? ` · ${freed} freed` : ""}`);
+    await reload();
+    if (S.view === "show" && !showById(S.showId)) nav("library");
+  },
+  dlsheet: () => openModal({ t: "dl" }),
+  dlfold: (v) => {
+    const mid = Number(v), { list, lead } = dlView();
+    const js = list.filter((j) => j !== lead && j.media_id === mid);
+    if (js.length <= 1) return;
+    dlFold.set(mid, !dlIsFolded(mid, js));
+    paintNav();
+  },
+  dlwhere: (v) => { lsSet("dlWhere", v === "pc" ? "pc" : null); render(true); paintNav(); },
+  dlsetlib: () => { closeModal(); S.setTab = "library"; nav("settings"); },
+  dlsetupgo: () => { const fn = S.modal?.retry; closeModal(); if (typeof fn === "function") fn(); },
+  dlrecheck: async (quiet) => {
+    if (S.dlCheckBusy) return;
+    S.dlCheckBusy = true;
+    if (S.modal?.t === "dlsetup") paintModal(); else if (S.view === "settings") render(true);
+    await api("/api/termux-dl-check", {}).catch(() => null);
+    await loadSettings().catch(() => {});
+    S.dlCheckBusy = false;
+    if (S.modal?.t === "dlsetup") paintModal(); else if (S.view === "settings") render(true);
+    if (quiet !== true && S.settings?.dl_ready) toast(S.settings.dl_ready.ok ? "Phone downloads are ready" : "Some download setup steps are still missing", S.settings.dl_ready.ok ? "ok" : "err");
+  },
+  dlinstall: async () => {
+    const r = await api("/api/termux-dl-install", {}).catch(() => ({ error: "Could not reach the hub." }));
+    if (r?.error) return toast(r.error, "err");
+    await loadSettings().catch(() => {});
+    if (S.modal?.t === "dlsetup") paintModal(); else if (S.view === "settings") render(true);
+    const poll = async () => {
+      await loadSettings().catch(() => {});
+      const st = S.settings?.dl_ready?.install_job?.state;
+      if (S.modal?.t === "dlsetup") paintModal(); else if (S.view === "settings") render(true);
+      if (st === "working") setTimeout(poll, 1200);
+      else if (st === "done") toast("yt-dlp and ffmpeg installed in Termux");
+      else if (st === "failed") toast(S.settings?.dl_ready?.install_job?.error || "Install failed", "err");
+    };
+    setTimeout(poll, 1200);
+  },
   obox: () => { S.menu = S.menu === "ob" ? null : "ob"; S.obItems = null; S.obErr = ""; paintNav(); if (S.menu) obLoad(); },
   obcancel: (v) => {
     api("/api/outbox/cancel", { id: +v }).then((r) => {
@@ -10417,17 +10901,20 @@ const A = {
     }).catch(() => toast("Could not reach the hub — is it running?"));
   },
   dlcancel: (v, t) => {
-    const pc = dlWhere() === "pc", wait = dlOut(t?.closest(".dqr,.dqh"));
-    dlGone.add(+v); setTimeout(paintNav, wait); // hidden at once; back if the hub says no
-    const back = () => { dlGone.delete(+v); paintNav(); };
-    api(pc ? "/api/peer" : "/api/download/cancel", pc ? { op: "download_cancel", id: +v } : { id: +v }).then((r) => {
+    const id = +v, pc = dlWhere() === "pc", isHead = !!t?.closest(".dqh");
+    // Queued rows vanish immediately so the next episode's × lands under the same spot (Chrome-tab rapid cancel, zero horizontal overflow/lag).
+    const wait = isHead ? dlOut(t.closest(".dqh")) : 0;
+    dlGone.add(id);
+    if (wait) setTimeout(paintNav, wait); else paintNav();
+    const back = () => { dlGone.delete(id); paintNav(); };
+    api(pc ? "/api/peer" : "/api/download/cancel", pc ? { op: "download_cancel", id } : { id }).then((r) => {
       if (r?.error) toast(r.error, "err");
       if (r?.error) back();
       if (pc) pcPoll(); pollSoon(200);
     }).catch(() => { back(); toast(pc ? "Could not reach the PC" : "Could not reach the hub — is it running?", "err"); });
   },
   dlclear: () => {
-    const pc = dlWhere() === "pc", rows = [...($("#nr .pop.dq")?.querySelectorAll(".dqr.done,.dqr.failed") || [])], t0 = Date.now();
+    const pc = dlWhere() === "pc", rows = [...$$("#nr .pop.dq .dqr.done,#nr .pop.dq .dqr.failed,#modal .dqsheet .dqr.done,#modal .dqsheet .dqr.failed,#dlset-box .dqr.done,#dlset-box .dqr.failed")], t0 = Date.now();
     rows.forEach((el, i) => setTimeout(() => dlOut(el), i * 40));
     const wait = rows.length && !reduceMotion() ? 380 + rows.length * 40 : 0, after = () => setTimeout(paintNav, Math.max(0, wait - (Date.now() - t0)));
     S.dlClearing = true; after(); // hidden at once; back if the hub says no
@@ -10439,11 +10926,28 @@ const A = {
       after();
     }).catch(() => { S.dlClearing = false; paintNav(); toast(pc ? "Could not reach the PC" : "Could not reach the hub — is it running?", "err"); });
   },
+  /* Bulk cancel: one atomic call for a show's waiting queue or the whole active queue. */
+  dlcancelmany: (v) => {
+    const ids = String(v || "").split(",").map((x) => +x).filter((n) => Number.isInteger(n) && n > 0);
+    if (!ids.length) return;
+    const pc = dlWhere() === "pc";
+    for (const id of ids) dlGone.add(id);
+    paintNav();
+    const back = () => { for (const id of ids) dlGone.delete(id); paintNav(); };
+    api(pc ? "/api/peer" : "/api/download/cancel", pc ? { op: "download_cancel", ids } : { ids }).then((r) => {
+      if (r?.error) { toast(r.error, "err"); back(); }
+      if (pc) pcPoll(); pollSoon(200);
+    }).catch(() => { back(); toast(pc ? "Could not reach the PC" : "Could not reach the hub — is it running?", "err"); });
+  },
+  dlcancelall: () => {
+    const ids = dlView().list.filter(dlLive).map((j) => j.id);
+    if (ids.length) A.dlcancelmany(ids.join(","));
+  },
   /* A finished download plays its own episode (the file on disk; the paired
      PC's pick in the app); no episode found yet → its show page. */
   dlplay: (v) => {
     const [mid, tok] = v.split(":"), eps = epIndex()?.bySlot.get(`${mid}:${tok}`) || [], ep = eps.find((x) => !streamEp(x)) || eps[0];
-    S.menu = null; paintNav();
+    S.menu = null; if (S.modal?.t === "dl") closeModal(); paintNav();
     if (ep) play(ep.id, 0, undefined, false, false, undefined, dlWhere() === "pc" ? "pc" : undefined);
     else openFranchise(+mid);
   },
@@ -11118,17 +11622,15 @@ const A = {
     if (v === "download" && !off) skip.online = false;
     if (S.modal?.t === "tour") paintModal(); else if (S.view === "settings") render(true);
   },
+  toolslog: () => {
+    S.toolsLogOpen = !S.toolsLogOpen;
+    if (S.modal?.t === "tour") paintModal(); else if (S.view === "settings") render(true);
+    if (S.toolsLogOpen) toolsScrollLog();
+  },
   toolsinstall: async () => {
     const r = await api("/api/tools-install", { groups: toolsPicked(S.settings?.tools_install || {}) }).catch(() => ({ error: "Could not reach the hub." }));
     if (r.error) return toast(r.error, "err");
-    const paint = () => { if (S.modal?.t === "tour") paintModal(); else if (S.view === "settings") render(true); };
-    do {
-      await loadSettings(); paint();
-      await sleep(1500);
-    } while (S.settings?.tools_install?.job?.state === "working");
-    await loadSettings(); paint();
-    const j = S.settings?.tools_install?.job;
-    toast(j?.state === "failed" ? j.error || "Something didn't install." : "Tools installed", j?.state === "failed" ? "err" : undefined);
+    await ensureToolsPoll(true);
   },
   aniget: async () => {
     S.aniGet = true; if (S.modal?.t === "tour" || S.modal?.t === "aniup") paintModal(); if (S.view === "settings" || S.view === "home" || S.view === "fr") render(true);
@@ -12431,7 +12933,7 @@ const PULL = [
   { sel: "#deck .deck", scroller: () => ({ scrollTop: S.deck?.i ? 3 : 0 }), close: () => closeDeck() }, // deckPager moves a transform, not a scroll
   { sel: "#pal .pbox", scroller: (el) => { const l = el.querySelector(".plist"); return l?.closest(".up") ? { scrollTop: l.scrollHeight - l.clientHeight + l.scrollTop } : l; }, close: () => A.srclose(), when: () => touchSearch(), fade: () => $("#pal") },
   { sel: ".fsheet .filters", scroller: (el) => el, close: () => A.fltclose() },
-  { sel: "#modal .dialog", scroller: (el) => el.querySelector(".rcbody") || el, close: () => modalDismiss(), /* the connect dialog scrolls its rows, not itself */ when: () => isPhone() && S.modal && S.modal.t !== "tour" },
+  { sel: "#modal .dialog", scroller: (el, t) => t?.closest?.(".dqs, .rcbody") || (t?.closest?.(".dqh, .dqhd, .grabber") ? null : el.querySelector(".rcbody, .dqs") || el), close: () => modalDismiss(), fade: () => $("#modal .overlay") || { style: {} }, /* the connect dialog and downloads sheet scroll their own list */ when: () => isPhone() && S.modal && S.modal.t !== "tour", sheet: true },
   { sel: "#cm", scroller: (el) => el, close: () => { cmHide(); ovClosed("cm"); }, when: () => isPhone() },
 ];
 const NO_PULL = "input[type=range], .fsl, .rng .rt, .seg, .strip, .eps.strip, .srposters, .hstrip, .srscope, .dgen, .gtray, .switch";
@@ -12860,7 +13362,7 @@ document.addEventListener("touchstart", (e) => {
   const inApp = t.closest?.("#app") && !t.closest("input[type=range], .seg, .switch, .hstrip, .srposters, .srscope, .dgen, .gtray, .tabs, .rels, .looks, .rdy, .agenda, .crail, .jchips, .brrow")
     && !(t.closest(".strip") && !(isPhone() && t.closest(".eps") && !t.closest(".frpage")));
   if (L) {
-    const el = t.closest(L.sel), sc = L.scroller(el);
+    const el = t.closest(L.sel), sc = L.scroller(el, t);
     if ((sc && sc.scrollTop > 2) || t.closest(NO_PULL)) return;
     pull = { kind: "close", L, el, x, y, t: Date.now(), dy: 0, live: false };
   } else if (t.closest?.(".rbar") && !t.closest("button")) pull = { kind: "rbar", y };
@@ -12937,11 +13439,16 @@ document.addEventListener("touchmove", (e) => {
   p.dy = Math.max(0, y - p.y);
   e.preventDefault();
   const k = Math.min(p.dy / 320, 1), fade = p.L.fade ? p.L.fade(p.el) : p.el, dy = p.dy;
-  /* It becomes a card: a little smaller, rounded, sliding down. */
+  /* It becomes a card: a little smaller, rounded, sliding down. Bottom sheets stay full-width and only translate (no border-radius repaint on mobile GPUs). */
   swSet(() => {
-    p.el.style.transform = `translate3d(0,${dy}px,0) scale(${1 - k * 0.07})`;
-    p.el.style.borderRadius = `${Math.round(k * 28)}px`;
-    fade.style.opacity = String(1 - k * 0.45);
+    if (p.L.sheet) {
+      p.el.style.transform = `translate3d(0,${dy}px,0)`;
+      fade.style.opacity = String(1 - k * 0.45);
+    } else {
+      p.el.style.transform = `translate3d(0,${dy}px,0) scale(${1 - k * 0.07})`;
+      p.el.style.borderRadius = `${Math.round(k * 28)}px`;
+      fade.style.opacity = String(1 - k * 0.45);
+    }
   });
   if (p.dy > 120 && !p.armed) { p.armed = true; buzz(); } else if (p.dy <= 120) p.armed = false;
 }, { passive: false });
@@ -12979,14 +13486,14 @@ document.addEventListener("touchend", () => {
   }
   if (p.kind !== "close" || !p.live) return;
   const v = p.dy / Math.max(1, Date.now() - p.t), el = p.el, fade = p.L.fade ? p.L.fade(el) : el;
-  el.style.transition = fade.style.transition = "transform .26s cubic-bezier(.2,.8,.2,1), opacity .26s, border-radius .26s";
+  el.style.transition = fade.style.transition = p.L.sheet ? "transform .24s cubic-bezier(.2,.8,.2,1), opacity .24s" : "transform .26s cubic-bezier(.2,.8,.2,1), opacity .26s, border-radius .26s";
   if (p.dy > 120 || (p.dy > 50 && v > 0.5)) {
-    el.style.transform = "translateY(100%) scale(.93)"; fade.style.opacity = "0";
+    el.style.transform = p.L.sheet ? "translate3d(0,100%,0)" : "translateY(100%) scale(.93)"; fade.style.opacity = "0";
     /* the inline offset stays until the layer is gone: clearing it first made
        a sheet's own close animation start from the top again */
     setTimeout(() => { p.L.close(); setTimeout(() => { unstyle(el, fade); document.body.classList.remove("peek"); }, 280); }, 240);
   } else {
-    el.style.transition = fade.style.transition = "transform .38s cubic-bezier(.3,1.35,.5,1), opacity .3s, border-radius .3s";
+    el.style.transition = fade.style.transition = p.L.sheet ? "transform .3s cubic-bezier(.2,.8,.2,1), opacity .24s" : "transform .38s cubic-bezier(.3,1.35,.5,1), opacity .3s, border-radius .3s";
     el.style.transform = ""; el.style.borderRadius = ""; fade.style.opacity = "";
     setTimeout(() => { unstyle(el, fade); document.body.classList.remove("peek"); }, 400);
   }

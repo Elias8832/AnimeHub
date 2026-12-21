@@ -18,7 +18,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 ZIP = REPO / "desktop" / "target" / "AnimeHub-windows-x64.zip"
-NEEDED = ("AnimeHub.exe", "README.txt", "Add to Start menu.cmd", "python/python.exe", "python/LICENSE-python.txt",
+NEEDED = ("AnimeHub.exe", "README.txt", "Add to Start menu.cmd", "python/python.exe", "python/vcruntime140.dll",
+          "python/LICENSE-python.txt",
           "app/hub.py", "app/animehub/server.py", "app/web/index.html", "app/LICENSE",
           "app/mpv/skip-credits.lua", "app/mpv/player-soft.lua", "app/mpv/player-deck.lua", "app/mpv/player-mouse.lua",
           "app/mpv/player-thumb.lua", "app/mpv/sub-easyread.lua", "app/mpv/LICENSE-thumbfast.txt",
@@ -46,6 +47,87 @@ def raw_names(data):
     return names
 
 
+def pe_imports(data):
+    """DLL names imported by a PE/PE32+ binary (standard + delay-load)."""
+    assert data[:2] == b"MZ" and len(data) >= 0x40, "not a Windows executable"
+    pe_off = struct.unpack_from("<I", data, 0x3C)[0]
+    assert data[pe_off:pe_off + 4] == b"PE\0\0", "bad PE header"
+    coff = pe_off + 4
+    num_sec = struct.unpack_from("<H", data, coff + 2)[0]
+    opt_size = struct.unpack_from("<H", data, coff + 16)[0]
+    opt = coff + 20
+    magic = struct.unpack_from("<H", data, opt)[0]
+    assert magic in (0x10B, 0x20B), f"unexpected PE magic: {magic:#x}"
+    dd_off = opt + (112 if magic == 0x20B else 96)
+    num_dd = struct.unpack_from("<I", data, dd_off - 4)[0]
+    sec_off = opt + opt_size
+    sections = []
+    for i in range(num_sec):
+        vsize, vaddr, rsize, rptr = struct.unpack_from("<IIII", data, sec_off + i * 40 + 8)
+        sections.append((vaddr, max(vsize, rsize), rsize, rptr))
+
+    def rva_to_off(rva):
+        for va, span, rsize, rp in sections:
+            if va <= rva < va + span and rva - va < rsize:
+                return rp + (rva - va)
+        return None
+
+    def read_cstr(rva):
+        off = rva_to_off(rva)
+        assert off is not None, f"unmapped import RVA {rva:#x}"
+        return data[off:data.index(b"\0", off)].decode("ascii", "replace")
+
+    dlls = []
+    # Standard import directory (index 1, 20-byte descriptors, Name RVA at +12).
+    if num_dd > 1:
+        imp_rva = struct.unpack_from("<I", data, dd_off + 8)[0]
+        off = rva_to_off(imp_rva) if imp_rva else None
+        while off is not None:
+            orig, _, _, name_rva, first = struct.unpack_from("<IIIII", data, off)
+            if orig == 0 and name_rva == 0 and first == 0:
+                break
+            dlls.append(read_cstr(name_rva))
+            off += 20
+    # Delay-load import directory (index 13, 32-byte descriptors, szName RVA at +4).
+    if num_dd > 13:
+        dimp_rva = struct.unpack_from("<I", data, dd_off + 13 * 8)[0]
+        off = rva_to_off(dimp_rva) if dimp_rva else None
+        while off is not None:
+            attrs, name_rva = struct.unpack_from("<II", data, off)
+            if attrs == 0 and name_rva == 0:
+                break
+            if attrs & 1:  # RVA-based (standard on PE32+)
+                dlls.append(read_cstr(name_rva))
+            off += 32
+    return dlls
+
+
+def _is_vcpp_runtime(dll):
+    low = dll.lower()
+    return low.startswith(("vcruntime", "msvcp", "concrt"))
+
+
+def check_runtime_deps(z):
+    """A clean Windows 10/11 PC has no Visual C++ Redistributable installed:
+    AnimeHub.exe must not need VCRUNTIME140.dll (statically linked CRT via
+    desktop/.cargo/config.toml), and anything under python/ that needs one
+    must find it bundled in python/ (TODO 325)."""
+    exe_dlls = pe_imports(z.read("AnimeHub/AnimeHub.exe"))
+    assert any(d.lower() == "kernel32.dll" for d in exe_dlls), f"could not read AnimeHub.exe imports: {exe_dlls}"
+    bad = [d for d in exe_dlls if _is_vcpp_runtime(d)]
+    assert not bad, f"AnimeHub.exe dynamically links VC++ runtime DLLs (needs +crt-static): {bad}"
+
+    py_bundled = {n.rsplit("/", 1)[-1].lower() for n in z.namelist()
+                  if n.startswith("AnimeHub/python/") and n.lower().endswith(".dll")}
+    for name in z.namelist():
+        if name.startswith("AnimeHub/python/") and name.lower().endswith((".exe", ".dll", ".pyd")):
+            blob = z.read(name)
+            if blob[:2] != b"MZ":
+                continue
+            missing = [d for d in pe_imports(blob) if _is_vcpp_runtime(d) and d.lower() not in py_bundled]
+            assert not missing, f"{name} needs unbundled VC++ runtime DLLs: {missing}"
+
+
 def check_entries(z, data):
     names = raw_names(data)
     assert names and all("\\" not in n for n in names), "backslashes in the zip's paths"
@@ -55,10 +137,11 @@ def check_entries(z, data):
     junk = [n for n in names if "__pycache__" in n or "/tests/" in n or "Work/" in n]
     assert not junk, f"doesn't belong in the zip: {junk[:5]}"
     assert z.read("AnimeHub/AnimeHub.exe").count(b"\x89PNG\r\n\x1a\n") >= ICONS, "the exe lost its icon"
+    check_runtime_deps(z)
     code = [n for n in names if n.endswith((".py", ".js", ".lua"))]
     provider = [n for n in code if "/app/" in n and re.search(rb"allanime|hianime", z.read(n))]
     assert not provider, f"provider code: {provider}"  # Decision 1
-    print(f"entries ok: {len(names)}, no backslashes, exe has its icon, no provider code")
+    print(f"entries ok: {len(names)}, no backslashes, exe has its icon, no VC++ runtime DLL needed, no provider code")
 
 
 def free_port():
