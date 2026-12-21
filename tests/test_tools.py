@@ -189,7 +189,7 @@ class Install(unittest.TestCase):
             "for _ in range(200):\n"
             "    if gate.exists(): break\n"
             "    time.sleep(0.02)\n"
-            "sys.stdout.write('done.\\r\\n'); sys.stdout.flush()\n"
+            "sys.stdout.write('done.\\r\\r\\n'); sys.stdout.flush()\n"
             "sys.stdout.write('Receiving objects:  62% (62/100)\\r'); sys.stdout.flush()\n"
             "sys.stdout.write('Receiving objects: 100% (100/100), done.\\r\\n'); sys.stdout.flush()\n"
         )

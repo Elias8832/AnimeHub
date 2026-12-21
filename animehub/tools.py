@@ -75,7 +75,7 @@ def log_path():
 
 def _clean(text):
     text = _ANSI_RE.sub("", text or "")
-    text = "".join(ch for ch in text if ch == "\t" or ord(ch) >= 32)
+    text = "".join(" " if ch in "\r\n\t" else ch for ch in text if ch in "\r\n\t" or ord(ch) >= 32)
     return " ".join(text.split())[:LINE_MAX]
 
 
@@ -461,14 +461,17 @@ def _run(argv):
                         idx_n = buf.find("\n")
                         idx_r = buf.find("\r")
                         if idx_r != -1 and (idx_n == -1 or idx_r < idx_n):
-                            if idx_r + 1 < len(buf) and buf[idx_r + 1] == "\n":
-                                raw_line, buf = buf[:idx_r], buf[idx_r + 2:]
+                            end_r = idx_r
+                            while end_r < len(buf) and buf[end_r] == "\r":
+                                end_r += 1
+                            if end_r == len(buf):
+                                break  # wait for the next byte to distinguish \r+\n vs \r
+                            if buf[end_r] == "\n":
+                                raw_line, buf = buf[:idx_r], buf[end_r + 1:]
                                 is_cr = False
-                            elif idx_r + 1 < len(buf):
-                                raw_line, buf = buf[:idx_r], buf[idx_r + 1:]
-                                is_cr = True
                             else:
-                                break  # wait for the next byte to distinguish \r\n vs \r
+                                raw_line, buf = buf[:idx_r], buf[end_r:]
+                                is_cr = True
                         elif idx_n != -1:
                             raw_line, buf = buf[:idx_n], buf[idx_n + 1:]
                             is_cr = False
