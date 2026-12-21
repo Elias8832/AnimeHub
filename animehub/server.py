@@ -1504,6 +1504,16 @@ class Handler(BaseHTTPRequestHandler):
         elif route == "/api/adopt-root":
             res = settings.adopt_root()
             self.send_json(res, 200 if res.get("ok") else 400)
+        elif route == "/api/browse/mkdir":
+            # Create a folder inside the browsed directory (Tour + Settings picker).
+            if self._fields(body, strings=("parent",)):
+                if not isinstance(body.get("name"), str):
+                    self._bad("'name' must be a string")
+                    return
+                try:
+                    self.send_json(settings.make_dir(body["parent"], body["name"]))
+                except ValueError as e:
+                    self._bad(str(e))
         elif route == "/api/library-root":
             # Decision 32: choose the library folder from the UI; adopt is
             # the user's confirmed switch away from an indexed root (23.7).

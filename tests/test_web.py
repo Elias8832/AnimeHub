@@ -689,6 +689,21 @@ class SettingsLayout(unittest.TestCase):
         for key in ('e.key === "Escape"', 'e.key === "ArrowDown"', 'e.key === "Enter" && inQ', 'e.key === "Backspace" && (!inQ || !t.value)'):
             self.assertIn(key, APP)
 
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_folder_picker_can_create_folder(self):
+        # Tour and Settings folder pickers both offer inline New folder creation via /api/browse/mkdir.
+        for fn in ("function DirPickBig(", "function DirPick("):
+            start = APP.index(fn)
+            chunk = APP[start:APP.index("\n}\n", start)]
+            self.assertIn('data-a="dirnewopen"', chunk, fn)
+            self.assertIn("${dirNewBar(ctx, p)}", chunk, fn)
+        self.assertIn('api("/api/browse/mkdir", { parent: p.path, name: raw })', APP)
+        self.assertIn('t.id?.startsWith("dpnew-")', APP)
+        code = APP[APP.index("function dirPlaceMatch("):APP.index("function DirPickBig(")]
+        js = code + '\nconsole.log(JSON.stringify([dirPlaceMatch("C:\\\\Users\\\\Elias", { path: "C:\\\\" }), dirPlaceMatch("D:\\\\Anime", { path: "C:\\\\" }), dirPlaceMatch("/mnt/Storage/Anime", { path: "/mnt" }), dirPlaceMatch("/mnt2/x", { path: "/mnt" })]));'
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20).stdout
+        self.assertEqual(json.loads(out), [True, False, True, False])
+
     def test_every_indexed_setting_is_a_real_row(self):
         # The find box and the command line point at rows by name: a renamed row must be renamed here too.
         index = APP[APP.index("const SETTINGS_INDEX = ["):APP.index("const SET_TABS")]

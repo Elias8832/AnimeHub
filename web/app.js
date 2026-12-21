@@ -51,6 +51,7 @@ const ICONS = {
   refresh: ['<path d="M20 11a8 8 0 0 0-14.3-4.6L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.6L20 15.5M20 20v-4.5h-4.5"/>'],
   undo: ['<path d="M4 12a8 8 0 1 0 2.5-5.8L4 8.5M4 4v4.5h4.5"/>'],
   folder: ['<path d="M3.5 7.5a2 2 0 0 1 2-2h3.8l2.2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>'],
+  folderplus: ['<path d="M3.5 7.5a2 2 0 0 1 2-2h3.8l2.2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M12 10.5v5M9.5 13h5"/>'],
   up: ['<path d="M12 19V5m-6 6 6-6 6 6"/>'],
   down: ['<path d="M12 5v14m-6-6 6 6 6-6"/>'],
   layout: ['<rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M3.5 10h17M10 10v10.5"/>'],
@@ -6023,22 +6024,35 @@ function dirRows(p) {
   if (!list.length) return `<p class="dp-empty">${ico("search")}<span>No folder called “${esc(q)}” here.</span></p>`;
   return list.map((d, i) => `<button class="dp-dir" style="--i:${Math.min(i, 12)}" data-a="dirgo" data-v="${esc(d.path)}">${ico("folder")}<span>${hl(d.name, q)}</span>${d.path === cur ? '<em class="dp-tag">Library</em>' : ""}</button>`).join("");
 }
+function dirNewBar(ctx, p) {
+  if (!p.making) return "";
+  const val = p.newName || "", dis = p.busy || !val.trim();
+  return `<div class="dp-new${p.err ? " err" : ""}">${ico("folderplus")}<input id="dpnew-${ctx}" type="text" value="${esc(val)}" placeholder="New folder name" aria-label="New folder name" autocomplete="off" spellcheck="false"${p.busy ? " disabled" : ""}><button class="btn pri dp-mkgo" data-a="dircreate"${dis ? " disabled" : ""}>${p.busy ? "Creating…" : "Create"}</button><button class="btn dp-mkx" data-a="dirnewcancel" aria-label="Cancel new folder" title="Cancel (Esc)"${p.busy ? " disabled" : ""}>${ico("close")}</button></div>`;
+}
+function dirPlaceMatch(path, x) {
+  if (!path) return false;
+  if (path === x.path) return true;
+  if (x.path.endsWith("/") || x.path.endsWith("\\")) return path.startsWith(x.path);
+  return path.startsWith(x.path + "/") || path.startsWith(x.path + "\\");
+}
 function DirPickBig(ctx, p) {
   const cur = S.settings?.library_root, fresh = !p.shown, anim = p.anim || ""; p.shown = true; p.anim = "";
   const places = [...(cur ? [{ label: "Library", path: cur, icon: "star" }] : []), ...(p.places || []).map((x) => ({ ...x, icon: x.label === "Home" ? "home" : "folder" }))];
-  const place = p.path && [...places].sort((x, y) => y.path.length - x.path.length).find((x) => p.path === x.path || p.path.startsWith(x.path + "/") || p.path.startsWith(x.path + "\\"));
+  const place = p.path && [...places].sort((x, y) => y.path.length - x.path.length).find((x) => dirPlaceMatch(p.path, x));
   const here = p.path ? dirName(p.path) : "";
   const note = p.err ? `<span class="dp-note err">${esc(p.err)}</span>`
     : p.confirm ? `<span class="dp-note">Switch from <code>${esc(cur)}</code>? Watch history and AniList data are kept; shows that aren't in the new folder leave the library until their files are back.</span>`
+    : p.created ? `<span class="dp-note ok">Created “${esc(p.created)}”.</span>`
     : `<span class="dp-note">${dirCount(p)}</span>`;
   return `<div id="dirpick-${ctx}" class="dirpick big${fresh ? " in" : ""}" role="group" aria-label="${ctx === "extra" ? "Choose a folder to add" : "Choose your library folder"}"><div class="dp-well">
     <aside class="dp-side"><h5>Places</h5>${places.map((x) => `<button class="${x === place ? "on" : ""}" data-a="dirgo" data-v="${esc(x.path)}" title="${esc(x.path)}">${ico(x.icon)}<span>${esc(x.label)}</span></button>`).join("")}</aside>
     <div class="dp-main">
       <div class="dp-head"><button class="btn dp-up" data-a="dirgo" data-v="${esc(p.parent || "")}" ${p.parent ? "" : "disabled"} aria-label="Up one folder" title="Up one folder (Backspace)">${ico("chevl")}</button>
         <div class="dp-where"><nav class="dp-crumbs" aria-label="Folder path">${p.path ? dirCrumbs(p.path) : ""}</nav><b class="dp-here">${esc(here)}</b></div>
-        <label class="dp-q">${ico("search")}<input id="dpq-${ctx}" type="search" value="${esc(p.q || "")}" placeholder="Find a folder" aria-label="Find a folder here" autocomplete="off" spellcheck="false"></label></div>
+        <div class="dp-tools"><label class="dp-q">${ico("search")}<input id="dpq-${ctx}" type="search" value="${esc(p.q || "")}" placeholder="Find a folder" aria-label="Find a folder here" autocomplete="off" spellcheck="false"></label><button class="btn dp-newbtn" data-a="dirnewopen" aria-expanded="${!!p.making}" ${p.path ? "" : "disabled"} title="Create a new folder here">${ico("folderplus")}<span>New folder</span></button></div></div>
+      ${dirNewBar(ctx, p)}
       <div class="dp-list${anim ? " " + anim : ""}">${dirRows(p)}</div>
-      <div class="dp-foot ${p.confirm ? "ask" : ""}">${note}${p.confirm
+      <div class="dp-foot ${p.confirm ? "ask" : p.err ? "has-err" : ""}">${note}${p.confirm
       ? '<button class="btn" data-a="dirconfirm" data-v="0">Back</button><button class="btn pri" data-a="dirconfirm" data-v="1">Switch folder</button>'
       : `<button class="btn" data-a="dirclose">Cancel</button><button class="btn pri" data-a="diruse" ${p.path ? "" : "disabled"}>Use “${esc(here || "this folder")}”</button>`}</div>
     </div></div></div>`;
@@ -6048,28 +6062,52 @@ function DirPick(ctx) {
   if (!p || p.ctx !== ctx) return `<div id="dirpick-${ctx}" hidden></div>`;
   if (ctx !== "tour") return DirPickBig(ctx, p);
   const cur = S.settings?.library_root, fresh = !p.shown; p.shown = true;
-  const n = p.dirs?.length, place = p.path && [...(p.places || [])].sort((x, y) => y.path.length - x.path.length).find((x) => p.path === x.path || p.path.startsWith(x.path + "/"));
+  const n = p.dirs?.length, place = p.path && [...(p.places || [])].sort((x, y) => y.path.length - x.path.length).find((x) => dirPlaceMatch(p.path, x));
   const note = p.err ? `<span class="dp-note err">${esc(p.err)}</span>`
     : p.confirm ? `<span class="dp-note">Switch from <code>${esc(cur)}</code>? Watch history and AniList data are kept; shows that aren't in the new folder leave the library until their files are back.</span>`
+    : p.created ? `<span class="dp-note ok">Created “${esc(p.created)}”.</span>`
     : `<span class="dp-note">${n ? `${n} folder${n === 1 ? "" : "s"}` : ""}</span>`;
   return `<div id="dirpick-${ctx}" class="dirpick${fresh ? " in" : ""}" role="group" aria-label="Choose your library folder"><div class="dp-well">
     <div class="dp-bar"><button class="btn dp-up" data-a="dirgo" data-v="${esc(p.parent || "")}" ${p.parent ? "" : "disabled"} aria-label="Parent folder" title="Parent folder">${ico("up")}</button>
       <nav class="dp-crumbs" aria-label="Folder path">${p.path ? dirCrumbs(p.path) : ""}</nav>
+      <button class="btn dp-newbtn" data-a="dirnewopen" aria-expanded="${!!p.making}" ${p.path ? "" : "disabled"} title="Create a new folder here">${ico("folderplus")}<span>New folder</span></button>
       ${p.places?.length ? `<div class="dp-places">${p.places.map((x) => `<button class="chip ${x === place ? "on" : ""}" data-a="dirgo" data-v="${esc(x.path)}">${esc(x.label)}</button>`).join("")}</div>` : ""}</div>
+    ${dirNewBar(ctx, p)}
     <div class="dp-list">${p.dirs == null ? '<p class="dim">Loading…</p>' : !p.dirs.length ? `<p class="dp-empty">${ico("folder")}<span>No subfolders here — you can still use this folder.</span></p>` : p.dirs.map((d) => `<button class="dp-dir" data-a="dirgo" data-v="${esc(d.path)}">${ico("folder")}<span>${esc(d.name)}</span><i class="dpl" aria-hidden="true"></i></button>`).join("")}</div>
-    <div class="dp-foot ${p.confirm ? "ask" : ""}">${note}${p.confirm
+    <div class="dp-foot ${p.confirm ? "ask" : p.err ? "has-err" : ""}">${note}${p.confirm
       ? '<button class="btn" data-a="dirconfirm" data-v="0">Back</button><button class="btn pri" data-a="dirconfirm" data-v="1">Switch folder</button>'
       : `<button class="btn" data-a="dirclose">Cancel</button><button class="btn pri" data-a="diruse" ${p.path ? "" : "disabled"}>Use this folder</button>`}</div></div></div>`;
 }
 document.addEventListener("input", (e) => {
-  const t = e.target; if (!t.id?.startsWith("dpq-") || !S.dir) return;
+  const t = e.target;
+  if (t.id?.startsWith("dpnew-") && S.dir) {
+    S.dir.newName = t.value;
+    const box = t.closest(".dirpick"), btn = box?.querySelector("[data-a=dircreate]");
+    if (btn) btn.disabled = !!S.dir.busy || !t.value.trim();
+    if (S.dir.err) {
+      S.dir.err = "";
+      box?.querySelector(".dp-new")?.classList.remove("err");
+      box?.querySelector(".dp-foot")?.classList.remove("has-err");
+      const n = box?.querySelector(".dp-note");
+      if (n) { n.className = "dp-note"; n.textContent = S.dir.ctx === "tour" ? (S.dir.dirs?.length ? `${S.dir.dirs.length} folder${S.dir.dirs.length === 1 ? "" : "s"}` : "") : dirCount(S.dir); }
+    }
+    return;
+  }
+  if (!t.id?.startsWith("dpq-") || !S.dir) return;
   S.dir.q = t.value;
   const box = t.closest(".dirpick"), l = box?.querySelector(".dp-list"), n = box?.querySelector(".dp-note:not(.err)");
   if (l) { l.className = "dp-list"; l.innerHTML = dirRows(S.dir); l.scrollTop = 0; dirFade(l); }
   if (n && !S.dir.confirm) n.textContent = dirCount(S.dir);
 });
 window.addEventListener("keydown", (e) => {
-  const t = e.target, box = t.closest?.(".dirpick.big"); if (!box || !S.dir || e.altKey || e.ctrlKey || e.metaKey) return;
+  const t = e.target;
+  if (!S.dir || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (t.id?.startsWith("dpnew-")) {
+    if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); dirNewCancel(true); }
+    else if (e.key === "Enter") { e.preventDefault(); e.stopImmediatePropagation(); dirCreate(); }
+    return;
+  }
+  const box = t.closest?.(".dirpick.big"); if (!box) return;
   const rows = [...box.querySelectorAll(".dp-dir")], i = rows.indexOf(t), inQ = t.id?.startsWith("dpq-"), q = box.querySelector("input[id^=dpq-]");
   const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
   if (e.key === "Escape") { stop(); if (inQ && t.value) { t.value = ""; t.dispatchEvent(new Event("input", { bubbles: true })); } else { dirClose(); $("#dirbtn-" + S.dir?.ctx)?.focus(); } }
@@ -6083,7 +6121,7 @@ window.addEventListener("keydown", (e) => {
 /* Edge fades replace the list's scrollbar: shown only where more folders hide. */
 function dirFade(l) { l.classList.toggle("ft", l.scrollTop > 2); l.classList.toggle("fb", l.scrollTop + l.clientHeight < l.scrollHeight - 2); }
 document.addEventListener("scroll", (e) => e.target.classList?.contains("dp-list") && dirFade(e.target), true);
-function paintDir(ctx = S.dir?.ctx) {
+function paintDir(ctx = S.dir?.ctx, focusTo = null) {
   const el = $("#dirpick-" + ctx);
   if (!el) return;
   const had = el.contains(document.activeElement);
@@ -6092,12 +6130,51 @@ function paintDir(ctx = S.dir?.ctx) {
   const box = $("#dirpick-" + ctx), cr = box.querySelector(".dp-crumbs"), l = box.querySelector(".dp-list");
   if (cr) cr.scrollLeft = cr.scrollWidth; // the deepest folder stays in view
   if (l) dirFade(l);
-  if (had) (box.querySelector(`#dpq-${ctx}`) || box.querySelector(":is(.dp-dir,[data-a=diruse],[data-a=dirconfirm][data-v='1']):not(:disabled)"))?.focus({ preventScroll: true });
+  if (focusTo === "new") {
+    const inp = box.querySelector(`#dpnew-${ctx}`);
+    if (inp) { inp.focus({ preventScroll: true }); try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch {} }
+  } else if (focusTo === "newbtn") box.querySelector("[data-a=dirnewopen]")?.focus({ preventScroll: true });
+  else if (focusTo === "use") box.querySelector("[data-a=diruse]:not(:disabled)")?.focus({ preventScroll: true });
+  else if (had) (box.querySelector(`#dpq-${ctx}`) || box.querySelector(":is(.dp-dir,[data-a=diruse],[data-a=dirconfirm][data-v='1']):not(:disabled)"))?.focus({ preventScroll: true });
+}
+function dirNewOpen() {
+  const p = S.dir;
+  if (!p || !p.path) return;
+  if (p.making) { dirNewCancel(true); return; }
+  p.making = true; p.newName = ""; p.confirm = false; p.err = ""; p.created = "";
+  paintDir(p.ctx, "new");
+}
+function dirNewCancel(focusBtn = false) {
+  const p = S.dir;
+  if (!p) return;
+  p.making = false; p.newName = ""; p.busy = false; p.err = "";
+  paintDir(p.ctx, focusBtn ? "newbtn" : null);
+}
+async function dirCreate() {
+  const p = S.dir;
+  if (!p || !p.path || p.busy) return;
+  const inp = $("#dpnew-" + p.ctx);
+  const raw = (inp ? inp.value : p.newName || "").trim();
+  p.newName = raw;
+  if (!raw) { p.err = "Enter a folder name."; paintDir(p.ctx, "new"); return; }
+  p.busy = true; p.err = ""; p.created = "";
+  const tok = p.tok = (p.tok || 0) + 1;
+  paintDir(p.ctx);
+  let r;
+  try { r = await api("/api/browse/mkdir", { parent: p.path, name: raw }); } catch { r = { error: "Could not reach the hub." }; }
+  if (S.dir !== p || p.tok !== tok) return;
+  p.busy = false;
+  if (!r.ok || r.error) { p.err = r.error || "Could not create the folder."; paintDir(p.ctx, "new"); return; }
+  p.making = false; p.newName = ""; p.q = ""; p.confirm = false; p.err = "";
+  p.anim = "fwd"; p.created = dirName(r.path);
+  Object.assign(p, { path: r.path, parent: r.parent, dirs: r.dirs, places: r.places });
+  const f = $("#libpath-" + p.ctx); if (f) f.value = p.path;
+  paintDir(p.ctx, "use");
 }
 async function dirGo(path) {
   const p = S.dir;
   if (!p) return;
-  p.confirm = false; p.err = "";
+  p.confirm = false; p.err = ""; p.making = false; p.newName = ""; p.busy = false; p.created = "";
   const tok = p.tok = (p.tok || 0) + 1;
   let r;
   try { r = await api("/api/browse" + (path ? "?path=" + encodeURIComponent(path) : "")); } catch { r = { error: "Could not reach the hub." }; }
@@ -11460,11 +11537,15 @@ const A = {
     dirGo(typed || (ctx === "extra" ? "" : S.settings?.library_root) || "");
   },
   dirgo: (v) => dirGo(v),
+  dirnewopen: () => dirNewOpen(),
+  dirnewcancel: () => dirNewCancel(true),
+  dircreate: () => dirCreate(),
   xremove: (v) => extraRemove(+v),
   dirclose: () => dirClose(),
   diruse: () => {
     const p = S.dir, cur = S.settings?.library_root;
     if (!p?.path) return;
+    p.making = false; p.newName = "";
     if (p.ctx === "extra") return extraAdd(p.path);
     if (cur && cur !== p.path) { p.confirm = true; paintDir(); return; } // switching an indexed root is a confirmed step (Decision 23.7)
     dirSet(p.path);

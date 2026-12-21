@@ -549,6 +549,28 @@ WINDOWS_DEVICE_NAMES = frozenset(["CON", "PRN", "AUX", "NUL"] + ["COM%d" % i for
                                  + ["LPT%d" % i for i in range(1, 10)])
 
 
+def check_folder_name(name):
+    """Validate one folder name typed by the user in the folder picker.
+    Returns the stripped name or raises ValueError with a UI-ready reason."""
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("Enter a folder name.")
+    if name in (".", ".."):
+        raise ValueError("Choose a different folder name.")
+    if "/" in name or "\\" in name:
+        raise ValueError("Folder names can't contain / or \\.")
+    if any(ord(c) < 32 for c in name):
+        raise ValueError("Folder name has an unsupported character.")
+    if WINDOWS or ANDROID:
+        if re.search(r'[<>:"|?*]', name):
+            raise ValueError('Folder names can\'t contain < > : " | ? *.')
+        if name.endswith("."):
+            raise ValueError("Folder names can't end with a dot.")
+        if WINDOWS and name.split(".", 1)[0].rstrip(" ").upper() in WINDOWS_DEVICE_NAMES:
+            raise ValueError(f'"{name}" is a reserved name on Windows.')
+    return name
+
+
 def pictures_dir():
     """The user's pictures folder, which needn't exist yet. Its name changes
     with the language (Bilder, Images) and Windows can move it into OneDrive,
