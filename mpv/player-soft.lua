@@ -53,6 +53,18 @@ local function rr(x, y, w, h, r, hole)
         l, t + r, l, t + r - c, l + r - c, t, l + r, t)
 end
 
+local function disc(x, y, r)
+    -- A circle, unsnapped (rr snaps to screen pixels): at the seek bar's
+    -- height its edges sit on the bar's own.
+    local c = r * 0.5523
+    return string.format("m %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f "
+        .. "b %.2f %.2f %.2f %.2f %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f",
+        x, y - r, x + c, y - r, x + r, y - c, x + r, y,
+        x + r, y + c, x + c, y + r, x, y + r,
+        x - c, y + r, x - r, y + c, x - r, y,
+        x - r, y - c, x - c, y - r, x, y - r)
+end
+
 local function poly(points)
     local out = {}
     for i = 1, #points, 2 do
@@ -384,16 +396,17 @@ local function lens(a, b, cy, h, swell, at)
 end
 
 -- The skip pill sits next to the line, never on it. Cut, not shortened: the
--- bar keeps its scale.
-local function cut(x) return ui.tab_left and math.min(x, ui.tab_left) or x end
+-- bar keeps its scale. ui.bar_cut: where draw_bar stops the bar this frame.
+local function cut(x) return ui.bar_cut and math.min(x, ui.bar_cut) or x end
 
 -- "BBGGRR" into numbers, and back.
 local function rgb(hex)
     return tonumber(hex:sub(5, 6), 16), tonumber(hex:sub(3, 4), 16), tonumber(hex:sub(1, 2), 16)
 end
 
-local function bar_look(x)
+local function bar_look(x, played)
     -- What draw_bar's layers add up to at x: red, green, blue, strength 0-1.
+    -- played: true/false gives that look whatever the playing position.
     local b = ui.bar
     local r, g, bl, o = 255, 255, 255, (255 - 190) / 255
     if not b or not b.duration or b.duration <= 0 then return r, g, bl, (255 - 200) / 255 end
@@ -402,12 +415,13 @@ local function bar_look(x)
     for _, seg in ipairs(segments) do
         if t >= seg.start and t < seg.stop then mark = true end
     end
+    if b.join and x >= b.join.from then mark = b.join.mark end -- the piece run on under the taper
     if mark then
         r, g, bl = rgb(accent())
         o = (255 - 102) / 255
     end
     local tr, tg, tb = r, g, bl
-    if t <= (ui.drag_to or mp.get_property_number("time-pos") or 0) then return tr, tg, tb, 1 end
+    if played or (played == nil and t <= (ui.drag_to or mp.get_property_number("time-pos") or 0)) then return tr, tg, tb, 1 end
     if not info.prefs or info.prefs.loaded ~= "off" then
         for _, range in ipairs(ui.loaded or {}) do
             if t >= range.start and t < range["end"] then
@@ -424,7 +438,7 @@ local function bar_look(x)
     return r, g, bl, o
 end
 
-local function draw_bar(ev, x0, x1, position, duration, heat, hover_x)
+local function draw_bar(ev, x0, x1, position, duration, heat, hover_x, knob)
     local w, cy = x1 - x0, BAR_Y + BAR_H / 2
     ui.bar = { x0 = x0, x1 = x1, duration = duration }
     if not duration or duration <= 0 then
@@ -433,6 +447,7 @@ local function draw_bar(ev, x0, x1, position, duration, heat, hover_x)
     end
     local pos = math.max(0, math.min(position or 0, duration))
     local color, head = accent(), x0 + w * pos / duration
+    ui.bar.head = head
     local swell = 0
     local ranges = (not info.prefs or info.prefs.loaded ~= "off") and ui.loaded or {}
     -- Only under the mouse: chasing the playing position would never settle,
@@ -440,35 +455,67 @@ local function draw_bar(ev, x0, x1, position, duration, heat, hover_x)
     local at = hover_x and spring("bar:x", hover_x, 0.3) or head
     if not hover_x then springs["bar:x"] = nil end
     local h = BAR_H
+    -- Near the skip pill the knob shrinks to the bar's own height, reached
+    -- just as it touches the taper, then runs into it like the bar does.
+    local kr, cut_x, shrink = 8 * math.min(1, heat), ui.tab_left, 1
+    if cut_x then
+        local s = math.max(0, math.min(1, (cut_x - head - h / 2) / 20))
+        shrink = (h / 2 + (8 - h / 2) * s * s * (3 - 2 * s)) / 8
+        kr = math.min(kr, 8 * shrink)
+    end
+    ui.bar_cut = cut_x
+    local list = {}
     for _, p in ipairs(bar_pieces(duration)) do
         local a, b = x0 + w * p.from / duration, x0 + w * p.to / duration - 3
-        if b - a > 0.5 then
-            local tint, outline = p.mark and color or "FFFFFF", lens(a, b, cy, h, swell, at)
-            ev[#ev + 1] = shape(outline, tint, p.mark and 102 or 190)
-            for _, r in ipairs(ranges) do -- what mpv has loaded so far
-                local from, to = math.max(a, x0 + w * r.start / duration), math.min(b, x0 + w * r["end"] / duration)
-                if to > from then
-                    ev[#ev + 1] = shape(outline, "FFFFFF", 164, string.format("\\clip(%.1f,0,%.1f,720)", from, cut(to)))
-                end
+        if b - a > 0.5 and not (cut_x and a >= cut_x - h and #list > 0) then
+            list[#list + 1] = { a = a, b = b, mark = p.mark }
+        end
+    end
+    if cut_x and #list > 0 then
+        -- No round end beside the skip pill's taper, it shows as a dark
+        -- notch: the piece under the taper's start runs on past it flat, and
+        -- one that would start just short of it was left out above.
+        local last = list[#list]
+        last.b = math.max(last.b, cut_x + h)
+        ui.bar.join = { from = last.a, mark = last.mark }
+    end
+    for _, p in ipairs(list) do
+        local a, b = p.a, p.b
+        local tint, outline = p.mark and color or "FFFFFF", lens(a, b, cy, h, swell, at)
+        ev[#ev + 1] = shape(outline, tint, p.mark and 102 or 190)
+        for _, r in ipairs(ranges) do -- what mpv has loaded so far
+            local from, to = math.max(a, x0 + w * r.start / duration), math.min(b, x0 + w * r["end"] / duration)
+            if to > from then
+                ev[#ev + 1] = shape(outline, "FFFFFF", 164, string.format("\\clip(%.1f,0,%.1f,720)", from, cut(to)))
             end
-            local ahead = hover_x and math.min(b, hover_x)
-            if ahead and ahead > a then -- how far a click would land
-                ev[#ev + 1] = shape(outline, tint, 150, string.format("\\clip(%.1f,0,%.1f,720)", a - 2, cut(ahead)))
-            end
-            local fill = math.min(b, head)
-            if fill > a then
-                ev[#ev + 1] = shape(outline, tint, 0, string.format("\\clip(%.1f,0,%.1f,720)", a - 2, cut(fill)))
-            end
+        end
+        local ahead = hover_x and math.min(b, hover_x)
+        if ahead and ahead > a then -- how far a click would land
+            ev[#ev + 1] = shape(outline, tint, 150, string.format("\\clip(%.1f,0,%.1f,720)", a - 2, cut(ahead)))
+        end
+        local fill = math.min(b, head)
+        if fill > a then
+            ev[#ev + 1] = shape(outline, tint, 0, string.format("\\clip(%.1f,0,%.1f,720)", a - 2, cut(fill)))
         end
     end
     if hover_x and heat > 0.02 then -- rounds off where the preview ends
         local k = math.max(0.1, h / 2 + swell)
         ev[#ev + 1] = shape(rr(hover_x - k, cy - k, k * 2, k * 2, k), "FFFFFF", 0)
     end
+    -- The knob and its glow go in `knob`, past the bar's cut: a straight clip
+    -- through the glow shows as a hard edge. The glow shrinks with the knob
+    -- and fades as the knob runs into the taper.
     if heat > 0.02 then
-        local k = math.max(0.1, 8 * heat)
-        ev[#ev + 1] = shape(rr(head - 15, cy - 15, 30, 30, 15), color, 255 - 130 * math.min(1, heat), "\\blur7")
-        ev[#ev + 1] = shape(rr(head - k, cy - k, k * 2, k * 2, k), "FFFFFF", 0)
+        local sunk = cut_x and math.max(0, math.min(1, (cut_x + kr - head) / (2 * kr))) or 1
+        local g = 15 * shrink
+        knob = knob or ev
+        if sunk > 0.01 then
+            knob[#knob + 1] = shape(rr(head - g, cy - g, g * 2, g * 2, g), color, 255 - 130 * math.min(1, heat) * sunk, "\\blur" .. math.floor(7 * shrink + 0.5))
+        end
+        ui.bar.knob = { x = head, r = kr }
+        -- Beside the skip pill tab_draw draws the knob, over the taper it
+        -- runs into.
+        if not cut_x then knob[#knob + 1] = shape(disc(head, cy, kr), "FFFFFF", 0) end
     end
 end
 
@@ -1012,16 +1059,18 @@ local function draw_front()
     local inset = 14 + math.max(#left, #right) * 9.5
     local on_bar = ui.mouse.hover ~= false and ui.mouse.y >= BAR_Y - 12 and ui.mouse.y <= BAR_Y + BAR_H + 12
         and ui.mouse.x >= SIDE + inset and ui.mouse.x <= w - SIDE - inset - extra
-    local bar_from = #ev + 1
+    local bar_from, knob = #ev + 1, {}
     draw_bar(ev, SIDE + inset, w - SIDE - inset - extra, ui.drag_to or position, duration,
-        spring("hover:bar", (on_bar or ui.drag_to) and 1 or 0), on_bar and ui.mouse.x or nil)
-    if ui.tab_left then
+        spring("hover:bar", (on_bar or ui.drag_to) and 1 or 0), on_bar and ui.mouse.x or nil, knob)
+    if ui.bar_cut then
         for i = bar_from, #ev do
             if not ev[i]:find("\\clip", 1, true) then
-                ev[i] = ev[i]:gsub("^{", string.format("{\\clip(0,0,%.1f,720)", ui.tab_left), 1)
+                ev[i] = ev[i]:gsub("^{", string.format("{\\clip(0,0,%d,720)", ui.bar_cut), 1)
             end
         end
     end
+    -- After the cut: a straight clip through the glow shows as a hard edge.
+    for _, e in ipairs(knob) do ev[#ev + 1] = e end
 
     local volume = mp.get_property_number("volume", 100)
     local muted = mp.get_property_bool("mute")
@@ -1249,7 +1298,7 @@ local function tab_path(L, R, cy, hh, m)
     -- shape, so the taper can't lag. m = 0 closes it into a plain round end.
     local function mix(a, b) return a + (b - a) * m end
     local k = 0.55
-    local x0, y0 = mix(L, L - TAB_NECK), mix(0, BAR_H / 2)
+    local x0, y0 = mix(L, L - TAB_NECK - 1), mix(0, BAR_H / 2)
     local c1x, c1y = mix(L, L - TAB_NECK * 0.25), mix(hh * k, BAR_H / 2)
     local c2x, ex = mix(L + hh * (1 - k), L + 1), L + hh
     return string.format("m %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f l %.2f %.2f "
@@ -1261,7 +1310,6 @@ local function tab_path(L, R, cy, hh, m)
         ex, cy + hh, c2x, cy + hh, c1x, cy + c1y, x0, cy + y0)
 end
 
--- 1 while the seek bar is there to join, 0 when the pill stands alone.
 local function tab_glue()
     local to = ui.want and 1 or 0
     local g = tab.glue
@@ -1324,27 +1372,49 @@ local function tab_draw()
     local base = math.floor(255 * (1 - math.min(1, v / 0.2)))
     local path, ev = tab_path(L, R, cy, hh, glue), {}
     local fill = over and accent() or "F1F3F3"
-    local function piece(x0, x1, color, a)
+    local function opa(o) return math.max(0, math.min(255, math.floor(255 - 255 * o * (1 - base / 255) + 0.5))) end
+    local function layer(x0, color, a) -- the outline from x0 on
         ev[#ev + 1] = string.format("{\\an7\\pos(0,0)\\clip(m %.3f %d l %.3f %d %.3f %d %.3f %d)\\bord0\\shad0\\1c&H%s&\\1a&H%02X&\\p1}%s{\\p0}",
-            x0, cy - 20, x1, cy - 20, x1, cy + 20, x0, cy + 20, color, a, path)
+            x0, cy - 24, R + 2, cy - 24, R + 2, cy + 24, x0, cy + 24, color, a, path)
     end
     if glue > 0.02 then
-        -- The taper starts as whatever the bar is where it meets it, and
-        -- turns into the pill one screen pixel at a time.
-        local px, r0, g0, b0, o0 = 1 / ui.scale, bar_look(X - 1)
-        local r1, g1, b1 = rgb(fill)
-        local x0, x1 = math.floor(X / px) * px, math.ceil((L + hh * 0.6) / px) * px
-        local n = math.floor((x1 - x0) / px + 0.5)
-        for i = 1, n do
-            local k = (i - 0.5) / n
-            k = 1 - (1 - k * k * (3 - 2 * k)) * glue
-            piece(x0 + (i - 1) * px, x0 + i * px,
-                string.format("%02X%02X%02X", b0 + (b1 - b0) * k, g0 + (g1 - g0) * k, r0 + (r1 - r0) * k),
-                math.max(base, math.floor(255 * (1 - (o0 + (1 - o0) * k)))))
+        -- The taper starts as whatever the bar is where it meets it, then
+        -- layers of the pill's colour stack up into the pill. Stacked, not
+        -- side by side: edge-to-edge strips leave thin seams between them.
+        -- The played colour flows in over a few units, from when the knob
+        -- touches the taper: switching at once jumps the whole neck's colour.
+        local r0, g0, b0, o0 = bar_look(X - 1, false)
+        local head = ui.bar and ui.bar.head
+        if head then
+            local p = math.max(0, math.min(1, (head - X + BAR_H / 2) / 9))
+            p = p * p * (3 - 2 * p)
+            local r1, g1, b1, o1 = bar_look(X - 1, true)
+            r0, g0, b0, o0 = r0 + (r1 - r0) * p, g0 + (g1 - g0) * p, b0 + (b1 - b0) * p, o0 + (o1 - o0) * p
         end
-        piece(x1, R + 1, fill, base)
+        -- From the screen pixel where the bar's whole-unit \clip ends (libass
+        -- rounds it there): sharing that pixel leaves a faint line.
+        local edge = math.floor(ui.bar_cut and ui.bar_cut * ui.scale + 0.5 or X * ui.scale + 0.5) / ui.scale
+        layer(edge, string.format("%02X%02X%02X", math.floor(b0 + 0.5), math.floor(g0 + 0.5), math.floor(r0 + 0.5)), opa(o0))
+        local x0, x1 = X, L + hh * 0.6
+        local n, done = math.max(8, math.min(48, math.ceil((x1 - x0) * ui.scale))), 0
+        for i = 1, n do
+            local t = i / n
+            local k = 1 - (1 - t * t * (3 - 2 * t)) * glue
+            if done < 1 then
+                layer(x0 + (x1 - x0) * (i - 1) / n, fill, opa(1 - (1 - k) / (1 - done)))
+                done = k
+            end
+        end
     else
-        piece(L - 1, R + 1, fill, base)
+        layer(L - 1, fill, base)
+    end
+    local kb = ui.bar and ui.bar.knob
+    if kb and kb.r > 0.1 then
+        -- The knob, over the taper: it fades on its way in, gone within the
+        -- neck (a slower fade leaves a pale ghost on the played colour).
+        local o = math.max(0, math.min(1, (X + 10 - kb.x) / 10))
+        o = o * o * (3 - 2 * o)
+        if o > 0.01 then ev[#ev + 1] = shape(disc(kb.x, cy, kb.r), "FFFFFF", 255 - 255 * o) end
     end
     local a = math.floor(255 * (1 - math.max(0, math.min(1, (v - 0.5) / 0.5))))
     ev[#ev + 1] = string.format("{\\an4\\pos(%.2f,%.2f)\\clip(%.2f,0,%.2f,720)\\fn%s\\fs16\\b1\\bord0\\shad0\\1c&H17181B&\\1a&H%02X&}%s",
