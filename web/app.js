@@ -4358,7 +4358,7 @@ function jEvents() {
 function jDevEvents() {
   return (S.data.history || []).map((ep) => ({ ep, ctx: findEpContext(ep.id) })).filter((x) => x.ctx && x.ep.last_played).map(({ ep, ctx }) => {
     const all = ctx.s.seasons.flatMap((x) => x.episodes), fin = ep.watched && all[all.length - 1]?.id === ep.id && all.every((x) => x.watched), sp = spineOf(ctx.s);
-    return { at: parseStamp(ep.last_played), key: "s" + ctx.s.id, fkey: sp ? franchiseKey(sp) : ctx.s.id, mid: sp?.id, title: ctx.s.title, kind: fin ? "finish" : "watch", eps: 1,
+    return { at: parseStamp(ep.last_played), key: "s" + ctx.s.id, show: showKey(ctx.s), dur: ep.duration || 0, fkey: sp ? franchiseKey(sp) : ctx.s.id, mid: sp?.id, title: ctx.s.title, kind: fin ? "finish" : "watch", eps: 1,
       code: epCode(ctx.sea, ep), name: epTitle(ctx.s, ctx.sea, ep), genres: sp?.genres || [],
       art: homeThumb(ctx.sea, ep) || ctx.s.banner || ctx.s.poster, poster: ctx.s.poster, open: ["open", ctx.s.id], score: sp?.score, total: all.length,
       stopped: !ep.watched && ep.position ? ep.position : 0, online: streamEp(ep) };
@@ -4375,6 +4375,78 @@ function streaksOf(dates) {
   const sorted = [...days].map((k) => { const [y, m, dd] = k.split("-").map(Number); return new Date(y, m, dd).getTime(); }).sort((a, b) => a - b);
   for (let i = 0; i < sorted.length; i++) { run = i && Math.round((sorted[i] - sorted[i - 1]) / 864e5) === 1 ? run + 1 : 1; best = Math.max(best, run); }
   return { cur, best };
+}
+/* History as days (Decision 125): each show once per day however its episodes
+   were spread over it, newest first; the episodes as one label that counts up. */
+function histDays(ev) {
+  const days = [];
+  for (const e of ev) {
+    const k = dayKey(e.at);
+    let d = days[days.length - 1];
+    if (d?.k !== k) days.push(d = { k, at: e.at, by: new Map() });
+    const g = d.by.get(e.show);
+    if (g) g.list.push(e); else d.by.set(e.show, { ...e, list: [e] });
+  }
+  return days.map(({ k, at, by }) => ({ k, at, shows: [...by.values()].map((g) => ({ ...g, eps: epsLabel(g.list.map((e) => e.code)), fin: g.list.some((e) => e.kind === "finish") })) }));
+}
+/* ["S1E2","S1E1","S1E4"] → "E1–2, 4"; a later season keeps its name ("S2 E3"), "Movies · E1" is "Movie". */
+function epsLabel(codes) {
+  const parts = codes.map((c) => /^(.*?)(?: · )?E(\d+)$/.exec(c || ""));
+  if (!parts.every(Boolean)) return [...new Set(codes)].filter(Boolean).reverse().join(", ");
+  const named = new Set(parts.map((m) => m[1]).filter(Boolean)), by = new Map();
+  /* an online release's own page names no season: beside one season's files it is that season */
+  for (const m of parts) { const s = m[1] || (named.size === 1 ? [...named][0] : ""); by.set(s, (by.get(s) || new Set()).add(+m[2])); }
+  return [...by].sort((x, y) => x[0].localeCompare(y[0], undefined, { numeric: true })).map(([s, set]) => {
+    const runs = [];
+    for (const n of [...set].sort((x, y) => x - y)) { const r = runs[runs.length - 1]; if (r && r[1] === n - 1) r[1] = n; else runs.push([n, n]); }
+    if (s === "Movies" && set.size === 1) return "Movie";
+    return `${s && (s !== "S1" || by.size > 1) ? s + " " : ""}E${runs.map(([x, y]) => (x === y ? x : `${x}–${y}`)).join(", ")}`;
+  }).join(", ");
+}
+/* The PC's History (Decision 125): one sideways row of scenes, day by day — as
+   tall for a year as for a week. Several episodes in a day show as a stack; the
+   pointer's note lists each with its time. */
+function HistStrip(hev) {
+  const tm = (x) => x.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), left = hev.length - S.histMax, ent = new Map();
+  for (const e of S.data.spine?.entries || []) for (const k of [e.local_show_id, e.stream_show_id, "aid:" + (e.media_id || e.id)]) if (k) ent.set(k, e);
+  const FMT = { MOVIE: "Movie", SPECIAL: "Special", OVA: "OVA", ONA: "ONA", MUSIC: "Music" };
+  let i = 0, m0 = null;
+  const tile = (g) => {
+    const en = ent.get(g.open[1]) || ent.get(g.show), what = (en?.episodes === 1 && FMT[en.format]) || g.eps, n = g.list.length;
+    const note = [g.title, ...g.list.map((e) => `${n > 1 ? epsLabel([e.code]) + " · " : ""}${tm(e.at)}${e.stopped ? ` · stopped at ${fmtTime(e.stopped)}` : ""}`)].join("\n");
+    const seen = g.stopped && g.dur ? Math.min(100, (g.stopped / g.dur) * 100) : 0;
+    return `<button class="ev jhc${n > 1 ? " many" : ""}" style="--i:${Math.min(i++, 12)}" data-a="${g.open[0]}" data-v="${esc(String(g.open[1]))}" title="${esc(note)}"><span class="jhp"><span class="jha" data-bg="${esc(g.art || "")}">${g.art ? "" : ico("play")}</span>${seen ? `<i class="jhb"><i style="width:${seen.toFixed(1)}%"></i></i>` : ""}</span><b>${esc(g.title)}</b><small><span class="w">${esc(what)}</span>${g.fin ? `<span class="f">${ico("check")}Finished</span>` : ""}<time>${esc(tm(g.at))}</time></small></button>`;
+  };
+  const days = histDays(hev.slice(0, S.histMax)).map((d) => {
+    const month = d.at.toLocaleDateString(undefined, { month: "long", year: d.at.getFullYear() === new Date().getFullYear() ? undefined : "numeric" }), first = month !== m0, l = dayLabel(d.at);
+    m0 = month;
+    return `<section class="jhd${first ? " first" : ""}"><div class="jhl"><div><b>${d.at.getDate()}</b><span>${esc(l === "Today" || l === "Yesterday" ? l : d.at.toLocaleDateString(undefined, { weekday: "short" }))}<em> · ${esc(month)}</em></span></div></div><div class="jhr">${d.shows.map(tile).join("")}</div></section>`;
+  }).join("");
+  const arrows = `<span class="fill"></span><button class="arr" data-a="strip" data-d="-1" aria-label="Later days" disabled>${ico("chevl")}</button><button class="arr" data-a="strip" data-d="1" aria-label="Earlier days">${ico("chevr")}</button>`;
+  return `<section class="jcard jh" style="--c:0"><div class="sh"><b>History</b><span>on ${here()}</span>${days ? arrows : ""}</div>${days
+    ? `<div class="strip jhs">${days}${left > 0 ? `<button class="jhmore" data-a="histmore"><b>Show earlier</b><span>${left} more</span></button>` : ""}</div>`
+    : `<p class="empty">Nothing watched ${S.histRange === "all" ? "yet" : "in this range"}.</p>`}</section>`;
+}
+/* The strip stays where it was over a redraw and on the way back from a show
+   (S.jhX; a visit from the top bar starts at today), and the day at its left
+   edge names its month. */
+function histMount() {
+  const st = $("#app .jhs");
+  if (!st) return;
+  const pin = () => {
+    const x = st.getBoundingClientRect().left + 25, days = [...st.querySelectorAll(".jhd")], at = days.find((d) => d.getBoundingClientRect().right > x);
+    days.forEach((d) => d.classList.toggle("pin", d === at));
+  };
+  if (Math.abs(st.scrollLeft - (S.jhX || 0)) > 1) st.scrollLeft = S.jhX || 0;
+  if (!st._jh) { st._jh = true; st.addEventListener("scroll", () => { S.jhX = st.scrollLeft; pin(); }, { passive: true }); }
+  pin();
+}
+/* Tiles that weren't there a moment ago (another range, earlier days) come in one after another. */
+function histIn(from = 0) {
+  if (reduceMotion()) return;
+  const st = $("#app .jhs"), edge = st?.getBoundingClientRect().right;
+  if (st) [...st.querySelectorAll(".jhc")].slice(from).filter((c) => c.getBoundingClientRect().left < edge).slice(0, 14).forEach((c, i) =>
+    c.animate([{ opacity: 0, transform: "translateX(18px)" }, { opacity: 1, transform: "none" }], { duration: 300, delay: i * 22, easing: "cubic-bezier(.2,.8,.2,1)", fill: "backwards" }));
 }
 /* The range's top show: the Journal's background. */
 function jTop() {
@@ -4420,7 +4492,7 @@ function Hist() {
   /* history: one row per show per day (its episodes merged); a finished show stands out */
   const groups = [];
   const hev = jDevEvents().filter((e) => e.at >= cut);
-  for (const e of hev.slice(0, S.histMax)) {
+  if (isPhone()) for (const e of hev.slice(0, S.histMax)) { // the PC has the strip (HistStrip)
     const key = dayLabel(e.at), g = groups[groups.length - 1];
     if (e.kind === "watch" && g && g.kind === "watch" && g.day === key && g.key === e.key) { g.more.push(e); continue; }
     groups.push({ ...e, day: key, more: [] });
@@ -4470,8 +4542,7 @@ function Hist() {
   }
   return `<div class="jr2">${head}
     ${band}
-    <div class="jcols"><div class="jmain">${yirEntryCard()}<div class="jcard tl" style="--c:0"><div class="sh"><b>History</b><span>on ${here()}</span></div><div class="tlg">${out || `<p class="empty">Nothing watched ${S.histRange === "all" ? "yet" : "in this range"}.</p>`}</div>
-      ${hev.length > S.histMax ? `<div class="more"><button class="btn sm" data-a="histmore">Show earlier (${hev.length - S.histMax} left)</button></div>` : ""}</div>
+    <div class="jcols"><div class="jmain">${yirEntryCard()}${HistStrip(hev)}
       ${st.main}</div>
       <div class="jside">${most}${genres}${heat}${st.side}</div></div></div>`;
 }
@@ -9388,7 +9459,7 @@ function render(inPlace = false) {
   if (S.view === "browse") { if (!morph) wallLearn($("#brmain .brwall")); brWatch(); }
   lazyBg();
   $$("#app [data-glide]").forEach(glide);
-  strips(); artDim();
+  histMount(); strips(); artDim();
   setEnter();
   if (fresh && app.classList.contains("nav-in") && (S.view === "history" || S.view === "stats")) jCount();
   if (S.view === "year") yirMount(fresh); else { yirIO?.disconnect(); yirIO = null; }
@@ -9466,12 +9537,12 @@ function nav(view, fn, quiet) {
   frOpenTok++; // a show page still waiting to open (openFranchise) doesn't pull you back
   const from = S.view;
   if (TAB_AT[from] != null) tabScroll[from] = scrollY;
-  if (from === "browse" || (from === "library" && view !== from)) navKeep(); // back lands where you were in it
+  if (from === "browse" || from === "history" || (from === "library" && view !== from)) navKeep(); // back lands where you were in it
   if (from === "library") tabScroll.list = libAt();
   const go = () => {
     const prev = S.view;
     backSave();
-    S.navIn = true; S.navQuiet = !!quiet; S.view = view; clearSearch(); fIdx = -1;
+    S.navIn = true; S.navQuiet = !!quiet; S.view = view; clearSearch(); fIdx = -1; S.jhX = 0;
     if (view === "library" && !quiet) S.fadeNext = true;
     if (fn) fn(prev);
     const page = prev === "fr" || prev === "show";
@@ -10898,10 +10969,14 @@ const A = {
     const tb = $("#app .jr2.phone .jtabs"); // switched while far down: back to the tabs, the other tab starts at its top
     if (was !== v && tb && tb.getBoundingClientRect().top < 0) scrollTo({ top: scrollY + tb.getBoundingClientRect().top - 70, behavior: "smooth" });
   },
-  hrange: (v) => { S.histRange = v; S.histMax = 120; lsSet("histRange", v); render(true); }, // in place: kept bars glide to their new heights, new ones grow
+  hrange: (v) => { S.histRange = v; S.histMax = 120; S.jhX = 0; lsSet("histRange", v); render(true); histIn(); }, // in place: kept bars glide to their new heights, new ones grow
   yiropen: () => { nav("year"); loadYearReview(); },
   yiryear: (v) => { loadYearReview(+v, true); },
-  histmore: () => { S.histMax += 200; render(); },
+  histmore: () => {
+    const had = $$("#app .jhc").length, st = $("#app .jhs");
+    if (st) { st.style.scrollSnapType = "none"; st.addEventListener("scroll", () => { st.style.scrollSnapType = ""; }, { once: true }); } // stays put while it grows, snaps again from the next move on
+    S.histMax += 200; render(true); histIn(had);
+  },
   play: (v, t) => play(v, 0, undefined, undefined, undefined, undefined, undefined, t?.dataset?.rw === "1"), playep: (v, t, e) => (t.classList.contains("ep") && (S.sel?.show === selKey() || e?.ctrlKey || e?.metaKey)) ? selToggle(v, e?.shiftKey) : play(v, +t.dataset.ver || 0),
   rwstart: async (v) => { if (await rwSet(v, true)) toast("Rewatch started"); },
   rwend: async (v) => { const r = await rwSet(v, false); if (r) toastUndo("Ended rewatch", () => rwSet(v, true, r.prev)); },
