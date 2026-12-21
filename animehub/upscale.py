@@ -484,6 +484,10 @@ def _work():
                 _queue.clear()
                 _queued.clear()
                 status.update(left=0, state="broken" if status["state"] == "broken" else "idle")
+                # Gone under the lock queue_banner takes, as lengths._work:
+                # a banner queued from here on starts a worker of its own.
+                if _worker["thread"] is threading.current_thread():
+                    _worker["thread"] = None
                 return
             path = _queue[0]
             status["state"] = "working"

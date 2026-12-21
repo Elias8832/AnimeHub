@@ -446,7 +446,8 @@ console.log(JSON.stringify((() => {{ {body} }})()));
         self.assertIn("${vpnChip()}${workChip()}", APP)  # the PC's status line
         self.assertIn("paintNav(); paintWork();", APP)  # every render
         self.assertIn("S.metaNow = now.meta || null;", APP)  # every poll
-        self.assertEqual(APP.count("S.listsAsked = Date.now();"), 2)  # both ways of connecting
+        self.assertEqual(APP.count("S.listsAsked = Date.now();"), 1)
+        self.assertIn("accountConnected(out, \"AniList\")", APP)  # manual token paste uses accountConnected too
         self.assertIn('S.ani?.connected && !S.lists?.loading ? `<span class="st">', APP)  # not "synced" while it reads
         self.assertIn("#work.on{opacity:1", CSS)
         # The phone's pill: a ring that fills, and what it does beside it (Elias, 2026-12-16).
@@ -969,13 +970,15 @@ console.log(JSON.stringify(out));
 
     def test_android_settings_have_no_pc_parts(self):
         """Decision 88: no mpv, library folder, desktop updates or tools on Android."""
-        self.assertIn("if (s.android) return here + rc; // the Android app has no mpv", APP)  # here: Play button, once paired (TODO 263)
-        self.assertIn('${s.android ? "" : `<div class="group"><h3>Subtitle look</h3>', APP)
-        self.assertIn('${s.android ? "" : srow("Mark them on the seek bar"', APP)
+        # a paired Wi-Fi phone leaves the same PC parts out (TODO 313 X3-3)
+        self.assertIn("if (s.android || wifiPhone(s)) return here + rc; // the Android app has no mpv", APP)  # here: Play button, once paired (TODO 263)
+        self.assertIn("noMpv = s.android || wifiPhone(s)", APP)
+        self.assertIn('${noMpv ? "" : `<div class="group"><h3>Subtitle look</h3>', APP)
+        self.assertIn('${s.android || wifiPhone(s) ? "" : srow("Mark them on the seek bar"', APP)
         self.assertIn('return `<div class="group"><h3>Termux</h3>', APP[APP.index("if (s.android) {\n    const dlDesc"):])
         self.assertIn('<div class="group"><h3>Downloads</h3>${srow("Download to", dlDesc', APP)  # TODO 250: the paired PC, else not yet
         self.assertIn('library: s.android && !s.files_ok ? g("Your files", filesAsk())', APP)
-        self.assertIn('DirPick("settings") + (s.android ? "" : lengthRow(s))', APP)  # no mpv to measure with
+        self.assertIn('DirPick("settings") + (s.android || wifiPhone(s) ? "" : lengthRow(s))', APP)  # no mpv to measure with
         self.assertIn('data: s.android ? g("Updates", updateRows(s))', APP)  # updates in the app (Decision 88)
         self.assertIn("if (S.settings?.android) { location.href = url; return; }", APP)
 
@@ -2145,3 +2148,527 @@ const api = (url, body) => new Promise((res) => pend.push(() => res({ v: body.v 
             self.assertNotIn(gone, APP)
         for gone in (".cbg", ".plcapm", ".ddcap", ".aright", ".lkcard"):
             self.assertNotIn(gone, CSS)
+
+
+def fn_src(name, src=None):
+    """The source of a top-level `function name(` in app.js, up to its closing brace."""
+    src = src or APP
+    a = src.index("\nfunction %s(" % name) + 1 if ("\nfunction %s(" % name) in src else src.index("\nasync function %s(" % name) + 1
+    return src[a:src.index("\n}\n", a) + 3]
+
+
+# Runs app.js code with the names in `defs` real and every other unknown
+# name a do-nothing stub that prints as "" (names in `missing` stay undefined).
+STUBS = """
+const stub = new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => "" : stub, apply: () => stub });
+function runWith(code, defs, call, missing = []) {
+  const ctx = new Proxy({}, { has: (t, k) => typeof k === "string" && !missing.includes(k) && (k in defs || !(k in globalThis)),
+    get: (t, k) => k === Symbol.unscopables ? undefined : k in defs ? defs[k] : stub, set: (t, k, v) => { defs[k] = v; return true; } });
+  return new Function("ctx", "with (ctx) { " + code + "; return " + call + "; }")(ctx);
+}
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
+class CodeReview313Frontend(unittest.TestCase):
+    """TODO 313's web findings (W1-W4, X3, D1) stay fixed."""
+
+    def test_plain_show_page_draws(self):
+        # W1-3: Det() named an `e` it doesn't have, so unmatched / kept-local folders never opened.
+        code = fn_src("Det") + fn_src("factLine")
+        out = node_js(STUBS + """
+const show = { id: "a", title: "Blue Box", path: "/x", seasons: [{ label: "S1", episodes: [] }], kept_local: true };
+const defs = { S: { showId: "a", seasonIdx: 0, settings: {}, data: { rewatches: {} } }, showById: () => show, pickTarget: () => null,
+  isPlayingShow: () => false, epTotal: () => 12, here: () => "this PC", esc: (x) => String(x), ZW: "" };
+console.log(JSON.stringify(runWith(%s, defs, "Det()", ["e"])));""" % json.dumps(code))
+        self.assertIn("on this PC only", out)
+        self.assertIn("Blue Box", out)
+
+    def test_browse_overview_refresh_failure_waits(self):
+        # W1-1: a failed refresh with an old overview on screen asked again on every paint, forever.
+        code = fn_src("brLoadOver") + fn_src("brFail")
+        out = node_js(code + """
+let calls = 0;
+const S = { view: "browse" };
+const api = () => { calls++; return Promise.resolve(calls === 1 ? { error: "busy" } : { error: "busy", retry_in: 30 }); };
+const brPaint = () => brLoadOver(); // render(true) → Browse() → brLoadOver()
+(async () => {
+  S.brOver = { data: { rows: {} }, at: Date.now() - 11 * 60e3 }; brLoadOver();
+  await new Promise((r) => setTimeout(r, 50));
+  const plain = calls; S.brOver.failed -= 11 * 60e3; brLoadOver(); // 10 min later it asks again
+  await new Promise((r) => setTimeout(r, 50));
+  console.log(JSON.stringify({ plain, later: calls, kept: !!S.brOver.data, due: S.brOver.due > Date.now() })); process.exit(0);
+})();""")
+        self.assertEqual(out, {"plain": 1, "later": 2, "kept": True, "due": True})
+
+    def test_browse_more_as_you_scroll_paints_once(self):
+        # W1-2: every paint made a new observer whose first call painted again (and re-asked a failed page).
+        code = fn_src("brLoad") + fn_src("brWatch") + fn_src("brFail")
+        out = node_js(code + """
+let paints = 0, calls = 0, answer;
+const S = { view: "browse", brc: {} };
+const brSpec = () => ({ list: "all" }), brKey = (x) => JSON.stringify(x), brQS = () => "/api/catalog";
+const window = { IntersectionObserver: 1 }, $ = () => ({});
+class IntersectionObserver { constructor(f) { this.f = f; } observe() { setTimeout(() => this.f([{ isIntersecting: true }]), 1); } disconnect() { this.f = () => {}; } }
+const api = () => { calls++; return answer(); };
+let brIO = null;
+const brPaint = () => { paints++; brWatch(); };
+(async () => {
+  answer = () => new Promise(() => {}); // a slow page: one paint to say "Loading…", not one per frame
+  brWatch(); await new Promise((r) => setTimeout(r, 60));
+  const slow = { paints, calls };
+  S.brc = {}; paints = 0; calls = 0;
+  S.brc[brKey(brSpec())] = { items: [{ id: 1 }], page: 2, has_next: true, busy: false, err: null };
+  answer = () => Promise.resolve({ error: "busy", retry_in: 30 }); // page 3 fails: wait for the countdown
+  brWatch(); await new Promise((r) => setTimeout(r, 60));
+  console.log(JSON.stringify({ slow, failed: { calls } })); process.exit(0);
+})();""")
+        self.assertEqual(out, {"slow": {"paints": 1, "calls": 1}, "failed": {"calls": 1}})
+
+    def test_mal_journal_shows_this_pc(self):
+        # W2-1: with MAL the Journal waited for an AniList feed the hub answers "none" for (Decision 75).
+        code = fn_src("loadJournal") + fn_src("jEvents")
+        out = node_js(code + """
+let asked = 0, jrBusy = false, jrTries = 0;
+const S = { data: { spine: { mode: "anilist" } }, view: "history" };
+let mal = true;
+const aniMode = () => true, isMal = () => mal, jDevEvents = () => ["pc"], render = () => {}, pagerStale = () => {}, loadYearReview = () => {};
+const api = () => { asked++; return Promise.resolve({ state: "none", items: [], media: {} }); };
+(async () => {
+  const malEv = jEvents(); await null;
+  mal = false; S.jr = { state: "none", items: [], media: {}, at: Date.now() };
+  const noFeed = jEvents();
+  console.log(JSON.stringify({ malEv, malAsked: asked, noFeed }));
+})();""")
+        self.assertEqual(out, {"malEv": ["pc"], "malAsked": 0, "noFeed": ["pc"]})
+
+    def test_calendar_asks_again_after_a_loading_schedule(self):
+        # W2-2: a "loading" answer stored at: 0, which every caller's gate read as "fresh" for good.
+        code = re.search(r"const schedDue = .*", APP).group(0) + "\n" + fn_src("loadSched")
+        out = node_js(code + """
+let asked = 0;
+const S = { view: "home" }, isPhone = () => true, isTabletP = () => false, pagerStale = () => {}, setTimeout = () => {};
+const api = () => { asked++; return Promise.resolve({ state: asked > 1 ? "ready" : "loading", items: [] }); };
+(async () => {
+  loadSched(); await null; await null;
+  const soon = schedDue();
+  S.sched.tried -= 3000; const later = schedDue();
+  if (later) loadSched(); await null; await null;
+  console.log(JSON.stringify({ soon, later, asked, state: S.sched.state, fresh: schedDue() }));
+})();""")
+        self.assertEqual(out, {"soon": False, "later": True, "asked": 2, "state": "ready", "fresh": False})
+        for page in ("CalDesk", "CalPhone"):
+            self.assertIn("if (schedDue(now)) loadSched();", fn_src(page))
+
+    def test_a_reload_asked_for_meanwhile_still_runs(self):
+        # W3-1: a reload asked for while another ran was dropped, so the page kept the older library.
+        code = APP[APP.index("let reloadAgain"):APP.index("\nfunction retryLoad(")]
+        out = node_js("""
+let reloading = false, server = 1, fetches = 0;
+const S = { view: "home" }, offlineNote = () => {}, autoSuggest = () => {}, unmatchedShows = () => [], softRender = () => {};
+const retryLoad = () => {};
+const libFetch = async () => { fetches++; const v = server; await new Promise((r) => setTimeout(r, 10)); return { shows: [], v }; };
+""" + code + """
+(async () => {
+  const first = reload();
+  await new Promise((r) => setTimeout(r, 2));
+  server = 2; // a download finished: its poll marks it seen and asks for a reload
+  await reload(); await first;
+  console.log(JSON.stringify({ fetches, v: S.data.v, idle: !reloading }));
+})();""")
+        self.assertEqual(out, {"fetches": 2, "v": 2, "idle": True})
+
+    def test_phone_player_recovers_a_dropped_stream(self):
+        # W3-2: any fatal hls.js error ended the episode; hls.js's own recovery runs first now (TODO 303), bounded.
+        out = node_js("""
+let toasts = 0;
+const PP = { tok: 1, id: "e", closing: false }, r = { hls: true, src: "/x.m3u8" }, v = {};
+PP.r = r;
+const ppVideo = () => v, ppLoadHls = async () => {}, toast = () => { toasts++; }, $ = () => null;
+class Hls {
+  constructor() { this.h = {}; this.loads = 0; this.fixes = 0; this.dead = false; }
+  static isSupported() { return true; }
+  on(e, f) { this.h[e] = f; } emit(e, d) { this.h[e]?.(e, d); }
+  loadSource() {} attachMedia() {} startLoad() { this.loads++; } recoverMediaError() { this.fixes++; } destroy() { this.dead = true; }
+}
+Hls.Events = { ERROR: "error", MANIFEST_PARSED: "parsed" }; Hls.ErrorTypes = { NETWORK_ERROR: "net", MEDIA_ERROR: "media" };
+const window = { Hls };
+""" + fn_src("ppSource") + """
+(async () => {
+  await ppSource(v, r, false); const h = PP.hls;
+  h.emit("parsed"); h.emit("error", { fatal: true, type: "net" }); h.emit("error", { fatal: true, type: "media" });
+  const mid = { loads: h.loads, fixes: h.fixes, toasts, alive: PP.hls === h };
+  h.emit("error", { fatal: true, type: "net" }); h.emit("error", { fatal: true, type: "net" }); // the 4th within a minute gives up
+  console.log(JSON.stringify({ mid, end: { loads: h.loads, toasts, dead: h.dead, gone: PP.hls === null } }));
+})();""")
+        self.assertEqual(out, {"mid": {"loads": 1, "fixes": 1, "toasts": 0, "alive": True},
+                               "end": {"loads": 2, "toasts": 1, "dead": True, "gone": True}})
+
+    def test_phone_next_episode_pill_finishes_this_one(self):
+        # W3-3: "Next episode" in the ending left the episode stopped at 87 %, unlike mpv's ending button.
+        a = APP.index("  ppnextep: async")
+        act = APP[a:APP.index("\n", APP.index("ppGo(n.id", a)) + 1].strip()
+        act = act + ("" if act.rstrip().endswith("},") else "\n},")
+        out = node_js(fn_src("ppReport") + """
+const sent = [], went = [], ends = [];
+const PP = { id: "e5", ended: false, version: 0 }, v = { currentTime: 1265, duration: 1440, pause() {} };
+const ppVideo = () => v, ppEpsLoad = async () => {}, ppNextEp = () => ({ id: "e6" }), ppNote = () => {};
+const ppGo = (id) => { went.push(id); }, ppEnd = () => { ends.push(1); }, toast = () => {}, ppClose = () => {}, sleep = () => Promise.resolve();
+const fetch = async (u, o) => { sent.push(JSON.parse(o.body)); return { ok: true, json: async () => ({ next: { id: "e6" } }) }; };
+const A = {""" + act + """};
+(async () => { await A.ppnextep(); console.log(JSON.stringify({ sent, went, ends: ends.length })); })();""")
+        self.assertEqual(out["went"], ["e6"])
+        self.assertEqual(out["ends"], 0)  # it moves on: no Up-next card on top
+        self.assertEqual(len(out["sent"]), 1)
+        self.assertTrue(out["sent"][0]["ended"])
+        self.assertEqual(out["sent"][0]["position"], 1440)
+
+    def test_phone_menu_opens_over_the_deck(self):
+        # W4-css-1: the phone sheet (#cm, 48) sat under the swipe deck (50): long-press Play showed nothing.
+        deck = int(re.search(r"\n\.deck\{position:fixed;inset:0;z-index:(\d+)", CSS).group(1))
+        over = re.search(r"body\.deck-open #cm\{z-index:(\d+)\}", CSS)
+        self.assertTrue(over, "no z-index for the sheet over the deck")
+        self.assertTrue(deck < int(over.group(1)) < 55)  # under #pp.on (55), #keys (58), #toast (60)
+        self.assertLess(CSS.index("#cm{z-index:48;"), over.start())  # same phone block, after the sheet's own rule
+
+    def test_wifi_phone_settings_leave_out_what_the_hub_refuses(self):
+        # X3-3: a paired Wi-Fi phone drew the PC's mpv/update/background/VPN-guard controls; each tap answered
+        # "This can only be changed on the PC" (TODO 305). They're left out there, as in the Android app.
+        from animehub.server import REMOTE_BLOCKED_SETTINGS
+        code = "".join(fn_src(n) for n in ("setSections", "playerGroup", "subsGroup", "skipGroup", "privacyGroup",
+                                           "updateRows", "toolsFold", "easyReadRows", "lengthRow", "upscaleRow"))
+        code += re.search(r"const bgRows = [\s\S]*?\n(?=function )", APP).group(0)
+        code += re.search(r"const wifiPhone = .*", APP).group(0) if "const wifiPhone" in APP else ""
+        out = node_js(STUBS + """
+const keys = (h) => [...new Set(String(h).match(/\\[[a-z_0-9]+\\]/g) || [])].map((x) => x.slice(1, -1));
+const defs = { S: { settings: {}, ani: {}, data: {} },
+  onoff: (k) => `[${k}]`, pick: (l, a, k) => (k ? `[${k}]` : ""), srow: (t, d, c) => `${c}`, foldRow: (id, t, o) => `${o.ctl}${o.body}`,
+  pkdo: (x) => x, esc: (x) => String(x ?? ""), ico: () => "", aniState: () => ({}), toolsShown: () => true,
+  toolsBox: () => '<button data-a="toolsinstall"></button>', toolRow: () => "", foldOpen: () => false, foldStat: () => "",
+  easyReadCfg: () => ({ on: false }), awayDevice: () => true, playWhere: () => "", isPhone: () => true, pickTouch: false,
+  ZOOM_MIN: 100, ZOOM_MAX: 100, ZOOM_STEP: 10 };
+defs.mpick = (m, k, label, opts) => defs.pick(label, "spref", "mpv_" + k);
+defs.mpvSeg = (m, k) => defs.mpick(m, k);
+const run = (s) => { defs.S.settings = s; const r = runWith(%s, defs, "setSections(s)", []); return { keys: keys(Object.values(r).join("")), html: Object.values(r).join("") }; };
+const base = { mpv: { design: "on", looks: ["a"], keys: {} }, update: {}, stream: {}, tools: { mpv: "mpv" }, background_ok: true, library_root: "/x" };
+const pc = run({ ...base }), wifi = run({ ...base, phone: true }), app = run({ ...base, phone: true, android: true });
+console.log(JSON.stringify({ pc: pc.keys, wifi: wifi.keys, app: app.keys, wifiBtns: (wifi.html.match(/data-a="(upcheck|toolsinstall)"/g) || []), pcBtns: (pc.html.match(/data-a="(upcheck|toolsinstall)"/g) || []) }));
+""".replace("runWith(%s", "runWith(" + json.dumps(code)).replace("const run = (s) => { defs.S.settings = s;", "const run = (s) => { defs.S.settings = s; defs.s = s;"))
+        blocked = set(REMOTE_BLOCKED_SETTINGS)
+        self.assertTrue({"mpv_design", "measure_lengths", "upscale_banners", "keep_running", "vpn_warn", "update_check"} <= set(out["pc"]))  # the PC draws them
+        self.assertEqual(sorted(blocked & set(out["wifi"])), [])
+        self.assertEqual(out["wifiBtns"], [])
+        self.assertEqual(len(out["pcBtns"]), 2)
+        self.assertIn("recap_ask", out["wifi"])  # what the phone may change stays
+        self.assertIn("mpv_sub_easy_read", out["wifi"])
+
+    def test_error_answers_are_not_reported_as_success(self):
+        # W3-6 / X3-1: "Sync now" said "All changes synced" and Reset said "Progress reset" on the hub's error
+        # answer; a Wi-Fi phone's refused outbox list said "Nothing waiting." (TODO 305 blocks /api/outbox there).
+        sync = APP[APP.index("  sync: () => {"):APP.index("\n  },\n", APP.index("  sync: () => {")) + 5]
+        reset = APP[APP.index("  reset: (v) => {"):APP.index("\n  bulk: ")]
+        ob = re.search(r"const obLoad = .*", APP).group(0) + "\n" + fn_src("obPop")
+        out = node_js(ob + """
+const toasts = [], patched = [], refused = { error: "a phone can't change this — use the PC" };
+const S = { outbox: 3, menu: "ob", view: "show" }, acct = () => "AniList", esc = (x) => String(x), ico = () => "";
+const toast = (m, k) => toasts.push([m, k || ""]), paintNav = () => {}, frFind = () => null, watchPatch = (ids) => patched.push(...ids);
+const obChange = () => "", obState = () => "";
+let answer = refused;
+const api = () => Promise.resolve(answer);
+const A = {""" + sync + reset + """};
+(async () => {
+  A.sync(); await new Promise((r) => setTimeout(r, 5));
+  await obLoad(); const pop = obPop();
+  answer = { error: "database is locked" }; A.reset("e1"); await new Promise((r) => setTimeout(r, 5));
+  console.log(JSON.stringify({ toasts, outbox: S.outbox, nothing: pop.includes("Nothing waiting"), says: pop.includes("use the PC"), patched }));
+})();""")
+        self.assertEqual(out["toasts"][1:], [["a phone can't change this — use the PC", "err"], ["database is locked", "err"]])
+        self.assertEqual(out["outbox"], 3)
+        self.assertFalse(out["nothing"])
+        self.assertTrue(out["says"])
+        self.assertEqual(out["patched"], [])
+
+    def test_altgr_keys_are_saved_as_the_character(self):
+        # W2-5: Windows reports AltGr as Ctrl+Alt, so AltGr+Q was saved as "Ctrl+Alt+@", which mpv never sends.
+        out = node_js('const HK_NAMED = { ArrowLeft: "LEFT" };\n' + fn_src("hkName") + """
+const k = (key, mods = {}, altGr = false) => hkName({ key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods, getModifierState: (m) => m === "AltGraph" && altGr });
+console.log(JSON.stringify([k("@", { ctrlKey: true, altKey: true }, true), k("a", { ctrlKey: true, altKey: true }), k("ArrowLeft", { ctrlKey: true }, true)]));""")
+        self.assertEqual(out, ["@", "Ctrl+Alt+a", "Ctrl+LEFT"])
+
+    def test_journal_day_bars_follow_the_calendar_on_dst_days(self):
+        # W2-3: a day's bar was midnight + 24 h, so the 25-hour autumn day lost its last hour (Berlin, 25 Oct 2026).
+        code = fn_src("Hist")
+        js = STUBS + """
+const FIXED = new Date(2026, 9, 27, 12).getTime();
+class FDate extends Date { constructor(...a) { a.length ? super(...a) : super(FIXED); } static now() { return FIXED; } }
+let bars = null;
+const ev = [new Date(2026, 9, 25, 23, 30), new Date(2026, 9, 26, 0, 30), new Date(2026, 9, 24, 12)].map((at) => ({ at, kind: "watch", eps: 1, fkey: "a", key: "a", genres: [], title: "A" }));
+const defs = { Date: FDate, S: { histRange: "1mo" }, J_RANGES: [["7d", "This week"], ["1mo", "30 days"]], jEvents: () => ev, jCutoff: () => 0,
+  streaksOf: () => ({ cur: 0, best: 0 }), jTotals: () => ({ hours: 0, eps: 0, done: 0, mean: 0 }), watchKind: (k) => k === "watch",
+  dayKey: (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`, DAYS: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+  jBars: (b) => { bars ||= b; return ""; }, esc: (x) => String(x) };
+try { runWith(%s, defs, "Hist()"); } catch (e) { if (!bars) throw e; } // only the chart matters here
+const by = Object.fromEntries(bars.map(([l, n]) => [l, n]));
+console.log(JSON.stringify({ d24: by["24"], d25: by["25"], d26: by["26"], total: bars.reduce((a, b) => a + b[1], 0) }));""" % json.dumps(code)
+        out = subprocess.run(["node", "-"], input=js, capture_output=True, text=True, encoding="utf-8", timeout=20,
+                             env={**__import__("os").environ, "TZ": "Europe/Berlin"})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), {"d24": 1, "d25": 1, "d26": 1, "total": 3})
+
+    def test_ani_cli_versions_are_escaped_in_the_update_header(self):
+        # W2-4: `ani-cli -V` / GitHub's tag reached dlHead's raw HTML.
+        out = node_js(STUBS + """
+const evil = "4.10<img src=x onerror=alert(1)>";
+const defs = { S: { modal: {} }, esc: (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
+  aniState: () => ({ st: { version: evil }, job: {}, upd: { version: evil }, broken: false, old: false }),
+  dlHead: (t, sum) => "<HEAD>" + sum + "</HEAD>", srow: () => "", pkdo: () => "", dotTxt: () => "" };
+const h = String(runWith(%s, defs, "AniUpDlg()"));
+console.log(JSON.stringify(h.slice(h.indexOf("<HEAD>"), h.indexOf("</HEAD>"))));""" % json.dumps(fn_src("AniUpDlg")))
+        self.assertNotIn("<img", out)
+        self.assertIn("&lt;img", out)
+
+    def test_extra_folders_fold_stays_open_while_its_browser_is_up(self):
+        # W2-6: the fold read S.dirPick, which nothing sets; the picker's state is S.dir.ctx.
+        out = node_js(STUBS + """
+let opened = null;
+const defs = { S: { dir: { ctx: "extra" }, settings: {} }, foldOpen: () => false, foldRow: (id, t, o) => { opened = o.open; return ""; },
+  esc: (x) => String(x ?? "") };
+runWith(%s, defs, "extraGroup({ library_extra: [], library_root: '/x' })");
+console.log(JSON.stringify(opened));""" % json.dumps(fn_src("extraGroup")))
+        self.assertIs(out, True)
+
+    def test_journal_count_up_in_a_german_locale(self):
+        # W2-7: jCount re-read "4.567" (German grouping) as 4.567 and counted "0,000 → 2,284 → 4.567".
+        out = node_js(STUBS + """
+const orig = Number.prototype.toLocaleString;
+Number.prototype.toLocaleString = function (l, o) { return orig.call(this, "de-DE", o); };
+const frames = [], q = [];
+const el = (text, ds) => { const t = { nodeType: 3, data: text, isConnected: true }; return { firstChild: t, dataset: ds, style: {}, offsetWidth: 40, t }; };
+const eps = el((4567).toLocaleString(), { n: "4567", dec: "0", loc: "1" }), mean = el("7.5", { n: "7.5", dec: "1" });
+const defs = { reduceMotion: () => false, mq: () => false, document: { documentElement: { dataset: {} } }, $$: () => [eps, mean],
+  performance: { now: () => 0 }, requestAnimationFrame: (f) => q.push(f) };
+runWith(%s, defs, "jCount()");
+for (let now = 0; q.length && now < 2000; now += 50) { const f = q.shift(); f(now); frames.push([eps.t.data, mean.t.data]); }
+console.log(JSON.stringify({ e: [...new Set(frames.map((x) => x[0]))], m: [...new Set(frames.map((x) => x[1]))] }));""" % json.dumps(fn_src("jCount")))
+        self.assertEqual(out["e"][-1], "4.567")
+        for x in out["e"]:
+            self.assertRegex(x, r"^\d{1,3}(\.\d{3})*$")  # whole numbers, German grouping, every frame
+        self.assertEqual(out["m"][-1], "7.5")
+        for x in out["m"]:
+            self.assertRegex(x, r"^\d\.\d$")
+
+    def test_keys_sheet_asks_for_settings_once_while_the_hub_is_away(self):
+        # W2-8: loadSettings failing → paintNav → paintKeys → loadSettings again, back-to-back.
+        out = node_js(STUBS + """
+let asks = 0, paints = 0;
+const defs = { S: { menu: "keys", settings: null }, $: () => stub, keysT: 0, keysFrom: null };
+defs.loadSettings = () => { asks++; if (asks < 50) Promise.resolve().then(() => { defs.S.settings = null; defs.paintNav(); }); };
+defs.paintNav = () => { paints++; defs.paintKeys(); };
+runWith(%s + "; ctx.paintKeys = paintKeys;", Object.assign(defs, { ctx: defs }), "paintKeys()");
+setTimeout(() => {
+  const open = asks; defs.S.menu = null; defs.paintKeys(); defs.S.menu = "keys"; defs.paintKeys(); // closed and opened again: asks again
+  console.log(JSON.stringify({ open, reopened: asks }));
+}, 30);""" % json.dumps(fn_src("paintKeys")))
+        self.assertEqual(out, {"open": 1, "reopened": 2})
+
+    def test_phone_episode_switch_reports_the_stop_first(self):
+        # W3-4: the old episode's stop and the next /api/phone/play left together; if play won, the stop was dropped.
+        out = node_js(STUBS + """
+const order = [];
+const PP = { id: "e5", ended: false };
+const defs = { PP, ppReport: async () => { await new Promise((r) => setTimeout(r, 10)); order.push("stop e5"); },
+  api: async (u, b) => { order.push("play " + b?.id); return new Promise(() => {}); }, findEpContext: () => null, $: () => null };
+const pp = runWith(%s + "; ctx.f = phonePlay", Object.assign(defs, { ctx: defs }), "phonePlay");
+pp("e6"); pp("e7"); // a second pick while the stop is on its way: only the newest plays
+setTimeout(() => console.log(JSON.stringify(order)), 40);""" % json.dumps(fn_src("phonePlay")))
+        self.assertEqual(out[0], "stop e5")
+        self.assertNotIn("play e6", out)
+        self.assertEqual(out[-1], "play e7")
+
+    def test_phone_full_screen_leaves_for_the_aniskip_question(self):
+        # W3-5: with the VPN warning off, the AniSkip question opened hidden behind the full-screen player.
+        out = node_js(STUBS + """
+let exits = 0;
+const defs = { S: { data: { vpn: { known: true } }, settings: { vpn_warn: false, aniskip: true } }, vpnOn: () => false,
+  document: { fullscreenElement: {}, exitFullscreen: () => { exits++; return Promise.resolve(); } }, play: () => {}, phonePlay: () => {} };
+defs.aniskipAsk = () => defs.S.settings.aniskip === true && defs.S.settings.aniskip_vpn_warn !== false && !!defs.S.data.vpn.known && !defs.vpnOn();
+runWith(%s, defs, "ppGo('stream:1')");
+const asked = exits; defs.S.settings.aniskip = false; runWith(%s, defs, "ppGo('stream:1')");
+console.log(JSON.stringify({ asked, quiet: exits - asked }));""" % (json.dumps(fn_src("ppGo")), json.dumps(fn_src("ppGo"))))
+        self.assertEqual(out, {"asked": 1, "quiet": 0})
+
+    def test_folder_picker_colours_are_defined(self):
+        # W4-css-2: --mute-2 was never defined (path separators drew in bright ink).
+        used = set(re.findall(r"var\((--[\w-]+)\)", CSS))  # no fallback
+        defined = set(re.findall(r"(--[\w-]+)\s*:", CSS))
+        self.assertNotIn("--mute-2", used - defined)
+
+    def test_year_in_review_honours_motion_always(self):
+        # W4-css-3: its reduced-motion block wasn't gated by :root:not([data-motion=always]) like every other one.
+        heads = [re.sub(r"/\*.*?\*/", "", h, flags=re.S).strip() for h, body in re.findall(r"([^{}]*)\{([^{}]*)\}", CSS)
+                 if "yir-rise" in h and "!important" in body]  # the reduced-motion overrides
+        self.assertTrue(heads)
+        for h in heads:
+            self.assertTrue(h.startswith(":root:not([data-motion=always])"), h)
+
+    def test_recommended_reason_shows_on_touch_tablets(self):
+        # W4-css-4: the "because you liked …" line was hover-only on the wide Home.
+        self.assertRegex(CSS, r"@media \(hover:none\)\{\.home2\.wide \.rec small\{opacity:1\}\}")
+
+    def test_no_dead_css(self):
+        # W4-css-5: no rule for a class nothing draws, no empty media block.
+        self.assertNotIn(".tpick", CSS)
+        self.assertIsNone(re.search(r"@media[^{]*\{\s*(/\*[^*]*\*/\s*)?\}", CSS))
+
+    def test_picked_year_in_review_survives_a_refresh(self):
+        # D1-delta-4: a refresh 2 min after picking 2025 asked for the default year and redrew the page as 2026.
+        out = node_js(fn_src("loadYearReview") + """
+const asked = [];
+let yirBusy = false;
+const S = { view: "year" }, render = () => {}, pagerStale = () => {};
+const api = (u) => { asked.push(u); return Promise.resolve({ year: 2025 }); };
+(async () => {
+  loadYearReview(2025, true); await null; await null;
+  S.yir.at -= 130e3; loadYearReview(); await null; await null; // a background render on the same page
+  S.view = "history"; S.yir.at -= 130e3; loadYearReview(); await null; await null; // left for the Journal
+  console.log(JSON.stringify(asked));
+})();""")
+        self.assertEqual(out, ["/api/year-in-review?year=2025", "/api/year-in-review?year=2025", "/api/year-in-review"])
+
+
+class ReviewFixRegressions(unittest.TestCase):
+    """TODO 313's fixes, checked again: the Journal streak still counts up
+    with the other figures (W2-7 moved count-up to data-n), and switching
+    episodes on the phone never waits long on a stalled stop report (W3-4)."""
+
+    def test_streak_counts_up_like_the_other_figures(self):
+        self.assertIn('<b class="v"${cnt(cur)}>${cur}<small>', APP)
+
+    def test_a_stalled_stop_report_never_holds_the_next_episode(self):
+        body = APP[APP.index("async function phonePlay("):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn("Promise.race([ppReport(", body)
+        self.assertIn("sleep(1500)", body)
+
+    def test_lost_phone_ended_report_is_retried_and_checks_error(self):
+        # S4-1: PP.ended must not lock out retries when the ended POST fails or returns an error.
+        out = node_js(STUBS + """
+const notes = [], ends = [];
+let calls = 0;
+const PP = { id: "ep1", ended: false, ending: false, endFailed: false, closing: false };
+const defs = {
+  PP,
+  ppVideo: () => ({ currentTime: 1400, duration: 1400 }),
+  sleep: () => Promise.resolve(),
+  ppNote: (m, k) => notes.push([m, k]),
+  ppEnd: (n) => ends.push(n),
+  ppClose: () => {},
+  toast: () => {},
+  fetch: async () => {
+    calls++;
+    if (calls === 1) throw new Error("offline");
+    if (calls === 2) return { ok: false, status: 401, json: async () => ({ error: "not paired" }) };
+    return { ok: true, status: 200, json: async () => ({ ok: true, next: { id: "ep2" } }) };
+  },
+};
+runWith(%s + "; ctx.ppReport = ppReport;", Object.assign(defs, { ctx: defs }), "");
+(async () => {
+  const ok = await defs.ppReport({ ended: true });
+  console.log(JSON.stringify({ ok, calls, ended: PP.ended, endFailed: PP.endFailed, ends, notes }));
+})();""" % json.dumps(fn_src("ppReport")))
+        self.assertEqual(out["ok"], True)
+        self.assertEqual(out["calls"], 3)
+        self.assertEqual(out["ended"], True)
+        self.assertEqual(out["endFailed"], False)
+        self.assertEqual(out["ends"], [{"id": "ep2"}])
+        self.assertEqual(out["notes"], [])
+        # Also verify total failure leaves PP.ended false and marks endFailed + note.
+        out2 = node_js(STUBS + """
+const notes = [], ends = [];
+const PP = { id: "ep1", ended: false, ending: false, endFailed: false, closing: false };
+const defs = {
+  PP, ppVideo: () => ({ currentTime: 1400, duration: 1400 }), sleep: () => Promise.resolve(),
+  ppNote: (m, k) => notes.push([m, k]), ppEnd: (n) => ends.push(n), ppClose: () => {}, toast: () => {},
+  fetch: async () => ({ ok: false, status: 500, json: async () => ({ error: "hub error" }) }),
+};
+runWith(%s + "; ctx.ppReport = ppReport;", Object.assign(defs, { ctx: defs }), "");
+(async () => {
+  const ok = await defs.ppReport({ ended: true });
+  console.log(JSON.stringify({ ok, ended: PP.ended, endFailed: PP.endFailed, ends, notes }));
+})();""" % json.dumps(fn_src("ppReport")))
+        self.assertEqual(out2["ok"], False)
+        self.assertEqual(out2["ended"], False)
+        self.assertEqual(out2["endFailed"], True)
+        self.assertEqual(out2["ends"], [])
+        self.assertEqual(out2["notes"], [["hub error", "err"]])
+
+    def test_video_error_ignored_while_hls_attached_and_hls_subs_disabled(self):
+        # S4-4 & S4-6: hls.js owns video errors while attached, and its built-in subtitle track stays off.
+        self.assertIn("if (PP.tok !== tok || PP.id !== id || PP.closing || PP.hls) return;", APP)
+        src = fn_src("ppSource")
+        self.assertIn("h.subtitleDisplay = false;", src)
+        self.assertIn("h.subtitleTrack = -1;", src)
+
+    def test_disconnect_checks_hub_error_before_toasting_success(self):
+        # S4-2 toast bug: a 403 refusal on a Wi-Fi phone must not toast "AniList disconnected".
+        seg = APP[APP.index("aniout: async"):APP.index("anitoken: async")]
+        self.assertIn("if (!r || r.error) return toast(", seg)
+
+    def test_wifi_phone_readonly_account_files_library_help_and_outbox(self):
+        # X3-3 / S4-2 / S4-3 / X3-1: on a paired Wi-Fi phone, Settings hides Folders, Replay tour,
+        # empty redacted file paths, and Account Connect/Manage/Compare/Lists-from (keeping Refresh),
+        # while obPop hides the blocked Cancel button and keeps Sync now.
+        code = "".join(fn_src(n) for n in ("setSections", "accountGroup", "filesFold", "obPop"))
+        code += re.search(r"const wifiPhone = .*", APP).group(0)
+        out = node_js(STUBS + """
+const defs = { S: { settings: { phone: true, port: 8787, window: "browser", config_path: null, data_dir: null, tools: {}, mpv: {}, update: {}, stream: {} },
+    ani: { connected: true, service: "anilist", accounts: { anilist: { user: "Elias", connected: true }, mal: { user: "EliasM", connected: true } } },
+    lists: {}, data: {}, obItems: [{ id: 1, title: "Show" }], obErr: "" },
+  srow: (t, d, c) => `[row:${t}|${d}|${c}]`, foldRow: (id, t, o) => `[fold:${o.ctl}|${o.body}]`, foldStat: (x) => x,
+  pkdo: (x) => x, esc: (x) => String(x ?? ""), onoff: (k) => k, pick: (l, a, k) => `[pick:${a}]`, ico: () => "",
+  acct: () => "AniList", syncAgo: () => "now", obChange: () => "ep 1", obState: () => "waiting",
+  playerGroup: () => "", subsGroup: () => "", skipGroup: () => "", streamGroup: () => "", privacyGroup: () => "",
+  updateRows: () => "", toolsFold: () => "", bgRows: () => "", plFanRow: () => "", fontRows: () => "", lookSeg: () => "",
+  motionLine: () => "", accentGet: () => "follow", ACCENT_ICONS: {}, ACCENT_FOLLOW: "#fff", ACCENTS: [], zoomGet: () => 100,
+  ZOOM_MIN: 100, ZOOM_MAX: 100, ZOOM_STEP: 10, isPhone: () => true };
+defs.s = defs.S.settings; defs.ani = defs.S.ani;
+const sec = runWith(%s, defs, "setSections(s)", []);
+const ob = runWith(%s, defs, "obPop()", []);
+console.log(JSON.stringify({ library: sec.library, anilist: sec.anilist, data: sec.data, ob }));
+""" % (json.dumps(code), json.dumps(code)))
+        self.assertNotIn("Folders", out["library"])
+        self.assertNotIn("Replay tour", out["data"])
+        self.assertNotIn("Config file", out["data"])
+        self.assertNotIn("Data folder", out["data"])
+        self.assertIn("1 item", out["data"])
+        self.assertIn("Change accounts on the PC.", out["anilist"])
+        self.assertNotIn('data-a="ani"', out["anilist"])
+        self.assertNotIn('data-a="mal"', out["anilist"])
+        self.assertNotIn('data-a="reccheck"', out["anilist"])
+        self.assertNotIn("[pick:acctuse]", out["anilist"])
+        self.assertIn('data-a="alrefresh"', out["anilist"])
+        self.assertNotIn('data-a="obcancel"', out["ob"])
+        self.assertIn('data-a="sync"', out["ob"])
+
+    def test_discarded_outbox_toast_and_dub_check_loading_state(self):
+        # X4-1: accountConnected and aniStatusRefresh announce discarded unsynced changes.
+        code = fn_src("accountConnected") + "\n" + fn_src("aniStatusRefresh")
+        out = node_js(STUBS + """
+const toasts = [];
+const defs = { S: {}, toast: (m) => toasts.push(m), paintWork: () => {}, paintNav: () => {}, closeModal: () => {},
+  maybeReconcile: () => {}, reload: () => {}, setTimeout: () => {}, api: async () => ({ connected: true, user: "Bob", discarded: 3 }) };
+runWith(%s + "; ctx.accountConnected = accountConnected; ctx.aniStatusRefresh = aniStatusRefresh;", Object.assign(defs, { ctx: defs }), "");
+(async () => {
+  defs.accountConnected({ connected: true, user: "Alice", discarded: 2 }, "AniList");
+  await defs.aniStatusRefresh();
+  console.log(JSON.stringify(toasts));
+})();""" % json.dumps(code))
+        self.assertTrue(any("discarded 2 unsynced changes" in t for t in out), out)
+        self.assertTrue(any("Discarded 3 unsynced changes" in t for t in out), out)
+        # S7-1: clicking Dub shows Checking… label on button (no pre-check toast),
+        # and clears S.modeBusy + repaints right away when /api/stream/mode answers.
+        self.assertIn("Checking…", APP)
+        seg = APP[APP.index("  smode: (v) => {"):APP.index("  selep: (v) =>")]
+        self.assertNotIn("Checking for a dubbed version", seg)
+        self.assertIn("S.modeBusy = null; pagePatch();", seg)
+        self.assertIn("if (r?.anicli_update)", seg)

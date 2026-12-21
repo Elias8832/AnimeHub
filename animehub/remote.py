@@ -37,7 +37,7 @@ BLOCKED = ("/api/browse", "/api/library-root", "/api/library-extra", "/api/adopt
            "/api/fonts/import", "/api/fonts/add", "/api/fonts/delete", "/api/fonts/system",
            "/api/subtitles/upload", "/api/subtitles/batch-stage", "/api/subtitles/batch-commit",
            "/api/subtitles/remove", "/api/subtitles/undo", "/api/subtitles/profile",
-           "/api/player/profile", "/api/reconcile", "/api/outbox",
+           "/api/player/profile", "/api/reconcile", "/api/outbox/cancel",
            "/api/peer")
 # What the pairing page itself needs before a phone is paired.
 OPEN = ("/pair", "/api/remote/pair", "/style.css", "/manifest.webmanifest", "/icon.svg", "/icon-180.png", "/icon-192.png", "/icon-512.png")
@@ -46,6 +46,8 @@ _lock = threading.Lock()
 _code = {"code": None, "until": 0.0, "tries": 0}
 _listener = {"server": None, "error": None}
 _seen = {}
+_live = {}  # active RemoteHandler socket -> device_id or None (S5-1)
+_cut = set()  # sockets cut by stop() or remove() while streaming
 # At most this many connections on the Wi-Fi listener at once: each holds a
 # thread (and a socket) for up to a minute, so a device that opens many and
 # sends nothing would otherwise use up the PC's threads. One more is turned
@@ -286,11 +288,47 @@ def devices():
     return [{"id": i, "name": n, "created": cr, "last_seen": ls} for i, n, cr, ls in rows]
 
 
+def register_conn(sock):
+    with _lock:
+        _live[sock] = None
+
+
+def bind_conn(sock, device_id):
+    with _lock:
+        if sock in _live:
+            _live[sock] = device_id
+
+
+def unregister_conn(sock):
+    with _lock:
+        _live.pop(sock, None)
+        _cut.discard(sock)
+
+
+def conn_ok(sock):
+    with _lock:
+        return sock not in _cut
+
+
+def _cut_conns(device_id=None):
+    """Shut down open remote sockets (all on remote off, or one device on
+    remove) so an in-progress video/relay stream stops immediately (S5-1)."""
+    with _lock:
+        targets = [s for s, dev in _live.items() if device_id is None or dev == device_id]
+        _cut.update(targets)
+    for s in targets:
+        try:
+            s.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
 def remove(device_id):
     with database.db() as c:
         gone = c.execute("DELETE FROM remote_devices WHERE id=?", (device_id,)).rowcount > 0
     with _lock:
         _seen.pop(device_id, None)
+    _cut_conns(device_id)
     return gone
 
 
@@ -324,9 +362,15 @@ def _bounded_server_class():
                     request.shutdown(socket.SHUT_WR)
                     # Read what the phone sent first: Windows resets a link closed
                     # with unread bytes, and the phone lost the 503 with it.
+                    # Only briefly, though: this runs on the accept loop, and a
+                    # client that keeps trickling bytes would hold it for good.
                     request.settimeout(0.2)
-                    while request.recv(65536):
-                        pass
+                    end, left = time.monotonic() + 0.5, 1 << 16
+                    while left > 0 and time.monotonic() < end:
+                        got = request.recv(65536)
+                        if not got:
+                            break
+                        left -= len(got)
                 except OSError:
                     pass
                 self.close_request(request)
@@ -338,9 +382,11 @@ def _bounded_server_class():
                 raise
 
         def process_request_thread(self, request, client_address):
+            register_conn(request)
             try:
                 super().process_request_thread(request, client_address)
             finally:
+                unregister_conn(request)
                 self.slots.release()
 
     return Bounded
@@ -369,6 +415,7 @@ def stop():
     with _lock:
         srv = _listener["server"]
         _listener["server"] = None
+    _cut_conns()
     if srv:
         srv.shutdown()
         srv.server_close()

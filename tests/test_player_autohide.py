@@ -588,6 +588,290 @@ elseif scenario == "custom_hud_lifecycle" then
         msg_has_easyread = msg_data:find("Easy-read", 1, true) ~= nil and msg_data:find("On", 1, true) ~= nil,
         hidden_at_end = not hud_ov.visible,
     })
+elseif scenario == "hud_easyread_from_settings" then
+    -- Easy-read on from Settings (in anime-hub-info, never toggled live):
+    -- sub-easyread hides/restores native subs after each track change, and
+    -- the HUD must keep the track message instead of calling that a toggle.
+    local function find_hud()
+        for _, ov in ipairs(overlays) do
+            if ov.z == 25 then return ov end
+        end
+    end
+    props["track-list"] = { { id = 1, type = "sub", lang = "eng", title = "English", selected = true } }
+    props.sid = "1"
+    set_prop("osd-dimensions", { w = 1920, h = 1080 })
+    json_values["er_info"] = { title = "Show", easy_read = { on = true, anchors = "bigger" } }
+    emit_event("start-file")
+    emit_event("file-loaded")
+    emit_msg("anime-hub-info", "er_info")
+    set_prop("sid", "1")
+    set_prop("sub-visibility", false)
+    advance(1.0)
+    local hud_ov = find_hud()
+    props["track-list"][1].selected = false
+    set_prop("sid", "no")
+    advance(0.02)
+    set_prop("sub-visibility", true)
+    advance(0.05)
+    local off_data = hud_ov.data
+    advance(3.0)
+    props["track-list"][1].selected = true
+    set_prop("sid", "1")
+    advance(0.02)
+    set_prop("sub-visibility", false)
+    advance(0.05)
+    local on_data = hud_ov.data
+    emit_result({
+        off_says_off = off_data:find("Off", 1, true) ~= nil,
+        off_says_on = off_data:find("· On", 1, true) ~= nil,
+        on_says_track = on_data:find("English", 1, true) ~= nil,
+        on_says_off = on_data:find("Off", 1, true) ~= nil,
+    })
+elseif scenario == "hud_easyread_picture_subs" then
+    -- Easy-read leaves picture subtitles (PGS/VobSub) alone and sends no HUD
+    -- of its own: `v` on one must still say On/Off.
+    local function find_hud()
+        for _, ov in ipairs(overlays) do
+            if ov.z == 25 then return ov end
+        end
+    end
+    props["track-list"] = { { id = 1, type = "sub", lang = "eng", title = "English", codec = "hdmv_pgs_subtitle", selected = true } }
+    props["current-tracks/sub/codec"] = "hdmv_pgs_subtitle"
+    props.sid = "1"
+    set_prop("osd-dimensions", { w = 1920, h = 1080 })
+    json_values["er_info"] = { title = "Show", easy_read = { on = true, anchors = "bigger" } }
+    emit_event("start-file")
+    emit_event("file-loaded")
+    emit_msg("anime-hub-info", "er_info")
+    set_prop("sid", "1")
+    set_prop("sub-visibility", true)
+    advance(1.0)
+    set_prop("sub-visibility", false)
+    advance(0.05)
+    local hud_ov = find_hud()
+    emit_result({ says_off = hud_ov ~= nil and hud_ov.data:find("Off", 1, true) ~= nil })
+elseif scenario == "names_escaped" then
+    -- A title/episode with a literal \N must stay one line: libass has no
+    -- \\ escape, so the backslash needs a zero-width no-break space after it.
+    set_prop("osd-dimensions", { w = 1920, h = 1080 })
+    json_values["esc_info"] = { title = "Show\\Name", episode = "Part\\N2" }
+    emit_event("start-file")
+    emit_event("file-loaded")
+    emit_msg("anime-hub-info", "esc_info")
+    set_prop("pause", true)
+    set_prop("mouse-pos", { x = 960, y = 1000, hover = true })
+    set_prop("mouse-pos", { x = 964, y = 1000, hover = true })
+    advance(1.0)
+    local all = {}
+    for _, ov in ipairs(overlays) do all[#all + 1] = ov.data or "" end
+    local data = table.concat(all, "\n")
+    emit_result({
+        shown = data:find("Part", 1, true) ~= nil,
+        zw_escaped = data:find("\\\239\187\191N2", 1, true) ~= nil,
+        doubled = data:find("\\\\", 1, true) ~= nil,
+        shadow_tag = data:find("\\shadow", 1, true) ~= nil,
+    })
+elseif scenario == "deck_dock_layout" then
+    -- L1-4: the Deck dock in a given window. Sweeps clicks along the narrow
+    -- layout's seek row and along the one-row dock, counting absolute seeks.
+    local win_w, win_h = tonumber(arg[3]), tonumber(arg[4])
+    local scale = win_h / 720
+    local osd_w = math.floor(720 * win_w / win_h)
+    set_prop("osd-dimensions", { w = win_w, h = win_h })
+    emit_event("start-file")
+    emit_event("file-loaded")
+    set_prop("demuxer-cache-state", { ["cache-duration"] = 40, ["seekable-ranges"] = {} })
+    set_prop("pause", true)
+    local function move(x, y)
+        set_prop("mouse-pos", { x = x * scale, y = y * scale, hover = true })
+    end
+    move(osd_w / 2, 700)
+    move(osd_w / 2 + 2, 700)
+    advance(1.0)
+    local function abs_seeks()
+        local n = 0
+        for _, c in ipairs(commands) do
+            if c:find("absolute", 1, true) then n = n + 1 end
+        end
+        return n
+    end
+    local function click(x, y)
+        move(x, y)
+        advance(0.02)
+        local before, cmds = abs_seeks(), #commands
+        local fn = bindings["deck-click"]
+        if fn then
+            fn({ event = "down" })
+            fn({ event = "up" })
+        end
+        advance(0.08)
+        return abs_seeks() > before, cmds
+    end
+    local function sweep(y)
+        local lo, hi, n = nil, nil, 0
+        for x = 0, osd_w, 2 do
+            if click(x, y) then
+                n = n + 1
+                lo = lo or x
+                hi = x
+            end
+        end
+        return n, lo or -1, hi or -1
+    end
+    local top_n, top_lo, top_hi = sweep(663)   -- the narrow seek row
+    local row_n, row_lo, row_hi = sweep(698)   -- the one-row dock / narrow buttons row
+    -- Play sits on the buttons row in both layouts.
+    local _, at = click(108, 698)
+    local play = false
+    for i = at + 1, #commands do
+        if commands[i] == "cycle pause" then play = true end
+    end
+    -- Hover the middle of the seek bar: the time bubble floats above it.
+    local track_y = top_n > 0 and 663 or 698
+    local mid_x = top_n > 0 and (top_lo + top_hi) / 2 or (row_lo + row_hi) / 2
+    move(mid_x, track_y)
+    move(mid_x + 1, track_y)
+    advance(0.3)
+    local screen_data = overlays[1].data or ""
+    local bubble_y = nil
+    for line in screen_data:gmatch("[^\n]+") do
+        local y = line:match("\\pos%([%d%.]+,([%d%.]+)%).-\\fs15.-}%d%d:%d%d$")
+        local text = line:match("}(%d%d:%d%d)$")
+        if y and text and text ~= "00:10" and text ~= "24:00" then bubble_y = tonumber(y) end
+    end
+    -- The remaining-time clock right of the seek bar still toggles.
+    local clock_y = top_n > 0 and 663 or 698
+    local clock_x = (top_n > 0 and top_hi or row_hi) + 20
+    move(clock_x, clock_y)
+    advance(0.3)
+    local function shows_left() return (overlays[1].data or ""):find("}%-%d%d:%d%d") ~= nil end
+    local was_left = shows_left()
+    local f = bindings["deck-click"]
+    if f then f({ event = "down" }); f({ event = "up" }) end
+    advance(0.3)
+    local remaining = shows_left() ~= was_left
+    -- The skip tab grows out of the dock's top edge.
+    emit_msg("anime-hub-skip-state", "Skip Opening", "1", "0")
+    advance(1.0)
+    local tab_bottom = nil
+    for _, ov in ipairs(overlays) do
+        if ov.z == 20 then tab_bottom = tonumber((ov.data or ""):match("\\clip%(0,0,%d+,([%d%.]+)%)")) end
+    end
+    emit_result({
+        top_n = top_n, top_lo = top_lo, top_hi = top_hi,
+        row_n = row_n, row_lo = row_lo, row_hi = row_hi,
+        play = play, bubble_y = bubble_y or -1, remaining = remaining,
+        tab_bottom = tab_bottom or -1,
+        loaded_label = screen_data:find("+00:40", 1, true) ~= nil,
+    })
+elseif scenario == "hud_mpv_only_actions" then
+    -- L1-6: at osd-level 0 the HUD answers for z/x sub delay, l A-B loop and
+    -- A aspect; the look's own menu changes and episode start stay quiet.
+    local function find_hud()
+        for _, ov in ipairs(overlays) do
+            if ov.z == 25 then return ov end
+        end
+    end
+    set_prop("osd-dimensions", { w = 1920, h = 1080 })
+    emit_event("start-file")
+    emit_event("file-loaded")
+    local hud_ov = find_hud()
+    -- Restored at startup: no flash.
+    set_prop("sub-delay", 0.3)
+    set_prop("video-aspect-override", 1.333333)
+    local startup_visible = hud_ov.visible
+    advance(1.0)
+    local function shown_after(fn)
+        advance(3.0)
+        fn()
+        advance(0.05)
+        return hud_ov.visible and hud_ov.data or ""
+    end
+    local d1 = shown_after(function() set_prop("sub-delay", 0.4) end)
+    local d2 = shown_after(function() set_prop("sub-delay", -0.1) end)
+    local d0 = shown_after(function() set_prop("sub-delay", 0) end)
+    local a1 = shown_after(function() set_prop("ab-loop-a", 83) end)
+    local a2 = shown_after(function() set_prop("ab-loop-b", 105) end)
+    local a3 = shown_after(function()
+        set_prop("ab-loop-a", "no")
+        set_prop("ab-loop-b", "no")
+    end)
+    local r1 = shown_after(function() set_prop("video-aspect-override", 2.35) end)
+    local r0 = shown_after(function() set_prop("video-aspect-override", -1) end)
+    -- The same changes through our own menus (keyboard in the right-click
+    -- menu: Subtitles → Delay slider, Video → Shape picker) stay quiet.
+    local function key(name)
+        for bname, fn in pairs(bindings) do
+            if bname:sub(-(#name + 5)) == "-key-" .. name then fn(); advance(0.05); return end
+        end
+        error("no menu key " .. name)
+    end
+    local function via_menu(row, slider_downs, prop, native)
+        advance(3.0)
+        emit_msg("anime-hub-menu")
+        advance(0.1)
+        for _ = 2, row do key("DOWN") end
+        key("RIGHT")                                  -- into the submenu
+        for _ = 1, slider_downs do key("DOWN") end
+        local was = props[prop]
+        bindings[next_key_name("RIGHT")]()
+        local changed = props[prop] ~= was
+        set_prop(prop, native or props[prop])        -- mpv's change notice
+        advance(0.05)
+        local data = hud_ov.visible and hud_ov.data or ""
+        emit_msg("anime-hub-menu")                    -- close
+        return changed, data
+    end
+    function next_key_name(name)
+        for bname, _ in pairs(bindings) do
+            if bname:sub(-(#name + 5)) == "-key-" .. name then return bname end
+        end
+    end
+    -- Subtitles submenu rows: None, then the Delay slider.
+    local delay_changed, delay_data = via_menu(2, 2, "sub-delay")
+    -- Video submenu: the Shape picker first (Auto → 16:9).
+    local aspect_changed, aspect_data = via_menu(5, 1, "video-aspect-override", 16 / 9)
+    emit_result({
+        delay_changed = delay_changed,
+        delay_menu_quiet = delay_data:find("Sub delay", 1, true) == nil,
+        aspect_changed = aspect_changed,
+        aspect_menu_quiet = aspect_data:find("Aspect", 1, true) == nil,
+        startup_visible = startup_visible,
+        d1 = d1:find("Sub delay", 1, true) ~= nil and d1:find("+0.4 s", 1, true) ~= nil,
+        d2 = d2:find("-0.1 s", 1, true) ~= nil,
+        d0 = d0:find("0.0 s", 1, true) ~= nil and d0:find("+0.0", 1, true) == nil,
+        a1 = a1:find("A-B loop", 1, true) ~= nil and a1:find("A set (01:23)", 1, true) ~= nil,
+        a2 = a2:find("01:23 – 01:45", 1, true) ~= nil,
+        a3 = a3:find("Off", 1, true) ~= nil,
+        r1 = r1:find("Aspect", 1, true) ~= nil and r1:find("21:9", 1, true) ~= nil,
+        r0 = r0:find("Auto", 1, true) ~= nil,
+    })
+elseif scenario == "sub_pos_moved_while_lifted" then
+    -- Controls up lift the subs; r/R pressed meanwhile must survive the hide.
+    emit_event("start-file")
+    emit_event("file-loaded")
+    set_prop("osd-dimensions", { w = 1920, h = 1080 })
+    set_prop("mouse-pos", { x = 960, y = 1040, hover = true })
+    set_prop("mouse-pos", { x = 964, y = 1040, hover = true })
+    advance(0.5)
+    local lifted = props["sub-pos"]
+    props["sub-pos"] = lifted - 2
+    set_prop("mouse-pos", { x = 960, y = 300, hover = true })
+    advance(5.0)
+    local after_move = props["sub-pos"]
+    -- Untouched lift still comes back home exactly.
+    set_prop("mouse-pos", { x = 960, y = 1040, hover = true })
+    set_prop("mouse-pos", { x = 964, y = 1040, hover = true })
+    advance(0.5)
+    local lifted_again = props["sub-pos"]
+    set_prop("mouse-pos", { x = 960, y = 300, hover = true })
+    advance(5.0)
+    emit_result({
+        visible_lifted = lifted < 100,
+        after_move = after_move,
+        lifted_again = lifted_again < after_move,
+        after_plain = props["sub-pos"],
+    })
 else
     error("unknown scenario: " .. tostring(scenario))
 end
@@ -709,6 +993,93 @@ class PlayerAutoHideTests(unittest.TestCase):
                     # Float uses directional left/right echoes for skips.
                     self.assertGreater(res["seek_fwd_x"], 900)
                     self.assertLess(res["seek_back_x"], 350)
+
+    def test_hud_keeps_track_message_with_easy_read_on_from_settings(self):
+        for script in ("player-soft.lua", "player-deck.lua"):
+            with self.subTest(script):
+                res = self.run_scenario(script, "hud_easyread_from_settings")
+                self.assertTrue(res["off_says_off"])
+                self.assertFalse(res["off_says_on"])
+                self.assertTrue(res["on_says_track"])
+                self.assertFalse(res["on_says_off"])
+
+    def test_hud_still_answers_v_on_picture_subs_with_easy_read_on(self):
+        for script in ("player-soft.lua", "player-deck.lua"):
+            with self.subTest(script):
+                self.assertTrue(self.run_scenario(script, "hud_easyread_picture_subs")["says_off"])
+
+    def test_names_escaped_for_libass_and_soft_text_has_shadow(self):
+        for script in ("player-soft.lua", "player-deck.lua"):
+            with self.subTest(script):
+                res = self.run_scenario(script, "names_escaped")
+                self.assertTrue(res["shown"])
+                self.assertTrue(res["zw_escaped"])
+                self.assertFalse(res["doubled"])
+                # \shadow is not an ASS tag (libass reads \shad + "ow1" = 0).
+                self.assertFalse(res["shadow_tag"])
+
+    def test_sub_pos_moved_while_controls_up_survives_hide(self):
+        for script in ("player-soft.lua", "player-deck.lua"):
+            with self.subTest(script):
+                res = self.run_scenario(script, "sub_pos_moved_while_lifted")
+                self.assertTrue(res["visible_lifted"])
+                self.assertEqual(res["after_move"], 98)
+                self.assertTrue(res["lifted_again"])
+                self.assertEqual(res["after_plain"], 98)
+
+    def run_dock(self, w, h):
+        proc = subprocess.run(
+            [LUA, "-", str(MPV_DIR / "player-deck.lua"), "deck_dock_layout", str(w), str(h)],
+            input=HARNESS, capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+        return json.loads(proc.stdout.strip().splitlines()[-1])
+
+    def test_deck_wide_dock_stays_one_row(self):
+        """L1-4: at 1280 OSD px the dock is one row, exactly as before:
+        seek bar between the clocks, buttons around it, tab on its top edge."""
+        res = self.run_dock(1920, 1080)
+        self.assertEqual(res["top_n"], 0)             # nothing above the dock
+        # Old geometry: track_x 280.4, track_w 545.2 (with "+00:40" loaded),
+        # hit zone 6 px wider each side.
+        self.assertEqual((res["row_lo"], res["row_hi"]), (276, 830))
+        self.assertTrue(res["play"])
+        self.assertTrue(res["loaded_label"])
+        self.assertTrue(res["remaining"])
+        self.assertTrue(560 < res["bubble_y"] < 676)
+        self.assertAlmostEqual(res["tab_bottom"], 676, delta=1)
+
+    def test_deck_narrow_dock_puts_seek_bar_on_its_own_row(self):
+        """L1-4: half-screen (960x1080 → 640 OSD px) and 4:3 windows stack the
+        seek bar on its own row above the buttons; it stays wide and usable."""
+        for w, h in ((960, 1080), (1440, 1080), (1000, 1080)):
+            with self.subTest(f"{w}x{h}"):
+                res = self.run_dock(w, h)
+                osd_w = 720 * w // h
+                width = res["top_hi"] - res["top_lo"]
+                self.assertGreater(width, osd_w * 0.6)    # 640 → ~420 px bar
+                self.assertLess(res["top_lo"], 100)
+                self.assertGreater(res["top_hi"], osd_w - 160)
+                self.assertEqual(res["row_n"], 0)         # buttons row never seeks
+                self.assertTrue(res["play"])
+                self.assertTrue(res["loaded_label"])
+                self.assertTrue(res["remaining"])
+                self.assertTrue(560 < res["bubble_y"] < 648)  # above the 2-row dock
+                self.assertAlmostEqual(res["tab_bottom"], 648, delta=1)
+
+    def test_hud_answers_mpv_only_keys_and_stays_quiet_for_menus(self):
+        """L1-6: osd-level 0 stays, the HUD says sub delay, A-B loop and aspect;
+        startup restores and the looks' own menu changes stay quiet."""
+        for script in ("player-soft.lua", "player-deck.lua"):
+            with self.subTest(script):
+                res = self.run_scenario(script, "hud_mpv_only_actions")
+                self.assertFalse(res["startup_visible"])
+                for k in ("d1", "d2", "d0", "a1", "a2", "a3", "r1", "r0"):
+                    self.assertTrue(res[k], k)
+                self.assertTrue(res["delay_changed"])
+                self.assertTrue(res["delay_menu_quiet"])
+                self.assertTrue(res["aspect_changed"])
+                self.assertTrue(res["aspect_menu_quiet"])
 
     def test_standalone_skip_pill_rescales_hover_with_osd_dimensions(self):
         res = self.run_scenario("skip-credits.lua", "skip_pill_before_1440p_scale")

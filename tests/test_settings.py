@@ -128,7 +128,7 @@ class AutoTrackTests(unittest.TestCase):
         with self.cache([{"id": 99, "progress": 3, "episodes": 12}]):
             self.run_track(show("s", 99, watched={0, 1, 2, 3, 4}))
         rows = self.outbox_rows()
-        self.assertEqual(rows, [{"patch": {"progress": 5}, "account_id": 42}])
+        self.assertEqual(rows, [{"patch": {"progress": 5}, "account_id": 42, "verify": {"add": False}}])
 
     def test_no_push_when_not_ahead(self):
         with self.cache([{"id": 99, "progress": 5, "episodes": 12}]):
@@ -173,7 +173,7 @@ class AutoTrackTests(unittest.TestCase):
         known total (Decision 25)."""
         with self.cache([{"id": 99, "progress": 0, "episodes": None}]):
             self.run_track(show("s", 99, watched={0, 1}))
-        self.assertEqual(self.outbox_rows(), [{"patch": {"progress": 2}, "account_id": 42}])
+        self.assertEqual(self.outbox_rows(), [{"patch": {"progress": 2}, "account_id": 42, "verify": {"add": False}}])
 
     def test_unknown_total_container_stays_silent(self):
         """An unknown total never opens the multi-season guard (Decision 19)."""

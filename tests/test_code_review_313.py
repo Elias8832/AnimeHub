@@ -529,7 +529,15 @@ class RemoteAndRelayFixes(unittest.TestCase):
             h._guarded(lambda: (_ for _ in ()).throw(RuntimeError("secret-internal-path")))
         self.assertEqual(sent, [(500, {"error": "Internal server error"})])
 
+    def no_machine_proxy(self):
+        # X4-5: build_opener's ProxyHandler reads the machine's proxy (env,
+        # Windows registry); with one set these tests went through it.
+        p = mock.patch("urllib.request.getproxies", return_value={})
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_relay_pins_dns_against_rebinding(self):
+        self.no_machine_proxy()
         answers = {"n": 0}
         real_gai = socket.getaddrinfo
 
@@ -554,8 +562,35 @@ class RemoteAndRelayFixes(unittest.TestCase):
                 phoneplay.relay_open(tok, "http://rebind.example/cgi-bin/reboot.cgi")
         self.assertEqual(connected, [])
 
+    def test_the_links_own_host_is_vetted_too(self):
+        # Second pass S3-2: the link's host was outside when it was handed
+        # over; resolving inside later is a rebind, not a reason to let it in.
+        self.no_machine_proxy()
+        answers = {"n": 0}
+
+        def fake_gai(host, *a, **k):
+            answers["n"] += 1
+            ip = "93.184.216.34" if answers["n"] <= 2 else "192.168.1.1"
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 80))]
+
+        connected = []
+        base = "http://rebind.example/ep1/master.m3u8"
+        with mock.patch.object(socket, "getaddrinfo", side_effect=fake_gai):
+            self.assertFalse(phoneplay._inside("rebind.example"))  # what start_online saw
+        tok = "R" * 22
+        phoneplay._links[tok] = {"ep_id": "stream:1:1", "url": base, "referrer": "", "origin": "", "audio": "",
+                                 "subs": [], "allowed": {base}, "playlists": {base}, "ts": time.time()}
+        self.addCleanup(phoneplay._links.pop, tok, None)
+        with mock.patch.object(phoneplay, "urlopen", phoneplay._REAL_URLOPEN), \
+             mock.patch.object(socket, "getaddrinfo", side_effect=fake_gai), \
+             mock.patch.object(socket, "create_connection", side_effect=lambda addr, *a, **k: connected.append(addr)):
+            with self.assertRaises(phoneplay.RelayRefused):
+                phoneplay._relay_open_url(base, phoneplay.Request("http://rebind.example/cgi-bin/reboot.cgi"))
+        self.assertEqual(connected, [])
+
     def test_relay_https_handler_works_on_py312_plus_and_with_proxy(self):
         # P6-3: _PinnedHTTPSHandler must not access removed _check_hostname on Python 3.12+.
+        self.no_machine_proxy()
         base = "https://cdn.provider.example/ep1/master.m3u8"
         real_gai = socket.getaddrinfo
 

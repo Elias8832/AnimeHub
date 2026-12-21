@@ -143,6 +143,7 @@ Anime/
 ### Internet:
 - [AniList](https://anilist.co): info, art, your list.
 - [ani.zip](https://api.ani.zip): episode titles and pictures.
+- Crunchyroll's and TheTVDB's image servers: the episode pictures themselves, at the links AniList and ani.zip give.
 - [MyAnimeList](https://myanimelist.net): your list, only if you connect it.
 - [AniSkip](https://aniskip.com): only if you turn it on, skipping times
 - YouTube/Dailymotion: a show's trailer picture, if it has a trailer. Trailers and "watch on" links open in your browser only on your click.
@@ -165,6 +166,7 @@ Anime/
 ### Phone-sync
 
 - The Android app talks straight to the PC you paired it with, over your own network. No server in between, and nothing about the sync goes to AniList.
+- When the PC uses a system HTTP(S) proxy, the phone stream relay sends requests through that proxy; the stream host is still checked before sending, though DNS-rebinding IP pinning cannot apply behind a proxy.
 
 ## Streaming/downloading/hosting/etc.-notice
 

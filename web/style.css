@@ -525,10 +525,10 @@ aside .panel{padding:18px 20px}.note{margin-bottom:10px;color:var(--mute);font-s
 .btn.dp-up{width:32px;height:32px;padding:0;border-radius:9px;flex:none}
 .dp-crumbs{display:flex;align-items:center;flex:1 1 180px;min-width:0;overflow-x:auto;scrollbar-width:none;white-space:nowrap;font-size:14px}.dp-crumbs::-webkit-scrollbar{display:none}
 .dp-crumbs button{padding:4px 6px;border-radius:7px;color:var(--mute);flex:none}.dp-crumbs button:hover{background:rgba(255,255,255,.06);color:var(--ink)}
-.dp-crumbs b{padding:4px 6px;font-weight:600;color:var(--ink);flex:none}.dp-crumbs i{color:var(--mute-2);font-style:normal;flex:none}
+.dp-crumbs b{padding:4px 6px;font-weight:600;color:var(--ink);flex:none}.dp-crumbs i{color:var(--mute);font-style:normal;flex:none}
 .dp-places{display:flex;gap:6px;flex:none}.dp-places .chip{padding:3px 10px}.dp-places .chip.on{color:var(--ink);border-color:var(--line-hi);background:rgba(255,255,255,.06)}
 .dp-list{--ft:0px;--fb:0px;display:grid;align-content:start;gap:1px;padding:6px;height:280px;overflow:auto;scrollbar-width:none;mask-image:linear-gradient(transparent,#000 var(--ft),#000 calc(100% - var(--fb)),transparent);transition:--ft .2s,--fb .2s}
-.dp-list::-webkit-scrollbar{display:none}.dp-list.ft{--ft:36px}.dp-list.fb{--fb:36px}.dialog .dp-list{height:230px}.dp-list .dim{padding:8px 10px;font-size:14px}.dp-empty{align-self:center;display:grid;justify-items:center;gap:10px;padding:20px;color:var(--mute);font-size:14px;text-align:center}.dp-list:has(.dp-empty){align-content:center}.dp-empty .ico{width:30px;height:30px;color:var(--mute-2);stroke-width:1.5}
+.dp-list::-webkit-scrollbar{display:none}.dp-list.ft{--ft:36px}.dp-list.fb{--fb:36px}.dialog .dp-list{height:230px}.dp-list .dim{padding:8px 10px;font-size:14px}.dp-empty{align-self:center;display:grid;justify-items:center;gap:10px;padding:20px;color:var(--mute);font-size:14px;text-align:center}.dp-list:has(.dp-empty){align-content:center}.dp-empty .ico{width:30px;height:30px;color:var(--mute);stroke-width:1.5}
 .dp-dir{display:flex;align-items:center;gap:11px;padding:8px 10px;border-radius:9px;text-align:left;color:var(--ink-2);min-width:0}.dp-dir:hover,.dp-dir:focus-visible{background:rgba(255,255,255,.055);color:var(--ink)}
 .dp-dir .ico{color:var(--accent);transition:transform .2s var(--spring)}.dp-dir:hover .ico{transform:translateX(2px)}.dp-dir span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dp-foot{display:flex;align-items:center;gap:8px;padding:10px;border-top:1px solid var(--line)}
@@ -1347,6 +1347,7 @@ span.tline{flex:1;height:6px;padding:0;margin:0;border-radius:3px;background:rgb
 .home2.wide .rec b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;text-wrap:pretty;font:600 15px/1.3 var(--ui)}
 .home2.wide .rec small{display:block;white-space:nowrap;text-overflow:ellipsis;font:500 12px var(--ui);color:var(--mute);opacity:0;transition:opacity .15s ease-out}
 .home2.wide .rec:hover small{opacity:1}
+@media (hover:none){.home2.wide .rec small{opacity:1}} /* a touch tablet in landscape can't hover: like .rec .radd */
 
 /* ───────── Library (Decision 38, TODO 60 step 4) ───────── */
 .lib2{padding:8px 44px 110px}
@@ -3073,6 +3074,7 @@ body.has-side #app{padding-left:340px}
   #cm .mi{height:50px;font-size:15px}
   #cm .grabber{margin:0 auto 6px}
   body.cm-open{overflow:hidden} /* the page under the sheet stays still */
+  body.deck-open #cm{z-index:51} /* long-press Play in the deck: the sheet opens over it (still under #pp.on, #keys, #toast) */
 }
 /* swipe polish: the edge hint, and the page behind a layer you pull down */
 #swhint{position:fixed;top:50%;z-index:60;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;opacity:0;transform:translateY(-50%) scale(.6);transition:opacity .18s,transform .18s}
@@ -3774,9 +3776,6 @@ body.pp-open #modal{z-index:70}
   #pal .plist{-webkit-mask:linear-gradient(180deg,#000 calc(100% - 118px - env(safe-area-inset-bottom)),transparent calc(100% - 74px - env(safe-area-inset-bottom)));mask:linear-gradient(180deg,#000 calc(100% - 118px - env(safe-area-inset-bottom)),transparent calc(100% - 74px - env(safe-area-inset-bottom)))}
 }
 @media (max-width:700px){
-  /* remote: long track names wrap onto a second line instead of running off the edge */
-}
-@media (max-width:700px){
   /* Ready to start: titles get two lines, the count stays on one */
   .home2.phone .rc b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.25;font-size:12.5px;margin-top:8px}
   .home2.phone .rc small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10.5px}
@@ -4162,7 +4161,6 @@ body.pp-open #modal{z-index:70}
 .tinst{margin-top:4px}
 .tfoot{display:flex;align-items:center;gap:14px;margin-top:12px}.tfoot p{flex:1;color:var(--mute);font-size:13px}.tfoot p.swarn{color:var(--warn)}.tfoot .btn{flex:none}
 .set2 .tinst{padding:0}
-@media (max-width:700px){.tpick .v{white-space:normal}}
 @keyframes fsFwd{from{opacity:0;transform:translate3d(48px,0,0)}}
 @keyframes fsBack{from{opacity:0;transform:translate3d(-48px,0,0)}}
 @keyframes fsCard{from{opacity:0;transform:translateY(-6px) scale(.98)}}
@@ -5331,9 +5329,9 @@ button.yir-mom:active{scale:.985}
   .yir-fp span{border-radius:8px}
   .yir-fmeta{margin-top:7px}
 }
-@media (prefers-reduced-motion:reduce){
-  .yir-rise,.yir-mo .yir-bar,.yir-fcard,.yir-fp,.yir-genres button,button.yir-mo em,.yir-hero-wall button{transition:none!important}
-  .yir-rise,.yir-mo .yir-bar{opacity:1!important;transform:none!important}
+@media (prefers-reduced-motion:reduce){ /* Motion "Always" still moves, as everywhere else */
+  :root:not([data-motion=always]) :is(.yir-rise,.yir-mo .yir-bar,.yir-fcard,.yir-fp,.yir-genres button,button.yir-mo em,.yir-hero-wall button){transition:none!important}
+  :root:not([data-motion=always]) :is(.yir-rise,.yir-mo .yir-bar){opacity:1!important;transform:none!important}
 }
 
 

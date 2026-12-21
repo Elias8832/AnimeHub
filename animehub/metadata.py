@@ -491,18 +491,33 @@ def refresh_art():
 
 def search_candidates(show, season):
     title = show["title"]
-    if show["kind"] == "movie":
-        cands = []
-        if show.get("collection"):
-            cands.append(f"{show['collection']} {title}")
-        cands.append(title)
-        return cands
+    # Batch-torrent folders ("[SubsPlease] Frieren (01-28) (1080p) [Batch]")
+    # carry group/quality tags AniList search won't match: also search without them.
+    clean = " ".join(library.QUALITY_RE.sub(" ", library.TAGS_RE.sub(" ", title)).split())
     cands = []
+    def add(q):
+        if q and q not in cands:
+            cands.append(q)
+    if show["kind"] == "movie":
+        if show.get("collection"):
+            add(f"{show['collection']} {title}")
+        add(title)
+        if clean and clean != title:
+            if show.get("collection"):
+                add(f"{show['collection']} {clean}")
+            add(clean)
+        return cands
     if show.get("collection"):
-        cands.append(f"{show['collection']} {title}")
-    cands.append(title)
+        add(f"{show['collection']} {title}")
+    add(title)
+    if clean and clean != title:
+        if show.get("collection"):
+            add(f"{show['collection']} {clean}")
+        add(clean)
     if season and season > 1:
-        cands.append(f"{title} season {season}")
+        add(f"{title} season {season}")
+        if clean and clean != title:
+            add(f"{clean} season {season}")
     return cands
 
 

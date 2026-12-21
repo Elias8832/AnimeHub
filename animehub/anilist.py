@@ -301,16 +301,22 @@ def list_cache_apply(media_id, state):
         bucket[media_id] = (now, json.loads(json.dumps(state)))
         for mid in [k for k, (t, _) in bucket.items() if now - t > _RECENT_PATCH_TTL]:
             bucket.pop(mid, None)
-        if not cached:
-            return
-        if not _apply_state_to_lists(cached, media_id, state):
-            if not picked():  # a paused service's lists are read when it's in use again
-                threading.Thread(target=_list_refetch, daemon=True).start()
-            return
-        path = cache_path(which)
-        tmp = path.with_suffix(".patch.tmp")
-        tmp.write_text(json.dumps(cached), encoding="utf-8")  # keeps _ts: the list's own age
-        system.replace(tmp, path)
+        if cached:
+            if not _apply_state_to_lists(cached, media_id, state):
+                if not picked():  # a paused service's lists are read when it's in use again
+                    threading.Thread(target=_list_refetch, daemon=True).start()
+            else:
+                path = cache_path(which)
+                tmp = path.with_suffix(".patch.tmp")
+                tmp.write_text(json.dumps(cached), encoding="utf-8")  # keeps _ts: the list's own age
+                system.replace(tmp, path)
+    # Advance auto-catch-up's high-water mark for our own confirmed push so an
+    # intentional local unwatch right after is never re-ticked (S2-sync-1).
+    if ent.get("progress") is not None:
+        try:
+            sync.note_catch_up_seen(media_id, ent.get("status"), ent.get("progress"), which=which, acc=acc)
+        except Exception as e:
+            util.log("catch-up mark not updated: %s" % e)
 
 
 def _list_refetch():
@@ -1180,7 +1186,28 @@ def _anilist_status():
             "expires_at": tok.get("expires_at"), "expired": expired}
 
 
-def auth_status():
+_discarded_lock = threading.Lock()
+_discarded_pending = 0
+
+
+def note_discarded(n):
+    """Remember queued-outbox changes discarded when switching accounts so the
+    UI shows one toast after connect (Decisions 24/75, X4-1) even across OAuth."""
+    global _discarded_pending
+    if n and n > 0:
+        with _discarded_lock:
+            _discarded_pending += int(n)
+
+
+def pop_discarded():
+    global _discarded_pending
+    with _discarded_lock:
+        n = _discarded_pending
+        _discarded_pending = 0
+        return n
+
+
+def auth_status(consume_discarded=False):
     """Connection state for the UI. The token itself never appears here —
     only who is connected and until when (Decision 20 redaction rule).
     The top level is the service in use; additive (Decision 75): `service`,
@@ -1192,11 +1219,17 @@ def auth_status():
             "client_id_configured": bool(config.ANILIST_CLIENT_ID),
             "redirect_uri": f"http://localhost:{config.PORT}/auth/callback"}
     if which == "mal":
-        return {**base, "connected": m["connected"], "user": m["user"], "user_id": m["user_id"],
-                "expires_at": None, "expired": not m["connected"]}
-    if which == "anilist":
-        return {**base, **al}
-    return {**base, "connected": False}
+        out = {**base, "connected": m["connected"], "user": m["user"], "user_id": m["user_id"],
+               "expires_at": None, "expired": not m["connected"]}
+    elif which == "anilist":
+        out = {**base, **al}
+    else:
+        out = {**base, "connected": False}
+    if consume_discarded and out.get("connected"):
+        disc = pop_discarded()
+        if disc:
+            out["discarded"] = disc
+    return out
 
 
 _AUTH_PENDING_TS = 0.0
@@ -1267,6 +1300,7 @@ def auth_finish(access_token, expires_in=None, require_pending=False):
     # (the 60 s loop picks it up now that a valid token exists); a
     # DIFFERENT account's intents are discarded — never sent across.
     discarded = sync.outbox_discard_other_accounts(viewer.get("id"))
+    note_discarded(discarded)
     # Decision 14: a (re)connect is a reconciliation event — the dialog
     # compares local watch state/curation against the account until the
     # user applies or dismisses.
@@ -1359,6 +1393,13 @@ def _list_cache_write(out, which, expected_account=None, started_at=None):
         cur = account_id(which)
         if expected_account is not None and cur is not None and str(cur) != str(expected_account):
             return out  # account switched while this fetch was in flight
+        if out.get("public_only"):
+            # Refused token fell back to public read (missing private entries, S2-sync-3):
+            # never clobber a good authenticated cache for the same account.
+            existing = _cache_raw(which)
+            if (existing and not existing.get("public_only")
+                    and (cur is None or str(existing.get("_account_id")) == str(cur))):
+                return out
         if started_at is not None:
             # Re-apply any confirmed saves folded in while this full list read
             # was in flight, so the older snapshot never overwrites them.
@@ -1465,7 +1506,10 @@ def anilist_user_data(force=False, max_age=600, catch_up=True):
             wrote = _list_cache_write(out, which, expected_account=expected, started_at=fetch_started)
         finally:
             lists_loading.pop(which, None)
-    if catch_up:
+    # A "Lists from" switch or another login while this read ran: these lists
+    # aren't the ones catch-up keys its marks under now (D1-delta-5).
+    switched = service() != which or (expected is not None and str(account_id(which)) != str(expected))
+    if catch_up and not switched and not (isinstance(wrote, dict) and wrote.get("public_only")):
         try:
             sync.auto_catch_up(wrote)
         except Exception as e:
@@ -1475,9 +1519,9 @@ def anilist_user_data(force=False, max_age=600, catch_up=True):
 
 def _lists_request():
     """The list read: by id with the token when the login has them, else by
-    name without (old token files). A token AniList refuses here doesn't
-    stop the read: it is asked again without one (public entries only), and
-    the account's own reads raise the reconnect prompt."""
+    name without (old token files). A token AniList refuses here falls back to
+    an anonymous read marked `_public_only` so private entries aren't silently
+    treated as unlisted (S2-sync-3)."""
     tok = load_token() or {}
     uid = tok.get("user_id")
     payload = ({"query": ANILIST_USER_QUERY_ID, "variables": {"id": uid}} if isinstance(uid, int)
@@ -1485,17 +1529,23 @@ def _lists_request():
     token = tok.get("access_token")
     if token and tok.get("expires_at") is not None and tok["expires_at"] < time.time():
         token = None
+    refused = False
     if token:
         try:
             return anilist_request(payload, token=token)
         except HTTPError as e:
             if e.code not in (400, 401):
                 raise
-    return anilist_request(payload)
+            refused = True
+    res = anilist_request(payload)
+    if refused and isinstance(res, dict):
+        res = {**res, "_public_only": True}
+    return res
 
 
 def _anilist_lists():
     data = _lists_request()
+    public_only = bool(isinstance(data, dict) and data.get("_public_only"))
     u = data["data"]["User"]
     entries = {}
     for lst in (data["data"].get("MediaListCollection") or {}).get("lists", []):
@@ -1552,4 +1602,6 @@ def _anilist_lists():
         "entries": list(entries.values()),
         "favourites": [n["id"] for n in (((u.get("favourites") or {}).get("anime") or {}).get("nodes") or [])],
     }
+    if public_only:
+        out["public_only"] = True
     return out

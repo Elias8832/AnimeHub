@@ -354,6 +354,14 @@ def install():
     if vpn_missing():
         return {"error": NO_VPN}
     with _lock:
+        busy = _job["state"] == "working"
+    if busy:
+        return {"ok": True}
+    # S8-3: Android's "Install unknown apps" first, so a phone that never
+    # allowed it doesn't download the whole APK only to throw it away.
+    if how == "android" and not apk_allowed():
+        return {"error": NO_INSTALL}
+    with _lock:
         if _job["state"] == "working":
             return {"ok": True}
         _job.update(state="working", percent=0, error=None, note=None)
@@ -371,7 +379,11 @@ def install():
 def restart(busy=None):
     """POST /api/update-restart: start the version just installed. Only
     after an install, and not while something plays or downloads (busy says
-    what). The server stops serving, then hands over (hand_over)."""
+    what). The server stops serving, then hands over (hand_over). Not on
+    Android: Android installs the APK and starts the app itself; there is
+    no hub.py to start again (the page hides the button there too)."""
+    if kind() == "android":
+        return {"error": "Android asks you to install it."}
     with _lock:
         if _job["state"] != "done":
             return {"error": "Install the new version first."}
@@ -494,6 +506,36 @@ def _java_install(path):
 
 apk_installer = _java_install
 
+NO_INSTALL = "Allow \"Install unknown apps\" for AnimeHub in Android's settings, then tap Update again."
+
+
+def _java_can_install():
+    """Updater.canInstall(); when not, Android's "Install unknown apps"
+    screen opens (Updater.askInstall). Can't tell: allowed, and
+    Updater.install checks again after the download."""
+    try:
+        from java import jclass
+        updater = jclass("io.github.elias8832.animehub.Updater")
+        if updater.canInstall():
+            return True
+        updater.askInstall()
+        return False
+    except Exception as e:  # noqa: BLE001
+        util.log("install permission unknown: %s" % e)
+        return True
+
+
+apk_allowed = _java_can_install
+
+# Chaquopy's str() of a Java exception starts with its class name:
+# "java.lang.SecurityException: Allow ...". The page shows only the message.
+_JAVA_CLASS = re.compile(r"^(?:[A-Za-z_$][\w$]*\.)+[A-Za-z_$][\w$]*(?:Exception|Error):\s*")
+
+
+def _java_message(e):
+    text = str(e)
+    return _JAVA_CLASS.sub("", text, count=1) or text
+
 
 def _apk(found):
     """The Android app: download the new APK, check it against GitHub's
@@ -512,12 +554,36 @@ def _apk(found):
     except (OSError, HTTPException):
         error = "The download failed, so nothing changed."
     except Exception as e:  # Android's installer refused
-        error = f"Android couldn't start the install: {e}"
+        error = f"Android couldn't start the install: {_java_message(e)}"
     finally:
         path.unlink(missing_ok=True)
     with _lock:
         _job.update(state="failed" if error else "done", percent=0 if error else 100, error=error,
                     note=None if error else "Android asks you to install it.")
+
+
+ABORTED = 3  # PackageInstaller.STATUS_FAILURE_ABORTED: the user tapped Cancel
+
+
+def android_install_result(status, message=""):
+    """Updater.java: Android's installer answered something other than
+    success or "asks the user" (a PackageInstaller status: 1 failure,
+    2 blocked, 3 aborted/cancel, 4 invalid, 5 conflict, 6 storage,
+    7 incompatible), on a worker thread. Failure statuses fail the job;
+    the user's own Cancel (3) resets quietly so Update returns with no
+    error text (N1-5). Never raises: the app only logs what comes back."""
+    try:
+        if status == ABORTED:
+            with _lock:
+                if _job["state"] == "done":
+                    _job.update(state="idle", percent=0, note=None, error=None)
+            return
+        with _lock:
+            if _job["state"] == "done":
+                _job.update(state="failed", percent=0, note=None,
+                            error=f"Android didn't install the update: {message or status}")
+    except Exception as e:  # noqa: BLE001  (called from Java: nothing may escape)
+        util.log("install result not recorded: %s" % e)
 
 
 def zip_copy():

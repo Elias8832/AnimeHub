@@ -3,6 +3,7 @@ Termux runs each job with the local bash, and a fake ani-cli calls the
 hub's menu helper and player the way the real one does, so the whole trip
 is checked: the hub's scripts go in, ani-cli's files come back."""
 
+import re
 import shutil
 import subprocess
 import tempfile
@@ -496,6 +497,232 @@ class VersionCode(unittest.TestCase):
         job = job[:job.index("assembleRelease")]
         self.assertIn("fetch-depth: 0", job)
 
+
+class AppJava(unittest.TestCase):
+    """The app's Java side (TODO 313): no Android SDK in the test run, so the
+    source is read for the parts that keep these bugs away."""
+
+    def java(self, name):
+        return (support.ROOT / "android" / "app" / "src" / "main" / "java" / "io" / "github" / "elias8832"
+                / "animehub" / (name + ".java")).read_text(encoding="utf-8")
+
+    def body(self, src, start):
+        """`src` from `start` to the end of that method or block."""
+        i = src.index(start)
+        depth, j = 0, src.index("{", i)
+        while True:
+            depth += {"{": 1, "}": -1}.get(src[j], 0)
+            if depth == 0:
+                return src[i:j + 1]
+            j += 1
+
+    def test_a_dead_processs_termux_answer_is_not_taken(self):
+        # Ids start again in every process: an answer intent carries this
+        # process's mark, and the receiver drops any other.
+        bridge = self.java("TermuxBridge")
+        self.assertIn("UUID.randomUUID()", bridge)
+        self.assertIn('.setData(Uri.parse("animehub-termux://" + RUN', self.body(bridge, "public static int run("))
+        self.assertIn("TermuxBridge.ours(intent)", self.java("TermuxResult"))
+
+    def test_a_hub_that_died_starting_is_started_again(self):
+        start = self.body(self.java("MainActivity"), "void startHub()")
+        died = start[start.index("!hubAlive()"):]
+        self.assertIn("hub = null", died[:died.index("return;")])
+
+    def test_back_out_of_a_sign_in_ends_it(self):
+        started = self.body(self.java("MainActivity"), "public void onPageStarted(")
+        self.assertIn("signingIn = false", started)
+
+    def test_the_update_prompt_waits_for_the_app(self):
+        updater = self.java("Updater")
+        result = self.body(updater, "public void onReceive(")
+        self.assertIn("hold(ask)", result)
+        self.assertIn("report(status", result)
+        self.assertIn('"android_install_result"', updater)
+        self.assertIn("Updater.takeWaiting()", self.body(self.java("MainActivity"), "protected void onResume()"))
+
+    def test_the_installers_answer_after_the_prompt_arrives(self):
+        # S8-4: Android sends the status intent twice (asks the user, then the
+        # outcome). A one-shot intent is spent by the first, so a refusal after
+        # the tap never reached Result and the job stayed "done".
+        updater = self.java("Updater")
+        install = self.body(updater, "public static void install(")
+        status = install[install.index("PendingIntent.getBroadcast("):]
+        status = status[:status.index(";")]
+        self.assertIn("PendingIntent.FLAG_UPDATE_CURRENT", status)
+        self.assertIn("PendingIntent.FLAG_MUTABLE", status)
+        self.assertIn("ctx, id, back", status)  # the session id keeps each install's intent apart
+        self.assertNotIn("FLAG_ONE_SHOT", updater)
+
+    def test_a_dead_page_renderer_keeps_the_app_and_its_hub(self):
+        # S8-1: without onRenderProcessGone returning true, Android kills the
+        # app (and the hub inside it) when the WebView's renderer goes.
+        main = self.java("MainActivity")
+        gone = self.body(main, "public boolean onRenderProcessGone(")
+        self.assertIn("renewWeb()", gone)
+        self.assertIn("v.destroy()", gone)
+        self.assertNotIn("return false", gone)
+        self.assertIn("return true", gone)
+        self.assertIn("onRenderProcessGone", self.body(main, "class Links extends WebViewClient"))
+        renew = self.body(main, "void renewWeb()")
+        for step in ("root.removeView(old)", "old.destroy()", "web = newWeb()", "root.addView(web)",
+                     "web.loadUrl(h)", "root.requestApplyInsets()", 'lastCutout = ""'):
+            self.assertIn(step, renew)
+        self.assertLess(renew.index("old.destroy()"), renew.index("web = newWeb()"))
+
+    def test_a_new_page_webview_is_set_up_like_the_first(self):
+        main = self.java("MainActivity")
+        self.assertEqual(main.count("new WebView("), 1)  # only newWeb() makes one
+        made = self.body(main, "WebView newWeb()")
+        for setting in ("setJavaScriptEnabled(true)", "setDomStorageEnabled(true)",
+                        "setMediaPlaybackRequiresUserGesture(false)", "setAllowFileAccess(false)",
+                        "setAllowContentAccess(false)", "setWebViewClient(new Links())",
+                        'addJavascriptInterface(new Page(), "AnimeHubApp")', "setBackgroundColor(0xff101114)"):
+            self.assertIn(setting, made)
+        self.assertIn("web = newWeb()", self.body(main, "protected void onCreate("))
+
+    def test_background_sync_is_judged_on_the_real_wifi(self):
+        # S8-2: JobScheduler judges UNMETERED on the default network, the VPN
+        # when one is up, which Android counts as metered: the job never ran.
+        job = self.java("SyncJobService")
+        self.assertNotIn("setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)", job)
+        self.assertEqual(job.count("setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)"), 2)
+        # an older install's UNMETERED job is replaced, not kept
+        schedule = self.body(job, "public static void schedule(")
+        self.assertIn("networkType(old) == JobInfo.NETWORK_TYPE_ANY", schedule)
+        start = self.body(job, "public boolean onStartJob(")
+        self.assertIn("if (!Lan.unmeteredHome()) return false;", start)
+        self.assertLess(start.index("NetCheck.ctx = app"), start.index("Lan.unmeteredHome()"))
+        self.assertLess(start.index("Lan.unmeteredHome()"), start.index("Python.start("))
+        lan = self.java("Lan")
+        home = self.body(lan, "public static boolean unmeteredHome()")
+        for part in ("TRANSPORT_VPN", "TRANSPORT_WIFI", "TRANSPORT_ETHERNET", "NET_CAPABILITY_NOT_METERED"):
+            self.assertIn(part, home)
+        self.assertNotIn("NOT_METERED", self.body(lan, "static Network home()"))  # the foreground path as before
+
+    def test_install_permission_can_be_asked_before_the_download(self):
+        # S8-3: update.install() asks Updater.canInstall() before downloading.
+        updater = self.java("Updater")
+        can = self.body(updater, "public static boolean canInstall()")
+        self.assertIn("canRequestPackageInstalls()", can)
+        self.assertIn("SDK_INT < 26) return true", can)
+        self.assertIn("ACTION_MANAGE_UNKNOWN_APP_SOURCES", self.body(updater, "public static void askInstall()"))
+        install = self.body(updater, "public static void install(")
+        self.assertIn("if (!canInstall())", install)
+        self.assertIn("askInstall();", install)
+
+
+class NoCopyToANewPhone(unittest.TestCase):
+    """S8-5: on Android 12+, allowBackup="false" stops only the cloud backup;
+    a phone-to-phone transfer copied the tokens and the PC pairing."""
+
+    MAIN = support.ROOT / "android" / "app" / "src" / "main"
+
+    def test_the_manifest_names_the_rules_and_keeps_allow_backup_off(self):
+        manifest = (self.MAIN / "AndroidManifest.xml").read_text(encoding="utf-8")
+        app = manifest[manifest.index("<application"):]
+        app = app[:app.index(">")]
+        self.assertIn('android:allowBackup="false"', app)  # Android 11 and older
+        self.assertIn('android:dataExtractionRules="@xml/data_extraction_rules"', app)
+
+    def test_nothing_leaves_by_backup_or_transfer(self):
+        import xml.etree.ElementTree as ET
+        rules = ET.parse(str(self.MAIN / "res" / "xml" / "data_extraction_rules.xml")).getroot()
+        self.assertEqual(rules.tag, "data-extraction-rules")
+        for section in ("cloud-backup", "device-transfer"):
+            part = rules.find(section)
+            self.assertIsNotNone(part, section)
+            self.assertEqual(part.findall("include"), [], section)
+            out = {(e.get("domain"), e.get("path")) for e in part.findall("exclude")}
+            for domain in ("root", "file", "database", "sharedpref"):
+                self.assertIn((domain, "."), out, section)
+
+
+class BackgroundSyncNetwork(unittest.TestCase):
+    """S8-2: the job runs on any network; animehub_start.sync_once itself
+    stops unless Android has an unmetered Wi-Fi/Ethernet under any VPN."""
+
+    def start_module(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "animehub_start_s82", support.ROOT / "android" / "app" / "src" / "main" / "python" / "animehub_start.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod._env_ready = True  # keep the test's XDG paths
+        return mod
+
+    def fake_java(self, lan):
+        import sys
+        import types
+        java = types.ModuleType("java")
+        java.jclass = lambda name: lan if name.endswith(".Lan") else None
+        return mock.patch.dict(sys.modules, {"java": java})
+
+    def test_no_unmetered_wifi_means_no_sync_at_all(self):
+        from animehub import peersync
+        mod = self.start_module()
+        with mock.patch.object(mod, "unmetered_home", return_value=False), \
+                mock.patch.object(mod, "_setup_env") as env, \
+                mock.patch.object(peersync, "sync_once") as so:
+            self.assertFalse(mod.sync_once("/nowhere", "/nowhere"))
+        env.assert_not_called()
+        so.assert_not_called()
+
+    def test_it_asks_lan_for_the_real_wifi(self):
+        mod = self.start_module()
+
+        class Lan:
+            answer = True
+
+            @classmethod
+            def unmeteredHome(cls):
+                if isinstance(cls.answer, Exception):
+                    raise cls.answer
+                return cls.answer
+
+        with self.fake_java(Lan):
+            self.assertTrue(mod.unmetered_home())
+            Lan.answer = False
+            self.assertFalse(mod.unmetered_home())
+            Lan.answer = RuntimeError("no ConnectivityManager")
+            self.assertFalse(mod.unmetered_home())  # can't tell: the next run tries again
+
+
+
+class Workflow(unittest.TestCase):
+    """The CI file itself (TODO 313). Read as text: the runners have no YAML module."""
+
+    def setUp(self):
+        self.ci = (support.ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+
+    def test_master_runs_are_never_cancelled_half_way(self):
+        # A cancel while `unstable` uploads leaves the release half replaced.
+        head = self.ci[self.ci.index("\nconcurrency:"):self.ci.index("\njobs:")]
+        self.assertIn("cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}", head)
+
+    def test_the_lua_and_mpv_tests_run_somewhere(self):
+        # Without luajit and mpv, test_player_thumb, test_player_autohide and
+        # test_easy_read skip on every runner.
+        job = self.ci[self.ci.index("\n  linux:"):]
+        job = job[:job.index("python -m unittest")]
+        self.assertIn("apt-get install", job)
+        for tool in ("luajit", "mpv", "ffmpeg"):
+            self.assertIn(" " + tool, job)
+
+    def test_every_action_is_pinned_to_a_commit(self):
+        # A tag can be moved to other code; a commit SHA can't (X3-6). The
+        # comment names the release, so a bump shows what it moves to.
+        uses = re.findall(r"^\s*(?:-\s+)?uses:\s*(.*)$", self.ci, re.M)
+        self.assertTrue(uses)
+        for line in uses:
+            with self.subTest(line=line):
+                self.assertRegex(line, r"^[\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+(\.\d+)*$")
+
+    def test_the_desktop_wrapper_tests_run(self):
+        # desktop/src/main.rs has unit tests (snap browser pick, N1-1):
+        # cargo test builds and runs them, cargo check would only compile.
+        job = self.ci[self.ci.index("\n  linux:"):self.ci.index("\n  linux-oldest-python:")]
+        self.assertIn("cargo test --manifest-path desktop/Cargo.toml", job)
 
 if __name__ == "__main__":
     unittest.main()

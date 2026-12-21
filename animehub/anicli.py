@@ -918,12 +918,24 @@ def anicli_probe(args, link=None, timeout=ANICLI_PROBE_TIMEOUT):
     return proc.returncode, err.decode(errors="replace"), lists
 
 
+def _no_longer_finds(link):
+    # The words stream_refresh's rematch looks for ("no longer finds").
+    return AniCliError(f"ani-cli no longer finds “{link.get('title') or link['query']}” when searching "
+                       f"“{link['query']}” — choose the source again.")
+
+
 def _anicli_failed(rc, err, link=None):
     msg = anicli_message(err)
     if link and "Invalid anime selection" in msg:
-        return AniCliError(f"ani-cli no longer finds “{link.get('title') or link['query']}” when searching "
-                           f"“{link['query']}” — choose the source again.")
+        return _no_longer_finds(link)
     return AniCliError(f"ani-cli: {msg}" if msg else f"ani-cli failed (exit code {rc}).")
+
+
+# ani-cli's get_video_link dies with these once the episode is picked: the
+# show and its episode were found, only no video in this language (5.2's
+# `miruro_media "$ep_no" "$mode" || die "No sources found for $mode!"`).
+ANICLI_NO_SOURCE_RE = re.compile(
+    r"^(No sources found for \S+|Episode is released, but no valid sources|Episode not released)!?$")
 
 
 def clean_query(query):
@@ -958,12 +970,43 @@ def anicli_search(query):
 def anicli_episodes(link):
     """The episode list ani-cli offers for a link, as it spells the numbers."""
     rc, err, lists = anicli_probe([link["query"]], link)
+    prompts = [prompt for prompt, _ in lists]
+    eps = None
     for prompt, lines in lists:
         if prompt.startswith("Select episode"):
-            eps = [line.strip() for line in lines if STREAM_EP_RE.match(line.strip())]
+            eps = [line.strip() for line in lines if STREAM_EP_RE.match(line.strip())] or None
             if eps:
-                return eps
+                break
+    if eps is None and (rc == 0 or (not any(p.startswith("Select episode") for p in prompts)
+                                    and ANICLI_NO_SOURCE_RE.match(anicli_message(err)))):
+        # One episode (movies): ani-cli picks it without asking and the
+        # debug player looks up its video — in the probe's language, so a
+        # movie with no dub dies "No sources found for dub!". It was found
+        # all the same; which language plays is playback's call (its
+        # dub -> sub fallback), not the link's.
+        eps = ["1"]
+    if eps is None:
+        raise _anicli_failed(rc, err, link)
+    if link.get("title") and not any(p.startswith("Select anime") for p in prompts):
+        # A lone search hit: ani-cli takes it without asking the helper, so
+        # the link's title was never checked. A titled link came from a list
+        # of several, so the search changed: re-match rather than store
+        # another show's episodes under this one.
+        raise _no_longer_finds(link)
+    return eps
+
+
+def anicli_has_source(link, token, mode):
+    """S7-1: verify one episode actually has a stream source in `mode`
+    (sub/dub). On ani-cli 5.2+ the episode list no longer depends on language,
+    so switching Sub -> Dub needs a quick source probe. Returns True when a
+    source was found, False when ani-cli says no sources in that language, or
+    raises AniCliError on other failures (network / timeout)."""
+    probe_link = {**link, "mode": mode} if mode in STREAM_MODES else link
+    rc, err, _ = anicli_probe(["-e", str(token), link["query"]], probe_link)
     if rc == 0:
-        # One episode (movies): ani-cli picks it without asking.
-        return ["1"]
-    raise _anicli_failed(rc, err, link)
+        return True
+    msg = anicli_message(err)
+    if ANICLI_NO_SOURCE_RE.match(msg):
+        return False
+    raise _anicli_failed(rc, err, probe_link)

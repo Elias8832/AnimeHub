@@ -45,15 +45,24 @@ def open_show_folder(show_id):
     system.open_external(path)
 
 
+_WIN_RESERVED_RE = re.compile(
+    r"^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)(?:\..*)?[. ]*$",
+    re.I,
+)
+
+
 def file_name(route):
     """The file a picture or font address names: its last part only (no
     path walking), or None. Never one with ":": on Windows "D:x" joined to
-    a folder is a file on drive D: (Decision 41). Never "." or "..", nor
-    one with a backslash (a path separator on Windows)."""
+    a folder is a file on drive D: (Decision 41). Never "." or "..",
+    trailing dots/spaces, backslashes, or Windows reserved device names
+    (CON, CON.woff2, NUL, COM1, ...) which can block a handler thread (S5-3)."""
     if not route or "\\" in route:
         return None
     name = os.path.basename(route)
-    if not name or name in (".", "..") or ":" in name:
+    if not name or name in (".", "..") or ":" in name or name[-1] in (".", " "):
+        return None
+    if _WIN_RESERVED_RE.match(name):
         return None
     return name
 
@@ -338,6 +347,14 @@ class Handler(BaseHTTPRequestHandler):
         if system.ANDROID and android.app_key() and not self._app_page():
             self.send_error(403)  # another app on the phone (Decision 88)
             return False
+        # S5-2: refuse cross-site subresource/fetch probes (e.g. <img> scans of
+        # /img/stream-<id>.jpg or /api/franchise) while keeping OAuth redirects
+        # (Sec-Fetch-Mode: navigate) and non-browser clients working.
+        fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        fetch_mode = (self.headers.get("Sec-Fetch-Mode") or "").strip().lower()
+        if fetch_site in ("cross-site", "same-site") and fetch_mode != "navigate":
+            self.send_error(403)
+            return False
         if host in (f"127.0.0.1:{config.PORT}", f"localhost:{config.PORT}"):
             return True
         name = host.rsplit(":", 1)[0] if ":" in host else host
@@ -387,7 +404,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def send_file(self, path, ctype, cache=False):
+    def send_file(self, path, ctype, cache=False, corp=False):
         """A file as it is. `cache`: the browser keeps it for a day, and it
         carries its date and size, so after that day an unchanged one is a
         bodiless 304 (fonts and episode pictures were fetched whole again
@@ -404,6 +421,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(304)
                 self.send_header("ETag", tag)
                 self.send_header("Cache-Control", "max-age=86400")
+                if corp:
+                    self.send_header("Cross-Origin-Resource-Policy", "same-origin")
                 self.end_headers()
                 return
         try:
@@ -411,7 +430,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             self.send_error(404)
             return
-        self.send_file_body(body, ctype, cache, tag)
+        self.send_file_body(body, ctype, cache, tag, corp=corp)
 
     def send_web(self, name, ctype):
         try:
@@ -441,6 +460,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("ETag", tag)
             self.send_header("Cache-Control", cache)
             self.send_header("Vary", "Cookie")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.end_headers()
             return
         try:
@@ -454,6 +474,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("ETag", tag)
         self.send_header("Cache-Control", cache)
         self.send_header("Vary", "Cookie")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.end_headers()
         self.wfile.write(body)
 
@@ -479,12 +500,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             # A see-through one stays AniList's: the phone needn't ask again today.
             self.send_header("Cache-Control", "max-age=86400" if alpics.kept(rel) else "no-store")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.end_headers()
             return
         self.send_response(200)
         self.send_header("Content-Type", "image/jpeg")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "max-age=31536000, immutable")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.end_headers()
         self.wfile.write(body)
 
@@ -518,6 +541,8 @@ class Handler(BaseHTTPRequestHandler):
             left = end - start + 1
             try:
                 while left > 0:
+                    if not remote.conn_ok(self.connection):
+                        break
                     chunk = f.read(min(256 * 1024, left))
                     if not chunk:
                         break
@@ -560,6 +585,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             try:
                 while True:
+                    if not remote.conn_ok(self.connection):
+                        break
                     chunk = got.read(256 * 1024)
                     if not chunk:
                         break
@@ -593,12 +620,14 @@ class Handler(BaseHTTPRequestHandler):
         if fresh:
             self.wfile.write(body)
 
-    def send_file_body(self, body, ctype, cache=False, etag=None, nosniff=False):
+    def send_file_body(self, body, ctype, cache=False, etag=None, nosniff=False, corp=False):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         if nosniff:
             self.send_header("X-Content-Type-Options", "nosniff")
+        if corp:
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         if etag:
             self.send_header("ETag", etag)
         if cache:
@@ -689,7 +718,7 @@ class Handler(BaseHTTPRequestHandler):
             # TODO 14: the sync chip's list of queued changes (additive).
             self.send_json({"items": sync.outbox_items()})
         elif route == "/api/auth/status":
-            self.send_json(anilist.auth_status())
+            self.send_json(anilist.auth_status(consume_discarded=True))
         elif route == "/api/settings":
             # TODO 15: the settings surface's read side (Decision 5) —
             # toggles + running config + detected tools, never the token.
@@ -927,7 +956,7 @@ class Handler(BaseHTTPRequestHandler):
                 segs = []
             self.send_json({"segments": segs})
         elif route.startswith("/epimg/"):
-            self.send_file(config.EPIMGS / file_name(route), "image/jpeg", cache=True)
+            self.send_file(config.EPIMGS / file_name(route), "image/jpeg", cache=True, corp=True)
         elif route == "/api/remote":
             self.send_json(remote.payload())
         elif route == "/api/sync/facts":
@@ -1917,21 +1946,22 @@ class Handler(BaseHTTPRequestHandler):
             account = anilist.account_id()
             try:
                 if patch or fav is not None:
-                    result = anilist.anilist_entry_save(body["media_id"], patch) \
-                        if patch else anilist.anilist_entry_state(body["media_id"])
-                    if patch and result and not result.get("error"):
-                        # The newest word on these fields: older queued
-                        # rows must not send theirs over it later.
-                        saved = (result.get("entry") or {}).get("progress")
-                        sync.outbox_trim_saved(body["media_id"], patch, account, saved)
-                    if fav is not None and not result.get("error"):
-                        fav_result = anilist.anilist_favourite_set(body["media_id"], fav)
-                        if fav_result and fav_result.get("error"):
-                            self.send_json({"error": fav_result["error"]})
-                            return
-                        if fav_result:
-                            result = fav_result
-                            sync.outbox_trim_saved(body["media_id"], {"favourite"}, account)
+                    with sync.media_save_lock(body["media_id"]):
+                        result = anilist.anilist_entry_save(body["media_id"], patch) \
+                            if patch else anilist.anilist_entry_state(body["media_id"])
+                        if patch and result and not result.get("error"):
+                            # The newest word on these fields: older queued
+                            # rows must not send theirs over it later.
+                            saved = (result.get("entry") or {}).get("progress")
+                            sync.outbox_trim_saved(body["media_id"], patch, account, saved)
+                        if fav is not None and not result.get("error"):
+                            fav_result = anilist.anilist_favourite_set(body["media_id"], fav)
+                            if fav_result and fav_result.get("error"):
+                                self.send_json({"error": fav_result["error"]})
+                                return
+                            if fav_result:
+                                result = fav_result
+                                sync.outbox_trim_saved(body["media_id"], {"favourite"}, account)
                     if result and not result.get("error"):
                         cpatch2 = {}
                         ent = result.get("entry") or {}
@@ -2118,6 +2148,7 @@ class RemoteHandler(Handler):
     def check_local(self):
         route = urlparse(self.path).path
         self.remote_device = remote.device_of(self.headers.get("Cookie"))
+        remote.bind_conn(self.connection, self.remote_device)
         if remote.allowed(route, self.remote_device):
             return True
         if self.remote_device is None and self.command == "GET" and not route.startswith("/api/"):

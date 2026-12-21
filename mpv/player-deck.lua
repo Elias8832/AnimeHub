@@ -8,6 +8,8 @@ local utils = require "mp.utils"
 
 local H = 720
 local DOCK = 44                      -- the dock's height
+local NARROW, SEEK_ROW = 1000, 28    -- below NARROW wide, the seek bar gets its own row
+local MIN_TRACK = 160                -- the seek bar's least width before labels give way
 local PANEL_GAP = 12
 local GLASS, GLASS_A = "120F0E", 0x48     -- BGR, like all colours here; the app's --glass-h
 local POP, POP_A = "1B1716", 0x14         -- the app's --glass-pop
@@ -218,6 +220,9 @@ local ICON = {
     end,
     chev_r = function() return pen(2.5, 9, 5.5, 15.5, 12, 9, 18.5) end,
     chev_l = function() return pen(2.5, 15, 5.5, 8.5, 12, 15, 18.5) end,
+    loop = function()
+        return curve(2.2, 12, 12, 7.5, 40, 320) .. pen(2.2, 18.1, 3.4, 17.75, 7.2, 14, 6.85)
+    end,
     shot = function()
         return ring(3, 6.5, 18, 13, 3.8, 2.1) .. pen(2.2, 9.2, 5.2, 14.8, 5.2) .. ring(8.5, 9.5, 7, 7, 3.5, 1.9)
     end,
@@ -239,7 +244,12 @@ end
 
 -- Writing events --------------------------------------------------------
 
-local function dy() return snap((1 - st.slide) * (DOCK + 24)) end
+-- Narrow windows (a 4:3 or half-screen window) stack the dock in two rows:
+-- the seek bar alone on top, the buttons below, so the bar stays wide.
+local function narrow() return st.w < NARROW end
+local function dock_h() return narrow() and DOCK + SEEK_ROW or DOCK end
+
+local function dy() return snap((1 - st.slide) * (dock_h() + 24)) end
 
 local function fill(ev, shape, color, a, tags)
     ev[#ev + 1] = string.format("{\\an7\\pos(0,%.2f)\\bord0\\shad0\\1c&H%s&\\1a&H%02X&%s\\p1}%s{\\p0}",
@@ -266,7 +276,9 @@ local function badge(ev, x, y, key)
 end
 
 local function clean(s)
-    return (tostring(s or ""):gsub("\\", "\\\\"):gsub("{", "\\{"):gsub("}", "\\}"):gsub("[\r\n]+", " "))
+    -- libass has no \\ escape: a zero-width no-break space after each
+    -- backslash keeps \N, \n and \h in names literal (as mpv's osc.lua does).
+    return (tostring(s or ""):gsub("\\", "\\\239\187\191"):gsub("{", "\\{"):gsub("}", "\\}"):gsub("[\r\n]+", " "))
 end
 
 local hud_mute, hud_show_msg -- defined in the hotkey HUD section below
@@ -359,6 +371,7 @@ local function picks(title, prop, list, note)
         items[#items + 1] = { text = p[1], on = current == p[2] or (tonumber(current) and tonumber(current) == tonumber(p[2])),
             run = function()
                 if prop == "speed" and hud_mute then hud_mute("speed", 0.35) end
+                if prop == "video-aspect-override" and hud_mute then hud_mute("aspect", 0.35) end
                 mp.set_property(prop, p[2])
             end }
     end
@@ -368,7 +381,10 @@ end
 local function shift(title, prop, limit)
     local v = mp.get_property_number(prop, 0)
     return { slider = true, title = title, value = v, limit = limit, step = 0.05, shown = string.format("%+.2f", v),
-        set = function(n) mp.set_property_number(prop, math.max(-limit, math.min(limit, math.floor(n * 20 + 0.5) / 20))) end }
+        set = function(n)
+            if prop == "sub-delay" and hud_mute then hud_mute("sub-delay", 0.35) end
+            mp.set_property_number(prop, math.max(-limit, math.min(limit, math.floor(n * 20 + 0.5) / 20)))
+        end }
 end
 
 local function sleep_row()
@@ -669,7 +685,7 @@ local function draw_menu(ev)
     local tabs, rows = TABS[m.kind], CONTENT[m.tab]()
     local w = m.kind == "list" and 360 or 330
     local x = math.max(12, math.min(st.w - w - 12, (m.anchor or st.w) - w / 2))
-    local bottom = H - DOCK - PANEL_GAP
+    local bottom = H - dock_h() - PANEL_GAP
     local room = math.min(bottom - 90 - 40 - 12, 396)
     if not m.body then
         -- One height for every tab, so the tabs never move under the mouse.
@@ -821,7 +837,7 @@ local function draw_bubble(ev)
     local label = clock(t) .. (name and name ~= "" and ("  " .. clean(trim(name, 22))) or "")
     local bw = 30 + #label * 8.6
     local x = math.max(bw / 2 + 8, math.min(st.w - bw / 2 - 8, st.mouse.x))
-    local y = H - DOCK - 42
+    local y = H - dock_h() - 42
     fill(ev, box(x - bw / 2, y, bw, 30, 15), POP, POP_A, EDGE)
     write(ev, x, y + 15, 5, 15, WHITE, label, false, MONO)
     local th, target = active_thumb()
@@ -848,7 +864,7 @@ end
 -- The dock ------------------------------------------------------------------
 
 local function draw_dock(ev)
-    local w, top = st.w, H - DOCK
+    local w, top = st.w, H - dock_h()
     local position = st.seeking or mp.get_property_number("time-pos")
     local duration = mp.get_property_number("duration")
     local here = duration and duration > 0 and (position or 0) / duration or 0
@@ -861,29 +877,42 @@ local function draw_dock(ev)
     if info.episode then write(ev, 30, 58 - off, 4, 16, SOFTTEXT, clean(trim(tostring(info.episode), 40))) end
 
     -- The show's colour glows behind the dock, around where you are.
-    local rows_y = top + 22
+    -- Wide: one row, clocks and seek bar between the play group and the
+    -- buttons. Narrow: the seek bar takes the whole top row, buttons below.
+    local two = narrow()
+    local rows_y = top + (two and SEEK_ROW or 0) + 22
+    local seek_y = two and top + 17 or rows_y
     local time_w = 12 + (math.max(#clock(duration), 5) + 1) * 9.4
-    local start_x, rx = 212, w - 16 - 18
-    local vol_w = w < 1000 and 0 or 62   -- narrow windows drop the slider
+    local start_x, rx = two and 18 or 212, w - 16 - 18
+    local vol_w = w < NARROW and 0 or 62   -- narrow windows drop the slider
     local vx = rx - 160 - 30 - vol_w
     local speaker_x = vx - 24
+    local edge = two and w - 18 or speaker_x - 24
     local show_loaded = not (info.prefs and info.prefs.loaded == "off") and st.ahead
     local loaded_w = show_loaded and 52 or 0
     local track_x = start_x + time_w
-    local track_w = speaker_x - 24 - time_w - loaded_w - track_x
+    local track_w = edge - time_w - loaded_w - track_x
+    if show_loaded and track_w < MIN_TRACK then -- the "+loaded" label gives way first
+        show_loaded, track_w = false, track_w + loaded_w
+    end
+    track_w = math.max(0, track_w)
     fill(ev, box(track_x + track_w * here - 150, top - 12, 300, 26, 13), accent(), 0x9C, "\\blur22")
-    fill(ev, box(-40, top, w + 80, DOCK + 60, 16), GLASS, GLASS_A) -- no edge line: the skip tab grows out of it
+    fill(ev, box(-40, top, w + 80, dock_h() + 60, 16), GLASS, GLASS_A) -- no edge line: the skip tab grows out of it
 
     local left = clock(position)
     local right = st.remaining and duration and position and ("-" .. clock(duration - position)) or clock(duration)
-    write(ev, start_x, rows_y, 4, 15, WHITE, left, false, MONO)
+    write(ev, start_x, seek_y, 4, 15, WHITE, left, false, MONO)
     local right_x = track_x + track_w + 10
-    write(ev, right_x, rows_y, 4, 15, inside(right_x, rows_y - 14, time_w, 28) and WHITE or SOFTTEXT, right, false, MONO)
-    hit(right_x, rows_y - 14, time_w, 28, { run = function() st.remaining = not st.remaining end })
+    write(ev, right_x, seek_y, 4, 15, inside(right_x, seek_y - 14, time_w, 28) and WHITE or SOFTTEXT, right, false, MONO)
+    hit(right_x, seek_y - 14, time_w, 28, { run = function() st.remaining = not st.remaining end })
     if show_loaded then
-        write(ev, right_x + time_w - 14, rows_y, 4, 13, DIM, "+" .. clock(st.ahead), false, MONO)
+        write(ev, right_x + time_w - 14, seek_y, 4, 13, DIM, "+" .. clock(st.ahead), false, MONO)
     end
-    draw_track(ev, track_x, rows_y - 2, track_w, position, duration)
+    if track_w > 0 then
+        draw_track(ev, track_x, seek_y - 2, track_w, position, duration)
+    else
+        st.track = nil
+    end
 
     -- Button positions first: the glide needs to know where it is going.
     local step = tonumber(info.prefs and info.prefs.skip) or 10
@@ -925,7 +954,7 @@ local function draw_dock(ev)
     if aim then
         -- Left and right of the seek bar are two groups: the pill never
         -- crosses it, it fades in on the other side.
-        local side = aim.cx < track_x and "left" or "right"
+        local side = aim.cx < (two and (mid + 66 + speaker_x) / 2 or track_x) and "left" or "right"
         if g.side ~= side then g.side, g.a = side, 0 end
         if g.a < 0.05 then g.x, g.width = aim.cx, aim.w or 36 end
         g.x = ease(g.x, aim.cx, 0.34)
@@ -1062,7 +1091,7 @@ local function tab_draw()
     end
     local w = 34 + #tab.text * 6.2 + (tab.click and 22 or 0)
     local R = (st.w - 26) - TAB_FLARE
-    local l, b = R - w, math.min(H, H - DOCK + dy())
+    local l, b = R - w, math.min(H, H - dock_h() + dy())
     local t = b - TAB_H * v
     if not moving then l, R, t = snap(l), snap(R), snap(t) end
     local over = tab.click and tab_over()
@@ -1116,15 +1145,18 @@ end
 
 -- Showing and hiding --------------------------------------------------------
 
-local SUB_LIFT, sub_home = 8, nil
+local SUB_LIFT, sub_home, sub_lifted = 8, nil, nil
 
 local function lift(on)
     if on and not sub_home then
         sub_home = mp.get_property_number("sub-pos", 100)
-        mp.set_property_number("sub-pos", math.min(sub_home, 100 - SUB_LIFT))
+        sub_lifted = math.min(sub_home, 100 - SUB_LIFT)
+        mp.set_property_number("sub-pos", sub_lifted)
     elseif not on and sub_home then
-        mp.set_property_number("sub-pos", sub_home)
-        sub_home = nil
+        -- Keep a move made meanwhile (r/R): shift home by it instead of undoing it.
+        local moved = mp.get_property_number("sub-pos", sub_lifted) - sub_lifted
+        mp.set_property_number("sub-pos", math.max(0, math.min(150, sub_home + moved)))
+        sub_home, sub_lifted = nil, nil
     end
 end
 
@@ -1170,7 +1202,7 @@ end
 
 local function stays()
     return st.menu or st.drag or mp.get_property_bool("pause")
-        or (st.mouse_active and st.mouse.hover ~= false and st.mouse.y >= H - DOCK)
+        or (st.mouse_active and st.mouse.hover ~= false and st.mouse.y >= H - dock_h())
 end
 
 local function poke()
@@ -1341,7 +1373,7 @@ rebind = function()
     -- Only on the dock or with a menu open, so everywhere else the picture
     -- does what the user's settings and input.conf say.
     local on = (st.slide > 0 and (st.menu ~= nil or st.drag ~= nil
-        or (st.mouse.hover ~= false and st.mouse.y >= H - DOCK))) or tab_over() and true or false
+        or (st.mouse.hover ~= false and st.mouse.y >= H - dock_h()))) or tab_over() and true or false
     if on ~= bound then
     bound = on
     if on then
@@ -1898,6 +1930,36 @@ hud_on_pos = function(t)
     if type(t) == "number" then hud.last_pos = t end
 end
 
+-- mpv's own keys the HUD answers for at osd-level 0 (Decision 118): z/x sub
+-- delay, l A-B loop, A aspect. The same facts mpv's OSD line gave.
+local function fmt_delay(v)
+    local r = math.floor(v * 100 + 0.5) / 100
+    if math.abs(r) < 0.005 then return "0.0 s" end
+    return (string.format("%+.2f", r):gsub("(%.%d)0$", "%1")) .. " s"
+end
+
+local ASPECTS = { { 16 / 9, "16:9" }, { 4 / 3, "4:3" }, { 2.35, "21:9" }, { 21 / 9, "21:9" },
+    { 16 / 10, "16:10" }, { 1.85, "1.85:1" }, { 2.39, "2.39:1" }, { 1, "1:1" } }
+
+local function fmt_aspect(v)
+    v = tonumber(v)
+    if not v or v < 0 then return "Auto" end -- "no" (-2) and the file's own (-1)
+    if v == 0 then return "Square pixels" end
+    for _, a in ipairs(ASPECTS) do
+        if math.abs(v - a[1]) < 0.006 then return a[2] end
+    end
+    return string.format("%.2f:1", v)
+end
+
+local function ab_text()
+    local a, b = mp.get_property_native("ab-loop-a"), mp.get_property_native("ab-loop-b")
+    a, b = type(a) == "number" and a or nil, type(b) == "number" and b or nil
+    if a and b then return clock(a) .. " – " .. clock(b) end
+    if a then return "A set (" .. clock(a) .. ")" end
+    if b then return "B set (" .. clock(b) .. ")" end
+    return "Off"
+end
+
 hud_reset = function()
     hud.ready_at = mp.get_time() + 0.65
     hud.seek_sum, hud.seek_at, hud.seek_msg_at = 0, -10, -10
@@ -1909,6 +1971,9 @@ hud_reset = function()
     hud.prev.aid = mp.get_property("aid")
     hud.prev.sub_vis = mp.get_property_bool("sub-visibility", true)
     hud.prev.chapter = mp.get_property_number("chapter", -1)
+    hud.prev.sub_delay = mp.get_property_number("sub-delay", 0)
+    hud.prev.ab = ab_text()
+    hud.prev.aspect = fmt_aspect(mp.get_property_native("video-aspect-override"))
     if hud_hide then hud_hide:kill(); hud_hide = nil end
     if hud_timer then hud_timer:kill(); hud_timer = nil end
     if hud_seek_check then hud_seek_check:kill(); hud_seek_check = nil end
@@ -1981,6 +2046,9 @@ end)
 mp.observe_property("sid", "string", function(_, v)
     local prev = hud.prev.sid
     hud.prev.sid = v
+    -- The hub gives a custom subtitle its saved delay a moment after the
+    -- switch: that belongs to the track change, not a z/x press.
+    if v ~= prev then hud_mute("sub-delay", 1.2) end
     if mp.get_time() < hud.ready_at or prev == nil or v == prev then return end
     if hud_is_muted("subs") then return end
     if not v or v == "no" then hud_show_msg("subs", "Subtitles", "Off")
@@ -1991,7 +2059,13 @@ mp.observe_property("sub-visibility", "bool", function(_, v)
     local prev = hud.prev.sub_vis
     hud.prev.sub_vis = v
     if mp.get_time() < hud.ready_at or prev == nil or v == prev then return end
-    if (st.easy_read and st.easy_read.on) or hud_is_muted("sub-vis") or hud_is_muted("subs") then return end
+    -- Easy-read on from Settings arrives in info, not as a live message; it
+    -- hides and restores native subs itself and sends its own HUD for `v` —
+    -- but not for picture subtitles (PGS/VobSub), which it leaves alone.
+    local er = st.easy_read or (type(info.easy_read) == "table" and info.easy_read)
+    local codec = mp.get_property("current-tracks/sub/codec")
+    local picture = codec == "hdmv_pgs_subtitle" or codec == "dvd_subtitle" or codec == "dvb_subtitle" or codec == "xsub"
+    if (er and er.on and not picture) or hud_is_muted("sub-vis") or hud_is_muted("subs") then return end
     hud_show_msg("subs", "Subtitles", v and "On" or "Off")
 end)
 
@@ -2002,6 +2076,32 @@ mp.observe_property("aid", "string", function(_, v)
     if hud_is_muted("audio") then return end
     if not v or v == "no" then hud_show_msg("wave", "Audio", "Off")
     else hud_show_msg("wave", "Audio", track_label("audio") or ("Track " .. v)) end
+end)
+
+mp.observe_property("sub-delay", "number", function(_, v)
+    if type(v) ~= "number" then return end
+    local prev = hud.prev.sub_delay
+    hud.prev.sub_delay = v
+    if mp.get_time() < hud.ready_at or prev == nil or math.abs(v - prev) < 0.0005 then return end
+    if hud_is_muted("sub-delay") then return end
+    hud_show_msg("subs", "Sub delay", fmt_delay(v))
+end)
+
+local function on_ab_loop()
+    local now_ab, prev = ab_text(), hud.prev.ab
+    hud.prev.ab = now_ab
+    if mp.get_time() < hud.ready_at or prev == nil or now_ab == prev then return end
+    hud_show_msg("loop", "A-B loop", now_ab)
+end
+mp.observe_property("ab-loop-a", "native", on_ab_loop)
+mp.observe_property("ab-loop-b", "native", on_ab_loop)
+
+mp.observe_property("video-aspect-override", "native", function(_, v)
+    local shown, prev = fmt_aspect(v), hud.prev.aspect
+    hud.prev.aspect = shown
+    if mp.get_time() < hud.ready_at or prev == nil or shown == prev then return end
+    if hud_is_muted("aspect") then return end
+    hud_show_msg("film", "Aspect", shown)
 end)
 
 mp.observe_property("chapter", "number", function(_, v)

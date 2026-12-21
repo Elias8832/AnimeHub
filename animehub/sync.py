@@ -127,6 +127,20 @@ def outbox_verify(payload, remote):
 
 
 _flush_lock = threading.Lock()
+_media_locks_guard = threading.Lock()
+_media_locks = {}
+
+
+def media_save_lock(media_id):
+    """Per-media lock serializing a direct editor save (+ outbox trim)
+    against an in-flight outbox flush for the same media_id (S2-sync-2),
+    without blocking saves on unrelated shows."""
+    with _media_locks_guard:
+        lk = _media_locks.get(media_id)
+        if lk is None:
+            lk = threading.Lock()
+            _media_locks[media_id] = lk
+        return lk
 
 
 def outbox_items():
@@ -285,12 +299,12 @@ def _outbox_flush(limit):
             if not active_unchanged():
                 stop_active = True
                 continue
-            with database.db() as c:
-                if not c.execute("SELECT 1 FROM outbox WHERE id=? AND payload=?",
-                                 (row_id, payload_s)).fetchone():
-                    continue
-            handled += 1
             if "resync" in payload:
+                with database.db() as c:
+                    if not c.execute("SELECT 1 FROM outbox WHERE id=? AND payload=?",
+                                     (row_id, payload_s)).fetchone():
+                        continue
+                handled += 1
                 try:
                     settled = progress.replay_deferred(payload)
                 except Exception as e:
@@ -301,46 +315,60 @@ def _outbox_flush(limit):
                     continue
                 _delete_sent(row_id, payload_s)
                 continue
-            if payload.get("verify"):
-                if remote is None:
-                    try:
-                        data = anilist.anilist_cache_read() or anilist.anilist_user_data(force=True)
-                    except Exception as e:
-                        outbox_fail(row_id, attempts, "list unreachable: %s" % e, transient=True)
-                        stop_active = True
+            with media_save_lock(media_id):
+                with database.db() as c:
+                    if not c.execute("SELECT 1 FROM outbox WHERE id=? AND payload=?",
+                                     (row_id, payload_s)).fetchone():
                         continue
-                    remote = {e["id"]: e for e in data.get("entries", [])}
-                payload["patch"] = outbox_verify(payload, remote.get(media_id))
-                if payload["patch"] is None:
-                    _delete_sent(row_id, payload_s)
+                handled += 1
+                if payload.get("verify"):
+                    if remote is None:
+                        try:
+                            raw = anilist._cache_raw() if hasattr(anilist, "_cache_raw") else None
+                            cached = anilist.anilist_cache_read()
+                            # Re-read when the cache is older than 60 s so a 15-min
+                            # stale snapshot can't lower progress raised elsewhere (S2-sync-5).
+                            stale_ts = raw.get("_ts") if isinstance(raw, dict) else None
+                            if cached and (stale_ts is None or time.time() - stale_ts <= 60):
+                                data = cached
+                            else:
+                                data = anilist.anilist_user_data(max_age=60)
+                        except Exception as e:
+                            outbox_fail(row_id, attempts, "list unreachable: %s" % e, transient=True)
+                            stop_active = True
+                            continue
+                        remote = {e["id"]: e for e in data.get("entries", [])}
+                    payload["patch"] = outbox_verify(payload, remote.get(media_id))
+                    if payload["patch"] is None:
+                        _delete_sent(row_id, payload_s)
+                        continue
+                if not active_unchanged():
+                    stop_active = True
                     continue
-            if not active_unchanged():
-                stop_active = True
-                continue
-            try:
-                err = None
-                if payload.get("patch"):
-                    err = _save_error(anilist.anilist_entry_save(media_id, payload["patch"]))
-                if not err and "favourite" in payload:
-                    err = _save_error(anilist.anilist_favourite_set(media_id, payload["favourite"]))
-            except anilist.AniListTransientError as e:
-                outbox_fail(row_id, attempts, e, transient=True)
-                stop_active = True
-                continue
-            except anilist.AniListAuthError:
-                # Dormant (Decision 24): stop active rows, keep attempts untouched,
-                # retry when a valid token exists again.
-                stop_active = True
-                continue
-            except ValueError as e:
-                outbox_fail(row_id, attempts, e)
-                continue
-            if err:
-                outbox_fail(row_id, attempts, err)
-                continue
-            _delete_sent(row_id, payload_s)
-            sent += 1
-            sent_active += 1
+                try:
+                    err = None
+                    if payload.get("patch"):
+                        err = _save_error(anilist.anilist_entry_save(media_id, payload["patch"]))
+                    if not err and "favourite" in payload:
+                        err = _save_error(anilist.anilist_favourite_set(media_id, payload["favourite"]))
+                except anilist.AniListTransientError as e:
+                    outbox_fail(row_id, attempts, e, transient=True)
+                    stop_active = True
+                    continue
+                except anilist.AniListAuthError:
+                    # Dormant (Decision 24): stop active rows, keep attempts untouched,
+                    # retry when a valid token exists again.
+                    stop_active = True
+                    continue
+                except ValueError as e:
+                    outbox_fail(row_id, attempts, e)
+                    continue
+                if err:
+                    outbox_fail(row_id, attempts, err)
+                    continue
+                _delete_sent(row_id, payload_s)
+                sent += 1
+                sent_active += 1
         if len(due) < limit:
             break
     if sent_active:
@@ -367,29 +395,34 @@ def _paused_for(payload):
 def _flush_paused(row_id, media_id, payload_s, payload, attempts, which):
     """Send one row to the paused service. Its trouble is its own: a
     failure backs this row off without stopping the in-use service's rows."""
-    try:
-        with anilist.using(which):
-            # Re-verify inside using(which) in case the paused service disconnected mid-flush.
-            if anilist.service() != which or str(anilist.account_id()) != str(payload.get("account_id")):
+    with media_save_lock(media_id):
+        with database.db() as c:
+            if not c.execute("SELECT 1 FROM outbox WHERE id=? AND payload=?",
+                             (row_id, payload_s)).fetchone():
                 return 0
-            err = None
-            if payload.get("patch"):
-                err = _save_error(anilist.anilist_entry_save(media_id, payload["patch"]))
-            if not err and "favourite" in payload:
-                err = _save_error(anilist.anilist_favourite_set(media_id, payload["favourite"]))
-    except anilist.AniListTransientError as e:
-        outbox_fail(row_id, attempts, e, transient=True)
-        return 0
-    except anilist.AniListAuthError:
-        return 0  # dormant until that login works again (Decision 24)
-    except ValueError as e:
-        outbox_fail(row_id, attempts, e)
-        return 0
-    if err:
-        outbox_fail(row_id, attempts, err)
-        return 0
-    _delete_sent(row_id, payload_s)
-    return 1
+        try:
+            with anilist.using(which):
+                # Re-verify inside using(which) in case the paused service disconnected mid-flush.
+                if anilist.service() != which or str(anilist.account_id()) != str(payload.get("account_id")):
+                    return 0
+                err = None
+                if payload.get("patch"):
+                    err = _save_error(anilist.anilist_entry_save(media_id, payload["patch"]))
+                if not err and "favourite" in payload:
+                    err = _save_error(anilist.anilist_favourite_set(media_id, payload["favourite"]))
+        except anilist.AniListTransientError as e:
+            outbox_fail(row_id, attempts, e, transient=True)
+            return 0
+        except anilist.AniListAuthError:
+            return 0  # dormant until that login works again (Decision 24)
+        except ValueError as e:
+            outbox_fail(row_id, attempts, e)
+            return 0
+        if err:
+            outbox_fail(row_id, attempts, err)
+            return 0
+        _delete_sent(row_id, payload_s)
+        return 1
 
 
 def outbox_discard_other_accounts(new_account_id):
@@ -530,6 +563,28 @@ def _load_seen():
         return {}
 
 
+def note_catch_up_seen(media_id, status, progress_n, which=None, acc=None):
+    """Record progress this device itself just saved to AniList / MAL so the
+    next list read doesn't treat our own push as 'watched elsewhere' and
+    re-tick an intentional local unwatch (S2-sync-1)."""
+    if media_id is None or progress_n is None:
+        return
+    with _catch_up_lock:
+        which = which or anilist.service()
+        acc = acc if acc is not None else (anilist.account_id(which) if which else None)
+        if not which or acc is None:
+            return
+        acct_key = f"{which}:{acc}"
+        all_seen = _load_seen()
+        seen = dict(all_seen.get(acct_key) or {})
+        k = str(int(media_id))
+        tok = _seen_encode(status == "REPEATING", int(progress_n))
+        if seen.get(k) != tok:
+            seen[k] = tok
+            all_seen[acct_key] = seen
+            settings.set_setting(CATCH_UP_SEEN_KEY, json.dumps(all_seen))
+
+
 def seed_catch_up_seen(data=None):
     """Record current remote progress for all trackable entries without
     marking episodes watched — called when the connect-time reconcile dialog
@@ -571,17 +626,33 @@ def auto_catch_up(data=None):
         acct_key = _catch_up_acct_key()
         if not acct_key:
             return 0
+        if data is not None and (data.get("service") == "mal") != acct_key.startswith("mal:"):
+            return 0  # the other service's lists, read before a "Lists from" switch
         data = data if data is not None else anilist.anilist_cache_stale()
         entries = (data or {}).get("entries") or []
         if not entries:
             return 0
         remote = {e["id"]: e for e in entries if isinstance(e, dict) and e.get("id")}
         all_seen = _load_seen()
+        first_run = acct_key not in all_seen
         seen = dict(all_seen.get(acct_key) or {})
         dirty = False
         ep_ids = []
         rw_clear_ids = []
         marked = 0
+        if first_run:
+            # D1-delta-1: first catch-up for an account with no baseline yet
+            # only records current remote progress and marks nothing, so old
+            # marks declined at connect (Decision 48) are never re-ticked.
+            for _, u, e in _listed_units(remote):
+                if not u["eps"]:
+                    continue
+                seen[str(u["media_id"])] = _seen_encode(
+                    e.get("status") == "REPEATING", int(e.get("progress") or 0),
+                )
+            all_seen[acct_key] = seen
+            settings.set_setting(CATCH_UP_SEEN_KEY, json.dumps(all_seen))
+            return 0
         for _, u, e in _listed_units(remote):
             if not u["eps"]:
                 continue
@@ -606,6 +677,15 @@ def auto_catch_up(data=None):
                                 rw_clear_ids.extend(ep["id"] for ep in slots[n])
                             marked += len(nums)
                     tok = _seen_encode(True, done)
+                    if seen.get(k) != tok:
+                        seen[k] = tok
+                        dirty = True
+                elif e.get("status") == "COMPLETED" and prev_rep:
+                    # Rewatch finished on another client (REPEATING -> COMPLETED):
+                    # close the local run so the next play won't flip it back (S2-sync-4).
+                    progress.rewatch_end(ref)
+                    marked += 1
+                    tok = _seen_encode(False, done)
                     if seen.get(k) != tok:
                         seen[k] = tok
                         dirty = True

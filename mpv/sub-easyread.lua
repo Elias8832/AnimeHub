@@ -45,6 +45,7 @@ local cfg = {
 local cfg_locked = false -- true once changed live via script-message
 local user_visible = true
 local native_hidden = false
+local native_cue = false -- this cue animates, so libass shows it itself
 local pending_vis = {} -- FIFO of { val = bool, ts = mp.get_time() } for script-initiated sub-visibility changes
 local VIS_EXPECT_TTL = 0.5
 local ov = nil
@@ -464,21 +465,60 @@ local function parse_dialogue_line(line)
     return style_name, body:sub(pos)
 end
 
+-- Fades, moves, \t and karaoke run on libass's clock. The overlay is one
+-- still picture (mpv draws its events at time 0), so a cue using them would
+-- stand frozen or, with \fad, stay invisible: such cues are left to libass.
+local function has_animation(ass)
+    for block in ass:gmatch("{[^}]*}") do
+        if block:find("\\fade?%(") or block:find("\\move%(") or block:find("\\t%(")
+            or block:find("\\[kK][fot]?%d") then
+            return true
+        end
+    end
+    return false
+end
+
+-- \r returns to a style, but the overlay only has mpv's OSD style: put the
+-- tags of the style it means right after each reset.
+local function restyle_resets(text, tags_for)
+    if not text:find("\\r", 1, true) then return text end
+    return (text:gsub("{[^}]*}", function(block)
+        return (block:gsub("\\r([^\\}]*)", function(name)
+            return "\\r" .. name .. tags_for(name:match("^%s*(.-)%s*$"))
+        end))
+    end))
+end
+
+-- Italic/underline/strike-out state after the tags in s, in order.
+local function ius_state(s, ital, under, strike)
+    for seg in s:gmatch("\\([^\\}]*)") do
+        local v = seg:match("^i([01])")
+        if v then ital = tonumber(v) end
+        v = seg:match("^u([01])")
+        if v then under = tonumber(v) end
+        v = seg:match("^s([01])")
+        if v then strike = tonumber(v) end
+        if seg:match("^r") then ital, under, strike = 0, 0, 0 end
+    end
+    return ital, under, strike
+end
+
 -- Split a transformed ASS line on \N/\n into separate visual lines, carrying
 -- open italic/underline/strikeout state across breaks so explicit line spacing
 -- never loses formatting on line 2+.
 local function split_visual_lines(line_tags, transformed)
     local out = {}
-    local ital, under, strike = 0, 0, 0
-    local start_ital, start_under, start_strike = 0, 0, 0
+    local base_ital, base_under, base_strike = ius_state(line_tags, 0, 0, 0)
+    local ital, under, strike = base_ital, base_under, base_strike
+    local start_ital, start_under, start_strike = ital, under, strike
     local cur = {}
     local len = #transformed
     local i = 1
     local function flush_line()
         local carry = ""
-        if start_ital == 1 then carry = carry .. "\\i1" end
-        if start_under == 1 then carry = carry .. "\\u1" end
-        if start_strike == 1 then carry = carry .. "\\s1" end
+        if start_ital ~= base_ital then carry = carry .. "\\i" .. start_ital end
+        if start_under ~= base_under then carry = carry .. "\\u" .. start_under end
+        if start_strike ~= base_strike then carry = carry .. "\\s" .. start_strike end
         out[#out + 1] = "{" .. line_tags .. carry .. "}" .. table.concat(cur)
         cur = {}
         start_ital, start_under, start_strike = ital, under, strike
@@ -489,10 +529,7 @@ local function split_visual_lines(line_tags, transformed)
             local close = transformed:find("}", i + 1, true)
             if close then
                 local block = transformed:sub(i, close)
-                for v in block:gmatch("\\i([01])") do ital = tonumber(v) end
-                for v in block:gmatch("\\u([01])") do under = tonumber(v) end
-                for v in block:gmatch("\\s([01])") do strike = tonumber(v) end
-                if block:find("\\r") then ital, under, strike = 0, 0, 0 end
+                ital, under, strike = ius_state(block, ital, under, strike)
                 cur[#cur + 1] = block
                 i = close + 1
             else
@@ -512,7 +549,7 @@ local function split_visual_lines(line_tags, transformed)
 end
 
 -- Rounded rectangle ASS vector drawing for background-box / calm-contrast backdrop.
-local function box_drawing(cx, y, align, plain_lines, fs, fsp, line_step, res_x, bg_c, bg_a)
+local function box_drawing(cx, y, align, plain_lines, fs, fsp, line_step, res_x, bg_c, bg_a, text_x0, text_x1)
     local max_chars = 0
     for _, ln in ipairs(plain_lines) do
         local n = 0
@@ -533,6 +570,11 @@ local function box_drawing(cx, y, align, plain_lines, fs, fsp, line_step, res_x,
     local r = math.min(math.floor(fs * 0.28), math.floor(est_h / 2))
     local x1 = math.floor(cx - est_w / 2)
     local x2 = x1 + est_w
+    if text_x0 and text_x1 then
+        -- What libass really drew; the guess above is only the fallback.
+        x1 = math.max(0, math.floor(text_x0 - pad_x))
+        x2 = math.min(res_x, math.ceil(text_x1 + pad_x))
+    end
     local y1, y2
     if align == 8 then
         y1 = math.floor(y - pad_y * 0.6)
@@ -579,10 +621,25 @@ local function clear_overlay()
     end
 end
 
+-- Horizontal extent libass gives these events (nil when mpv can't say),
+-- measured on a hidden overlay as skip-credits.lua does.
+local ruler = nil
+local function measure_x(events, res_x, res_y)
+    if not ruler then
+        ruler = mp.create_osd_overlay("ass-events")
+        ruler.compute_bounds, ruler.hidden = true, true
+    end
+    ruler.res_x, ruler.res_y, ruler.data = res_x, res_y, table.concat(events, "\n")
+    local b = ruler:update()
+    if type(b) == "table" and b.x0 and b.x1 and b.x1 > b.x0 then return b.x0, b.x1 end
+    return nil, nil
+end
+
 local function render()
     local active = should_take_over()
     if not active then
         clear_overlay()
+        native_cue = false
         if native_hidden then
             native_hidden = false
             set_native_vis(user_visible)
@@ -590,20 +647,22 @@ local function render()
         return
     end
 
+    local raw_full = mp.get_property("sub-text/ass-full")
+    local override = mp.get_property("sub-ass-override") or "yes"
+    -- strip drops the tags natively too, so nothing animates there.
+    local animated = override ~= "strip" and raw_full ~= nil and has_animation(raw_full)
     if not native_hidden then
         user_visible = mp.get_property_bool("sub-visibility", true)
         native_hidden = true
-        set_native_vis(false)
-    elseif mp.get_property_bool("sub-visibility", false) then
-        set_native_vis(false)
     end
+    native_cue = animated
+    set_native_vis(animated and user_visible)
 
-    if not user_visible then
+    if animated or not user_visible then
         clear_overlay()
         return
     end
 
-    local raw_full = mp.get_property("sub-text/ass-full")
     if not raw_full or raw_full == "" then
         -- While sub-ass is enabled, wait for sub-text/ass-full rather than
         -- flashing stripped plain text (which drops signs and italics) for a frame.
@@ -622,7 +681,6 @@ local function render()
     local extra = mp.get_property("sub-ass-extradata")
     parse_extradata(extra)
     local res_x, res_y = ass_res_x, ass_res_y
-    local override = mp.get_property("sub-ass-override") or "yes"
     local keep_ass = (override == "no" or override == "scale") and next(ass_styles) ~= nil
     local strip_ass = (override == "strip")
     local force_regular = (cfg.anchors == "bold" or cfg.anchors == "both")
@@ -630,6 +688,7 @@ local function render()
 
     local base_tags, base_fs, bstyle, bg_c, bg_a, base_a1, base_fsp = mpv_style_tags(res_y, force_regular)
     local sub_scale = mp.get_property_number("sub-scale", 1.0) or 1.0
+    local style_scale = override == "scale" and sub_scale or 1.0
     local ratio = (res_y / 720.0) * sub_scale
     local line_gap = (mp.get_property_number("sub-line-spacing", 0) or 0) * ratio
     local line_step = math.max(math.floor(base_fs * 0.85), math.floor(base_fs * 1.18 + line_gap + 0.5))
@@ -638,6 +697,23 @@ local function render()
     local margin_v = math.floor(res_y * 0.045)
     local bot_y = math.floor(margin_v + (res_y - 2 * margin_v) * (math.max(0, math.min(100, sub_pos)) / 100))
     local top_y = margin_v
+
+    -- Tags a dialogue line starts with, and returns to after \r.
+    local function dialogue_style(st)
+        if keep_ass and st then
+            return style_to_tags(st, style_scale, force_regular, true, res_y)
+        end
+        local tags, align = base_tags, 2
+        if st then
+            -- mpv's look replaces the style's font and colours, but libass
+            -- still keeps its italics, underline, strike-out and placement.
+            if (tonumber(st.italic) or 0) ~= 0 then tags = tags .. "\\i1" end
+            if (tonumber(st.underline) or 0) ~= 0 then tags = tags .. "\\u1" end
+            if (tonumber(st.strikeout) or 0) ~= 0 then tags = tags .. "\\s1" end
+            align = tonumber(st.alignment) or 2
+        end
+        return tags, base_fs, align, base_a1
+    end
 
     local bottom_lines, bottom_plain = {}, {}
     local top_lines, top_plain = {}, {}
@@ -662,19 +738,22 @@ local function render()
             elseif is_typeset_event(text) then
                 -- Preserve positioned signs and vector drawings untouched.
                 local st = style_name and ass_styles[style_name]
-                local st_tags = st and style_to_tags(st, override == "scale" and sub_scale or 1.0, false, false, res_y) or base_tags
-                sign_events[#sign_events + 1] = "{" .. st_tags .. "}" .. text
+                local st_tags = st and style_to_tags(st, style_scale, false, false, res_y) or base_tags
+                sign_events[#sign_events + 1] = "{" .. st_tags .. "}" .. restyle_resets(text, function(name)
+                    local to = ass_styles[name]
+                    return to and (style_to_tags(to, style_scale, false, false, res_y)) or st_tags
+                end)
             else
-                local st = keep_ass and style_name and ass_styles[style_name] or nil
-                local line_tags, line_fs, align, bright_a
-                if st then
-                    line_tags, line_fs, align, bright_a = style_to_tags(st, override == "scale" and sub_scale or 1.0, force_regular, true, res_y)
-                else
-                    line_tags, line_fs, align, bright_a = base_tags, base_fs, 2, base_a1
-                end
+                local st = style_name and ass_styles[style_name] or nil
+                local line_tags, line_fs, align, bright_a = dialogue_style(st)
                 local inline_an = text:match("\\an([1-9])")
                 if inline_an then align = tonumber(inline_an) end
                 local transformed = transform_ass_text(text, cfg.anchors, use_dim, line_fs, bright_a, dim_alpha_tag(bright_a))
+                transformed = restyle_resets(transformed, function(name)
+                    local to = ass_styles[name]
+                    if to then return (dialogue_style(to)) end
+                    return line_tags
+                end)
                 local plain = strip_ass_tags(text)
                 if align >= 7 and align <= 9 then
                     for _, vl in ipairs(split_visual_lines(line_tags, transformed)) do
@@ -702,27 +781,33 @@ local function render()
     for _, s in ipairs(sign_events) do
         events[#events + 1] = s
     end
-    if #bottom_lines > 0 then
-        local align = sub_pos <= 25 and 8 or 2
+    local function add_block(lines, plain, y, align, positioned)
         if draw_box then
-            local box = box_drawing(cx, bot_y, align, bottom_plain, base_fs, base_fsp, line_step, res_x, box_c, box_a)
+            local x0, x1 = measure_x(positioned, res_x, res_y)
+            local box = box_drawing(cx, y, align, plain, base_fs, base_fsp, line_step, res_x, box_c, box_a, x0, x1)
             if box then events[#events + 1] = box end
         end
-        local n = #bottom_lines
-        for idx, vl in ipairs(bottom_lines) do
-            local ly = align == 8 and (bot_y + (idx - 1) * line_step) or (bot_y - (n - idx) * line_step)
-            events[#events + 1] = string.format("{\\an%d\\pos(%d,%d)}%s", align, cx, ly, vl)
+        for _, ev in ipairs(positioned) do
+            events[#events + 1] = ev
         end
     end
-    if #top_lines > 0 then
-        if draw_box then
-            local box = box_drawing(cx, top_y, 8, top_plain, base_fs, base_fsp, line_step, res_x, box_c, box_a)
-            if box then events[#events + 1] = box end
+    if #bottom_lines > 0 then
+        local align = sub_pos <= 25 and 8 or 2
+        local n = #bottom_lines
+        local positioned = {}
+        for idx, vl in ipairs(bottom_lines) do
+            local ly = align == 8 and (bot_y + (idx - 1) * line_step) or (bot_y - (n - idx) * line_step)
+            positioned[#positioned + 1] = string.format("{\\an%d\\pos(%d,%d)}%s", align, cx, ly, vl)
         end
+        add_block(bottom_lines, bottom_plain, bot_y, align, positioned)
+    end
+    if #top_lines > 0 then
+        local positioned = {}
         for idx, vl in ipairs(top_lines) do
             local ly = top_y + (idx - 1) * line_step
-            events[#events + 1] = string.format("{\\an8\\pos(%d,%d)}%s", cx, ly, vl)
+            positioned[#positioned + 1] = string.format("{\\an8\\pos(%d,%d)}%s", cx, ly, vl)
         end
+        add_block(top_lines, top_plain, top_y, 8, positioned)
     end
 
     if #events == 0 then
@@ -806,15 +891,21 @@ mp.observe_property("sub-visibility", "bool", function(_, val)
         end
     end
     if not native_hidden then return end
-    if val == true then
+    if native_cue then
+        -- libass shows this cue itself, so the property is the user's choice.
+        if val == user_visible then return end
+        user_visible = val
+    elseif val == true then
         user_visible = not user_visible
         set_native_vis(false)
-        render()
-        if mp.get_property_bool("user-data/anime-hub/hud") then
-            mp.commandv("script-message", "anime-hub-hud", "msg", "subs", "Subtitles", user_visible and "On" or "Off")
-        else
-            mp.osd_message("Subtitles: " .. (user_visible and "yes" or "no"))
-        end
+    else
+        return
+    end
+    render()
+    if mp.get_property_bool("user-data/anime-hub/hud") then
+        mp.commandv("script-message", "anime-hub-hud", "msg", "subs", "Subtitles", user_visible and "On" or "Off")
+    else
+        mp.osd_message("Subtitles: " .. (user_visible and "yes" or "no"))
     end
 end)
 
@@ -839,4 +930,5 @@ end)
 
 mp.register_event("shutdown", function()
     clear_overlay()
+    if ruler then ruler:remove() end
 end)

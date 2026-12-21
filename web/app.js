@@ -648,6 +648,9 @@ const aniMode = () => S.data?.spine?.mode === "anilist";
 /* The account's service (Decision 75): AniList or MyAnimeList, one at a time.
    AniList stays the catalog either way: show info, search, airing. */
 const acct = () => S.ani?.service === "mal" ? "MyAnimeList" : "AniList";
+/* A paired Wi-Fi phone: the hub refuses the PC's own settings from it (TODO 305: mpv, updates,
+   background, VPN guards), so Settings leaves those out there, as the Android app does. */
+const wifiPhone = (s = S.settings) => !!s?.phone && !s?.android;
 const here = (cap) => (S.settings?.android ? (cap ? "This phone" : "this phone") : cap ? "The PC" : "the PC"); // where the library lives: the Android app's own phone, else the PC — never "this PC", which calls whatever screen you hold a PC (Elias, TODO 320)
 const isMal = () => S.ani?.service === "mal";
 const localMode = () => S.data?.spine?.mode === "local";
@@ -975,7 +978,7 @@ function Home() {
     const out = newEps(up?.s.id, Date.now()), outIds = new Set(out.flatMap((x) => [x.e.local_show_id, x.e.stream_show_id].filter(Boolean).map(keyOfId)));
     const tiles = [...out.map(newCard), ...L.filter((x) => !outIds.has(showKey(x.s))).map((x, k) => contCard(x, out.length + k))];
     if (tiles.length) body += `<section class="hsec"><div class="sh"><h2>Continue watching</h2><span class="fill"></span>${arrows}</div><div class="strip hstrip">${tiles.join("")}</div></section>`;
-    if (airing.length && typeof loadSched === "function" && (!S.sched || (S.sched.at && Date.now() - S.sched.at > 30 * 60e3))) loadSched(); // air times of what's already out
+    if (airing.length && typeof loadSched === "function" && schedDue()) loadSched(); // air times of what's already out
     body += weekHTML(airing);
   }
   const recs = recsFor();
@@ -1090,7 +1093,7 @@ const brKey = (sp) => JSON.stringify(sp);
 S.brc = {}; // spec key → { items, page, has_next, busy, err, person?, studio? }
 function brLoad(more) {
   const sp = brSpec(), key = brKey(sp), c = (S.brc[key] ||= { items: [], page: 0, has_next: true, busy: false, err: null });
-  if (c.busy || (!more && (c.page || c.err)) || (more && !c.has_next)) return c; // a failure waits for Try again
+  if (c.busy || (!more && (c.page || c.err)) || (more && (!c.has_next || c.err))) return c; // a failure waits for Try again (or its countdown)
   c.busy = true; c.err = null;
   api(brQS(sp, c.page + 1)).then((r) => {
     if (r.error) throw r;
@@ -1104,10 +1107,13 @@ function brLoad(more) {
 }
 function brLoadOver() {
   const o = S.brOver;
-  if (o?.busy || (o?.err && !o.data) || (o?.data && Date.now() - o.at < 10 * 60e3)) return;
+  /* A failed refresh keeps the old overview and waits like a fresh one: the hub's wait, else the usual 10 min
+     (asking again at once looped: every answer repaints, and the repaint asks). */
+  const wait = o?.data && Date.now() < (o.err ? o.due || o.failed + 10 * 60e3 : o.at + 10 * 60e3);
+  if (o?.busy || (o?.err && !o.data) || wait) return;
   S.brOver = { ...(o || {}), busy: true, err: null };
   api("/api/catalog").then((r) => { if (r.error) throw r; S.brOver = { data: r, at: Date.now() }; })
-    .catch((e) => { S.brOver = { ...(S.brOver || {}), busy: false }; brFail(S.brOver, e); })
+    .catch((e) => { S.brOver = { ...(S.brOver || {}), busy: false, failed: Date.now() }; brFail(S.brOver, e); })
     .finally(() => { if (S.brOver) S.brOver.busy = false; if (S.view === "browse") brPaint(); });
 }
 /* A list AniList couldn't give heals itself (Decision 77): when the hub names a wait (AniList's Retry-After or the
@@ -1369,7 +1375,12 @@ function brWatch() {
   brIO?.disconnect(); brIO = null;
   const m = $("#brmain .brmore");
   if (!m || !("IntersectionObserver" in window)) return;
-  brIO = new IntersectionObserver(([en]) => { if (en.isIntersecting) { brLoad(true); brPaint(); } }, { rootMargin: "600px 0px" });
+  /* Paint only when a page was really asked for: each paint makes a new observer, whose first call would paint again. */
+  brIO = new IntersectionObserver(([en]) => {
+    if (!en.isIntersecting) return;
+    const was = !!S.brc[brKey(brSpec())]?.busy;
+    if (brLoad(true).busy && !was) brPaint();
+  }, { rootMargin: "600px 0px" });
   brIO.observe(m);
 }
 function brGo(list, push = true, sort = "") {
@@ -3346,7 +3357,7 @@ function Fran() {
       ? e.slots.filter((x) => x.online && !x.local && !dlJob(x.online.id)).map((x) => ({ n: x.number, t: x.online.token }))
       : []);
   const mBusy = S.modeBusy === e.id, curMode = e.online.mode || S.settings?.stream?.mode || "sub";
-  const modeSeg = ready && linked ? `<span class="seg${mBusy ? " busy" : ""}" role="group" aria-label="Audio for online episodes" title="Audio for online episodes">${SLMODES.map(([m, l]) => `<button class="${curMode === m ? "on" : ""}" aria-pressed="${curMode === m}" data-a="smode" data-v="${m}" ${mBusy ? "disabled" : ""}>${mBusy && curMode !== m ? '<i class="spin"></i>' : ""}${l}</button>`).join("")}</span>` : "";
+  const modeSeg = ready && linked ? `<span class="seg${mBusy ? " busy" : ""}" role="group" aria-label="Audio for online episodes" title="Audio for online episodes">${SLMODES.map(([m, l]) => `<button class="${curMode === m ? "on" : ""}" aria-pressed="${curMode === m}" data-a="smode" data-v="${m}" ${mBusy ? "disabled" : ""}>${mBusy && curMode !== m ? '<i class="spin"></i> Checking…' : l}</button>`).join("")}</span>` : "";
   const local = e.slots.filter((x) => x.local).map((x) => x.number), online = e.slots.filter((x) => !x.local && x.online).map((x) => x.number);
   const span = (ns) => !ns.length ? "" : ns.length === 1 ? String(ns[0]) : `${ns[0]}–${ns[ns.length - 1]}`;
   const allDisk = local.length > 0 && local.length === e.slots.length;
@@ -3825,7 +3836,7 @@ function Det() {
   const facts = [s.path_label || s.path || s.title, `${epTotal(s)} episodes`, matched ? "AniList unreachable — showing the folder" : s.kept_local ? `on ${here()} only` : "not matched yet"];
   return `<div class="sp2">${backBtn()}
   <div class="hero${s.poster ? " framed" : " bare"}"><div class="hl2">
-    <div class="meta">${factLine(facts, e)}${playing}</div>
+    <div class="meta">${factLine(facts, {})}${playing}</div>
     <h1 class="${s.title.length > 26 ? "long" : s.title.length > 14 ? "mid" : ""}">${esc(s.title)}</h1>
     <div class="cta">${tg ? `<button class="btn pri big${goBusy ? " loading" : ""}" data-a="play" data-v="${esc(tg.ep.id)}"${tg.kind === "rewatch" ? ' data-rw="1"' : ""}>${goBusy ? '<i class="spin"></i>' : ico("play")}<span>${goBusy ? "Loading…" : esc(goLabel)}</span></button>` : ""}<span class="grp">${rw ? `<button class="gb" data-a="rwend" data-v="sid:${esc(s.id)}">${ico("undo")}<span>End rewatch</span></button>` : `${sea && sea.episodes.length ? `<button class="gb" data-a="bulk" data-s="${S.seasonIdx}" data-w="${!seaAll}">${ico(seaAll ? "undo" : "check")}<span>${seaAll ? "Unwatch season" : "Mark season watched"}</span></button>` : ""}${s.seasons.length > 1 && flat.length ? `<button class="gb" data-a="bulk" data-s="" data-w="${!showAll}">${ico(showAll ? "undo" : "check")}<span>${showAll ? "Unwatch all" : "Mark all watched"}</span></button>` : ""}`}${flat.length ? `<button class="gb${S.sel?.show === s.id ? " on" : ""}" data-a="selmode">${ico("checkc")}<span>${S.sel?.show === s.id ? "Done" : "Select"}</span></button>` : ""}<i class="gsep"></i>${!S.settings?.phone && flat.length ? `<button class="gb ic" aria-label="Custom subtitles" title="Custom subtitles" data-a="subshow" data-v="${esc(s.id)}">${ico("cc")}</button>` : ""}<button class="gb ic" aria-label="Add to playlist" title="Add to playlist" data-a="pladd" data-r="${esc(plShowRef(s))}" data-t="${esc(s.title)}" data-p="${esc(s.poster || "")}">${ico("list")}</button>${s.path && flat.length ? `<button class="gb ic" aria-label="Open the folder" title="Open the folder" data-a="folder" data-v="${esc(s.id)}">${ico("folder")}</button>` : ""}</span></div>
   </div>${s.poster ? `<div class="hp">${poster(s.title, s.poster)}</div>` : ""}</div>
@@ -4203,7 +4214,7 @@ const AL_KIND = { "watched episode": "watch", "rewatched episode": "watch", comp
 const watchKind = (k) => k === "watch" || k === "finish";
 let jrBusy = false, jrTries = 0;
 function loadJournal() {
-  if (jrBusy || !aniMode()) return;
+  if (jrBusy || !aniMode() || isMal()) return;
   jrBusy = true;
   api("/api/journal").then((r) => {
     jrBusy = false; S.jr = { ...r, at: Date.now() };
@@ -4215,8 +4226,10 @@ function loadJournal() {
   }, () => { jrBusy = false; }); // only the request: a drawing error should show, not hang on "Reading…"
 }
 function jEvents() {
-  if (aniMode()) {
+  /* MAL has no activity feed (Decision 75): its Journal is this PC's history, as without an account */
+  if (aniMode() && !isMal()) {
     if (!S.jr || Date.now() - S.jr.at > 120e3) loadJournal();
+    if (S.jr?.state === "none") return jDevEvents(); // the hub has no feed for this login
     if (S.jr?.state !== "ready") return null;
     return S.jr.items.map((a) => {
       const m = S.jr.media[a.mid] || {}, sp = S.data.spine?.entries?.find((e) => e.id === a.mid), kind = AL_KIND[a.status] || "other";
@@ -4275,9 +4288,9 @@ function Hist() {
   const sum = (from, to) => seen.reduce((a, e) => (e.at >= from && e.at < to ? a + e.eps : a), 0);
   if (S.histRange === "7d") {
     const w = weekStart();
-    for (let i = 0; i < 7; i++) { const d = new Date(w.getFullYear(), w.getMonth(), w.getDate() + i), on = dayKey(d) === today; bars.push([on ? "today" : DAYS[i], sum(d, new Date(d.getTime() + 864e5)), on]); }
+    for (let i = 0; i < 7; i++) { const d = new Date(w.getFullYear(), w.getMonth(), w.getDate() + i), on = dayKey(d) === today; bars.push([on ? "today" : DAYS[i], sum(d, new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)), on]); } // to the next midnight: 23 or 25 h on DST days
   } else if (S.histRange === "1mo") {
-    for (let i = 29; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i); bars.push([i ? String(d.getDate()) : "today", sum(d, new Date(d.getTime() + 864e5)), !i]); }
+    for (let i = 29; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i); bars.push([i ? String(d.getDate()) : "today", sum(d, new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)), !i]); }
   } else if (S.histRange === "1y") {
     for (let i = 11; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); bars.push([d.toLocaleDateString(undefined, { month: "short" }), sum(d, new Date(d.getFullYear(), d.getMonth() + 1, 1)), !i]); }
   } else {
@@ -4286,11 +4299,13 @@ function Hist() {
   }
   /* An AniList journal first (Elias): the big numbers are your AniList totals; the range lives in the chart. */
   const T = jTotals(), rl = (J_RANGES.find(([k]) => k === S.histRange) || [0, ""])[1].toLowerCase();
-  const band = `<div class="jband"><div class="n" style="--i:0"><b class="v">${T.hours.toLocaleString()}<small>h</small></b><span class="k">watched</span></div>
-    <div class="n" style="--i:1"><b class="v">${T.eps.toLocaleString()}</b><span class="k">episodes</span></div>
-    <div class="n" style="--i:2"><b class="v">${T.done}</b><span class="k">completed</span></div>
-    <div class="n" style="--i:3"><b class="v">${T.mean}</b><span class="k">mean score</span></div>
-    <div class="n" style="--i:4"><b class="v">${cur}<small>day${cur === 1 ? "" : "s"}</small></b><span class="k">streak · <em>best ${best}</em></span></div>
+  /* the number itself rides along for jCount: re-reading "4.567" (German grouping) counted it as a decimal */
+  const cnt = (n, dec = 0, loc = false) => isFinite(n) ? ` data-n="${+n}" data-dec="${dec}"${loc ? ' data-loc="1"' : ""}` : "";
+  const band = `<div class="jband"><div class="n" style="--i:0"><b class="v"${cnt(T.hours, 0, true)}>${T.hours.toLocaleString()}<small>h</small></b><span class="k">watched</span></div>
+    <div class="n" style="--i:1"><b class="v"${cnt(T.eps, 0, true)}>${T.eps.toLocaleString()}</b><span class="k">episodes</span></div>
+    <div class="n" style="--i:2"><b class="v"${cnt(T.done)}>${T.done}</b><span class="k">completed</span></div>
+    <div class="n" style="--i:3"><b class="v"${cnt(T.mean, 1)}>${T.mean}</b><span class="k">mean score</span></div>
+    <div class="n" style="--i:4"><b class="v"${cnt(cur)}>${cur}<small>day${cur === 1 ? "" : "s"}</small></b><span class="k">streak · <em>best ${best}</em></span></div>
     <div class="jchart" title="${esc(rl)}: ${eps} episode${eps === 1 ? "" : "s"}">${jBars(bars, "days")}</div></div>`;
   /* history: one row per show per day (its episodes merged); a finished show stands out */
   const groups = [];
@@ -4356,10 +4371,13 @@ const YIR_MN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const YIR_FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 let yirBusy = false, yirIO = null;
 function loadYearReview(year = null, force = false) {
+  /* A picked year holds while its page is open: a background refresh asks for it again, not the default year */
+  if (year) S.yirYear = year; else if (S.view !== "year") S.yirYear = null;
   if (yirBusy && !year) return;
   if (!force && !year && S.yir && Date.now() - S.yir.at < 120e3) return;
   yirBusy = true;
-  const q = year ? `?year=${encodeURIComponent(year)}` : "";
+  const want = year || S.yirYear;
+  const q = want ? `?year=${encodeURIComponent(want)}` : "";
   api("/api/year-in-review" + q).then((r) => {
     yirBusy = false;
     if (!r) return;
@@ -4616,10 +4634,11 @@ function jCount() {
   if (reduceMotion() || mq("(pointer:coarse)") || document.documentElement.dataset.motion === "calm") return;
   $$("#app .jr2 .jband .v").forEach((v, i) => {
     const t = v.firstChild, s = t?.nodeType === 3 ? t.data : "";
-    if (!/^\d[\d,.]*$/.test(s)) return; // "—": nothing to count
-    const dec = (s.split(".")[1] || "").length, to = parseFloat(s.replace(/,/g, ""));
+    if (!s || v.dataset.n == null) return; // "—": nothing to count
+    const dec = +v.dataset.dec || 0, to = +v.dataset.n;
     if (!(to > 0)) return;
-    const fmt = (x) => x.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    /* each frame written the way the end text is: grouped in the page's locale, or a plain toFixed */
+    const fmt = (x) => v.dataset.loc ? x.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec }) : x.toFixed(dec);
     v.style.minWidth = v.offsetWidth + "px";
     let last = fmt(0); t.data = last;
     const t0 = performance.now() + 60 + i * 28, dur = 480;
@@ -4780,6 +4799,7 @@ function updateRows(s) {
   const b = u.build, unstableHere = !!b && u.channel !== "unstable" && !f;
   const ver = `AnimeHub v${esc(u.version || "")}${b ? ` · build ${esc(String(b.number))} (${esc(b.commit.slice(0, 7))})` : u.head ? (u.git_build ? ` · build ${esc(String(u.git_build))} (${esc(u.head)})` : ` · commit ${esc(u.head)}`) : ""}`
     + (unstableHere ? ". This is an unstable build: Stable takes over at the next release." : "");
+  if (wifiPhone(s)) return srow("Version", ver, ""); // checks, installs and the update settings stay on the PC
   const chan = u.channel === "unstable" ? "A new build after every change. Newest fixes first, and sometimes broken." + (u.kind === "windows" ? " Not tested on Windows." : "")
     : "Every numbered release on GitHub.";
   const a = aniState(s);
@@ -4817,9 +4837,10 @@ function setSections(s) {
       + srow("Glow", "The light around pictures and progress bars.", lookSeg("glow", [["on", "On"], ["pictures", "Pictures only"], ["bars", "Progress bars only"], ["off", "Off"]], "Glow")) // TODO 236: Elias isn't sure about it yet
       + srow("Film grain", "A light texture over the background.", lookSeg("grain", [["on", "On"], ["off", "Off"]], "Film grain"))
       + srow("Motion", motionLine(), lookSeg("motion", [["full", "Full"], ["calm", "Calm"], ["off", "Off"], ["always", "Always"]], "Motion"))),
-    library: s.android && !s.files_ok ? g("Your files", filesAsk()) + g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow()) : g("Folders", srow("Library folder", `${esc(stateTxt[s.scan?.state] || "")} ${s.scan?.state === "unconfigured" ? "Choose the folder that holds your anime." : "Browse to pick another one."}${changed ? " The configured folder differs from the indexed one — connect it to pick your shows back up." : ""}`,
-      `<div class="path">${libPath("settings", s)}${dirBtn("settings")}<button class="btn" data-a="rescan">Rescan</button>${changed ? '<button class="btn pri" data-a="adopt">Connect folder</button>' : ""}</div>`, "wide") + DirPick("settings") + (s.android ? "" : lengthRow(s)) + (s.library_root ? extraGroup(s) : ""))
-      + g("Shows", srow("Hide spoilers", `Unstarted episodes show no title and a blurred picture.${s.android ? "" : " Also in mpv's list."}`, onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + (s.android ? "" : upscaleRow(s)) + plFanRow()),
+    library: s.android && !s.files_ok ? g("Your files", filesAsk()) + g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow())
+      : wifiPhone(s) ? g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture. Also in mpv's list.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow()) : g("Folders", srow("Library folder", `${esc(stateTxt[s.scan?.state] || "")} ${s.scan?.state === "unconfigured" ? "Choose the folder that holds your anime." : "Browse to pick another one."}${changed ? " The configured folder differs from the indexed one — connect it to pick your shows back up." : ""}`,
+      `<div class="path">${libPath("settings", s)}${dirBtn("settings")}<button class="btn" data-a="rescan">Rescan</button>${changed ? '<button class="btn pri" data-a="adopt">Connect folder</button>' : ""}</div>`, "wide") + DirPick("settings") + (s.android || wifiPhone(s) ? "" : lengthRow(s)) + (s.library_root ? extraGroup(s) : ""))
+      + g("Shows", srow("Hide spoilers", `Unstarted episodes show no title and a blurred picture.${s.android ? "" : " Also in mpv's list."}`, onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + (s.android || wifiPhone(s) ? "" : upscaleRow(s)) + plFanRow()),
     privacy: privacyGroup(s),
     anilist: accountGroup(ani) + `<div class="group adv2${off ? " dis" : ""}"><h3>While you watch</h3>${off ? '<p class="sub">Connect an account to use these.</p>' : ""}
     ${srow("Send watched episodes", `Sends your highest watched episode to ${acct()}.`, onoff("auto_progress_sync", "Send watched episodes", s.auto_progress_sync, off))}
@@ -4828,13 +4849,13 @@ function setSections(s) {
     phone: s.android ? syncGroup() : s.phone ? "" : phoneGroup(),
     data: s.android ? g("Updates", updateRows(s)) + g("About", srow("Data folder", `<code>${esc(s.data_dir)}</code>`, ""))
       + g("Help", srow("First-run tour", "Walk through your account and Termux again.", pkdo('<button class="btn" data-a="tour">Replay tour</button>')))
-    : g("Updates", updateRows(s)) + (s.background_ok ? g("When you close the window", bgRows(s)) : "")
+    : g("Updates", updateRows(s)) + (s.background_ok && !wifiPhone(s) ? g("When you close the window", bgRows(s)) : "")
       + g("Tools & files", toolsFold(s) + filesFold(s))
-      + g("Help", (isPhone() ? "" : srow("Keys", "Every shortcut. Press ? anywhere for this list.", pkdo('<button class="btn" data-a="menu" data-v="keys">Show keys</button>'))) + srow("First-run tour", "Walk through the library folder and your account again.", pkdo('<button class="btn" data-a="tour">Replay tour</button>'))),
+      + (wifiPhone(s) ? "" : g("Help", (isPhone() ? "" : srow("Keys", "Every shortcut. Press ? anywhere for this list.", pkdo('<button class="btn" data-a="menu" data-v="keys">Show keys</button>'))) + srow("First-run tour", "Walk through the library folder and your account again.", pkdo('<button class="btn" data-a="tour">Replay tour</button>')))),
   };
 }
 function toolsFold(s) {
-  const t = s.tools || {}, a = aniState(s), box = toolsBox(s);
+  const t = s.tools || {}, a = aniState(s), box = wifiPhone(s) ? "" : toolsBox(s); // installing runs on the PC only
   const found = [t.mpv && "mpv", t["ani-cli"] && ("ani-cli" + (s.stream?.version ? " " + s.stream.version : "")), t.upscayl && "upscayl"].filter(Boolean);
   const attn = !t.mpv || a.need || a.broken || !!box;
   const stat = !t.mpv ? foldStat(dotTxt("mpv missing", "warn"))
@@ -4851,29 +4872,35 @@ function toolsFold(s) {
   });
 }
 function filesFold(s) {
-  const body = `${srow("Config file", `<code>${esc(s.config_path)}</code>`, "")}${srow("Data folder", `<code>${esc(s.data_dir)}</code>`, "")}${srow("Server", `Port ${esc(String(s.port))} · window mode “${esc(s.window)}”.`, "")}`;
+  const rows = [];
+  if (s.config_path) rows.push(srow("Config file", `<code>${esc(s.config_path)}</code>`, ""));
+  if (s.data_dir) rows.push(srow("Data folder", `<code>${esc(s.data_dir)}</code>`, ""));
+  rows.push(srow("Server", `Port ${esc(String(s.port))} · window mode “${esc(s.window)}”.`, ""));
   return foldRow("files", "Files &amp; server", {
-    desc: "Config file, data folder and local server details.",
+    desc: rows.length === 1 ? "Local server details." : "Config file, data folder and local server details.",
     summary: `Port ${esc(String(s.port))} · window mode “${esc(s.window)}”`,
-    ctl: foldStat("3 items"),
-    body,
+    ctl: foldStat(rows.length === 1 ? "1 item" : `${rows.length} items`),
+    body: rows.join(""),
   });
 }
 /* Settings → Account (Decision 75): AniList and MyAnimeList can both stay
    logged in; "Lists from" picks the one in use, the other is paused. */
 function accountGroup(ani) {
   const acc = ani.accounts || {}, al = acc.anilist || {}, ml = acc.mal || {}, use = ani.service, both = !!(al.user && ml.user);
+  const ro = wifiPhone(S.settings);
   const who = (u) => `<span class="who"><i class="avatar">${esc((u || "?")[0].toUpperCase())}</i>${esc(u || "")}</span>`;
   const txt = (a, name, on) => !a.user ? (name === "AniList" ? "Not connected." : "Use your MyAnimeList lists, progress and scores.")
-    : a.expired || a.connected === false ? "The login has run out — reconnect."
+    : a.expired || a.connected === false ? (ro ? "The login has run out — reconnect on the PC." : "The login has run out — reconnect.")
     : on ? `In use: your ${name} lists are the sections of your library.${a.expires_at ? " Token expires " + new Date(a.expires_at * 1000).toLocaleDateString() + "." : ""}`
     : "Logged in, paused. Switch Lists from to use it.";
-  const row = (name, a, act, on) => srow(name, txt(a, name, on), pkdo(a.user ? who(a.user) + `<button class="btn" data-a="${act}">Manage</button>` : `<button class="btn${use ? "" : " pri"}" data-a="${act}">Connect ${name}</button>`));
-  return `<div class="group"><h3>Account</h3><p class="sub">${use ? "Show info, art and airing times come from AniList either way." : `Not connected. Everything runs on what you watch on this ${S.settings?.android ? "phone" : "PC"}.`}</p>
+  const row = (name, a, act, on) => srow(name, txt(a, name, on), ro ? (a.user ? pkdo(who(a.user)) : "") : pkdo(a.user ? who(a.user) + `<button class="btn" data-a="${act}">Manage</button>` : `<button class="btn${use ? "" : " pri"}" data-a="${act}">Connect ${name}</button>`));
+  const sub = ro ? (use ? "Show info, art and airing times come from AniList either way. Change accounts on the PC." : "Not connected. Change accounts on the PC.")
+    : (use ? "Show info, art and airing times come from AniList either way." : `Not connected. Everything runs on what you watch on this ${S.settings?.android ? "phone" : "PC"}.`);
+  return `<div class="group"><h3>Account</h3><p class="sub">${sub}</p>
     ${row("AniList", al, "ani", use === "anilist")}${row("MyAnimeList", ml, "mal", use === "mal")}
-    ${both ? srow("Lists from", "Your library's sections, and where watched episodes and scores go.", pick("Lists from", "acctuse", null, [["anilist", "AniList"], ["mal", "MyAnimeList"]], use)) : ""}
+    ${both && !ro ? srow("Lists from", "Your library's sections, and where watched episodes and scores go.", pick("Lists from", "acctuse", null, [["anilist", "AniList"], ["mal", "MyAnimeList"]], use)) : ""}
     ${use && ani.connected ? srow("Refresh lists", S.alRefreshing || S.lists?.loading ? `Fetching your ${acct()} lists…` : S.lists?.stamp ? `Updated ${syncAgo(new Date(S.lists.stamp * 1000).toISOString().replace("T", " ").slice(0, 19))}.` : `Fetch your latest ${acct()} progress now.`, pkdo(`<button class="btn" data-a="alrefresh"${S.alRefreshing || S.lists?.loading ? " disabled" : ""}>${S.alRefreshing || S.lists?.loading ? "Refreshing…" : "Refresh"}</button>`)) : ""}
-    ${use && ani.connected ? srow(`Compare with ${acct()}`, "The check you get when connecting, any time.", pkdo(`<button class="btn" data-a="reccheck">Compare</button>`)) : ""}</div>
+    ${use && ani.connected && !ro ? srow(`Compare with ${acct()}`, "The check you get when connecting, any time.", pkdo(`<button class="btn" data-a="reccheck">Compare</button>`)) : ""}</div>
   `;
 }
 /* Everything that asks before going out without a VPN, in one place (Decision 73). */
@@ -4881,10 +4908,10 @@ function privacyGroup(s) {
   const v = S.data?.vpn, up = !!v?.active, noAni = !s.tools?.["ani-cli"];
   return `<div class="group"><h3>Right now</h3>${srow("VPN", up ? "A VPN is on." : "No VPN is on right now.", pkdo(`<span class="chip${up ? "" : " warn"}"><i class="dot${up ? " ok" : ""}"></i>${up ? "On" : "Off"}</span>`))}
     ${srow("VPN in the status line", "Shows in the bottom line whether a VPN is up.", onoff("vpn_icon", "VPN in the status line", s.vpn_icon !== false, noAni))}</div>
-    <div class="group"><h3>Ask first without a VPN</h3><p class="sub">Each one asks before it goes out while no VPN is on.</p>
+    ${wifiPhone(s) ? "" : `<div class="group"><h3>Ask first without a VPN</h3><p class="sub">Each one asks before it goes out while no VPN is on.</p>
     ${srow("Online episodes and downloads", "The streaming site sees your IP address.", onoff("vpn_warn", "Online episodes and downloads", s.vpn_warn !== false, noAni))}
     ${srow("AniSkip", "AniSkip sees the episode, its length and your IP address. Only when Skip times from AniSkip is on (Skipping).", onoff("aniskip_vpn_warn", "AniSkip", s.aniskip_vpn_warn !== false, s.aniskip !== true))}
-    ${srow("Update checks", "No update check or download at all without a VPN.", onoff("update_vpn_only", "Update checks", s.update?.vpn_only))}</div>`;
+    ${srow("Update checks", "No update check or download at all without a VPN.", onoff("update_vpn_only", "Update checks", s.update?.vpn_only))}</div>`}`;
 }
 /* The filter: every word must be in a row's title, text or search words.
    A group whose name matches stays whole. */
@@ -5188,7 +5215,9 @@ function hkName(e) {
   const named = !!base;
   if (!base && [...e.key].length === 1 && e.key.trim()) base = e.key;
   if (!base) return null;
-  return (e.ctrlKey ? "Ctrl+" : "") + (e.altKey ? "Alt+" : "") + (e.metaKey ? "Meta+" : "") + (e.shiftKey && named ? "Shift+" : "") + base;
+  /* AltGr (@ { [ on a German keyboard) comes as Ctrl+Alt on Windows; mpv gets the plain character, so that's the key */
+  const altGr = !named && !!e.getModifierState?.("AltGraph");
+  return (e.ctrlKey && !altGr ? "Ctrl+" : "") + (e.altKey && !altGr ? "Alt+" : "") + (e.metaKey ? "Meta+" : "") + (e.shiftKey && named ? "Shift+" : "") + base;
 }
 /* One key slot: "pause" is the first key, "pause:2" the second. */
 const hkSlot = (v) => { const [a, n] = String(v).split(":"); return [a, n === "2" ? 2 : 1]; };
@@ -5311,7 +5340,7 @@ function playerGroup(s) {
     body: srow("Remind me after", "Only if you finished the last season at least this long ago.", pick("Remind me after", "spref", "recap_after", rcOpts, rcCur)),
   }) : srow("Season reminder", rcDesc, rcCtl);
   const rc = `<div class="group"><h3>Before a new season</h3>${rcRow}</div>`;
-  if (s.android) return here + rc; // the Android app has no mpv (Decision 88); paired, Play may start on the PC (TODO 263)
+  if (s.android || wifiPhone(s)) return here + rc; // the Android app has no mpv (Decision 88); paired, Play may start on the PC (TODO 263)
   const pf = profileRow("player", m);
   const wheelOpts = [["own", "My config"], ["volume", "Volume"], ["seek", "Skip"]];
   const mLbl = (k, opts = CLICKS) => opts.find(([v]) => v === m[k])?.[1];
@@ -5764,16 +5793,16 @@ function subsGroup(s) {
     ...mine.filter((f) => /\.(ttf|otf)$/i.test(f.id)).map((f) => ["u:" + f.id, f.name, `"${userFam(f.id)}", sans-serif`])];
   const curSize = m.sub_size || "own", customSz = /^\d+$/.test(curSize);
   const sizeOpts = [...SUB_SIZES, customSz ? [curSize, `${curSize} px`, "", "", "Custom", 1] : ["__custom__", "Custom size…", "", "", "", 1]];
-  const pf = profileRow("sub", m);
+  const pf = profileRow("sub", m), noMpv = s.android || wifiPhone(s); // the PC's mpv rows: not in the app, refused from a Wi-Fi phone
   const fontHelp = s.phone ? "Add fonts on your PC." : 'Any font you added shows up here. <button class="lnk" data-a="fontpick">Add a font</button>';
   return `<div class="group"><h3>Audio and subtitle tracks</h3>
     ${srow("Sub or dub", "For online episodes. Each episode's menu can play the other one.", pick("Sub or dub", "spref", "stream_mode", SLMODES, st.mode, { off: !s.tools?.["ani-cli"] }))}
     ${srow("Remember audio and subtitles", "Switch tracks once and the show's next episodes use the same ones.", onoff("remember_tracks", "Remember audio and subtitles", s.remember_tracks !== false))}
-    ${s.android ? "" : srow("Preferred audio", "Default audio language for multi-track files before track memory takes over.", mpick(m, "alang", "Preferred audio", SUB_ALANGS))
+    ${noMpv ? "" : srow("Preferred audio", "Default audio language for multi-track files before track memory takes over.", mpick(m, "alang", "Preferred audio", SUB_ALANGS))
       + srow("Preferred subtitles", "Default subtitle language for multi-track files.", mpick(m, "slang", "Preferred subtitles", SUB_SLANGS))
       + srow("Hide [SDH] cues", "Strips [music], (sighs) and sound effects from closed-caption tracks.", onoff("mpv_sub_sdh", "Hide [SDH] cues", m.sub_sdh === true))}</div>
-    ${s.android ? `<div class="group"><h3>Easy-read</h3>${subPreview(m)}${easyReadRows(m)}</div>` : ""}
-    ${s.android ? "" : `<div class="group"><h3>Subtitle look</h3><p class="sub">From the next episode on. My config leaves an option to your mpv.conf.${pf.reset}</p>
+    ${noMpv ? `<div class="group"><h3>Easy-read</h3>${subPreview(m)}${easyReadRows(m)}</div>` : ""}
+    ${noMpv ? "" : `<div class="group"><h3>Subtitle look</h3><p class="sub">From the next episode on. My config leaves an option to your mpv.conf.${pf.reset}</p>
     ${subPreview(m)}
     ${pf.row}
     ${srow("Styled subtitles", styledDesc, mpick(m, "sub_styled", "Styled subtitles", SUB_STYLED.map(([v, l]) => [v, l])))}
@@ -5801,7 +5830,7 @@ function skipGroup(s) {
   return `<div class="group"><h3>Openings and endings</h3>
     ${srow("Skip openings", "Ask: shows a skip button. Auto: skips right away.", seg("op", "Skip openings"))}
     ${srow("Skip endings", "Anything after the ending still plays.", seg("ed", "Skip endings"))}
-    ${s.android ? "" : srow("Mark them on the seek bar", "Shows openings and endings on mpv's seek bar. Needs skipping on.", onoff("mpv_marks", "Mark them on the seek bar", m.marks !== false))}</div>
+    ${s.android || wifiPhone(s) ? "" : srow("Mark them on the seek bar", "Shows openings and endings on mpv's seek bar. Needs skipping on.", onoff("mpv_marks", "Mark them on the seek bar", m.marks !== false))}</div>
     <div class="group"><h3>AniSkip</h3>
     ${srow("Skip times from AniSkip", "For files without chapters and online episodes. AniSkip sees the episode, its length and your IP address. Privacy & VPN can ask first.", onoff("aniskip", "Skip times from AniSkip", s.aniskip === true))}</div>`;
 }
@@ -6112,7 +6141,7 @@ function extraGroup(s) {
     desc: "Their shows join your library. Downloads go where a show already is.",
     summary: sum,
     ctl: stat,
-    open: foldOpen("extra", miss) || S.dirPick?.for === "extra",
+    open: foldOpen("extra", miss) || S.dir?.ctx === "extra", // its folder browser is up: keep it open
     body,
   });
 }
@@ -6421,15 +6450,16 @@ function obState(it) {
   return "Waiting to send";
 }
 function obPop() {
-  const items = S.obItems;
+  const items = S.obItems, ro = !!(S.settings?.phone && !S.settings?.android);
   const rows = (items || []).map((it) => `<div class="dlj"><div class="dlj-t"><b>${esc(it.title)}</b><small class="obc">${esc(obChange(it))}</small><small>${esc(obState(it))}</small></div>
-    <button class="chip ib" aria-label="Cancel this change" title="Don't send this to ${acct()}" data-a="obcancel" data-v="${it.id}">${ico("close")}</button></div>`).join("");
+    ${ro ? "" : `<button class="chip ib" aria-label="Cancel this change" title="Don't send this to ${acct()}" data-a="obcancel" data-v="${it.id}">${ico("close")}</button>`}</div>`).join("");
   return `<div class="pop dl ob"><div class="cap">Waiting to sync with ${acct()}</div>
-    ${!items ? '<p class="dl-empty"><i class="spin"></i></p>' : rows ? `<div class="dlist">${rows}</div>` : '<p class="dl-empty">Nothing waiting.</p>'}
-    <p class="dl-empty">Cancelling keeps the change in the app — only ${acct()} won't get it.</p>
+    ${S.obErr ? `<p class="dl-empty">${esc(S.obErr)}</p>` : !items ? '<p class="dl-empty"><i class="spin"></i></p>' : rows ? `<div class="dlist">${rows}</div>` : '<p class="dl-empty">Nothing waiting.</p>'}
+    ${ro ? "" : `<p class="dl-empty">Cancelling keeps the change in the app — only ${acct()} won't get it.</p>`}
     <div class="row" style="padding:6px 8px 0"><button class="btn" data-a="sync">${ico("refresh")}Sync now</button></div></div>`;
 }
-const obLoad = () => api("/api/outbox").then((r) => { S.obItems = r.items || []; if (S.menu === "ob") paintNav(); }).catch(() => {});
+/* A refused list (a paired Wi-Fi phone, TODO 305) says why, never "Nothing waiting." */
+const obLoad = () => api("/api/outbox").then((r) => { S.obErr = r?.error || ""; S.obItems = r?.items || []; if (S.menu === "ob") paintNav(); }).catch(() => {});
 
 let navSig = "", nrLast = "";
 /* VPN status (E5): a chip in the top bar and a question before online
@@ -6737,9 +6767,9 @@ function AniUpDlg() {
   const v = st.version || "", min = st.min_version || "5.2", want = a.upd?.version || "";
   const done = !!m.done || (j.state === "done" && !a.broken && !a.upd);
   const title = done ? "ani-cli is ready" : "Update ani-cli";
-  const sub = done ? (v ? `Version ${v}` : "Updated")
-    : want ? `${v ? v + " → " : ""}${want}`
-    : a.old ? `${v ? v + " → " : ""}${min} or newer` : "";
+  const sub = done ? (v ? `Version ${esc(v)}` : "Updated") // dlHead puts it in as HTML: the versions come from ani-cli -V and GitHub
+    : want ? `${v ? esc(v) + " → " : ""}${esc(want)}`
+    : a.old ? `${v ? esc(v) + " → " : ""}${esc(min)} or newer` : "";
   const intro = done
     ? `ani-cli${v ? " " + esc(v) : ""} is installed and ready. Online episodes and downloads work again.`
     : a.remote ? "ani-cli runs on your PC. Open Anime Hub on the PC to update it."
@@ -6871,7 +6901,9 @@ function keysSheet() {
 let keysLast = "", keysT = 0, keysFrom = null;
 function paintKeys() {
   const box = $("#keys"), on = S.menu === "keys";
-  if (on && !S.settings) loadSettings(); // repaints the nav (and this) when it lands
+  /* once per opening: a failed read repaints the nav, which lands here again (a tight loop while the hub is away) */
+  if (on && !S.settings && !paintKeys.asked) { paintKeys.asked = true; loadSettings(); } // repaints the nav (and this) when it lands
+  if (!on) paintKeys.asked = false;
   clearTimeout(keysT);
   if (!on) {
     if (!box.firstChild) return;
@@ -7060,7 +7092,7 @@ function HomePhone() {
   const sum = [L.length + (up ? 1 : 0) ? `<span><b>${L.length + (up ? 1 : 0)}</b> in progress</span>` : "", airing.length ? `<span><b>${airing.length}</b> airing</span>` : ""].filter(Boolean).join('<i class="sep"></i>');
   let body = (up ? upHero(up) : "") + aniBanner();
   // no count beside the title: the cards show how many (TODO 236, like the PC)
-  if (airing.length && (!S.sched || (S.sched.at && now - S.sched.at > 30 * 60e3))) loadSched(); // air times of what's already out, as on the PC
+  if (airing.length && schedDue(now)) loadSched(); // air times of what's already out, as on the PC
   const tiles = [...out.map(newStill), ...L.filter((x) => !outIds.has(showKey(x.s))).map(contStill)];
   if (tiles.length) body += `<section class="psec"><div class="sh"><h2>Continue watching</h2></div><div class="crail">${tiles.join("")}</div></section>`;
   if (soon.length) body += `<section class="psec"><div class="sh"><h2>This week</h2><span class="fill"></span><button class="link-btn" data-a="go" data-v="week">Whole week${ico("arrowr")}</button></div>${soon.map((e) => airRow(e, now)).join("")}</section>`;
@@ -7236,11 +7268,14 @@ const monthName = (d) => d.toLocaleDateString(undefined, { month: "long" });
 const airKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 /* Countdowns on Home tick while you look (the week page re-renders itself). */
 setInterval(() => { const now = Date.now(); for (const el of document.querySelectorAll("#app [data-cd]")) el.textContent = cdText(+el.dataset.cd, now, el.dataset.pre || ""); }, 30e3);
+/* Time to ask for the schedule: never asked, older than 30 min, or a "loading" answer
+   (the hub's first build) more than 2.5 s old, so the Calendar opened later asks again. */
+const schedDue = (now = Date.now()) => !S.sched || (S.sched.at ? now - S.sched.at > 30 * 60e3 : now - (S.sched.tried || 0) > 2500);
 function loadSched() {
   if (S.schedBusy) return;
   S.schedBusy = true;
   api("/api/schedule").then((r) => {
-    S.schedBusy = false; S.sched = { at: r.state === "loading" ? 0 : Date.now(), state: r.state, items: r.items || [] };
+    S.schedBusy = false; S.sched = { at: r.state === "loading" ? 0 : Date.now(), tried: Date.now(), state: r.state, items: r.items || [] };
     if (S.view === "week") render(true);
     else pagerStale(); // the tab pager's copy of the Calendar
     if (S.view === "home" && !isPhone() && !isTabletP()) { const el = $("#app .hsec.tw"); if (el) el.outerHTML = weekHTML(airingList()); }
@@ -7316,7 +7351,7 @@ function airWeek(c, days, today) {
 }
 function CalDesk() {
   const now = Date.now(), today = new Date(now), c = (S.airCal ||= { y: today.getFullYear(), m: today.getMonth(), sel: airKey(today), scope: "all", mode: lsGet("airMode", "month") });
-  if (!S.sched || (S.sched.at && now - S.sched.at > 30 * 60e3)) loadSched();
+  if (schedDue(now)) loadSched();
   const days = calEvents(), facts = airFacts(days, now), week = c.mode === "week", first = new Date(c.y, c.m, 1);
   const sel = new Date(`${c.sel}T00:00:00`), picked = days.get(c.sel) || [], seen = new Set();
   const mon = new Date(sel.getFullYear(), sel.getMonth(), sel.getDate() - (sel.getDay() + 6) % 7), sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6), md = (d) => d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
@@ -7350,7 +7385,7 @@ function CalDesk() {
 function CalPhone() {
   const now = Date.now(), today = new Date(now), tk = airKey(today);
   const c = (S.airCal ||= { y: today.getFullYear(), m: today.getMonth(), sel: tk, scope: "all", mode: lsGet("airMode", "month") });
-  if (!S.sched || (S.sched.at && now - S.sched.at > 30 * 60e3)) loadSched();
+  if (schedDue(now)) loadSched();
   const days = calEvents(), day = (i) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
   const end = airKey(day(28)), wk = airKey(day(7));
   const keys = [...days.keys()].filter((k) => k >= tk && k < end).sort();
@@ -8308,6 +8343,8 @@ function burstAt(el) {
 /* ---------- AniList account, reconcile, completion, tour ---------- */
 async function aniStatusRefresh() {
   try { S.ani = await api("/api/auth/status"); } catch { S.ani = { connected: false }; }
+  const d = Number(S.ani?.discarded) || 0;
+  if (d > 0) toast(`Discarded ${d} unsynced ${d === 1 ? "change" : "changes"} from the previous account`);
   paintNav();
   if (S.ani.connected) maybeReconcile();
 }
@@ -8405,7 +8442,10 @@ async function pollOauth(want = "anilist") {
 }
 function accountConnected(st, name) {
   S.listsAsked = Date.now(); paintWork(); // the lists are read next: say so at once (TODO 320)
-  S.ani = st; S.alData = null; toast(`${name} connected as ${st.user}`); closeModal(); aniStatusRefresh(); setTimeout(reload, 2500);
+  const d = Number(st?.discarded) || 0;
+  S.ani = st; S.alData = null;
+  toast(d > 0 ? `${name} connected as ${st.user} — discarded ${d} unsynced ${d === 1 ? "change" : "changes"} from the previous account` : `${name} connected as ${st.user}`);
+  closeModal(); aniStatusRefresh(); setTimeout(reload, 2500);
 }
 
 /* ---------- render ---------- */
@@ -8930,9 +8970,16 @@ async function libFetch() {
   libTag = res.headers.get("ETag");
   return d;
 }
-async function reload() {
-  if (reloading) return;
-  reloading = true;
+/* A reload asked for while one runs is not dropped: that one's answer may
+   predate the change (its caller has already taken the change as seen), so
+   one more runs after it, and awaiting either waits for the fresh data. */
+let reloadAgain = false, reloadRun = null;
+function reload() {
+  if (reloading) { reloadAgain = true; return reloadRun; }
+  reloading = true; reloadAgain = false;
+  return (reloadRun = reloadOnce());
+}
+async function reloadOnce() {
   let d;
   try { d = await libFetch(); }
   catch (e) { return retryLoad(`Can't reach the hub (${e.message}) — retrying…`); }
@@ -8943,8 +8990,9 @@ async function reload() {
   try { softRender(); }
   catch (e) { console.error(e); offlineNote(true, `Display error: ${e.message} (see the browser console)`); }
   reloading = false;
+  if (reloadAgain) return reload();
 }
-function retryLoad(msg) { offlineNote(true, msg); setTimeout(() => { reloading = false; reload(); }, 4000); }
+function retryLoad(msg) { offlineNote(true, msg); setTimeout(() => { reloading = false; reload(); }, 4000); } // the retry fetches afresh: it covers any reload asked for meanwhile
 /* Watch-state changes (mark / bulk / reset) patch the show page in place
    instead of rebuilding #app: a rebuild recreates every image element — the
    episode tiles lose their background for a frame or two and the hero poster
@@ -9306,14 +9354,18 @@ const ppVideo = () => $("#pp video");
    screen later), then waits for the hub: a file at once, an online episode
    once ani-cli has found it (up to a minute and a half). */
 async function phonePlay(id, version = 0, fromStart = false, mode, skipOk, rewatch = false) {
-  if (PP.id && !PP.ended) ppReport({ stop: true });
+  /* The old episode's stop lands first: sent alongside, the new session could start before it and the hub
+     would drop it (no watched mark at 95 %). A newer pick, or closing the player, meanwhile wins. */
+  const ask = phonePlay.ask = (phonePlay.ask || 0) + 1, from = PP.id;
+  /* …but a stalled link to the PC never holds the new pick for long. */
+  if (from && !PP.ended) { await Promise.race([ppReport(PP.endFailed ? { ended: true, stop: true, onward: true } : { stop: true }), sleep(1500)]); if (ask !== phonePlay.ask || PP.id !== from) return; }
   PP.ac?.abort();
   ppTeardown();
   const online = id.startsWith("stream:"), ctx = findEpContext(id);
   const what = ctx ? `${ctx.s.title} · ${epCode(ctx.sea, ctx.ep)}` : "the episode";
   PP.eps = null; // the list's ticks and "playing now" change with every episode
   const tok = PP.tok = (PP.tok || 0) + 1;
-  Object.assign(PP, { id, version, ended: false, segs: [], skipped: new Set(), next: null, closing: false, hls: null, triedHls: false, subDelay: 0 });
+  Object.assign(PP, { id, version, ended: false, ending: false, endFailed: false, segs: [], skipped: new Set(), next: null, closing: false, hls: null, triedHls: false, subDelay: 0 });
   clearInterval(PP.cd); clearInterval(PP.tick);
   let el = $("#pp");
   if (!el) { el = document.createElement("div"); el.id = "pp"; document.body.appendChild(el); }
@@ -9390,7 +9442,7 @@ async function ppLoad(id, version, r) {
   on("playing", () => { ppPaintPlay(); ppShowBar(); }); // really started: the controls' 3 s count from here
   on("ended", () => { if (!PP.ended) ppReport({ ended: true }); });
   on("error", () => {
-    if (PP.tok !== tok || PP.id !== id || PP.closing) return;
+    if (PP.tok !== tok || PP.id !== id || PP.closing || PP.hls) return; // hls.js owns errors while attached (S4-4)
     if (online && !PP.triedHls) return ppSource(v, r, true, tok); // not what its address said: try it as HLS
     el.classList.remove("wait");
     toast(online ? "This phone couldn't play the episode." : "This phone can't play this file.", "err");
@@ -9432,7 +9484,21 @@ async function ppSource(v, r, forceHls, tok = PP.tok) {
       /* The full build (split audio, TODO 322) would also draw captions baked into the video
          over our own subtitles: those stay off, as the light build had them. */
       const h = PP.hls = new Hls({ maxBufferLength: 60, enableCEA708Captions: false });
-      h.on(Hls.Events.ERROR, (_, d) => { if (d.fatal && PP.hls === h) { toast("This phone couldn't play the episode.", "err"); h.destroy(); PP.hls = null; $("#pp")?.classList.remove("wait"); } });
+      /* Keep the stream's own HLS subtitle tracks off so they never draw over the app's <track>s (S4-6). */
+      h.subtitleDisplay = false;
+      h.subtitleTrack = -1;
+      if (Hls.Events?.SUBTITLE_TRACKS_UPDATED) h.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => { h.subtitleTrack = -1; h.subtitleDisplay = false; });
+      /* A stream that drops mid-episode gets hls.js's own recovery first, as mpv reconnects (TODO 303):
+         reload for a network error, recoverMediaError for a decode one, at most 3 a minute; then it gives up as before. */
+      let parsed = false, fixes = [];
+      h.on(Hls.Events.MANIFEST_PARSED, () => { parsed = true; });
+      h.on(Hls.Events.ERROR, (_, d) => {
+        if (!d.fatal || PP.hls !== h) return;
+        const now = Date.now(), net = d.type === Hls.ErrorTypes.NETWORK_ERROR, media = d.type === Hls.ErrorTypes.MEDIA_ERROR;
+        fixes = fixes.filter((t) => now - t < 60e3);
+        if (parsed && (net || media) && fixes.length < 3) { fixes.push(now); if (net) h.startLoad(); else h.recoverMediaError(); return; }
+        toast("This phone couldn't play the episode.", "err"); h.destroy(); PP.hls = null; $("#pp")?.classList.remove("wait");
+      });
       h.loadSource(r.src); h.attachMedia(v);
       return true;
     }
@@ -9663,7 +9729,9 @@ function ppEpsLoad() {
 const ppNextEp = () => { const eps = PP.eps || [], i = eps.findIndex((x) => x.id === PP.id); return i >= 0 ? eps[i + 1] || null : null; };
 function ppGo(id, version = 0) {
   if (!id.startsWith("stream:")) return phonePlay(id, version);
-  if (document.fullscreenElement && S.data?.vpn?.known && !vpnOn() && S.settings?.vpn_warn !== false) document.exitFullscreen().catch(() => {});
+  /* A question (VPN, or AniSkip's VPN question) opens outside the full-screen player: leave full screen first */
+  const vpnAsk = S.data?.vpn?.known && !vpnOn() && S.settings?.vpn_warn !== false;
+  if (document.fullscreenElement && (vpnAsk || aniskipAsk())) document.exitFullscreen().catch(() => {});
   play(id, 0, undefined, undefined, false, undefined, "phone");
 }
 /* Sub/Dub (Decision 70 on the phone): pause at once, find the other
@@ -9878,17 +9946,37 @@ function ppDoSkip(seg) {
   if (!v || !seg) return;
   if (seg.finish) { if (!PP.ended) { v.pause(); ppReport({ ended: true }); } } else v.currentTime = seg.end;
 }
-async function ppReport({ ended = false, stop = false }) {
+async function ppReport({ ended = false, stop = false, onward = false }) {
   const v = ppVideo(), id = PP.id;
-  if (!v || !id || PP.ended) return;
-  if (ended) PP.ended = true;
+  if (!v || !id || PP.ended) return false;
+  if (PP.ending && !stop) return false;
+  if (ended) { PP.ending = true; PP.endFailed = false; }
   const body = { id, position: ended ? v.duration || 0 : v.currentTime || 0, duration: v.duration || 0, ended, stop };
   if (!isFinite(body.duration)) body.duration = 0;
-  const r = await fetch("/api/phone/progress", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: stop || ended })
-    .then((x) => x.json()).catch(() => null);
-  if (!r || PP.id !== id) return;
-  if (r.stopped) { toast(r.stopped); return ppClose(false, true); }
-  if (ended) ppEnd(r.next);
+  const send = () => fetch("/api/phone/progress", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: stop || ended })
+    .then((x) => x.json().then((d) => (x.ok !== false ? d : (d?.error ? d : { error: `HTTP ${x.status}` })), () => (x.ok !== false ? null : { error: `HTTP ${x.status}` }))).catch(() => null);
+  let r = await send();
+  if (ended && (!r || r.error) && PP.id === id && !PP.closing) {
+    for (const wait of [600, 1500]) {
+      await sleep(wait);
+      if (PP.id !== id || PP.closing) { PP.ending = false; return false; }
+      r = await send();
+      if (r && !r.error) break;
+    }
+  }
+  if (ended) PP.ending = false;
+  if (PP.id !== id) return false;
+  if (!r || r.error) {
+    if (ended) {
+      PP.endFailed = true;
+      ppNote(r?.error || "Couldn't reach the PC — not marked watched", "err");
+    }
+    return false;
+  }
+  if (ended) { PP.ended = true; PP.endFailed = false; }
+  if (r.stopped) { toast(r.stopped); ppClose(false, true); return true; }
+  if (ended && !onward) ppEnd(r.next);
+  return true;
 }
 /* The end of an episode: the next file plays here after 5 s, an online one is offered on the PC. */
 function ppEnd(next) {
@@ -9908,7 +9996,7 @@ function ppClose(fromBack, quiet) {
   const el = $("#pp");
   if (!el) return;
   const v = ppVideo();
-  if (!quiet && PP.id && v && !PP.ended) ppReport({ stop: true });
+  if (!quiet && PP.id && v && !PP.ended) ppReport(PP.endFailed ? { ended: true, stop: true, onward: true } : { stop: true });
   PP.closing = true;
   PP.tok = (PP.tok || 0) + 1;
   PP.ac?.abort(); ppSleep(null); PP.panel = null;
@@ -10243,8 +10331,9 @@ const A = {
   },
   reset: (v) => {
     const f = S.view === "fr" && frFind(v);
-    if (f) return Promise.all(slotIds(f.x).map((id) => api("/api/reset", { id }))).then(() => { toast("Progress reset"); frApplyWatch(f.e, [f.x.number], false, true); }).catch(() => toast("Could not save — is the hub running?"));
-    api("/api/reset", { id: v }).then(() => { toast("Progress reset"); watchPatch([v], false, true); }).catch(() => toast("Could not save — is the hub running?")); },
+    const bad = (r) => !r || r.error; // the hub's error answer resets nothing: say so, leave the page as it is
+    if (f) return Promise.all(slotIds(f.x).map((id) => api("/api/reset", { id }))).then((rs) => { if (rs.some(bad)) return toast(rs.find((r) => r?.error)?.error || "Could not reset — try again.", "err"); toast("Progress reset"); frApplyWatch(f.e, [f.x.number], false, true); }).catch(() => toast("Could not save — is the hub running?"));
+    api("/api/reset", { id: v }).then((r) => { if (bad(r)) return toast(r?.error || "Could not reset — try again.", "err"); toast("Progress reset"); watchPatch([v], false, true); }).catch(() => toast("Could not save — is the hub running?")); },
   bulk: (v, t) => {
     const w = t.dataset.w === "true", body = { show_id: S.showId, watched: w };
     if (t.dataset.s !== "") body.season = +t.dataset.s;
@@ -10318,7 +10407,7 @@ const A = {
   unavail: (v, t, e) => (S.sel?.show === selKey() || e?.ctrlKey || e?.metaKey) ? selToggle(v, e?.shiftKey) : toast(S.data.stream_ready ? "This episode isn't available to watch online." : "Install ani-cli to watch this online."),
   dlep: (v) => { const [, mid, ep] = v.split(":"); download(+mid, [ep]); },
   dlmany: (v, t) => download(+v, JSON.parse(t.dataset.eps || "[]")),
-  obox: () => { S.menu = S.menu === "ob" ? null : "ob"; S.obItems = null; paintNav(); if (S.menu) obLoad(); },
+  obox: () => { S.menu = S.menu === "ob" ? null : "ob"; S.obItems = null; S.obErr = ""; paintNav(); if (S.menu) obLoad(); },
   obcancel: (v) => {
     api("/api/outbox/cancel", { id: +v }).then((r) => {
       if (r && r.error) return toast(r.error);
@@ -10400,6 +10489,7 @@ const A = {
   sync: () => {
     toast(`Syncing with ${acct()}…`);
     api("/api/outbox/flush", {}).then((r) => {
+      if (!r || r.error) return toast(r?.error || "Could not sync — try again.", "err"); // an error answer synced nothing
       S.outbox = r.left; if (S.menu === "ob") obLoad(); paintNav();
       toast(!r.left ? `All changes synced to ${acct()}` : r.left < r.before ? `Synced ${r.before - r.left} — ${r.left} still waiting`
         : `${acct()} is still unreachable — your changes are saved and will sync when it's back.`);
@@ -10505,8 +10595,12 @@ const A = {
     if (!e || S.modeBusy || (e.online.mode || "sub") === v) return;
     S.modeBusy = e.id; pagePatch();
     api("/api/stream/mode", { media_id: e.id, mode: v }).then((r) => {
-      if (r.error) toast(r.error); else toast(v === "dub" ? "Online episodes are dubbed now" : "Online episodes are subbed now");
-    }).catch(() => toast("Could not switch — is the hub running?")).finally(() => { S.modeBusy = null; frLoad(e.id); });
+      S.modeBusy = null; pagePatch();
+      if (r?.anicli_update) { openAniUp({ err: r.error, retryLabel: "Try again", retry: () => A.smode(v) }); return; }
+      if (r?.error) { toast(r.error); return; }
+      toast(v === "dub" ? "Online episodes are dubbed now" : "Online episodes are subbed now");
+      frLoad(e.id);
+    }).catch(() => { S.modeBusy = null; pagePatch(); toast("Could not switch — is the hub running?"); });
   },
   selep: (v) => selToggle(v),
   selmode: () => { if (S.sel?.show === selKey()) return selEnd(); S.sel = { show: selKey(), ids: new Set(), anchor: null }; pagePatch(); paintSel(); },
@@ -10569,7 +10663,13 @@ const A = {
     el.classList.toggle("locked", PP.locked); el.classList.remove("unl");
     if (PP.locked) { el.classList.remove("ui"); ppUnlockHint(); } else ppShowBar();
   },
-  ppnextep: async () => { await ppEpsLoad(); const n = ppNextEp(); if (n) ppGo(n.id, n.online ? 0 : PP.version); else ppNote("That was the last episode"); },
+  /* Next episode from the ending finishes this one first, as mpv's ending button does (parity): no Up-next card, it moves on. */
+  ppnextep: async () => {
+    await ppEpsLoad(); const n = ppNextEp(), id = PP.id;
+    if (!n) return ppNote("That was the last episode");
+    if (!PP.ended) { ppVideo()?.pause(); await ppReport({ ended: true, onward: true }); }
+    if (PP.id === id) ppGo(n.id, n.online ? 0 : PP.version);
+  },
   ppspeed: (val, t) => { lsSet("ppSpeed", +val); const v = ppVideo(); if (v) v.defaultPlaybackRate = v.playbackRate = +val; ppPicked(t); },
   ppsleep: (val, t) => { ppSleep(val === "" ? null : val === "end" ? "end" : +val); ppPicked(t); if (val) ppNote(val === "end" ? "Stops after this episode" : `Pauses in ${val} minutes`); },
   ppfill: (val, t) => { lsSet("ppFill", val === "1"); $("#pp")?.classList.toggle("fill", val === "1"); ppPicked(t); },
@@ -10910,11 +11010,13 @@ const A = {
     t.disabled = false;
     if (!r || r.error) return setMsg(r?.error || "Could not reach the hub.");
     const st = await api("/api/auth/status").catch(() => null);
-    accountConnected(st || { connected: true, service: "mal", user: r.user }, "MyAnimeList");
+    const out = st ? { ...st, discarded: st.discarded || r.discarded } : { connected: true, service: "mal", user: r.user, discarded: r.discarded };
+    accountConnected(out, "MyAnimeList");
   },
   aniout: async (v) => {
     const which = v === "mal" ? "mal" : "anilist";
-    await api("/api/auth/logout", { service: which }).catch(() => {});
+    const r = await api("/api/auth/logout", { service: which }).catch(() => null);
+    if (!r || r.error) return toast(r?.error || "Could not disconnect — try again.", "err");
     toast(`${which === "mal" ? "MyAnimeList" : "AniList"} disconnected`); S.alData = null; closeModal(); await aniStatusRefresh(); reload();
   },
   anitoken: async (v, t) => {
@@ -10924,7 +11026,9 @@ const A = {
     const r = await api("/api/auth/token", { token: tok }).catch(() => null);
     t.disabled = false;
     if (!r || r.error) return setMsg(r?.error || "Could not reach the hub.");
-    S.listsAsked = Date.now(); toast(`AniList connected as ${r.user}`); S.alData = null; closeModal(); aniStatusRefresh(); setTimeout(reload, 2500);
+    const st = await api("/api/auth/status").catch(() => null);
+    const out = st ? { ...st, discarded: st.discarded || r.discarded } : { connected: true, service: "anilist", user: r.user, discarded: r.discarded };
+    accountConnected(out, "AniList");
   },
   anioauth: async () => {
     /* Open the tab inside the click so the browser keeps popup permission.

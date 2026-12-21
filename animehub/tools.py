@@ -203,9 +203,13 @@ def _run(argv):
     with open(log_path(), "a", encoding="utf-8", errors="replace") as log:
         log.write("\n> %s\n" % " ".join(argv[6:] or argv))
         log.flush()
+        spawn = system.quiet()
+        if system.WINDOWS:  # in a job of its own, so the time limit ends what Scoop started too
+            spawn["creationflags"] = spawn.get("creationflags", 0) | system.SUSPENDED
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                encoding="utf-8", errors="replace", **system.quiet())
-        stop = threading.Timer(STEP_LIMIT, proc.kill)
+                                encoding="utf-8", errors="replace", **spawn)
+        job = system.job_start(proc) if system.WINDOWS else None
+        stop = threading.Timer(STEP_LIMIT, _stop, (proc, job))
         stop.start()
         try:
             for line in proc.stdout:
@@ -217,7 +221,26 @@ def _run(argv):
             proc.wait()
         finally:
             stop.cancel()
+            if job:
+                system.job_close(job)
     return ("Last output: " + " ".join(lines[-3:])[:400]) if lines else ""
+
+
+def _stop(proc, job):
+    """A step past its time: end PowerShell and every process it started
+    (7z, aria2c, an installer). They hold the output pipe too, so killing
+    PowerShell alone would leave the read above waiting for good."""
+    if job:
+        system.job_end(job)
+    elif system.WINDOWS:
+        try:
+            system.kill_tree(proc.pid)
+        except OSError:
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
 
 
 # ---------- the Start menu (TODO 220) ----------

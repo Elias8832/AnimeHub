@@ -339,6 +339,18 @@ class Worker(unittest.TestCase):
         self.assertEqual(upscale.original_of(banner).read_bytes(), new)
         self.assertNotIn(banner, upscale._skipped)
 
+    def test_a_banner_queued_as_the_worker_ends_gets_a_worker(self):
+        # P8-features-4: the worker still looks alive just after it gave up.
+        self.addCleanup(upscale._worker.update, thread=None)
+        upscale._worker["thread"] = threading.current_thread()
+        upscale._work()  # nothing queued: it ends
+        banner = self.posters / "late.banner.jpg"
+        self.addCleanup(upscale._queued.discard, banner)
+        self.addCleanup(upscale._queue.clear)
+        with patch.object(upscale.threading, "Thread") as thread:
+            upscale.queue_banner(banner)
+        thread.return_value.start.assert_called_once()
+
     def test_off_queues_nothing(self):
         config.UPSCALE_BANNERS = False
         (self.posters / "a.banner.jpg").write_bytes(real(1900, 400))

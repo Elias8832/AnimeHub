@@ -185,6 +185,9 @@ local ICONS = {
     end,
     chev_r = function() return pen(2.5, 9, 5.5, 15.5, 12, 9, 18.5) end,
     chev_l = function() return pen(2.5, 15, 5.5, 8.5, 12, 15, 18.5) end,
+    loop = function()
+        return curve(2.2, 12, 12, 7.5, 40, 320) .. pen(2.2, 18.1, 3.4, 17.75, 7.2, 14, 6.85)
+    end,
     shot = function()
         return outline(3, 6.5, 18, 13, 3.8, 2.1) .. pen(2.2, 9.2, 5.2, 14.8, 5.2) .. outline(8.5, 9.5, 7, 7, 3.5, 1.9)
     end,
@@ -226,7 +229,7 @@ end
 local function tab_lift() return 31 * (ui.tab_v or 0) end
 
 local function text(x, y, an, size, color, s, font, bold, base)
-    return string.format("{\\an%d\\pos(%.1f,%.1f)\\fn%s\\fs%d\\b%d\\bord0\\shadow1\\4c&H000000&\\4a&H%s&\\1c&H%s&\\1a&H%s&}%s",
+    return string.format("{\\an%d\\pos(%.1f,%.1f)\\fn%s\\fs%d\\b%d\\bord0\\shad1\\4c&H000000&\\4a&H%s&\\1c&H%s&\\1a&H%s&}%s",
         an, snap(x), snap(y), font or UI, size, bold and 1 or 0, alpha(math.max(150, base or 0)), color, alpha(base or 0), s)
 end
 
@@ -241,7 +244,9 @@ local function mix(a, b, t)
 end
 
 local function escape(s)
-    return (tostring(s or ""):gsub("\\", "\\\\"):gsub("{", "\\{"):gsub("}", "\\}"):gsub("[\r\n]+", " "))
+    -- libass has no \\ escape: a zero-width no-break space after each
+    -- backslash keeps \N, \n and \h in names literal (as mpv's osc.lua does).
+    return (tostring(s or ""):gsub("\\", "\\\239\187\191"):gsub("{", "\\{"):gsub("}", "\\}"):gsub("[\r\n]+", " "))
 end
 
 local hud_mute, hud_show_msg -- defined in the hotkey HUD section below
@@ -568,6 +573,7 @@ local function picks(title, prop, list)
         items[#items + 1] = { text = p[1], on = current == p[2] or (tonumber(current) and tonumber(current) == tonumber(p[2])),
             run = function()
                 if prop == "speed" and hud_mute then hud_mute("speed", 0.35) end
+                if prop == "video-aspect-override" and hud_mute then hud_mute("aspect", 0.35) end
                 mp.set_property(prop, p[2])
             end }
     end
@@ -577,7 +583,10 @@ end
 local function shift(prop, limit)
     local v = mp.get_property_number(prop, 0)
     return { slider = true, title = "Delay", value = v, limit = limit, step = 0.05, shown = string.format("%+.2f", v),
-        set = function(n) mp.set_property_number(prop, math.max(-limit, math.min(limit, math.floor(n * 20 + 0.5) / 20))) end }
+        set = function(n)
+            if prop == "sub-delay" and hud_mute then hud_mute("sub-delay", 0.35) end
+            mp.set_property_number(prop, math.max(-limit, math.min(limit, math.floor(n * 20 + 0.5) / 20)))
+        end }
 end
 
 local function sleep_row()
@@ -1430,15 +1439,18 @@ end
 
 -- Subtitles step up out of the way while the controls show.
 local SUB_LIFT = 15
-local sub_home = nil
+local sub_home, sub_lifted = nil, nil
 
 local function lift_subs(on)
     if on and not sub_home then
         sub_home = mp.get_property_number("sub-pos", 100)
-        mp.set_property_number("sub-pos", math.min(sub_home, 100 - SUB_LIFT))
+        sub_lifted = math.min(sub_home, 100 - SUB_LIFT)
+        mp.set_property_number("sub-pos", sub_lifted)
     elseif not on and sub_home then
-        mp.set_property_number("sub-pos", sub_home)
-        sub_home = nil
+        -- Keep a move made meanwhile (r/R): shift home by it instead of undoing it.
+        local moved = mp.get_property_number("sub-pos", sub_lifted) - sub_lifted
+        mp.set_property_number("sub-pos", math.max(0, math.min(150, sub_home + moved)))
+        sub_home, sub_lifted = nil, nil
     end
 end
 
@@ -2261,6 +2273,36 @@ hud_on_pos = function(t)
     if type(t) == "number" then hud.last_pos = t end
 end
 
+-- mpv's own keys the HUD answers for at osd-level 0 (Decision 118): z/x sub
+-- delay, l A-B loop, A aspect. The same facts mpv's OSD line gave.
+local function fmt_delay(v)
+    local r = math.floor(v * 100 + 0.5) / 100
+    if math.abs(r) < 0.005 then return "0.0 s" end
+    return (string.format("%+.2f", r):gsub("(%.%d)0$", "%1")) .. " s"
+end
+
+local ASPECTS = { { 16 / 9, "16:9" }, { 4 / 3, "4:3" }, { 2.35, "21:9" }, { 21 / 9, "21:9" },
+    { 16 / 10, "16:10" }, { 1.85, "1.85:1" }, { 2.39, "2.39:1" }, { 1, "1:1" } }
+
+local function fmt_aspect(v)
+    v = tonumber(v)
+    if not v or v < 0 then return "Auto" end -- "no" (-2) and the file's own (-1)
+    if v == 0 then return "Square pixels" end
+    for _, a in ipairs(ASPECTS) do
+        if math.abs(v - a[1]) < 0.006 then return a[2] end
+    end
+    return string.format("%.2f:1", v)
+end
+
+local function ab_text()
+    local a, b = mp.get_property_native("ab-loop-a"), mp.get_property_native("ab-loop-b")
+    a, b = type(a) == "number" and a or nil, type(b) == "number" and b or nil
+    if a and b then return clock(a) .. " – " .. clock(b) end
+    if a then return "A set (" .. clock(a) .. ")" end
+    if b then return "B set (" .. clock(b) .. ")" end
+    return "Off"
+end
+
 hud_reset = function()
     hud.ready_at = mp.get_time() + 0.65
     hud.seek_sum, hud.seek_at, hud.seek_msg_at = 0, -10, -10
@@ -2272,6 +2314,9 @@ hud_reset = function()
     hud.prev.aid = mp.get_property("aid")
     hud.prev.sub_vis = mp.get_property_bool("sub-visibility", true)
     hud.prev.chapter = mp.get_property_number("chapter", -1)
+    hud.prev.sub_delay = mp.get_property_number("sub-delay", 0)
+    hud.prev.ab = ab_text()
+    hud.prev.aspect = fmt_aspect(mp.get_property_native("video-aspect-override"))
     if hud_hide then hud_hide:kill(); hud_hide = nil end
     if hud_timer then hud_timer:kill(); hud_timer = nil end
     if hud_seek_check then hud_seek_check:kill(); hud_seek_check = nil end
@@ -2344,6 +2389,9 @@ end)
 mp.observe_property("sid", "string", function(_, v)
     local prev = hud.prev.sid
     hud.prev.sid = v
+    -- The hub gives a custom subtitle its saved delay a moment after the
+    -- switch: that belongs to the track change, not a z/x press.
+    if v ~= prev then hud_mute("sub-delay", 1.2) end
     if mp.get_time() < hud.ready_at or prev == nil or v == prev then return end
     if hud_is_muted("subs") then return end
     if not v or v == "no" then hud_show_msg("subs", "Subtitles", "Off")
@@ -2354,7 +2402,13 @@ mp.observe_property("sub-visibility", "bool", function(_, v)
     local prev = hud.prev.sub_vis
     hud.prev.sub_vis = v
     if mp.get_time() < hud.ready_at or prev == nil or v == prev then return end
-    if (ui.easy_read and ui.easy_read.on) or hud_is_muted("sub-vis") or hud_is_muted("subs") then return end
+    -- Easy-read on from Settings arrives in info, not as a live message; it
+    -- hides and restores native subs itself and sends its own HUD for `v` —
+    -- but not for picture subtitles (PGS/VobSub), which it leaves alone.
+    local er = ui.easy_read or (type(info.easy_read) == "table" and info.easy_read)
+    local codec = mp.get_property("current-tracks/sub/codec")
+    local picture = codec == "hdmv_pgs_subtitle" or codec == "dvd_subtitle" or codec == "dvb_subtitle" or codec == "xsub"
+    if (er and er.on and not picture) or hud_is_muted("sub-vis") or hud_is_muted("subs") then return end
     hud_show_msg("subs", "Subtitles", v and "On" or "Off")
 end)
 
@@ -2365,6 +2419,32 @@ mp.observe_property("aid", "string", function(_, v)
     if hud_is_muted("audio") then return end
     if not v or v == "no" then hud_show_msg("audio", "Audio", "Off")
     else hud_show_msg("audio", "Audio", track_label("audio") or ("Track " .. v)) end
+end)
+
+mp.observe_property("sub-delay", "number", function(_, v)
+    if type(v) ~= "number" then return end
+    local prev = hud.prev.sub_delay
+    hud.prev.sub_delay = v
+    if mp.get_time() < hud.ready_at or prev == nil or math.abs(v - prev) < 0.0005 then return end
+    if hud_is_muted("sub-delay") then return end
+    hud_show_msg("subs", "Sub delay", fmt_delay(v))
+end)
+
+local function on_ab_loop()
+    local now_ab, prev = ab_text(), hud.prev.ab
+    hud.prev.ab = now_ab
+    if mp.get_time() < hud.ready_at or prev == nil or now_ab == prev then return end
+    hud_show_msg("loop", "A-B loop", now_ab)
+end
+mp.observe_property("ab-loop-a", "native", on_ab_loop)
+mp.observe_property("ab-loop-b", "native", on_ab_loop)
+
+mp.observe_property("video-aspect-override", "native", function(_, v)
+    local shown, prev = fmt_aspect(v), hud.prev.aspect
+    hud.prev.aspect = shown
+    if mp.get_time() < hud.ready_at or prev == nil or shown == prev then return end
+    if hud_is_muted("aspect") then return end
+    hud_show_msg("film", "Aspect", shown)
 end)
 
 mp.observe_property("chapter", "number", function(_, v)

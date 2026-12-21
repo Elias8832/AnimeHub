@@ -21,9 +21,64 @@ _dl_state = {"seq": 0, "worker": None}
 CANCEL_GRACE = 5.0
 
 
+def _folder_owned_by_other(dest, media_id, scan):
+    """True when `dest` already belongs to another show (matched/pinned to a
+    different media_id, or already holding video files while entry_files found
+    nothing for `media_id`). Prevents remakes and case-colliding Windows names
+    from writing into an existing show's folder."""
+    rel = library.rel_of(dest)
+    if not rel:
+        return False
+    norm = os.path.normcase(rel)
+    overrides = metadata.load_overrides()
+    for key, ov in overrides.items():
+        if isinstance(ov, dict) and os.path.normcase(str(key)) == norm:
+            aid = ov.get("anilistId")
+            if aid is not None:
+                return int(aid) != int(media_id)
+    for s in scan or ():
+        if os.path.normcase(s.get("path") or "") != norm:
+            continue
+        with database.db() as c:
+            row = c.execute("SELECT anilist_id FROM shows_meta WHERE show_id=?", (s["id"],)).fetchone()
+            pins = [r[0] for r in c.execute(
+                "SELECT media_id FROM season_releases WHERE show_id=? AND source='manual' AND media_id IS NOT NULL",
+                (s["id"],))]
+        if row and row[0] is not None:
+            if int(row[0]) == int(media_id) or int(media_id) in pins:
+                return False
+            return True
+        if pins:
+            return int(media_id) not in pins
+        return True  # scanned folder already holds videos not belonging to this release
+    if dest.is_dir():
+        try:
+            for p in dest.rglob("*"):
+                if p.is_file() and p.suffix.lower() in library.VIDEO_EXTS:
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def _release_year(link):
+    meta = link.get("meta") or {}
+    y = meta.get("year") or (meta.get("startDate") or {}).get("year")
+    if y:
+        return y
+    hit = database.cache_get_ts(f"release:v1:{link['media_id']}")
+    if hit and isinstance(hit[0], dict):
+        m = hit[0].get("media") or {}
+        y = (m.get("startDate") or {}).get("year")
+        if y:
+            return y
+    return None
+
+
 def stream_download_dir(link, scan):
     """Where a release's downloads go: the folder season its files are in
-    (entry_files), else a folder named after the release."""
+    (entry_files), else a folder named after the release (disambiguated when
+    that folder already belongs to another show, e.g. a remake)."""
     if config.LIBRARY is None:
         raise anicli.AniCliError("Choose a library folder in Settings first — downloads are saved there.")
     home = streaming.entry_files(scan, link["media_id"])[1]
@@ -36,7 +91,15 @@ def stream_download_dir(link, scan):
     # Plain quotes, as people type folder names (AniList titles use ’ “ ”).
     name = name.translate(str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'}))
     name = " ".join(system.folder_name(name).split()).lstrip(".") or f"anilist-{link['media_id']}"
-    return config.LIBRARY / name
+    dest = config.LIBRARY / name
+    if not _folder_owned_by_other(dest, link["media_id"], scan):
+        return dest
+    year = _release_year(link)
+    if year:
+        by_year = config.LIBRARY / f"{name} ({year})"
+        if not _folder_owned_by_other(by_year, link["media_id"], scan):
+            return by_year
+    return config.LIBRARY / f"{name} [anilist-{link['media_id']}]"
 
 
 def downloads_payload():

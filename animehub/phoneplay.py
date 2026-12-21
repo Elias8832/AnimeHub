@@ -24,7 +24,7 @@ from http.client import HTTPException
 from urllib.parse import quote, urljoin, urlparse
 from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Request, build_opener, urlopen
 
-from . import anicli, database, library, player, prepare, settings, skips, streaming, subtitles, system, util
+from . import anicli, database, library, lengths, player, prepare, settings, skips, streaming, subtitles, system, util
 from .config import config
 
 # A phone player still counts as playing this long after its last report
@@ -35,6 +35,8 @@ _lock = threading.Lock()
 # "seen", "pc"} — "pc" = the mpv session it found (and stopped), so a later
 # one is known to be new.
 _session = {}
+_play_gen = 0
+_pending_online = {}  # gen -> ep_id for in-flight start_online captures (S4-5)
 
 
 def both_allowed():
@@ -115,19 +117,49 @@ def _pc_proc():
         return a.get("proc") if a else None
 
 
-def _begin(ep_id, version, show, label):
-    """The phone takes over: mpv on the PC stops (unless both may play),
-    and this is the phone's one session."""
-    player.dismiss_next_prompt()
-    pc = _pc_proc()
-    if pc and not both_allowed():
-        # Like the remote's stop, but no auto-play of the next episode on the PC.
-        player.control("stop_after", True)
-        player.control("stop")
+def _bump_gen(pending_ep=None):
+    """Advance the phone-playback generation so any in-flight start_online
+    capture from an earlier pick won't take over the session or stop mpv
+    when it finishes late (S4-5)."""
+    global _play_gen
     with _lock:
+        _play_gen += 1
+        gen = _play_gen
+        _pending_online.clear()
+        if pending_ep is not None:
+            _pending_online[gen] = pending_ep
+        return gen
+
+
+def _begin(ep_id, version, show, label, expected_gen=None):
+    """The phone takes over: mpv on the PC stops (unless both may play),
+    and this is the phone's one session. Returns False if superseded by a
+    newer phone play/cancel while an online capture was in flight."""
+    with _lock:
+        if expected_gen is not None and expected_gen != _play_gen:
+            return False
+    player.dismiss_next_prompt()
+    with player._active_lock:
+        a = next(iter(player._active.values()), None)
+        pc, sock = (a.get("proc"), a.get("sock")) if a else (None, None)
+    if pc and not both_allowed():
+        if sock:
+            # Like the remote's stop, but no auto-play of the next episode on the PC.
+            player.control("stop_after", True)
+            player.control("stop")
+        else:
+            # Still loading (ani-cli searching or switching mirrors): no player
+            # to ask yet, so supersede it, or it opens later beside the phone.
+            player.retire_session(pc)
+            pc = None
+    with _lock:
+        if expected_gen is not None and expected_gen != _play_gen:
+            return False
+        _pending_online.pop(expected_gen, None)
         _session.clear()
         _session.update(ep_id=ep_id, version=version, show=show, label=label,
                         started=time.time(), seen=time.time(), pc=pc, percent=0)
+    return True
 
 
 def _start_at(ep_id, from_start, at):
@@ -145,7 +177,8 @@ def start(ep_id, version=0, from_start=False, at=None):
         return {"error": "This episode's file isn't on the PC."}
     path, s, ep = hit
     label = _label(s, ep, ep_id)
-    _begin(ep_id, version, s["title"], label)
+    gen = _bump_gen()
+    _begin(ep_id, version, s["title"], label, expected_gen=gen)
     fsubs = file_subs(path)
     builtin = [{"url": f"/api/phone/filesub?id={_q(ep_id)}&v={int(version or 0)}&n={i}",
                 "label": subtitles.guess_label_and_lang(p.name)[0],
@@ -176,12 +209,19 @@ def report(ep_id, position, duration, ended=False, stop=False):
     """The phone's player says where it is. `ended`: it reached the end;
     `stop`: it was closed. Answers what comes next, and whether the PC took
     over meanwhile."""
+    global _play_gen
     with _lock:
         mine = _session.get("ep_id") == ep_id
         pc = _session.get("pc") if mine else None
+        segs = _session.get("segments") if mine else None
         if mine:
             _session["seen"] = time.time()
             _session["percent"] = position / duration * 100 if duration else 0
+        elif stop and ep_id in _pending_online.values():
+            # Player closed while waiting for this online capture: cancel it
+            # so a late finish can't take over the session or stop mpv (S4-5).
+            _play_gen += 1
+            _pending_online.clear()
     out = {"ok": True}
     now_pc = _pc_proc()
     if mine and now_pc and now_pc is not pc and not getattr(now_pc, "hub_retired", False) and not both_allowed():
@@ -194,7 +234,7 @@ def report(ep_id, position, duration, ended=False, stop=False):
         player.save_position(ep_id, position, duration)
     if (ended or stop) and mine:
         done = ended or bool(duration and duration - position <= 3)
-        player.finish_episode(ep_id, position, duration, done)
+        player.finish_episode(ep_id, position, duration, done, segments=segs)
         with _lock:
             if _session.get("ep_id") == ep_id:
                 _session.clear()
@@ -225,19 +265,33 @@ def now():
 
 
 def _chapters(path):
-    """The file's chapters as mpv names them ([{title, time}]), via ffprobe."""
-    exe = system.find_program("ffprobe")
-    if not exe:
+    """The file's chapters as mpv names them ([{title, time}]), via ffprobe,
+    else mpv itself, as lengths.py reads lengths: a PC set up by the app's
+    tools (Decision 87) has mpv and no ffprobe."""
+    tool = lengths.find_tool()
+    if not tool:
         return []
+    name, exe = tool
     try:
-        out = subprocess.run([exe, "-v", "error", "-show_chapters", "-of", "json", str(path)],
-                             stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+        if name == "ffprobe":
+            out = subprocess.run([exe, "-v", "error", "-show_chapters", "-of", "json", str(path)],
+                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                                 timeout=15, **system.quiet()).stdout
+            data = json.loads(out or "{}")
+            return [{"title": (c.get("tags") or {}).get("title"), "time": float(c["start_time"])}
+                    for c in data.get("chapters") or [] if c.get("start_time") is not None]
+        # mpv prints its own chapter list (JSON, raw property) once the first
+        # frame is decoded; nothing is shown or heard.
+        out = subprocess.run([exe, "--no-config", "--vo=null", "--ao=null", "--aid=no", "--sid=no", "--frames=1",
+                              "--term-playing-msg=CH=${=chapter-list}", str(path)],
+                             stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
                              timeout=15, **system.quiet()).stdout
-        data = json.loads(out or "{}")
-    except (OSError, subprocess.SubprocessError, ValueError):
+        m = re.search(r"^CH=(\[.*\])\s*$", out or "", re.M)
+        data = json.loads(m.group(1)) if m else []
+        return [{"title": c.get("title"), "time": float(c["time"])}
+                for c in data if isinstance(c, dict) and isinstance(c.get("time"), (int, float))]
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
         return []
-    return [{"title": (c.get("tags") or {}).get("title"), "time": float(c["start_time"])}
-            for c in data.get("chapters") or [] if c.get("start_time") is not None]
 
 
 def segments(ep_id, duration, version=0):
@@ -261,7 +315,11 @@ def segments(ep_id, duration, version=0):
         mal = skips.mal_id(entry[0])
         segs = segs + skips.aniskip_segments(skips.aniskip_times(mal, entry[1], duration) if mal else None,
                                              duration, prefs, missing)
-    return [{k: x[k] for k in ("kind", "start", "end", "auto", "finish") if k in x} for x in segs]
+    out = [{k: x[k] for k in ("kind", "start", "end", "auto", "finish") if k in x} for x in segs]
+    with _lock:
+        if _session.get("ep_id") == ep_id:
+            _session["segments"] = out
+    return out
 
 
 def byte_range(header, size):
@@ -497,11 +555,13 @@ def _relist(mid):
         util.log("phone sub/dub relist: %s" % exc)
 
 
-def start_online(ep_id, mode=None, from_start=False, at=None, switch=False, rematched=False):
+def start_online(ep_id, mode=None, from_start=False, at=None, switch=False, rematched=False, expected_gen=None):
     """The phone plays an online episode: ani-cli finds it (up to 90 s),
     then the phone's player gets the relay's address. `switch`: the
     player's Sub/Dub pick: no falling back to the sub, and the pick only
     becomes the show's Sub/Dub once it was found (Decision 70)."""
+    if expected_gen is None:
+        expected_gen = _bump_gen(pending_ep=ep_id)
     mid = streaming.stream_media_id(ep_id)
     parts = ep_id.split(":", 2)
     token = parts[2] if mid and len(parts) == 3 else ""
@@ -536,7 +596,7 @@ def start_online(ep_id, mode=None, from_start=False, at=None, switch=False, rema
             streaming.stream_autolink(mid, rematch=True)
         except anicli.AniCliError as e:
             return anicli.error_dict(e, streaming.reach_error(str(e)))
-        return start_online(ep_id, mode, from_start, at, switch, rematched=True)
+        return start_online(ep_id, mode, from_start, at, switch, rematched=True, expected_gen=expected_gen)
     note = None
     nodub = not got and play_mode == "dub" and "no sources found for dub" in msg_text.lower()
     if nodub and switch:
@@ -580,7 +640,10 @@ def start_online(ep_id, mode=None, from_start=False, at=None, switch=False, rema
         _links[tok] = {"ep_id": ep_id, "url": got["url"], "referrer": got["referrer"],
                        "origin": got.get("origin") or "", "audio": audio, "subs": safe_subs,
                        "allowed": allowed, "playlists": playlists, "ts": now}
-    _begin(ep_id, 0, s["title"], label)
+    if not _begin(ep_id, 0, s["title"], label, expected_gen=expected_gen):
+        with _lock:
+            _links.pop(tok, None)
+        return {"error": "replaced", "replaced": True}
     builtin = [{"url": f"/api/phone/sub/{tok}/{i}",
                 "label": f"English {i + 1}" if i else "English",
                 "lang": "en", "custom": False, "delay": 0.0}
@@ -614,16 +677,23 @@ def _link(tok):
         return L
 
 
+# Tailscale's addresses (shared address space, not "private" to Python):
+# the tailnet is home too (Decision 101's firewall rule treats it so).
+_TAILNET = ipaddress.ip_network("100.64.0.0/10")
+
+
 def _is_internal_ip(addr):
     if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
         addr = addr.ipv4_mapped
     return (addr.is_loopback or addr.is_private or addr.is_link_local
-            or addr.is_reserved or addr.is_unspecified or addr.is_multicast)
+            or addr.is_reserved or addr.is_unspecified or addr.is_multicast
+            or addr in _TAILNET)
 
 
 def _inside(host):
     """A host name that means this PC or the home network: localhost, or a
-    loopback, private, link-local or reserved address (literal or via DNS)."""
+    loopback, private, link-local, reserved or Tailscale address (literal
+    or via DNS)."""
     host = (host or "").lower().rstrip(".")
     if not host or host == "localhost" or host.endswith(".localhost"):
         return True
@@ -777,18 +847,29 @@ class _SafeRedirectHandler(HTTPRedirectHandler):
 
 
 def _pinned_connect(host, port, timeout, source_address, base):
-    """Resolve `host` once, verify every address against the LAN/loopback guard
-    (unless `host:port` is `base`'s own origin), and connect directly to the
-    vetted IP so DNS rebinding between check and connect cannot slip through."""
+    """Resolve `host` once, verify every address against the LAN/loopback guard,
+    and connect directly to the vetted IP so DNS rebinding between check and
+    connect cannot slip through. Only a literal IP address that is `base`'s
+    own origin skips the guard: a host name is vetted even when it is the
+    link's own, since start_online refused it inside, so inside now means
+    its DNS changed (a rebind); a literal address can't change.
+    Note (X4-5): when the PC uses a system HTTP(S) proxy, urllib connects to
+    the proxy and the proxy resolves DNS itself, so IP pinning cannot apply
+    there (the target hostname is still checked once before sending)."""
     b = urlparse(base)
     h = (host or "").lower().rstrip(".")
     bh = (b.hostname or "").lower().rstrip(".")
-    allow_inside = (b.scheme.lower() in ("http", "https") and bool(bh)
-                    and h == bh and port == _url_port(b))
+    own_origin = (b.scheme.lower() in ("http", "https") and bool(bh)
+                  and h == bh and port == _url_port(b))
+    try:
+        ipaddress.ip_address(h.split("%", 1)[0])
+        allow_inside = own_origin
+    except ValueError:
+        allow_inside = False
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError:
-        if not allow_inside:
+        if not own_origin:
             raise RelayRefused(f"{host}:{port}")
         raise
     if not infos:

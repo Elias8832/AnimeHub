@@ -407,5 +407,165 @@ run_server(True)
         self.assertIsNone(player._session_error["error"])
 
 
+# ani-cli 5.2's search -> episode path as the probe sees it: nth() takes a
+# one-line list without calling ANI_CLI_MENU (/usr/bin/ani-cli:23), and the
+# debug player still looks the picked episode up in $mode
+# (`miruro_media "$ep_no" "$mode" || die "No sources found for $mode!"`).
+# FAKE_RESULTS: search titles, one per line; FAKE_EPS: episode numbers;
+# FAKE_MODES: languages that have a video; FAKE_EP_FAIL: die after the search.
+FAKE_ANICLI_PICKS = r"""#!/bin/sh
+# ANI_CLI_MENU ANI_CLI_PLAYER_FLAGS ANI_CLI_PLAYER ANI_CLI_MODE ANI_CLI_QUALITY "Select anime" "Select episode"
+version_number="5.2.0"
+[ "$1" = "-V" ] && { echo 5.2.0; exit 0; }
+die() { printf "\33[2K\r\033[1;31m%s\033[0m\n" "$*" >&2; exit 1; }
+mode="${ANI_CLI_MODE:-sub}"
+[ -n "$FAKE_LOG" ] && printf '%s\n' "$*" >>"$FAKE_LOG"
+nth() {
+    _stdin=$(cat -)
+    [ -z "$_stdin" ] && return 1
+    _line_count="$(printf "%s\n" "$_stdin" | wc -l | tr -d "[:space:]")"
+    [ "$_line_count" -eq 1 ] && printf "%s" "$_stdin" | cut -f 2,3 && return 0
+    _line=$(printf "%s" "$_stdin" | cut -f 1,3 | tr '\t' ' ' | "$ANI_CLI_MENU" "$1" | cut -d " " -f 1)
+    [ -n "$_line" ] || return 1
+    printf "%s" "$_stdin" | grep -E '^'"${_line}"'($|[[:space:]])' | cut -f 2,3 || return 1
+}
+anime_list=$(printf '%s\n' "$FAKE_RESULTS" | awk 'NF { printf "id%d\t%s\n", NR, $0 }')
+[ -z "$anime_list" ] && die "No results found!"
+result=$(printf "%s" "$anime_list" | nl -w 2 | sed 's/^[[:space:]]//' | nth "Select anime: ")
+[ -z "$result" ] && die "Invalid anime selection"
+[ -n "$FAKE_EP_FAIL" ] && die "$FAKE_EP_FAIL"
+ep_list=$(printf '%s\n' $FAKE_EPS)
+ep_no=$(printf "%s" "$ep_list" | nth "Select episode: ")
+[ -z "$ep_no" ] && die "Invalid episode selection"
+case " $FAKE_MODES " in *" $mode "*) ;; *) die "No sources found for $mode!" ;; esac
+exit 0
+"""
+
+
+@unittest.skipIf(system.WINDOWS, "POSIX shell fake ani-cli tests")
+class EpisodeProbeLonePicks(unittest.TestCase):
+    """Second-pass review S7-2/S7-3: what ani-cli picks by itself (a lone
+    episode, a lone search hit) must neither fail a link nor slip past it."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name)
+        data = self.root / "data"
+        data.mkdir(parents=True, exist_ok=True)
+        apply_config(dict(CONFIG, data_dir=data))
+        database.init_db()
+        fake = self.root / "ani-cli"
+        fake.write_text(FAKE_ANICLI_PICKS, encoding="utf-8")
+        fake.chmod(0o755)
+        anicli._anicli_checks.clear()
+        self.log = self.root / "runs.log"
+        for p in (mock.patch.object(anicli, "anicli_path", return_value=str(fake)),
+                  mock.patch.object(anicli, "stream_prefs", return_value={"quality": "best", "mode": "sub"})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def fake(self, results, eps="1", modes="sub", ep_fail=""):
+        p = mock.patch.dict(os.environ, {"FAKE_RESULTS": "\n".join(results), "FAKE_EPS": eps,
+                                         "FAKE_MODES": modes, "FAKE_EP_FAIL": ep_fail,
+                                         "FAKE_LOG": str(self.log)})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def runs(self):
+        return len(self.log.read_text().splitlines()) if self.log.exists() else 0
+
+    # S7-2: a one-episode release with no video in the probe's language
+    def test_a_movie_with_no_dub_is_still_found_in_dub(self):
+        self.fake(["Some Movie", "Some Movie Part 2"], modes="sub")
+        link = {"query": "Some Movie", "title": "Some Movie", "idx": 1}
+        self.assertEqual(anicli.anicli_episodes(dict(link, mode="dub")), ["1"])
+        self.assertEqual(anicli.anicli_episodes(dict(link, mode="sub")), ["1"])
+
+    def test_a_dub_only_movie_is_still_found_in_sub(self):
+        self.fake(["Some Movie", "Some Movie Part 2"], modes="dub")
+        self.assertEqual(anicli.anicli_episodes({"query": "Some Movie", "title": "Some Movie", "idx": 1,
+                                                 "mode": "sub"}), ["1"])
+
+    def test_dub_preference_links_a_sub_only_movie(self):
+        self.fake(["Some Movie", "Some Movie Part 2"], modes="sub")
+        m = {"id": 1, "title": {"english": "Some Movie", "romaji": "Some Movie"}, "synonyms": [],
+             "format": "MOVIE", "status": "FINISHED", "episodes": 1}
+        with mock.patch.object(anicli, "stream_prefs", return_value={"quality": "best", "mode": "dub"}):
+            self.assertEqual(streaming.stream_match(m), ("Some Movie", "Some Movie", 1, ["1"]))
+            with mock.patch.object(streaming, "stream_meta", return_value={"poster": "p"}):
+                r = streaming.stream_link_set(1, "Some Movie", "Some Movie", 1)
+        self.assertEqual(r["episodes"], 1)
+        self.assertEqual(streaming.stream_link_get(1)["mode"], "dub")
+
+    def test_other_failures_after_the_search_still_fail(self):
+        # A network error while reading the episode is no verdict.
+        self.fake(["Some Movie", "Some Movie Part 2"], ep_fail="Connection error: could not fetch x")
+        with self.assertRaisesRegex(anicli.AniCliError, "Connection error"):
+            anicli.anicli_episodes({"query": "Some Movie", "title": "Some Movie", "idx": 1, "mode": "dub"})
+
+    def test_a_listed_episode_list_is_unchanged(self):
+        self.fake(["Some Show", "Some Show Season 2"], eps="1 2 3", modes="")
+        self.assertEqual(anicli.anicli_episodes({"query": "Some Show", "title": "Some Show Season 2",
+                                                 "idx": 2, "mode": "dub"}), ["1", "2", "3"])
+        self.assertEqual(self.runs(), 1)  # the normal path probes once, nothing more
+
+    # S7-3: a titled link answered by a lone, unchecked search hit
+    def test_a_titled_link_refuses_a_lone_hit(self):
+        self.fake(["Some Show"], eps="1 2 3")
+        with self.assertRaisesRegex(anicli.AniCliError, "no longer finds"):
+            anicli.anicli_episodes({"query": "Some Show Season 2", "title": "Some Show Season 2", "idx": 1})
+
+    def test_a_titled_lone_hit_movie_with_no_dub_is_refused_too(self):
+        self.fake(["Other Movie"], modes="sub")
+        with self.assertRaisesRegex(anicli.AniCliError, "no longer finds"):
+            anicli.anicli_episodes({"query": "Some Movie", "title": "Some Movie", "idx": 1, "mode": "dub"})
+
+    def test_an_untitled_link_still_takes_its_lone_hit(self):
+        self.fake(["Some Show"], eps="1 2 3")
+        self.assertEqual(anicli.anicli_episodes({"query": "Some Show", "title": None, "idx": 1}),
+                         ["1", "2", "3"])
+
+    def test_refresh_rematches_instead_of_storing_the_lone_hits_episodes(self):
+        self.fake(["Some Show", "Some Show Season 2"], eps="1 2 3 4 5 6 7 8 9 10 11 12")
+        with mock.patch.object(streaming, "stream_meta", return_value={"poster": "p"}):
+            streaming.stream_link_set(7, "Some Show Season 2", "Some Show Season 2", 2, mode="sub")
+        self.fake(["Some Show"], eps="1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24")
+        with mock.patch.object(streaming, "stream_autolink",
+                               return_value={"episodes": ["1", "2"]}) as rematch:
+            r = streaming.stream_refresh(7)
+        rematch.assert_called_once_with(7, rematch=True)
+        self.assertEqual(r["episodes"], 2)
+        self.assertEqual(len(streaming.stream_link_get(7)["episodes"]), 12)
+
+    def test_switching_to_dub_probes_episode_source_and_reverts_when_sub_only(self):
+        """S7-1: clicking Dub on a sub-only show fails immediately instead of
+        saving dub and failing later on Play."""
+        self.fake(["Some Show", "Some Show Season 2"], eps="1 2 3", modes="sub")
+        with mock.patch.object(streaming, "stream_meta", return_value={"poster": "p"}):
+            streaming.stream_link_set(11, "Some Show", "Some Show", 1, mode="sub")
+        # Dub probe fails -> error, mode stays sub.
+        with mock.patch.object(anicli, "anicli_has_source", return_value=False) as probe:
+            r = streaming.stream_switch_mode(11, "dub")
+        probe.assert_called_once()
+        self.assertIn("No dubbed version", r["error"])
+        self.assertEqual(streaming.stream_link_get(11)["mode"], "sub")
+        # Dub probe succeeds -> mode switches to dub.
+        with mock.patch.object(anicli, "anicli_has_source", return_value=True):
+            r2 = streaming.stream_switch_mode(11, "dub")
+        self.assertTrue(r2.get("ok"), r2)
+        self.assertEqual(streaming.stream_link_get(11)["mode"], "dub")
+        # Outdated ani-cli or network failure is surfaced, never masked as "No subbed/dubbed version".
+        with mock.patch.object(streaming, "stream_refresh",
+                               side_effect=anicli.AniCliError("ani-cli 5.1.0 is too old", needs_upgrade=True)):
+            r3 = streaming.stream_switch_mode(11, "sub")
+        self.assertTrue(r3.get("anicli_update"), r3)
+        self.assertIn("too old", r3["error"])
+        self.assertEqual(streaming.stream_link_get(11)["mode"], "dub")
+        # Friendly stream error message for no dub sources.
+        msg = streaming.friendly_stream_error("No sources found for dub!")
+        self.assertIn("English dub", msg)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1464,6 +1464,8 @@ def _watch(proc, ep_id, sock_path, startup, failure):
                     entry = _active.get(ep_id)
                     if entry is not None and entry.get("proc") is proc:
                         entry["percent"] = (last_time / duration * 100) if duration else 0
+                        entry["position"] = last_time
+                        entry["duration"] = duration
                         entry.update(live)
                         entry["tracks"] = track_menu(track_list)
             except (FileNotFoundError, ConnectionRefusedError, socket.error) as exc:
@@ -1525,7 +1527,8 @@ def _watch(proc, ep_id, sock_path, startup, failure):
     with _active_lock:
         retired = retired or getattr(proc, "hub_retired", False)
         entry = _active.get(ep_id, {})
-        menu, show = (entry.get("menu"), entry.get("show_title")) if entry.get("proc") is proc else (None, None)
+        mine_entry = entry if entry.get("proc") is proc else {}
+        menu, show, segs = mine_entry.get("menu"), mine_entry.get("show_title"), mine_entry.get("segments")
     picked = None if retired else _picked_episode(sock_path, menu)
     eof = None if retired else _eof_marker(sock_path)
     settings.remember_volume(last_volume)
@@ -1540,8 +1543,8 @@ def _watch(proc, ep_id, sock_path, startup, failure):
         last_time = max(last_time, eof_pos)
     done = False if premature_exit else bool((duration and duration - last_time <= 3) or marker.exists())
     if not retired and not premature_exit:
-        finish_episode(ep_id, last_time, duration, done)
-        if done or (duration and last_time / duration >= 0.9):
+        finished = finish_episode(ep_id, last_time, duration, done, segments=segs)
+        if finished:
             clear_thumb_cache(ep_id)
         from . import peersync  # here: peersync reaches player through library
         peersync.touched()  # a paired phone hears of it at once (Decision 99)
@@ -1588,13 +1591,38 @@ def save_position(ep_id, position, duration):
         )
 
 
-def finish_episode(ep_id, last_time, duration, done):
+WATCHED_RATIO = 0.85
+
+
+def in_ending(position, duration, segments):
+    """True when `position` sits at or past the start of a known ending
+    segment (chapters or AniSkip) in the second half of the episode."""
+    if not position or not duration or not segments:
+        return False
+    for seg in segments:
+        if seg.get("kind") == "ed":
+            start = seg.get("start")
+            if isinstance(start, (int, float)) and start >= duration * 0.5 and position >= start:
+                return True
+    return False
+
+
+def _is_watched(last_time, duration, done, segments=None):
+    if not duration:
+        return False
+    return bool(done or last_time / duration >= WATCHED_RATIO or in_ending(last_time, duration, segments))
+
+
+def finish_episode(ep_id, last_time, duration, done, segments=None):
     """An episode stopped playing (mpv or the phone player): the watched
     rule, the completion popup and AniList, one place for both players.
     `done` = it reached its end (or the finish gesture). True if watched."""
-    if not (duration and (done or last_time / duration >= 0.9)):
+    if not _is_watched(last_time, duration, done, segments):
         return False
-    pos_save = duration if done and last_time / duration < 0.9 else last_time
+    # Save >= 92% (duration) when marked watched below the 92% resume cutoff
+    # (e.g. quitting during a long outro at 86-88%) so resume_seconds doesn't
+    # keep the finished episode in Continue watching.
+    pos_save = duration if last_time / duration < 0.92 else last_time
     with database.db() as c:
         c.execute(
             """INSERT INTO episodes(id,watched,last_played,position,duration) VALUES(?,?,datetime('now'),?,?)
@@ -1712,6 +1740,28 @@ def retire_session(proc, handoff=None):
     anicli.stop_process_group(proc)
 
 
+def finish_superseded(old, new_ep_id, handoff=None):
+    """S3-3: starting a *different* episode while one is already past the
+    watched rule (e.g. in its credits) finishes the old episode before
+    retiring it. Same-episode replays and Sub/Dub handoffs keep no-effects."""
+    if not old or handoff:
+        return False
+    old_ep = old.get("ep_id")
+    if not old_ep or old_ep == new_ep_id:
+        return False
+    pos = old.get("position") or 0
+    dur = old.get("duration") or 0
+    segs = old.get("segments")
+    if not _is_watched(pos, dur, False, segs):
+        return False
+    ok = finish_episode(old_ep, pos, dur, False, segments=segs)
+    if ok:
+        clear_thumb_cache(old_ep)
+        from . import peersync
+        peersync.touched()
+    return ok
+
+
 def start_play(ep_id, version=0, from_start=False, handoff=None, expected_gen=None):
     if expected_gen is not None and play_gen() != expected_gen:
         return {"ok": False, "aborted": True}
@@ -1749,6 +1799,7 @@ def start_play(ep_id, version=0, from_start=False, handoff=None, expected_gen=No
         with _active_lock:
             old = next(iter(_active.values()), None)
         if old:
+            finish_superseded(old, ep_id, handoff)
             retire_session(old["proc"], handoff)
 
         def spawn():
