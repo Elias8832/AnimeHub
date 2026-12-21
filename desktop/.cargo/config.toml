@@ -1,0 +1,4 @@
+# Statically link the MSVC C runtime so AnimeHub.exe starts on a clean
+# Windows install without the Visual C++ Redistributable (VCRUNTIME140.dll).
+[target.'cfg(all(target_os = "windows", target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
