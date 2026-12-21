@@ -1984,6 +1984,7 @@ class SubtitleSettingsUI(unittest.TestCase):
         self.assertIn('foldSet("recap", true, true)', APP)
         self.assertIn('foldSet("upscale", true, true)', APP)
         self.assertIn('foldSet("er", true, true)', APP)
+        self.assertIn('broken: u.error ? esc(u.error)', APP)
         self.assertIn(".fold-stat{", CSS)
 
 
