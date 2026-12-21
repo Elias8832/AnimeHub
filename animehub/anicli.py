@@ -28,11 +28,12 @@ from .config import config
 
 # The helper ani-cli calls in place of fzf: `menu "<prompt>"`, choices on
 # stdin ("N title" per line). Every list is recorded for the hub; "Select
-# anime" is answered by exact title (or by position for links made without
-# one); when fallback is active, "Playing episode" switches to another
-# mirror via change_quality if mpv died with a load error before playing,
-# and "Select Quality" steps through untried servers/qualities in order.
-# Every other prompt is declined, which ends ani-cli instead of leaving it
+# anime" is answered by exact title, preferring the link's position among
+# equal titles (or by position alone for links made without one); when
+# fallback is active, "Playing episode" switches to another mirror via
+# change_quality if mpv died with a load error before playing, and "Select
+# Quality" steps through untried servers/qualities in order. Every other
+# prompt is declined, which ends ani-cli instead of leaving it
 # waiting on a menu nobody sees.
 ANICLI_MENU_SH = r"""#!/bin/sh
 # Written by Anime Hub (hub.py) — regenerated on demand, edits are lost.
@@ -44,10 +45,10 @@ fi
 case "$prompt" in
     "Select anime"*)
         if [ -n "$HUB_ANICLI_TITLE" ]; then
-            printf '%s\n' "$list" | awk 'substr($0, length($1) + 2) == ENVIRON["HUB_ANICLI_TITLE"] { print; found = 1; exit } END { exit !found }'
+            printf '%s\n' "$list" | awk 'substr($0, length($1) + 2) == ENVIRON["HUB_ANICLI_TITLE"] { if ($1 == ENVIRON["HUB_ANICLI_INDEX"]) { print; done = 1; exit } if (first == "") first = $0 } END { if (done) exit 0; if (first == "") exit 1; print first }'
             exit
         elif [ -n "$HUB_ANICLI_INDEX" ]; then
-            printf '%s\n' "$list" | awk '$1 == ENVIRON["HUB_ANICLI_INDEX"] { print; found = 1; exit } END { exit !found }'
+            printf '%s\n' "$list" | awk 'NF { n++; if ($1 == ENVIRON["HUB_ANICLI_INDEX"]) hit = $0 } END { if (hit == "" || (ENVIRON["HUB_ANICLI_INDEX"] == "1" && n > 1)) exit 1; print hit }'
             exit
         fi
         ;;
@@ -158,6 +159,9 @@ DL_PERCENT_RE = re.compile(r"\[download\]\s+(\d+(?:\.\d+)?)%")
 # The same line's size and time left ("of ~ 412.34MiB … ETA 02:03"): the downloads list shows them.
 DL_SIZE_RE = re.compile(r"\bof\s+~?\s*(\d+(?:\.\d+)?)\s*([KMGT])i?B")
 DL_ETA_RE = re.compile(r"\bETA\s+(\d+(?::\d+)+)")
+# ffmpeg -loglevel error -stats fallback (when ani-cli muxes separate audio or runs without yt-dlp).
+FFMPEG_SIZE_RE = re.compile(r"\bsize=\s*(\d+(?:\.\d+)?)\s*(Ki?B|Mi?B|Gi?B|kB|mB|gB|B)\b", re.I)
+FFMPEG_TIME_RE = re.compile(r"\btime=(\d+):(\d+):(\d+)")
 STREAM_QUALITIES = ("best", "1080", "720", "480", "360", "worst")
 STREAM_MODES = ("sub", "dub")
 # Airing shows gain episodes; the show page re-asks ani-cli after this long.
@@ -588,8 +592,13 @@ def anicli_env(link=None, capture=None, **extra):
     if capture:
         env["HUB_ANICLI_CAPTURE"] = system.shell_path(capture)
     if link:
+        # By title, at the link's position when that line still has it
+        # (two results can share a title: remakes), else the first line
+        # with the title (the order moved); by position alone without one.
         if link.get("title"):
             env["HUB_ANICLI_TITLE"] = link["title"]
+            if link.get("idx"):
+                env["HUB_ANICLI_INDEX"] = str(link["idx"])
         else:
             env["HUB_ANICLI_INDEX"] = str(link.get("idx") or 1)
     env.update({k: str(v) for k, v in extra.items()})
@@ -782,11 +791,12 @@ def anicli_unsupported_message(check):
             + ") — update ani-cli.")
 
 
-def anicli_spawn(args, env, stdout, stderr):
+def anicli_spawn(args, env, stdout, stderr, download_dest=None):
     """Start ani-cli in its own process group with a pty as stdin: without a
     terminal on stdin, ani-cli swaps ANI_CLI_MENU for rofi/dmenu whenever
     either is installed. The pty stays open until anicli_release. Windows
-    has no pty (and no rofi/dmenu): stdin is empty there."""
+    has no pty (and no rofi/dmenu): stdin is empty there. `download_dest`:
+    an ani-cli -d run into that folder (Android runs those its own way)."""
     exe = anicli_path()
     if not exe and system.ANDROID:
         if not android.fetch_anicli(force=True):
@@ -804,6 +814,8 @@ def anicli_spawn(args, env, stdout, stderr):
         # Settings and the tour say so too, but a play click is where it's felt.
         raise AniCliError(anicli_too_old_message(), needs_upgrade=True)
     if system.ANDROID:
+        if download_dest is not None:
+            return android.TermuxDownload(args, env, download_dest)  # output read as it grows (TODO 249)
         return android.TermuxRun(args, env, stdout, stderr)  # one Termux job, Popen-shaped
     try:
         argv = [*system.script_argv(exe), *args]
@@ -913,12 +925,24 @@ def anicli_probe(args, link=None, timeout=ANICLI_PROBE_TIMEOUT):
     return proc.returncode, err.decode(errors="replace"), lists
 
 
+def _no_longer_finds(link):
+    # The words stream_refresh's rematch looks for ("no longer finds").
+    return AniCliError(f"ani-cli no longer finds “{link.get('title') or link['query']}” when searching "
+                       f"“{link['query']}” — choose the source again.")
+
+
 def _anicli_failed(rc, err, link=None):
     msg = anicli_message(err)
     if link and "Invalid anime selection" in msg:
-        return AniCliError(f"ani-cli no longer finds “{link.get('title') or link['query']}” when searching "
-                           f"“{link['query']}” — choose the source again.")
+        return _no_longer_finds(link)
     return AniCliError(f"ani-cli: {msg}" if msg else f"ani-cli failed (exit code {rc}).")
+
+
+# ani-cli's get_video_link dies with these once the episode is picked: the
+# show and its episode were found, only no video in this language (5.2's
+# `miruro_media "$ep_no" "$mode" || die "No sources found for $mode!"`).
+ANICLI_NO_SOURCE_RE = re.compile(
+    r"^(No sources found for \S+|Episode is released, but no valid sources|Episode not released)!?$")
 
 
 def clean_query(query):
@@ -953,12 +977,43 @@ def anicli_search(query):
 def anicli_episodes(link):
     """The episode list ani-cli offers for a link, as it spells the numbers."""
     rc, err, lists = anicli_probe([link["query"]], link)
+    prompts = [prompt for prompt, _ in lists]
+    eps = None
     for prompt, lines in lists:
         if prompt.startswith("Select episode"):
-            eps = [line.strip() for line in lines if STREAM_EP_RE.match(line.strip())]
+            eps = [line.strip() for line in lines if STREAM_EP_RE.match(line.strip())] or None
             if eps:
-                return eps
+                break
+    if eps is None and (rc == 0 or (not any(p.startswith("Select episode") for p in prompts)
+                                    and ANICLI_NO_SOURCE_RE.match(anicli_message(err)))):
+        # One episode (movies): ani-cli picks it without asking and the
+        # debug player looks up its video — in the probe's language, so a
+        # movie with no dub dies "No sources found for dub!". It was found
+        # all the same; which language plays is playback's call (its
+        # dub -> sub fallback), not the link's.
+        eps = ["1"]
+    if eps is None:
+        raise _anicli_failed(rc, err, link)
+    if link.get("title") and not any(p.startswith("Select anime") for p in prompts):
+        # A lone search hit: ani-cli takes it without asking the helper, so
+        # the link's title was never checked. A titled link came from a list
+        # of several, so the search changed: re-match rather than store
+        # another show's episodes under this one.
+        raise _no_longer_finds(link)
+    return eps
+
+
+def anicli_has_source(link, token, mode):
+    """S7-1: verify one episode actually has a stream source in `mode`
+    (sub/dub). On ani-cli 5.2+ the episode list no longer depends on language,
+    so switching Sub -> Dub needs a quick source probe. Returns True when a
+    source was found, False when ani-cli says no sources in that language, or
+    raises AniCliError on other failures (network / timeout)."""
+    probe_link = {**link, "mode": mode} if mode in STREAM_MODES else link
+    rc, err, _ = anicli_probe(["-e", str(token), link["query"]], probe_link)
     if rc == 0:
-        # One episode (movies): ani-cli picks it without asking.
-        return ["1"]
-    raise _anicli_failed(rc, err, link)
+        return True
+    msg = anicli_message(err)
+    if ANICLI_NO_SOURCE_RE.match(msg):
+        return False
+    raise _anicli_failed(rc, err, probe_link)

@@ -105,6 +105,15 @@ class Ufw(unittest.TestCase):
         self.assertTrue(v("-A ufw-user-input -p tcp --dport 8790 -m conntrack --ctstate NEW -m recent --set\n"
                           "-A ufw-user-input -p tcp --dport 8790 -j ufw-user-limit-accept", 8790, "e", LAN))
 
+    def test_ufw_limit_writes_three_lines_and_lets_phones_in(self):
+        # P7-sys-1: `sudo ufw limit 8790/tcp` as ufw writes it; the middle
+        # line only fires after 6 new connections in 30 s.
+        self.assertTrue(firewall._ufw_verdict(
+            "-A ufw-user-input -p tcp --dport 8790 -m conntrack --ctstate NEW -m recent --set\n"
+            "-A ufw-user-input -p tcp --dport 8790 -m conntrack --ctstate NEW -m recent --update --seconds 30 "
+            "--hitcount 6 -j ufw-user-limit\n"
+            "-A ufw-user-input -p tcp --dport 8790 -j ufw-user-limit-accept", 8790, "e", LAN))
+
 
 class Firewalld(unittest.TestCase):
     def run_with(self, answers):
@@ -135,6 +144,14 @@ class Firewalld(unittest.TestCase):
         got, calls = self.run_with({"--state": (252, "not running")})
         self.assertIsNone(got)
         self.assertEqual(len(calls), 1)
+
+    def test_rich_rules_on_their_own_lines_mean_no_warning(self):
+        # P7-sys-2: firewall-cmd prints "rich rules:" empty, each rule on a
+        # tab-indented line after it.
+        listing = ("home (active)\n  target: default\n  ports: \n  rich rules: \n"
+                   '\trule family="ipv4" source address="192.168.2.0/24" port port="8790" protocol="tcp" accept\n')
+        self.assertIsNone(firewall._firewalld_open(listing, 8790))
+        self.assertIs(firewall._firewalld_open("  ports: \n  rich rules: \n", 8790), False)
 
     def test_falls_back_to_the_default_zone(self):
         got, _ = self.run_with({"--state": (0, "running"), "--get-default-zone": (0, "public"),

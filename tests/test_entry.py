@@ -399,7 +399,7 @@ class ListCacheFollowsSavesTests(unittest.TestCase):
         cached = json.loads(self.cache.read_text(encoding="utf-8"))
         row = cached["entries"][0]
         self.assertEqual((row["status"], row["progress"], row["started_at"]), ("CURRENT", 2, "2026-11-09"))
-        self.assertEqual((row["score100"], row["score"]), (85, 8))  # the list's score is POINT_10
+        self.assertEqual((row["score100"], row["score"]), (85, 9))  # the list's score is POINT_10 (half-up)
         self.assertEqual(cached["favourites"], [195516])
         self.assertEqual(cached["_ts"], 1234)  # still the list's own age
 

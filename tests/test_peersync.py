@@ -267,6 +267,66 @@ class Lists(unittest.TestCase):
             app_uid = c.execute("SELECT uid FROM playlists").fetchone()[0]
         with device(PC_DB), database.db() as c:
             self.assertEqual(c.execute("SELECT uid FROM playlists").fetchone()[0], app_uid)
+        # P6-1: joined, the older one's shows aren't dropped on either side
+        for path in (APP_DB, PC_DB):
+            self.assertEqual(sorted(i["ref"] for i in self.lists(path)[0]["items"]), ["aid:1", "aid:2"])
+        self.assertEqual(sync(), {"pulled": 0, "pushed": 0})
+
+    def test_a_list_deleted_before_a_first_sync_is_not_joined_to_its_new_namesake(self):
+        # Second pass S1-1: deleted on the PC after its last change, then a
+        # fresh list under the same name; the phone's copy goes, not into it.
+        F = dict(color=None, note=None, icon=None, pinned=0, head=None, view=None, dim=None, pos=0)
+        old, new = "a" * 16, "c" * 16
+        mine = {"lists": {old: dict(F, name="Watch later", changed="2026-12-01 10:00:00.000000",
+                                    items=[{"ref": "aid:1", "title": "a", "poster": None}])}, "gone": {}}
+        theirs = {"lists": {new: dict(F, name="Watch later", changed="2026-12-10 10:00:00.000000",
+                                      items=[{"ref": "aid:9", "title": "b", "poster": None}])},
+                  "gone": {old: "2026-12-10 09:59:00.000000"}}
+        for_me, gone_me, for_them, _, renames = peersync.merge_playlists(mine, theirs, first=True)
+        self.assertEqual(renames, {})
+        self.assertEqual([i["ref"] for i in for_me[new]["items"]], ["aid:9"])
+        self.assertIn(old, gone_me)
+        self.assertEqual(for_them, {})
+
+    def test_same_name_after_the_first_sync_stays_two_lists(self):
+        # P6-1: only lists made before the first sync become one (Decision 91)
+        sync()
+        for path, ref in ((APP_DB, "aid:2"), (PC_DB, "aid:1")):
+            with device(path):
+                playlists.create("Favourites", {"ref": ref, "title": ref})
+        sync()
+        for path in (APP_DB, PC_DB):
+            self.assertEqual(sorted(i["ref"] for p in self.lists(path) for i in p["items"]), ["aid:1", "aid:2"])
+            self.assertEqual(len(self.lists(path)), 2)
+
+    def test_an_edit_made_during_a_sync_is_not_overwritten(self):
+        """P6-5: the merge decides from facts read at the start; a list or
+        entry the PC changed since then keeps its newer edit."""
+        with device(PC_DB):
+            pid = playlists.create("Weekend", {"ref": "aid:1", "title": "Frieren"})
+        sync()
+        with device(APP_DB):
+            playlists.add(playlists.all_playlists()[0]["id"], {"ref": "aid:2", "title": "Dandadan"})
+        with device(APP_DB), database.db() as c:
+            c.execute("INSERT INTO curation(ref, status, updated_at) VALUES('aid:5', 'CURRENT', '2026-11-12 10:00:02')")
+        with device(PC_DB), database.db() as c:
+            c.execute("INSERT INTO curation(ref, status, updated_at) VALUES('aid:5', 'PLANNING', '2026-11-12 10:00:00')")
+
+        def editing_meanwhile(address, path, token=None, body=None):
+            if path == "/api/sync/apply":
+                with device(PC_DB):
+                    playlists.add(pid, {"ref": "aid:3", "title": "Mushishi"})
+                    with database.db() as c:
+                        c.execute("UPDATE curation SET status='COMPLETED', updated_at='2026-11-12 10:00:03' WHERE ref='aid:5'")
+            return fake_call(address, path, token, body)
+
+        with device(APP_DB), patch.object(peersync, "_call", editing_meanwhile):
+            peersync.sync_once()
+        self.assertEqual([i["ref"] for i in self.lists(PC_DB)[0]["items"]], ["aid:1", "aid:3"])
+        with device(PC_DB), database.db() as c:
+            self.assertEqual(c.execute("SELECT status FROM curation WHERE ref='aid:5'").fetchone()[0], "COMPLETED")
+        sync()  # the next sync carries the newer edits over
+        self.assertEqual([i["ref"] for i in self.lists(APP_DB)[0]["items"]], ["aid:1", "aid:3"])
 
     def test_your_own_entries_newer_wins(self):
         for path, status, when in ((PC_DB, "COMPLETED", "2026-11-12 10:00:00"), (APP_DB, "CURRENT", "2026-11-11 10:00:00")):
@@ -773,6 +833,18 @@ class ANewPc(unittest.TestCase):
                 with device(path):
                     self.assertEqual([p["name"] for p in playlists.all_playlists()], ["Interested"], path.name)
 
+    def test_an_older_pc_removal_never_re_hides_a_show_put_back_here(self):
+        """P6-2: the phone's Undo predates this pairing so it doesn't travel,
+        but the PC's older removal must not re-hide the show on the phone."""
+        with device(PC_DB), database.db() as c:
+            c.execute("INSERT INTO continue_hidden(show_id, at) VALUES('aid:77', '2026-11-12 09:00:00')")
+        with device(APP_DB), database.db() as c:
+            c.execute("INSERT INTO sync_gone(kind, key, ts) VALUES('continue', 'aid:77', '2026-11-14 09:30:00')")
+        for _ in range(2):
+            sync()
+            self.assertNotIn("aid:77", self.hidden(APP_DB))
+            self.assertIn("aid:77", self.hidden(PC_DB))
+
     def test_marks_made_since_pairing_still_travel(self):
         sync()
         with device(APP_DB):
@@ -873,6 +945,10 @@ class Pairing(unittest.TestCase):
         with database.db() as c:
             c.execute("DELETE FROM sync_peer")
             c.execute("DELETE FROM remote_devices")
+            # Another module's playlists and their delete marks would count
+            # as pulled on the first "Use the PC's" sync (order-dependent).
+            for table in ("sync_gone", "playlist_items", "playlists"):
+                c.execute("DELETE FROM " + table)
         with patch.object(config, "REMOTE_PORT", 0):
             self.assertTrue(remote.start(server.RemoteHandler))
         self.addCleanup(remote.stop)
@@ -1336,6 +1412,24 @@ class ReviewFixes(unittest.TestCase):
         with patch.object(ev, "wait", side_effect=lambda t: ev.set() or False):
             peersync._nap(ev, 0.01)  # set just as the wait timed out
         self.assertTrue(ev.is_set(), "the set() is not lost")
+
+    def test_a_playlist_deleted_during_sync_is_not_resurrected(self):
+        """Audit catch on P6-5: newer_only must respect a local sync_gone tombstone."""
+        fresh()
+        with device(PC_DB):
+            pid = playlists.create("Tmp", {"ref": "aid:1", "title": "Frieren"})
+            with database.db() as c:
+                uid = c.execute("SELECT uid FROM playlists WHERE id=?", (pid,)).fetchone()[0]
+            playlists.delete(pid)
+            with database.db() as c:
+                c.execute("UPDATE sync_gone SET ts='2026-12-20 12:00:00' WHERE kind='playlist' AND key=?", (uid,))
+            peersync.apply_playlists(
+                {uid: {"name": "Tmp", "color": None, "icon": None, "note": None, "pos": 0, "pinned": 0,
+                       "changed": "2026-12-20 11:00:00", "items": [{"ref": "aid:1", "title": "Frieren"}]}},
+                {},
+                newer_only=True,
+            )
+            self.assertEqual(playlists.all_playlists(), [])
 
 
 if __name__ == "__main__":

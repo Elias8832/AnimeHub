@@ -330,6 +330,7 @@ def _connected(rec):
         anilist.forget_entry_states()
     anilist._activated("mal")
     discarded = sync.outbox_discard_other_accounts("mal:%s" % rec["user_id"])
+    anilist.note_discarded(discarded)
     return {"ok": True, "user": rec["user_name"], "service": "mal",
             **({"discarded": discarded} if discarded else {})}
 

@@ -45,15 +45,24 @@ def open_show_folder(show_id):
     system.open_external(path)
 
 
+_WIN_RESERVED_RE = re.compile(
+    r"^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)(?:\..*)?[. ]*$",
+    re.I,
+)
+
+
 def file_name(route):
     """The file a picture or font address names: its last part only (no
     path walking), or None. Never one with ":": on Windows "D:x" joined to
-    a folder is a file on drive D: (Decision 41). Never "." or "..", nor
-    one with a backslash (a path separator on Windows)."""
+    a folder is a file on drive D: (Decision 41). Never "." or "..",
+    trailing dots/spaces, backslashes, or Windows reserved device names
+    (CON, CON.woff2, NUL, COM1, ...) which can block a handler thread (S5-3)."""
     if not route or "\\" in route:
         return None
     name = os.path.basename(route)
-    if not name or name in (".", "..") or ":" in name:
+    if not name or name in (".", "..") or ":" in name or name[-1] in (".", " "):
+        return None
+    if _WIN_RESERVED_RE.match(name):
         return None
     return name
 
@@ -312,9 +321,9 @@ class Handler(BaseHTTPRequestHandler):
             util.log("%s %s failed: %r" % (self.command, urlparse(self.path).path, e))
             traceback.print_exc()
             if not self._answered:
-                # A paired phone gets no internals; the PC page and the log
-                # keep the whole story.
-                msg = ("Internal server error" if self.remote_device is not None
+                # Any device on the Wi-Fi listener (paired or unpaired) gets no
+                # internal exception details; the PC page and the log keep them.
+                msg = ("Internal server error" if (isinstance(self, RemoteHandler) or self.remote_device is not None)
                        else "Something went wrong in the hub: %s" % e)
                 try:
                     self.send_json({"error": msg}, 500)
@@ -337,6 +346,14 @@ class Handler(BaseHTTPRequestHandler):
         host = self.headers.get("Host", "")
         if system.ANDROID and android.app_key() and not self._app_page():
             self.send_error(403)  # another app on the phone (Decision 88)
+            return False
+        # S5-2: refuse cross-site subresource/fetch probes (e.g. <img> scans of
+        # /img/stream-<id>.jpg or /api/franchise) while keeping OAuth redirects
+        # (Sec-Fetch-Mode: navigate) and non-browser clients working.
+        fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        fetch_mode = (self.headers.get("Sec-Fetch-Mode") or "").strip().lower()
+        if fetch_site in ("cross-site", "same-site") and fetch_mode != "navigate":
+            self.send_error(403)
             return False
         if host in (f"127.0.0.1:{config.PORT}", f"localhost:{config.PORT}"):
             return True
@@ -387,7 +404,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def send_file(self, path, ctype, cache=False):
+    def send_file(self, path, ctype, cache=False, corp=False):
         """A file as it is. `cache`: the browser keeps it for a day, and it
         carries its date and size, so after that day an unchanged one is a
         bodiless 304 (fonts and episode pictures were fetched whole again
@@ -404,6 +421,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(304)
                 self.send_header("ETag", tag)
                 self.send_header("Cache-Control", "max-age=86400")
+                if corp:
+                    self.send_header("Cross-Origin-Resource-Policy", "same-origin")
                 self.end_headers()
                 return
         try:
@@ -411,7 +430,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             self.send_error(404)
             return
-        self.send_file_body(body, ctype, cache, tag)
+        self.send_file_body(body, ctype, cache, tag, corp=corp)
 
     def send_web(self, name, ctype):
         try:
@@ -441,6 +460,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("ETag", tag)
             self.send_header("Cache-Control", cache)
             self.send_header("Vary", "Cookie")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.end_headers()
             return
         try:
@@ -454,6 +474,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("ETag", tag)
         self.send_header("Cache-Control", cache)
         self.send_header("Vary", "Cookie")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.end_headers()
         self.wfile.write(body)
 
@@ -479,12 +500,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             # A see-through one stays AniList's: the phone needn't ask again today.
             self.send_header("Cache-Control", "max-age=86400" if alpics.kept(rel) else "no-store")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.end_headers()
             return
         self.send_response(200)
         self.send_header("Content-Type", "image/jpeg")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "max-age=31536000, immutable")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.end_headers()
         self.wfile.write(body)
 
@@ -518,6 +541,8 @@ class Handler(BaseHTTPRequestHandler):
             left = end - start + 1
             try:
                 while left > 0:
+                    if not remote.conn_ok(self.connection):
+                        break
                     chunk = f.read(min(256 * 1024, left))
                     if not chunk:
                         break
@@ -560,6 +585,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             try:
                 while True:
+                    if not remote.conn_ok(self.connection):
+                        break
                     chunk = got.read(256 * 1024)
                     if not chunk:
                         break
@@ -593,12 +620,14 @@ class Handler(BaseHTTPRequestHandler):
         if fresh:
             self.wfile.write(body)
 
-    def send_file_body(self, body, ctype, cache=False, etag=None, nosniff=False):
+    def send_file_body(self, body, ctype, cache=False, etag=None, nosniff=False, corp=False):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         if nosniff:
             self.send_header("X-Content-Type-Options", "nosniff")
+        if corp:
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         if etag:
             self.send_header("ETag", etag)
         if cache:
@@ -689,7 +718,7 @@ class Handler(BaseHTTPRequestHandler):
             # TODO 14: the sync chip's list of queued changes (additive).
             self.send_json({"items": sync.outbox_items()})
         elif route == "/api/auth/status":
-            self.send_json(anilist.auth_status())
+            self.send_json(anilist.auth_status(consume_discarded=True))
         elif route == "/api/settings":
             # TODO 15: the settings surface's read side (Decision 5) —
             # toggles + running config + detected tools, never the token.
@@ -927,7 +956,7 @@ class Handler(BaseHTTPRequestHandler):
                 segs = []
             self.send_json({"segments": segs})
         elif route.startswith("/epimg/"):
-            self.send_file(config.EPIMGS / file_name(route), "image/jpeg", cache=True)
+            self.send_file(config.EPIMGS / file_name(route), "image/jpeg", cache=True, corp=True)
         elif route == "/api/remote":
             self.send_json(remote.payload())
         elif route == "/api/sync/facts":
@@ -1368,12 +1397,19 @@ class Handler(BaseHTTPRequestHandler):
                     r = peersync.pc_download(mid, eps, vpn_ok=vpn_ok)
                     self.send_json(r, 400 if r.get("error") else 200)
                 elif op == "download_cancel":
-                    # Additive (TODO 250): cancel a download on the paired PC.
-                    jid = body.get("id")
-                    if not (isinstance(jid, int) and not isinstance(jid, bool)):
-                        self._bad("'id' must be an integer")
-                        return
-                    r = peersync.pc_download_cancel(jid)
+                    # Additive (TODO 250/249): cancel one or many downloads on the paired PC.
+                    if "ids" in body:
+                        jids = body.get("ids")
+                        if not isinstance(jids, list) or not jids or not all(isinstance(x, int) and not isinstance(x, bool) for x in jids):
+                            self._bad("'ids' must be a non-empty list of integers")
+                            return
+                        r = peersync.pc_download_cancel_many(jids)
+                    else:
+                        jid = body.get("id")
+                        if not (isinstance(jid, int) and not isinstance(jid, bool)):
+                            self._bad("'id' must be an integer")
+                            return
+                        r = peersync.pc_download_cancel(jid)
                     self.send_json(r, 400 if r.get("error") else 200)
                 elif op == "download_clear":
                     # Additive (TODO 250): clear finished downloads on the paired PC.
@@ -1484,6 +1520,16 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"ok": True})
                 except Exception as e:
                     self.send_json({"error": str(e)}, 400)
+        elif route == "/api/delete-files":
+            ids = body.get("episode_ids")
+            dry = body.get("dry_run", False)
+            if not isinstance(ids, list) or not ids or not all(isinstance(x, str) and x for x in ids):
+                self._bad("'episode_ids' must be a non-empty list of episode id strings")
+            elif not isinstance(dry, bool):
+                self._bad("'dry_run' must be a boolean")
+            else:
+                res = library.delete_episode_files(ids, dry_run=dry)
+                self.send_json(res, 200 if res.get("ok") else 400)
         elif route == "/api/adopt-root":
             res = settings.adopt_root()
             self.send_json(res, 200 if res.get("ok") else 400)
@@ -1673,7 +1719,22 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": "Only in the Android app."}, 400)
             else:
                 ok = android.fetch_anicli(force=True)
-                self.send_json({"ok": ok, "problem": android.problem()})
+                if ok:
+                    android.dl_check(force=True)
+                self.send_json({"ok": ok, "problem": android.problem(), "dl_ready": android.dl_status()})
+        elif route == "/api/termux-dl-check":
+            # Additive (TODO 249): live check of yt-dlp, ffmpeg and Termux storage access.
+            if not system.ANDROID:
+                self.send_json({"error": "Only in the Android app."}, 400)
+            else:
+                android.dl_check(force=True)
+                self.send_json(android.dl_status())
+        elif route == "/api/termux-dl-install":
+            # Additive (TODO 249): install python-yt-dlp + ffmpeg in Termux on the user's click.
+            if not system.ANDROID:
+                self.send_json({"error": "Only in the Android app."}, 400)
+            else:
+                self.send_json(android.dl_install_start())
         elif route == "/api/title-search":
             # The search box's instant half (Decision 68): the local title
             # list only, no AniList. ready=false until the list is here.
@@ -1917,21 +1978,22 @@ class Handler(BaseHTTPRequestHandler):
             account = anilist.account_id()
             try:
                 if patch or fav is not None:
-                    result = anilist.anilist_entry_save(body["media_id"], patch) \
-                        if patch else anilist.anilist_entry_state(body["media_id"])
-                    if patch and result and not result.get("error"):
-                        # The newest word on these fields: older queued
-                        # rows must not send theirs over it later.
-                        saved = (result.get("entry") or {}).get("progress")
-                        sync.outbox_trim_saved(body["media_id"], patch, account, saved)
-                    if fav is not None and not result.get("error"):
-                        fav_result = anilist.anilist_favourite_set(body["media_id"], fav)
-                        if fav_result and fav_result.get("error"):
-                            self.send_json({"error": fav_result["error"]})
-                            return
-                        if fav_result:
-                            result = fav_result
-                            sync.outbox_trim_saved(body["media_id"], {"favourite"}, account)
+                    with sync.media_save_lock(body["media_id"]):
+                        result = anilist.anilist_entry_save(body["media_id"], patch) \
+                            if patch else anilist.anilist_entry_state(body["media_id"])
+                        if patch and result and not result.get("error"):
+                            # The newest word on these fields: older queued
+                            # rows must not send theirs over it later.
+                            saved = (result.get("entry") or {}).get("progress")
+                            sync.outbox_trim_saved(body["media_id"], patch, account, saved)
+                        if fav is not None and not result.get("error"):
+                            fav_result = anilist.anilist_favourite_set(body["media_id"], fav)
+                            if fav_result and fav_result.get("error"):
+                                self.send_json({"error": fav_result["error"]})
+                                return
+                            if fav_result:
+                                result = fav_result
+                                sync.outbox_trim_saved(body["media_id"], {"favourite"}, account)
                     if result and not result.get("error"):
                         cpatch2 = {}
                         ent = result.get("entry") or {}
@@ -1939,6 +2001,10 @@ class Handler(BaseHTTPRequestHandler):
                             cpatch2["status"] = ent["status"]
                         if ent.get("score") is not None:
                             cpatch2["score"] = ent["score"]
+                            if result.get("score_format"):
+                                prefs2 = dict((library.curation_get(ref) or {}).get("prefs") or {})
+                                prefs2["score_format"] = result["score_format"]
+                                cpatch2["prefs"] = prefs2
                         if ent.get("repeat") is not None:
                             cpatch2["rewatches"] = ent["repeat"]
                         if ent.get("started_at"):
@@ -2066,7 +2132,13 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     self.send_json(downloader.download_enqueue(body["media_id"], eps))
             elif route == "/api/download/cancel":
-                if self._fields(body, ints=("id",)):
+                if "ids" in body:
+                    jids = body.get("ids")
+                    if not isinstance(jids, list) or not jids or not all(isinstance(x, int) and not isinstance(x, bool) for x in jids):
+                        self._bad("'ids' must be a non-empty list of integers")
+                    else:
+                        self.send_json(downloader.download_cancel_many(jids))
+                elif self._fields(body, ints=("id",)):
                     self.send_json(downloader.download_cancel(body["id"]))
             elif route == "/api/download/clear":
                 self.send_json(downloader.download_clear())
@@ -2114,6 +2186,7 @@ class RemoteHandler(Handler):
     def check_local(self):
         route = urlparse(self.path).path
         self.remote_device = remote.device_of(self.headers.get("Cookie"))
+        remote.bind_conn(self.connection, self.remote_device)
         if remote.allowed(route, self.remote_device):
             return True
         if self.remote_device is None and self.command == "GET" and not route.startswith("/api/"):

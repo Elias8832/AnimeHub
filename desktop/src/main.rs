@@ -42,6 +42,8 @@ use std::os::fd::AsRawFd;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
+use std::path::Path;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 
 #[cfg(unix)]
@@ -336,20 +338,98 @@ pub fn open_window() {
     thread::spawn(move || child.wait());
 }
 
+/// The browser for the app window, as a full path: the first of
+/// CHROMIUM_FAMILY on PATH that is not a snap, else the first snap (N1-1:
+/// Ubuntu's chromium / chromium-browser is the snap, and a deb Chrome or
+/// Brave beside it is the safer pick).
 #[cfg(unix)]
 fn chromium_exe() -> Option<String> {
     let path = std::env::var("PATH").unwrap_or_default();
-    // An empty PATH entry is not a folder to look in, and only an
-    // executable file counts (a folder or a plain file named "chromium" doesn't).
-    CHROMIUM_FAMILY
-        .iter()
-        .find(|name| {
-            path.split(':').filter(|dir| !dir.is_empty()).any(|dir| {
-                fs::metadata(PathBuf::from(dir).join(name))
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            })
-        })
-        .map(|s| s.to_string())
+    let found = CHROMIUM_FAMILY.iter().flat_map(|name| executables_on_path(name, &path));
+    pick_browser(found, |p| snap_name(p).is_some()).map(|p| p.display().to_string())
+}
+
+/// Every executable file called `name` in PATH's folders, in PATH order. An
+/// empty PATH entry is not a folder to look in, and only an executable file
+/// counts (a folder or a plain file named "chromium" doesn't).
+#[cfg(unix)]
+fn executables_on_path(name: &str, path: &str) -> Vec<PathBuf> {
+    path.split(':')
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| PathBuf::from(dir).join(name))
+        .filter(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+        .collect()
+}
+
+/// The first browser that is not a snap, else the first one.
+#[cfg(unix)]
+fn pick_browser(found: impl IntoIterator<Item = PathBuf>, is_snap: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    let found: Vec<PathBuf> = found.into_iter().collect();
+    found.iter().find(|p| !is_snap(p)).or(found.first()).cloned()
+}
+
+/// The snap a browser runs from, if it is one: `/snap/bin/<name>` (a
+/// symlink to /usr/bin/snap, so canonicalizing alone loses it), a symlink
+/// chain through it, a path under `/snap/<name>/`, or a small script that
+/// starts `/snap/bin/<name>` — Ubuntu's chromium-browser deb is just that.
+#[cfg(unix)]
+fn snap_name(exe: &Path) -> Option<String> {
+    let mut p = exe.to_path_buf();
+    for _ in 0..16 {
+        if let Some(name) = snap_of(&p) {
+            return Some(name);
+        }
+        let Ok(target) = fs::read_link(&p) else { break };
+        p = p.parent().unwrap_or(Path::new("/")).join(target);
+    }
+    if let Some(name) = fs::canonicalize(exe).ok().and_then(|c| snap_of(&c)) {
+        return Some(name);
+    }
+    use std::io::Read;
+    let mut head = Vec::new();
+    let _ = fs::File::open(&p).and_then(|f| f.take(16 * 1024).read_to_end(&mut head));
+    if !head.starts_with(b"#!") {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&head);
+    let at = text.find("/snap/bin/")?;
+    let name: String = text[at..].chars().take_while(|c| !c.is_whitespace() && !"\"';&|)".contains(*c)).collect();
+    snap_of(Path::new(&name))
+}
+
+/// `/snap/bin/<app>` or `/snap/<name>/…` → the snap's name. An app alias
+/// such as `/snap/bin/chromium.chromedriver` belongs to snap `chromium`.
+#[cfg(unix)]
+fn snap_of(path: &Path) -> Option<String> {
+    let mut parts = path.strip_prefix("/snap").ok()?.components();
+    let first = parts.next()?.as_os_str().to_str()?;
+    let name = if first == "bin" { parts.next()?.as_os_str().to_str()? } else { first };
+    let name = name.split('.').next()?;
+    let valid = !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    valid.then(|| name.to_string())
+}
+
+/// A snap browser's profile: snap confinement keeps it out of hidden
+/// folders in $HOME such as ~/.local/share, but ~/snap/<name>/common is
+/// always its own to write. None without an absolute HOME.
+#[cfg(unix)]
+fn snap_profile(snap: &str, home: Option<std::ffi::OsString>, port: u16) -> Option<PathBuf> {
+    let home = PathBuf::from(home?);
+    home.is_absolute().then(|| {
+        home.join("snap").join(snap).join("common").join("anime-hub-wrapper").join(per_port("chrome-profile", "", port))
+    })
+}
+
+/// The --user-data-dir for this browser: wrapper_profile, except for a
+/// snap browser (snap_profile). hub.log and the window lock stay beside
+/// wrapper_profile either way.
+fn window_profile(exe: &str, port: u16) -> PathBuf {
+    #[cfg(unix)]
+    if let Some(p) = snap_name(Path::new(exe)).and_then(|s| snap_profile(&s, std::env::var_os("HOME"), port)) {
+        return p;
+    }
+    let _ = exe;
+    wrapper_profile(port)
 }
 
 /// A program on PATH (Windows: by its full name, e.g. "msedge.exe").
@@ -645,7 +725,7 @@ fn ozone_platform() -> &'static str {
 fn app_window_cmd(exe: &str, port: u16) -> Command {
     let mut cmd = Command::new(exe);
     cmd.arg(format!("--app=http://127.0.0.1:{port}/?shell=1"))
-        .arg(format!("--user-data-dir={}", wrapper_profile(port).display()))
+        .arg(format!("--user-data-dir={}", window_profile(exe, port).display()))
         .arg("--window-size=1440,900")
         .arg("--new-window")
         .arg("--no-first-run")
@@ -854,5 +934,104 @@ fn main() {
         let mut win = app_window(&exe, port, &leash);
         trace(port, &format!("window asked for (pid {})", win.id()));
         wait_for_window(&mut win, port, || windows::owner_alive(port));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    /// A fresh folder of this test's own under the system temp dir.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("anime-hub-test-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_exe(path: &Path, body: &str) {
+        fs::write(path, body).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn snap_paths_name_their_snap() {
+        assert_eq!(snap_of(Path::new("/snap/bin/chromium")).as_deref(), Some("chromium"));
+        assert_eq!(snap_of(Path::new("/snap/bin/chromium.chromedriver")).as_deref(), Some("chromium"));
+        assert_eq!(snap_of(Path::new("/snap/brave/512/opt/brave.com/brave/brave")).as_deref(), Some("brave"));
+        assert_eq!(snap_of(Path::new("/usr/bin/chromium")), None);
+        assert_eq!(snap_of(Path::new("/snapshots/bin/chromium")), None);
+        assert_eq!(snap_of(Path::new("/snap")), None);
+    }
+
+    #[test]
+    fn a_symlink_or_a_launcher_script_into_snap_is_a_snap() {
+        let dir = scratch("snapdetect");
+        // /snap/bin/<app> links to /usr/bin/snap: the link itself says it.
+        let link = dir.join("chromium");
+        symlink("/snap/bin/chromium", &link).unwrap();
+        assert_eq!(snap_name(&link).as_deref(), Some("chromium"));
+        // Ubuntu's chromium-browser deb: a shell script that execs the snap.
+        let script = dir.join("chromium-browser");
+        write_exe(&script, "#!/bin/sh\nif ! [ -x /snap/bin/chromium ]; then exit 1; fi\nexec /snap/bin/chromium \"$@\"\n");
+        assert_eq!(snap_name(&script).as_deref(), Some("chromium"));
+        // A native browser (a script with no /snap/bin in it, or a binary) is not.
+        let native = dir.join("google-chrome");
+        write_exe(&native, "#!/bin/sh\nexec /opt/google/chrome/chrome \"$@\"\n");
+        assert_eq!(snap_name(&native), None);
+        let binary = dir.join("brave");
+        write_exe(&binary, "\x7fELF /snap/bin/brave");
+        assert_eq!(snap_name(&binary), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_native_browser_wins_over_an_earlier_snap() {
+        let snap = |p: &Path| p.starts_with("/snap");
+        let found = vec![PathBuf::from("/snap/bin/chromium"), PathBuf::from("/usr/bin/google-chrome-stable")];
+        assert_eq!(pick_browser(found, snap), Some(PathBuf::from("/usr/bin/google-chrome-stable")));
+        // Order still counts among native ones, and a snap is used when it is all there is.
+        let found = vec![PathBuf::from("/usr/bin/chromium"), PathBuf::from("/usr/bin/brave")];
+        assert_eq!(pick_browser(found, snap), Some(PathBuf::from("/usr/bin/chromium")));
+        let found = vec![PathBuf::from("/snap/bin/chromium"), PathBuf::from("/snap/bin/brave")];
+        assert_eq!(pick_browser(found, snap), Some(PathBuf::from("/snap/bin/chromium")));
+        assert_eq!(pick_browser(Vec::new(), snap), None);
+    }
+
+    #[test]
+    fn path_search_finds_every_executable_in_order() {
+        let dir = scratch("pathsearch");
+        let (a, b, c) = (dir.join("a"), dir.join("b"), dir.join("c"));
+        for d in [&a, &b, &c] {
+            fs::create_dir_all(d).unwrap();
+        }
+        write_exe(&a.join("chromium"), "#!/bin/sh\n");
+        fs::write(b.join("chromium"), "not executable").unwrap();
+        write_exe(&c.join("chromium"), "#!/bin/sh\n");
+        let path = format!("{}::{}:{}", a.display(), b.display(), c.display());
+        assert_eq!(executables_on_path("chromium", &path), vec![a.join("chromium"), c.join("chromium")]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_snap_profile_lives_in_the_snaps_common_folder() {
+        let home = Some(std::ffi::OsString::from("/home/u"));
+        assert_eq!(
+            snap_profile("chromium", home.clone(), 8787),
+            Some(PathBuf::from("/home/u/snap/chromium/common/anime-hub-wrapper/chrome-profile"))
+        );
+        assert_eq!(
+            snap_profile("brave", home, 8790),
+            Some(PathBuf::from("/home/u/snap/brave/common/anime-hub-wrapper/chrome-profile-8790"))
+        );
+        assert_eq!(snap_profile("chromium", None, 8787), None);
+        assert_eq!(snap_profile("chromium", Some("".into()), 8787), None);
+        assert_eq!(snap_profile("chromium", Some("relative".into()), 8787), None);
+    }
+
+    #[test]
+    fn a_native_browser_keeps_the_old_profile() {
+        assert_eq!(window_profile("/usr/bin/true", 8787), wrapper_profile(8787));
     }
 }

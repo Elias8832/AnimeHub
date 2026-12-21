@@ -671,15 +671,38 @@ class PlayOnTheOtherSide(unittest.TestCase):
         self.assertIn("const here = awayDevice() && (!S.settings?.android || S.pcPaired) ? ", APP)
         self.assertIn('if (S.settings?.android) return pcPlay(id, fromStart, mode, rewatch);', APP)  # "On the PC" goes through the app's hub, Sub/Dub too
 
-    def test_the_android_app_downloads_to_the_pc_when_paired(self):
-        # TODO 250: paired Android app queues downloads on the PC with its own VPN check;
-        # unpaired still reports phone downloads aren't in the app yet (future-proofed via dlWhere).
-        self.assertIn('const dlWhere = () => (S.settings?.android ? (S.pcPaired ? "pc" : "phone") : "local");', APP)
+    def test_the_android_app_downloads_to_the_phone_or_paired_pc(self):
+        # TODO 249/250 (Decision 115): Android downloads to this phone by default
+        # (even when paired); Settings → Online episodes → Downloads can switch to The PC,
+        # and each episode's ⋯ menu offers the other destination too.
+        self.assertIn('const dlWhere = () => (S.settings?.android ? (S.pcPaired && lsGet("dlWhere", null) === "pc" ? "pc" : "phone") : "local");', APP)
         self.assertIn('if (w === "pc") return pcDownload(mid, eps);', APP)
         self.assertIn('api("/api/peer", { op: "download", media_id: mid, episodes: eps, ...ans })', APP)
         self.assertIn('openModal({ t: "vpn", go: () => pcDownload(mid, eps, { ...ans, vpn_ok: true }), skp: false, pc: r.vpn || {} })', APP)
         self.assertIn('pcDl ? "Download on PC" : "Download"', APP)
-        self.assertIn('Downloads to this phone aren\'t in the Android app yet.', APP)
+        self.assertIn('if (dlAlt) end.push(cmRow("dlep", dlId || onlineId, "download", pcDl ? "Download to this phone" : "Download on PC"', APP)
+        # Live phone downloads surfaces: bare ring icon (#dlchip, Option A), bottom sheet (DlDlg),
+        # actionable setup sheet (DlSetupDlg), Settings embedded queue (#dlset-box), and toasts.
+        self.assertIn('id="dlchip" data-a="dlsheet"', (support.ROOT / "web" / "index.html").read_text(encoding="utf-8"))
+        self.assertIn("function paintDlChip(", APP)
+        self.assertIn('class="dlring"', APP)
+        self.assertIn("#dlchip:not([hidden]){position:relative;display:inline-grid;place-items:center;width:44px;height:44px;", CSS)
+        self.assertIn("function DlDlg()", APP)
+        self.assertIn("function DlSetupDlg()", APP)
+        self.assertIn("function DelEpDlg()", APP)
+        self.assertIn('api("/api/delete-files", { episode_ids: m.ids })', APP)
+        self.assertIn('cmRow("delep", verId || id, "trash"', APP)
+        self.assertIn('data-a="seldel"', APP)
+        self.assertIn('cmRow("delsea", String(e.id), "trash"', APP)
+        self.assertIn('if (r?.dl_setup) return openDlSetup(', APP)
+        self.assertIn('<div id="dlset-box" class="dlset-box">${dlEmbeddedHTML()}</div>', APP)
+        self.assertIn('const TERMUX_DL_TOOLS = "pkg install -y python-yt-dlp ffmpeg";', APP)
+        self.assertIn('const TERMUX_DL_STORAGE = "termux-setup-storage";', APP)
+        self.assertNotIn("pkg install -y yt-dlp", APP)
+        self.assertNotIn("Downloads to this phone aren't in the Android app yet.", APP)
+        self.assertNotIn("Phone downloads aren't in the app yet", APP)
+        self.assertIn("dlTell(S.dl, dls);", APP)
+        self.assertIn('failJob ? "download failed"', APP)
 
     def test_one_floating_player_at_a_time(self):
         # TODO 263 (Elias: "two pills", round 4: Play strip look): with the remote's
@@ -911,6 +934,30 @@ class AndroidPlayerFullscreen(unittest.TestCase):
         self.assertIn("--sat:max(env(safe-area-inset-top,0px),var(--pp-sat,0px))", CSS)
         self.assertIn("--sal:max(env(safe-area-inset-left,0px),var(--pp-sal,0px))", CSS)
         self.assertIn("#pp .pp-top{position:absolute;z-index:2;left:0;right:0;top:0;display:flex;align-items:center;gap:6px;padding:max(10px,var(--sat))", CSS)
+
+    def test_downloads_sheet_scroll_and_gpu_guards(self):
+        # Scrolling up inside .dqs must scroll the list instead of dismissing the sheet,
+        # and touch screens skip the 28 px Gaussian blur on the sheet header.
+        self.assertIn('scroller: (el, t) => t?.closest?.(".dqs, .rcbody")', APP)
+        self.assertIn("const el = t.closest(L.sel), sc = L.scroller(el, t);", APP)
+        self.assertIn("sheet: true", APP)
+        self.assertIn(".dq .dqh::before{filter:none;inset:0;opacity:.22}", CSS)
+        self.assertIn(".dq.dqsheet .dqs{max-height:min(52vh,420px);contain:layout style paint;overflow-anchor:none}", CSS)
+        self.assertIn("body.dlchip-on #work{right:112px;max-width:calc(100vw - 188px)}", CSS)
+        # Background page never scrolls through an open sheet; .dqs clips horizontally; queued rows stay fixed height
+        self.assertIn("html.modal-open,body.modal-open{overflow:hidden}", CSS)
+        self.assertIn('document.documentElement.classList.toggle("modal-open", !!m);', APP)
+        self.assertIn(".overlay[data-t=dl] .dialog{touch-action:none}", CSS)
+        self.assertIn("overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain", CSS)
+        self.assertIn(".dq .dqr.queued{height:44px}", CSS)
+        # Android sets settings.phone = True too, so file deletion must allow android (only block phone remote)
+        self.assertIn('if (local && (!S.settings?.phone || S.settings?.android)) end.push(cmRow("delep"', APP)
+        self.assertIn('(!S.settings?.phone || S.settings?.android) && localN ? cmRow("delsea"', APP)
+        self.assertIn("const loc = (!S.settings?.phone || S.settings?.android) ? eps.filter", APP)
+        # Delete sheet carries art hero, exact dry_run size, and crimson .btn.danger styling
+        self.assertIn('dry_run: true', APP)
+        self.assertIn('.overlay[data-t=delep] .dlh.art::after', CSS)
+        self.assertIn(':is(.dl2,.match,.entry) .actions .btn.danger', CSS)
 
 
 if __name__ == "__main__":

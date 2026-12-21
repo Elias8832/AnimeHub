@@ -8,7 +8,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from . import anicli, database, library, metadata, settings, streaming, system, util
+from . import android, anicli, database, library, metadata, settings, streaming, system, util
 from .config import config
 
 
@@ -21,9 +21,64 @@ _dl_state = {"seq": 0, "worker": None}
 CANCEL_GRACE = 5.0
 
 
+def _folder_owned_by_other(dest, media_id, scan):
+    """True when `dest` already belongs to another show (matched/pinned to a
+    different media_id, or already holding video files while entry_files found
+    nothing for `media_id`). Prevents remakes and case-colliding Windows names
+    from writing into an existing show's folder."""
+    rel = library.rel_of(dest)
+    if not rel:
+        return False
+    norm = os.path.normcase(rel)
+    overrides = metadata.load_overrides()
+    for key, ov in overrides.items():
+        if isinstance(ov, dict) and os.path.normcase(str(key)) == norm:
+            aid = ov.get("anilistId")
+            if aid is not None:
+                return int(aid) != int(media_id)
+    for s in scan or ():
+        if os.path.normcase(s.get("path") or "") != norm:
+            continue
+        with database.db() as c:
+            row = c.execute("SELECT anilist_id FROM shows_meta WHERE show_id=?", (s["id"],)).fetchone()
+            pins = [r[0] for r in c.execute(
+                "SELECT media_id FROM season_releases WHERE show_id=? AND source='manual' AND media_id IS NOT NULL",
+                (s["id"],))]
+        if row and row[0] is not None:
+            if int(row[0]) == int(media_id) or int(media_id) in pins:
+                return False
+            return True
+        if pins:
+            return int(media_id) not in pins
+        return True  # scanned folder already holds videos not belonging to this release
+    if dest.is_dir():
+        try:
+            for p in dest.rglob("*"):
+                if p.is_file() and p.suffix.lower() in library.VIDEO_EXTS:
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def _release_year(link):
+    meta = link.get("meta") or {}
+    y = meta.get("year") or (meta.get("startDate") or {}).get("year")
+    if y:
+        return y
+    hit = database.cache_get_ts(f"release:v1:{link['media_id']}")
+    if hit and isinstance(hit[0], dict):
+        m = hit[0].get("media") or {}
+        y = (m.get("startDate") or {}).get("year")
+        if y:
+            return y
+    return None
+
+
 def stream_download_dir(link, scan):
     """Where a release's downloads go: the folder season its files are in
-    (entry_files), else a folder named after the release."""
+    (entry_files), else a folder named after the release (disambiguated when
+    that folder already belongs to another show, e.g. a remake)."""
     if config.LIBRARY is None:
         raise anicli.AniCliError("Choose a library folder in Settings first — downloads are saved there.")
     home = streaming.entry_files(scan, link["media_id"])[1]
@@ -36,7 +91,15 @@ def stream_download_dir(link, scan):
     # Plain quotes, as people type folder names (AniList titles use ’ “ ”).
     name = name.translate(str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'}))
     name = " ".join(system.folder_name(name).split()).lstrip(".") or f"anilist-{link['media_id']}"
-    return config.LIBRARY / name
+    dest = config.LIBRARY / name
+    if not _folder_owned_by_other(dest, link["media_id"], scan):
+        return dest
+    year = _release_year(link)
+    if year:
+        by_year = config.LIBRARY / f"{name} ({year})"
+        if not _folder_owned_by_other(by_year, link["media_id"], scan):
+            return by_year
+    return config.LIBRARY / f"{name} [anilist-{link['media_id']}]"
 
 
 def downloads_payload():
@@ -44,9 +107,28 @@ def downloads_payload():
         return [{k: v for k, v in j.items() if k not in ("proc", "cancel")} for j in _downloads]
 
 
+# The Android app saves into the library folder on the phone's storage
+# (TODO 249), which needs Android's "All files access" and a chosen folder.
+NO_FILES = ("Downloads are saved into your library folder, so Anime Hub needs Android's file access. "
+            "Allow it in Settings → Library.")
+NO_LIBRARY = "Choose a library folder in Settings first — downloads are saved there."
+
+
 def download_enqueue(media_id, tokens):
     if system.ANDROID:
-        return {"error": "Downloads aren't in the Android app yet."}
+        if not android.files_ok():
+            return {"error": NO_FILES, "dl_setup": "files"}
+        if config.LIBRARY is None or not config.LIBRARY.is_dir():
+            return {"error": NO_LIBRARY if config.LIBRARY is None
+                    else f"The library folder {config.LIBRARY} is not accessible right now.",
+                    "dl_setup": "library"}
+        st = android.dl_check(dest=config.LIBRARY)
+        if st.get("problem"):
+            return {"error": st["problem"], "dl_setup": "termux"}
+        if st.get("checked") and not (st.get("ytdlp") or st.get("ffmpeg")):
+            return {"error": android.NO_DL_TOOLS, "dl_setup": "tools"}
+        if st.get("checked") and not st.get("storage"):
+            return {"error": android.NO_STORAGE, "dl_setup": "storage"}
     try:
         link = streaming.stream_autolink(media_id)
     except anicli.AniCliError as e:
@@ -91,6 +173,25 @@ def download_cancel(job_id):
             if job.get("proc"):
                 _dl_stop(job, job["proc"])
     return {"ok": True}
+
+
+def download_cancel_many(job_ids):
+    """Cancel several queued/running downloads in one atomic pass (TODO 249)."""
+    want = set(job_ids)
+    cancelled = 0
+    with _dl_cv:
+        for job in _downloads:
+            if job["id"] not in want:
+                continue
+            if job["status"] == "queued":
+                job["status"] = "cancelled"
+                cancelled += 1
+            elif job["status"] == "running":
+                job["cancel"] = True
+                if job.get("proc"):
+                    _dl_stop(job, job["proc"])
+                cancelled += 1
+    return {"ok": True, "cancelled": cancelled}
 
 
 def _dl_stop(job, proc):
@@ -141,7 +242,14 @@ def _dl_video(n, token):
 
 def _dl_has_file(dest, token):
     try:
-        return any(_dl_video(n, token) for n in os.listdir(dest))
+        for n in os.listdir(dest):
+            if _dl_video(n, token):
+                try:
+                    if (dest / n).stat().st_size > 0:
+                        return True
+                except OSError:
+                    pass
+        return False
     except OSError:
         return False
 
@@ -230,6 +338,54 @@ def _dl_run(job):
         _dl_note(None)
 
 
+def _fmt_ffmpeg_size(val, unit):
+    u = unit.lower()
+    if u.startswith("k"):
+        mb = val / 1024.0
+        return f"{mb:.1f} MB" if mb < 10 else f"{round(mb)} MB"
+    if u.startswith("m"):
+        return f"{round(val)} MB"
+    if u.startswith("g"):
+        return f"{val:.1f} GB"
+    return f"{round(val)} B"
+
+
+def _fmt_ffmpeg_time(h, m, s):
+    hi, mi, si = int(h), int(m), int(s)
+    return f"{hi}:{mi:02d}:{si:02d}" if hi else f"{mi:02d}:{si:02d}"
+
+
+def friendly_download_error(msg, code="this episode"):
+    """Download failures in the app's words: never say "Couldn't play" for a
+    download, and keep real storage/permission/tool reasons visible."""
+    raw = (msg or "").strip()
+    m = raw.lower()
+    if "update ani-cli" in m or "termux" in m:
+        return raw
+    if "not released" in m:
+        return f"{code} isn't out yet."
+    reach = streaming.reach_error(raw)
+    if reach:
+        return reach
+    if "no sources found" in m or "no valid sources" in m:
+        return f"{code} can't be downloaded right now — try again in a bit."
+    if "invalid anime selection" in m or m == streaming.STREAM_UNAVAILABLE.lower():
+        return streaming.STREAM_UNAVAILABLE
+    if "not found" in m and "ani-cli" in m:
+        return "Downloading needs ani-cli — install it and make sure it is on PATH."
+    if "neither yt-dlp nor ffmpeg" in m or ("command not found" in m and ("yt-dlp" in m or "ffmpeg" in m)):
+        return android.NO_DL_TOOLS if system.ANDROID else "Downloads need yt-dlp or ffmpeg installed."
+    if "no space left" in m:
+        return f"Not enough storage space to save {code}."
+    if "permission denied" in m or "operation not permitted" in m or "read-only file system" in m:
+        return android.NO_STORAGE if system.ANDROID else f"Couldn't write {code} into the library folder (permission denied)."
+    if raw:
+        clean = re.sub(r"^(?:ERROR:\s*)+", "", raw, flags=re.I).strip()
+        if clean and len(clean) <= 160 and not clean.lower().startswith(("tput:", "checking dependencies", "miruro links")):
+            return f"Couldn't download {code}: {clean}"
+    return f"Couldn't download {code}."
+
+
 def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None, fallbacks=None):
     # ani-cli hands ANI_CLI_PLAYER_FLAGS to yt-dlp/ffmpeg when downloading;
     # the user's (mpv) flags would break them. ANI_CLI_TMP_DIR keeps yt-dlp's
@@ -240,7 +396,8 @@ def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None,
     env = anicli.anicli_env(link, ANI_CLI_DOWNLOAD_DIR=dest_sh, ANI_CLI_TMP_DIR=dest_sh,
                             ANI_CLI_PLAYER_FLAGS="", ANI_CLI_MODE=mode, **extra)
     try:
-        proc = anicli.anicli_spawn(["-d", "-e", job["token"], link["query"]], env, subprocess.PIPE, subprocess.STDOUT)
+        proc = anicli.anicli_spawn(["-d", "-e", job["token"], link["query"]], env, subprocess.PIPE, subprocess.STDOUT,
+                                   download_dest=dest)
     except Exception:
         _dl_cleanup(dest, job["token"], had_file, created)  # the folder made for it goes too
         raise
@@ -262,13 +419,24 @@ def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None,
                     size, eta = anicli.DL_SIZE_RE.search(line), anicli.DL_ETA_RE.search(line)
                     with _dl_cv:
                         job["percent"] = float(m.group(1))
+                        job.pop("indeterminate", None)
                         # additive: "412 MB", "02:03" for the downloads list
                         if size:
                             job["size"] = "%d %sB" % (round(float(size.group(1))), size.group(2))
                         if eta:
                             job["eta"] = eta.group(1)
-                elif line.strip():
-                    tail = (tail + [line])[-40:]
+                else:
+                    fs = anicli.FFMPEG_SIZE_RE.search(line)
+                    ft = anicli.FFMPEG_TIME_RE.search(line)
+                    if fs or ft:
+                        with _dl_cv:
+                            job["indeterminate"] = True
+                            if fs:
+                                job["size"] = _fmt_ffmpeg_size(float(fs.group(1)), fs.group(2))
+                            if ft:
+                                job["time"] = _fmt_ffmpeg_time(ft.group(1), ft.group(2), ft.group(3))
+                    elif line.strip():
+                        tail = (tail + [line])[-40:]
         rc = proc.wait()
     finally:
         proc.stdout.close()
@@ -281,6 +449,7 @@ def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None,
         if mode == "dub" and not had_file:
             _dl_mark_dub(dest, job["token"])
         with _dl_cv:
+            job.pop("indeterminate", None)
             job.update(status="done", percent=100)
         _dl_adopt(job["media_id"], dest)
         return
@@ -321,7 +490,7 @@ def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None,
             job["status"] = "cancelled"
         else:
             util.log("download %s E%s failed: %s" % (job["media_id"], job["token"], msg or rc))
-            job.update(status="failed", error=streaming.friendly_stream_error(msg, f"E{job['token']}"))
+            job.update(status="failed", error=friendly_download_error(msg, f"E{job['token']}"))
 
 
 def _dl_adopt(media_id, dest):
@@ -349,6 +518,7 @@ def _dl_adopt(media_id, dest):
 
 
 RUNNING_KEY = "download_running"
+RECOVER_AGAIN = 10.0  # seconds a Termux job gets to see its stop file (it checks every 0.5 s, then 5 s grace)
 CLOSED = "Anime Hub closed before this finished. Download it again."
 
 
@@ -371,7 +541,18 @@ def recover():
     if not isinstance(was, dict) or not was.get("dest") or not was.get("token"):
         return
     _dl_note(None)
-    _dl_cleanup(Path(was["dest"]), str(was["token"]), bool(was.get("had_file")), bool(was.get("created")))
+    dest, token = Path(was["dest"]), str(was["token"])
+    had_file, created = bool(was.get("had_file")), bool(was.get("created"))
+    # Android: the Termux job may outlive the app. Its stop file ends it, and
+    # once it had the time to, its last pieces go too.
+    if system.ANDROID and android.dl_stop_leftovers(dest):
+        def again():
+            android.dl_clear_stops(dest)
+            _dl_cleanup(dest, token, had_file, created)
+        timer = threading.Timer(RECOVER_AGAIN, again)
+        timer.daemon = True
+        timer.start()
+    _dl_cleanup(dest, token, had_file, created)
     util.log("download %s E%s was cut off by the last close" % (was.get("media_id"), was["token"]))
     with _dl_cv:
         _dl_state["seq"] += 1

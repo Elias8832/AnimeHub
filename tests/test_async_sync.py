@@ -78,11 +78,24 @@ class AutoCatchUpTests(unittest.TestCase):
              mock.patch.object(library, "merge_db", lambda sc: None):
             return sync.auto_catch_up(_remote(entries))
 
+    def test_first_run_only_seeds_baseline_and_marks_nothing(self):
+        """D1-delta-1: first catch-up run for an account seeds the high-water
+        baseline without marking pre-existing/declined remote progress."""
+        scan = [_show(watched=(1,))]
+        self.assertEqual(self._run_catch_up(scan, [_entry(progress_n=5)]), 0)
+        self.assertEqual(self._watched_ids(), set())
+        # Same progress still marks nothing; future advance (5 -> 6) marks only 6.
+        self.assertEqual(self._run_catch_up(scan, [_entry(progress_n=5)]), 0)
+        self.assertEqual(self._run_catch_up(scan, [_entry(progress_n=6)]), 1)
+        self.assertEqual(self._watched_ids(), {"s1-ep6"})
+
     def test_marks_ahead_episodes_and_clears_position_without_outbox(self):
         with database.db() as c:
             c.execute("INSERT INTO episodes(id, watched, position, duration) VALUES('s1-ep1', 1, 0, 1400)")
             c.execute("INSERT INTO episodes(id, watched, position, duration) VALUES('s1-ep2', 0, 420, 1400)")
         scan = [_show(watched=(1,))]
+        # Seed baseline at 1, then advance remotely to 4.
+        self.assertEqual(self._run_catch_up(scan, [_entry(progress_n=1)]), 0)
         n = self._run_catch_up(scan, [_entry(progress_n=4)])
         self.assertEqual(n, 3)
         self.assertEqual(self._watched_ids(), {"s1-ep1", "s1-ep2", "s1-ep3", "s1-ep4"})
@@ -94,6 +107,7 @@ class AutoCatchUpTests(unittest.TestCase):
 
     def test_respects_intentional_local_unwatch_and_future_advances(self):
         scan = [_show(watched=(1,))]
+        self.assertEqual(self._run_catch_up(scan, [_entry(progress_n=1)]), 0)
         self.assertEqual(self._run_catch_up(scan, [_entry(progress_n=5)]), 4)
         # User intentionally un-watches EP 4 locally while AniList still says 5.
         with database.db() as c:
@@ -124,8 +138,9 @@ class AutoCatchUpTests(unittest.TestCase):
         self.assertEqual(self._watched_ids(), {"s1-ep6"})
 
     def test_toggle_off_skips_and_re_enabling_catches_up(self):
-        settings.set_automation("auto_catch_up", False)
         scan = [_show(watched=(1,))]
+        self.assertEqual(self._run_catch_up(scan, [_entry(progress_n=1)]), 0)  # seed baseline
+        settings.set_automation("auto_catch_up", False)
         self.assertEqual(self._run_catch_up(scan, [_entry(progress_n=4)]), 0)
         self.assertEqual(self._watched_ids(), set())
         settings.set_automation("auto_catch_up", True)
@@ -146,6 +161,8 @@ class AutoCatchUpTests(unittest.TestCase):
         self.assertEqual(progress.rewatch_get("aid:11061")["done"], [1, 2, 3, 4])
 
     def test_max_age_controls_cache_freshness(self):
+        # Seed baseline at 2 so the refresh to 5 represents a new watch.
+        self.assertEqual(self._run_catch_up([_show(watched=(1, 2))], [_entry(progress_n=2)]), 0)
         # Write a cache stamped 90 seconds ago.
         payload = {**_remote([_entry(progress_n=2)]), "_ts": time.time() - 90, "_account_id": 42}
         config.ANILIST_CACHE.write_text(json.dumps(payload), encoding="utf-8")
@@ -161,6 +178,126 @@ class AutoCatchUpTests(unittest.TestCase):
             got2 = anilist.anilist_user_data(max_age=30)
         self.assertEqual(got2["entries"][0]["progress"], 5)
         self.assertEqual(self._watched_ids(), {"s1-ep3", "s1-ep4", "s1-ep5"})
+
+    def test_lists_read_before_an_account_switch_catch_nothing_up(self):
+        """D1-delta-5: another login while the read ran; its lists belong
+        to the old account, not the one catch-up keys its marks under."""
+        tok = {"access_token": "tok", "expires_at": None, "user_id": 42, "user_name": "Elias"}
+
+        def read():
+            tok["user_id"] = 99  # reconnected as someone else meanwhile
+            return _remote([_entry(progress_n=5)])
+        with mock.patch.object(anilist, "load_token", lambda: tok), \
+             mock.patch.object(anilist, "_anilist_lists", side_effect=read), \
+             mock.patch.object(library, "scan_library", return_value=[_show(watched=(1, 2))]), \
+             mock.patch.object(library, "merge_db", lambda sc: None):
+            anilist.anilist_user_data(force=True)
+        self.assertEqual(self._watched_ids(), set())
+
+    def test_anilist_lists_never_catch_up_under_mal(self):
+        """D1-delta-5: AniList's lists, handed over after "Lists from" went
+        to MyAnimeList, aren't MAL's progress."""
+        with mock.patch.object(anilist, "service", return_value="mal"), \
+             mock.patch.object(anilist, "account_id", return_value="mal:7"):
+            self.assertEqual(self._run_catch_up([_show(watched=(1, 2))], [_entry(progress_n=5)]), 0)
+        self.assertEqual(self._watched_ids(), set())
+
+    def test_own_push_advances_catch_up_mark_so_local_unwatch_stays(self):
+        """S2-sync-1: a confirmed save from this device advances catch_up_seen,
+        so unwatching right after isn't re-ticked as 'watched elsewhere'."""
+        self._run_catch_up([_show(watched=range(1, 10))], [_entry(progress_n=9)])
+        # This device pushes progress 12 (confirmed save -> list_cache_apply).
+        anilist.list_cache_apply(11061, {"entry": {"status": "CURRENT", "progress": 12}})
+        # User notices the mis-click and keeps only 1-9 watched locally.
+        with database.db() as c:
+            c.executemany("INSERT INTO episodes(id,watched) VALUES(?,1) ON CONFLICT(id) DO UPDATE SET watched=1",
+                          [(f"s1-ep{i}",) for i in range(1, 10)])
+        n = self._run_catch_up([_show(watched=range(1, 10))], [_entry(progress_n=12)])
+        self.assertEqual(n, 0)
+        self.assertEqual(self._watched_ids(), {f"s1-ep{i}" for i in range(1, 10)})
+
+    def test_rewatch_finished_elsewhere_closes_local_run(self):
+        """S2-sync-4: REPEATING -> COMPLETED on AniList ends the active local rewatch run."""
+        allw = range(1, 13)
+        self._run_catch_up([_show(watched=allw)], [_entry(status="COMPLETED", progress_n=12)])
+        progress.rewatch_start("aid:11061")
+        self._run_catch_up([_show(watched=allw)], [_entry(status="REPEATING", progress_n=3)])
+        self.assertIsNotNone(progress.rewatch_get("aid:11061"))
+        self._run_catch_up([_show(watched=allw)], [_entry(status="COMPLETED", progress_n=12)])
+        self.assertIsNone(progress.rewatch_get("aid:11061"))
+
+    def test_auto_track_verifies_against_fresh_list_so_stale_cache_cannot_lower(self):
+        """S2-sync-5: _track queues a verify row and flush re-reads a cache >60 s old."""
+        stale = {**_remote([_entry(progress_n=5)]), "_ts": time.time() - 720, "_account_id": 42}
+        config.ANILIST_CACHE.write_text(json.dumps(stale), encoding="utf-8")
+        with mock.patch.object(settings, "automation_enabled", return_value=True):
+            progress._track(_show(watched=range(1, 7)), only={"s1-ep6"})
+        with database.db() as c:
+            rows = [json.loads(p) for (p,) in c.execute("SELECT payload FROM outbox")]
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0].get("verify"))
+        # Another device already raised AniList to 8; flush refreshes and drops 6.
+        fresh = _remote([_entry(progress_n=8)])
+        saves = []
+        with mock.patch.object(anilist, "anilist_user_data", return_value=fresh) as fetch, \
+             mock.patch.object(anilist, "anilist_entry_save", side_effect=lambda *a: saves.append(a)):
+            sync.outbox_flush()
+        fetch.assert_called_once()
+        self.assertEqual(saves, [])
+        self.assertEqual(sync.outbox_count(), 0)
+
+    def test_public_only_fallback_does_not_overwrite_cache_or_auto_add(self):
+        """S2-sync-3: a 401-refused token falling back to public read keeps the
+        authenticated cache intact and never auto-adds 'unlisted' private shows."""
+        good = {**_remote([_entry(mid=999, status="COMPLETED", progress_n=12)]),
+                "_ts": time.time() - 10, "_account_id": 42}
+        config.ANILIST_CACHE.write_text(json.dumps(good), encoding="utf-8")
+        pub_resp = {"data": {"User": {"name": "Elias", "statistics": {"anime": {
+            "episodesWatched": 0, "minutesWatched": 0, "meanScore": 0, "count": 0}},
+            "mediaListOptions": {"scoreFormat": "POINT_10"}, "favourites": {"anime": {"nodes": []}}},
+            "MediaListCollection": {"lists": []}}}
+        def req(payload, token=None):
+            if token:
+                raise urllib.error.HTTPError("https://graphql.anilist.co", 401, "Unauthorized", {}, None)
+            return pub_resp
+        with mock.patch.object(anilist, "anilist_request", side_effect=req):
+            out = anilist.anilist_user_data(force=True)
+        self.assertTrue(out.get("public_only"))
+        # Authenticated cache on disk was not replaced by the empty public read.
+        self.assertEqual([e["id"] for e in anilist.anilist_cache_read()["entries"]], [999])
+        # Even if only a public_only cache exists, _track never auto-adds private entries.
+        with mock.patch.object(anilist, "anilist_cache_read", return_value=out), \
+             mock.patch.object(settings, "automation_enabled", return_value=True):
+            self.assertIsNone(progress._track(_show(aid=999, watched=(1,)), only={"s1-ep1"}))
+        self.assertEqual(sync.outbox_count(), 0)
+
+    def test_direct_save_lock_serializes_in_flight_flush(self):
+        """S2-sync-2: a direct editor save waits for / beats an in-flight outbox row
+        for the same media instead of letting the older queued row land last."""
+        sync.outbox_enqueue(11061, patch={"progress": 10}, account=42, wake=False)
+        order, entered, release = [], threading.Event(), threading.Event()
+        def slow_save(mid, patch):
+            order.append(("start", patch["progress"]))
+            if patch["progress"] == 10:
+                entered.set()
+                release.wait(2)
+            order.append(("end", patch["progress"]))
+            return {"entry": {"status": "CURRENT", "progress": patch["progress"]}}
+        with mock.patch.object(anilist, "anilist_entry_save", side_effect=slow_save):
+            t = threading.Thread(target=sync.outbox_flush)
+            t.start()
+            self.assertTrue(entered.wait(2))
+            def direct():
+                with sync.media_save_lock(11061):
+                    anilist.anilist_entry_save(11061, {"progress": 5})
+                    sync.outbox_trim_saved(11061, {"progress"}, 42, 5)
+            t2 = threading.Thread(target=direct)
+            t2.start()
+            time.sleep(0.05)
+            release.set()
+            t.join(2)
+            t2.join(2)
+        self.assertEqual(order, [("start", 10), ("end", 10), ("start", 5), ("end", 5)])
 
 
 class RefreshRouteTests(unittest.TestCase):
@@ -205,6 +342,10 @@ class RefreshRouteTests(unittest.TestCase):
             return e.code, json.loads(e.read())
 
     def test_force_refresh_fetches_and_reports_caught_up(self):
+        # Seed baseline at 1 so advancing to 4 catches up episodes 2..4.
+        with mock.patch.object(library, "scan_library", return_value=[_show(watched=(1,))]), \
+             mock.patch.object(library, "merge_db", lambda sc: None):
+            sync.auto_catch_up(_remote([_entry(progress_n=1)]))
         fresh = _remote([_entry(progress_n=4)])
         with mock.patch.object(anilist, "_anilist_lists", return_value=fresh), \
              mock.patch.object(library, "scan_library", return_value=[_show(watched=(1,))]), \
@@ -297,7 +438,8 @@ class AndroidBgSyncTests(unittest.TestCase):
         self.assertIn(".SyncJobService", manifest)
         self.assertIn("android.permission.BIND_JOB_SERVICE", manifest)
         job_java = (support.ROOT / "android/app/src/main/java/io/github/elias8832/animehub/SyncJobService.java").read_text(encoding="utf-8")
-        self.assertIn("NETWORK_TYPE_UNMETERED", job_java)
+        self.assertIn("NETWORK_TYPE_ANY", job_java)
+        self.assertIn("unmeteredHome()", job_java)
         self.assertIn("NetCheck.ctx = app;", job_java)
         self.assertIn('callAttr("sync_once"', job_java)
         self.assertIn("jobFinished(params, false);", job_java)

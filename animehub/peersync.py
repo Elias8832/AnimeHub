@@ -196,13 +196,34 @@ def playlist_facts():
     return {"lists": out, "gone": gone}
 
 
-def apply_playlists(lists, gone):
+def apply_playlists(lists, gone, newer_only=False):
     """Write lists ({uid: list}) as they are, keeping this device's own
-    "sid:" items at their end, and delete the gone ones ({uid: when})."""
+    "sid:" items at their end, and delete the gone ones ({uid: when}).
+    newer_only: leave a list changed here after the merge read it (an edit
+    made during the sync) for the next sync, so the older copy can't win."""
     if not lists and not gone:
         return
+
+    def newer_here(c, uid, ts):
+        if not newer_only:
+            return False
+        row = c.execute("SELECT changed FROM playlists WHERE uid=?", (uid,)).fetchone()
+        if row is not None and (row[0] or "") > ts:
+            return True
+        return False
+
+    def deleted_here(c, uid, ts):
+        if not newer_only:
+            return False
+        # Deleted locally while this sync was in flight: don't resurrect it
+        # with an older copy (same >= rule as merge_playlists, TODO 276).
+        row = c.execute("SELECT ts FROM sync_gone WHERE kind='playlist' AND key=?", (uid,)).fetchone()
+        return row is not None and (row[0] or "") >= ts
+
     with database.db() as c:
         for uid, ts in gone.items():
+            if newer_here(c, uid, ts):
+                continue
             c.execute("INSERT INTO sync_gone(kind, key, ts) VALUES('playlist', ?, ?) "
                       "ON CONFLICT(kind, key) DO UPDATE SET ts=MAX(ts, excluded.ts)", (uid, ts))
             row = c.execute("SELECT id FROM playlists WHERE uid=?", (uid,)).fetchone()
@@ -210,6 +231,8 @@ def apply_playlists(lists, gone):
                 c.execute("DELETE FROM playlist_items WHERE playlist_id=?", (row[0],))
                 c.execute("DELETE FROM playlists WHERE id=?", (row[0],))
         for uid, pl in lists.items():
+            if newer_here(c, uid, pl["changed"]) or deleted_here(c, uid, pl["changed"]):
+                continue
             c.execute("DELETE FROM sync_gone WHERE kind='playlist' AND key=?", (uid,))
             row = c.execute("SELECT id FROM playlists WHERE uid=?", (uid,)).fetchone()
             if row:
@@ -245,13 +268,15 @@ def curation_facts():
     return {r[0]: {"updated_at": r[1] or "", **dict(zip(CUR_FIELDS, r[2:]))} for r in rows}
 
 
-def apply_curation(rows):
+def apply_curation(rows, newer_only=False):
+    """newer_only: an entry edited here after the merge read it stays."""
     if not rows:
         return
     cols = ("ref", "updated_at") + CUR_FIELDS
+    guard = " WHERE COALESCE(curation.updated_at, '') <= excluded.updated_at" if newer_only else ""
     with database.db() as c:
-        c.executemany("INSERT INTO curation(%s) VALUES(%s) ON CONFLICT(ref) DO UPDATE SET %s" % (
-            ",".join(cols), ",".join("?" * len(cols)), ", ".join(f"{k}=excluded.{k}" for k in cols[1:])),
+        c.executemany("INSERT INTO curation(%s) VALUES(%s) ON CONFLICT(ref) DO UPDATE SET %s%s" % (
+            ",".join(cols), ",".join("?" * len(cols)), ", ".join(f"{k}=excluded.{k}" for k in cols[1:]), guard),
             [(ref, r["updated_at"], *(r.get(k) for k in CUR_FIELDS)) for ref, r in rows.items()])
     changed()
 
@@ -306,14 +331,16 @@ def merge_rewatches(mine, theirs):
     return for_me, for_them
 
 
-def apply_rewatches(rows):
+def apply_rewatches(rows, newer_only=False):
+    """newer_only: a run changed here after the merge read it stays."""
     if not rows:
         return
+    guard = " WHERE COALESCE(rewatches.updated_at, '') <= excluded.updated_at" if newer_only else ""
     with database.db() as c:
         c.executemany(
             """INSERT INTO rewatches(ref, started_at, done, updated_at) VALUES(?,?,?,?)
                ON CONFLICT(ref) DO UPDATE SET started_at=excluded.started_at,
-               done=excluded.done, updated_at=excluded.updated_at""",
+               done=excluded.done, updated_at=excluded.updated_at""" + guard,
             [(ref, r.get("started_at"), json.dumps(r.get("done") or []), r["updated_at"])
              for ref, r in rows.items()],
         )
@@ -515,11 +542,14 @@ def check_hidden(v):
 def apply_payload(body):
     """POST /api/sync/apply: the app's merge result for this device."""
     done = apply_episodes(body.get("episodes") or {})
-    apply_playlists(body.get("playlists") or {}, body.get("gone") or {})
-    apply_curation(body.get("curation") or {})
+    # newer_only (additive): the app merged by "the newer wins", so an edit
+    # made here since it read the facts stays. An older app doesn't send it.
+    newer = body.get("newer_only") is True
+    apply_playlists(body.get("playlists") or {}, body.get("gone") or {}, newer)
+    apply_curation(body.get("curation") or {}, newer)
     drop_curation(body.get("drop_curation") or [])
     apply_hidden(body.get("home_hidden"))
-    apply_rewatches(body.get("rewatches") or {})
+    apply_rewatches(body.get("rewatches") or {}, newer)
     drop_rewatches(body.get("drop_rewatches") or [])
     return {"ok": True, "applied": done}
 
@@ -564,18 +594,29 @@ def merge_episodes(mine, theirs, base, theirs_every_slot=True):
     return out
 
 
-def merge_playlists(mine, theirs):
+def merge_playlists(mine, theirs, first=False):
     """(lists for me, gone for me, lists for them, gone for them). A list
-    made on both before the first sync under the same name is one list."""
-    mine_l, theirs_l = dict(mine["lists"]), theirs["lists"]
-    renames = {}
+    made on both before the first sync under the same name is one list
+    (only on the `first` sync, Decision 91: later, two same-name lists are
+    two lists), holding the shows of both."""
+    mine_l, theirs_l = dict(mine["lists"]), dict(theirs["lists"])
+    renames, joined = {}, {}
+    def deleted(uid, pl, gone):  # deleted on that side after its last change
+        return uid in gone and gone[uid] >= pl["changed"]
+
     for uid, pl in list(mine_l.items()):
-        if uid in theirs_l:
+        if not first or uid in theirs_l or deleted(uid, pl, theirs["gone"]):
             continue
-        twin = next((u for u, p in theirs_l.items() if p["name"] == pl["name"] and u not in mine_l), None)
+        twin = next((u for u, p in theirs_l.items() if p["name"] == pl["name"] and u not in mine_l
+                     and not deleted(u, p, mine["gone"])), None)
         if twin:
             renames[uid] = twin
-            mine_l[twin] = mine_l.pop(uid)
+            m, t = mine_l.pop(uid), theirs_l[twin]
+            new, old = (t, m) if t["changed"] > m["changed"] else (m, t)
+            refs = {it["ref"] for it in new["items"]}
+            both = dict(new, items=list(new["items"]) + [it for it in old["items"] if it["ref"] not in refs])
+            mine_l[twin] = both
+            joined[twin] = both  # the newer one's looks and order, then the older one's other shows
     gone = dict(theirs["gone"])
     for uid, ts in mine["gone"].items():
         gone[uid] = max(ts, gone.get(uid, ""))
@@ -589,10 +630,13 @@ def merge_playlists(mine, theirs):
             continue  # deleted after its last change: gone everywhere
         gone_me.pop(uid, None)  # an older delete never takes the list off either side (TODO 276)
         gone_them.pop(uid, None)
-        if m and t and m["changed"] == t["changed"] and uid not in renames.values():
+        if uid in joined:  # both sides get the joined list, under the same stamp
+            for_me[uid] = for_them[uid] = joined[uid]
+            continue
+        if m and t and m["changed"] == t["changed"]:
             continue  # unchanged since the last sync (pictures may differ: each keeps its own)
         win = t if not m or (t and t["changed"] > m["changed"]) else m
-        if win is not m or uid in renames.values():
+        if win is not m:
             for_me[uid] = win
         if win is not t:
             for_them[uid] = win
@@ -1245,17 +1289,21 @@ def sync_once(background=False):
                 result = merge_episodes(mine, theirs["episodes"], base, every)
                 to_me = episode_writes(mine, True, base, result)
                 to_them = episode_writes(theirs["episodes"], every, base, result)
-                lists_me, gone_me, lists_them, gone_them, renames = merge_playlists(my_lists, theirs["playlists"])
+                lists_me, gone_me, lists_them, gone_them, renames = merge_playlists(
+                    my_lists, theirs["playlists"], first=base is None)
                 cur_me, cur_them = merge_curation(curation_facts(), theirs["curation"])
                 hid_me, hid_them = merge_hidden(my_hidden, theirs_hid) if theirs_hid is not None else ({}, {})
             if not take_pc and hid_me:
+                # Whatever its kind, a newer local mark (one since_pairing left
+                # out, say) stays: an older removal can't re-hide a show put
+                # back here later. An Undo still wins a tie.
                 for mid in list(hid_me.get("hidden", {})):
                     cur = _home_state(raw_my_hidden, mid)
-                    if cur and cur[1] == 0 and cur[0] >= hid_me["hidden"][mid]:
+                    if cur and cur[0] >= hid_me["hidden"][mid]:
                         hid_me["hidden"].pop(mid)
                 for mid in list(hid_me.get("shown", {})):
                     cur = _home_state(raw_my_hidden, mid)
-                    if cur and cur[1] == 1 and cur[0] >= hid_me["shown"][mid]:
+                    if cur and (cur[0] > hid_me["shown"][mid] or cur[1] == 1 and cur[0] == hid_me["shown"][mid]):
                         hid_me["shown"].pop(mid)
             if theirs_hid is None or not (hid_them.get("hidden") or hid_them.get("shown")):
                 hid_them = {}  # an older PC has no "Remove from Home"
@@ -1308,6 +1356,11 @@ def sync_once(background=False):
                 sent["rewatches"] = rw_them
             if drop_rw_them:
                 sent["drop_rewatches"] = drop_rw_them
+            # Only a plain merge decided by the stamps; "Use the …'s" and a
+            # baseline's "changed since" picks are written as they are.
+            newer_only = not (take_pc or take_phone or baseline)
+            if newer_only and any(sent.values()):
+                sent["newer_only"] = True
             if _current_gen() != gen:
                 return {"pulled": 0, "pushed": 0}
             got = _call(p["address"], "/api/sync/apply", p["token"], sent)[0] if any(sent.values()) else {"applied": []}
@@ -1319,8 +1372,8 @@ def sync_once(background=False):
                     with database.db() as c:
                         c.executemany("UPDATE playlists SET uid=? WHERE uid=?", [(new, old) for old, new in renames.items()])
                 here = set(apply_episodes(to_me, slots))
-                apply_playlists(lists_me, gone_me)
-                apply_curation(cur_me)
+                apply_playlists(lists_me, gone_me, newer_only)
+                apply_curation(cur_me, newer_only)
                 if n_hid_me:
                     apply_hidden(hid_me)
                 if take_pc and n_hid_me and theirs_hid is not None:
@@ -1342,7 +1395,7 @@ def sync_once(background=False):
                             for sid in [f"aid:{mid}"] + owners.get(mid, []):
                                 c.execute("DELETE FROM sync_gone WHERE kind='continue' AND key=?", (sid,))
                                 c.execute("UPDATE continue_hidden SET at=? WHERE show_id=?", (at, sid))
-                apply_rewatches(rw_me)
+                apply_rewatches(rw_me, newer_only)
                 if take_phone and gone_them:
                     with database.db() as c:
                         c.executemany("INSERT INTO sync_gone(kind, key, ts) VALUES('playlist', ?, ?) "
@@ -1613,6 +1666,31 @@ def pc_download_cancel(job_id):
     except SyncError as e:
         return {"error": str(e)}
     return got if isinstance(got, dict) else {"error": "The PC answered something odd."}
+
+
+def pc_download_cancel_many(job_ids):
+    """POST /api/peer {op: "download_cancel", ids}: cancel several downloads
+    on the paired PC in one call, falling back per-id for older PCs."""
+    p = peer()
+    if not p:
+        return {"error": "Not paired with a PC."}
+    _pc_stale()
+    try:
+        got, _ = _call(p["address"], "/api/download/cancel", p["token"], {"ids": list(job_ids)}, timeout=8)
+        if isinstance(got, dict) and got.get("ok"):
+            return got
+    except SyncError as e:
+        if "400" not in str(e):
+            return {"error": str(e)}
+    cancelled = 0
+    for jid in job_ids:
+        try:
+            got, _ = _call(p["address"], "/api/download/cancel", p["token"], {"id": jid}, timeout=8)
+            if isinstance(got, dict) and got.get("ok"):
+                cancelled += 1
+        except SyncError as e:
+            return {"error": str(e)}
+    return {"ok": True, "cancelled": cancelled}
 
 
 def pc_download_clear():

@@ -8,6 +8,7 @@ the next start."""
 
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -212,6 +213,24 @@ class Names(Downloads):
             time.sleep(0.2)
         self.assertEqual(sent, [None])
 
+    def test_cancel_many_cancels_queued_and_running_atomically(self):
+        proc, sent = mock.Mock(), []
+        j1 = {"id": 81, "status": "running", "proc": proc}
+        j2 = {"id": 82, "status": "queued"}
+        j3 = {"id": 83, "status": "queued"}
+        j4 = {"id": 84, "status": "done"}
+        with downloader._dl_cv:
+            downloader._downloads.extend([j1, j2, j3, j4])
+        with mock.patch.object(downloader, "CANCEL_GRACE", 5), \
+                mock.patch.object(anicli, "stop_process_group", lambda p, sig=None: sent.append(p)):
+            r = downloader.download_cancel_many([81, 82, 83, 84])
+            with downloader._dl_cv:
+                j1.pop("proc", None)
+        self.assertEqual(r, {"ok": True, "cancelled": 3})
+        self.assertTrue(j1.get("cancel"))
+        self.assertEqual((j2["status"], j3["status"], j4["status"]), ("cancelled", "cancelled", "done"))
+        self.assertEqual(sent, [proc])
+
 
 class CutOff(Downloads):
     PIECES = ("Test Show Episode 2.mp4.part", "Test Show Episode 2.mp4.part-Frag7", "Test Show Episode 2.mp4.part-Frag8.part",
@@ -259,6 +278,102 @@ class CutOff(Downloads):
             settings.set_setting(downloader.RUNNING_KEY, value)
             downloader.recover()
         self.assertEqual(downloader.downloads_payload(), [])
+
+    def test_remake_does_not_download_into_another_shows_same_named_folder(self):
+        """S6-3: a same-titled remake (e.g. Berserk 2016 vs 1997) gets its own folder."""
+        old = self.folder("Berserk", "Berserk Episode 1.mp4")
+        scan = library.scan_library()
+        with mock.patch.object(streaming, "entry_files",
+                               lambda sc, mid: ({1: {}}, old) if mid == 33 else ({}, None)):
+            link_2016 = {"media_id": 21560, "meta": {"title": "Berserk", "year": 2016},
+                         "title": "Berserk", "query": "berserk"}
+            dest = downloader.stream_download_dir(link_2016, scan)
+            self.assertNotEqual(dest, old)
+            self.assertEqual(dest.name, "Berserk (2016)")
+            # Without a year, falls back to [anilist-<id>].
+            link_noyear = {"media_id": 21560, "meta": {"title": "Berserk"},
+                           "title": "Berserk", "query": "berserk"}
+            dest2 = downloader.stream_download_dir(link_noyear, scan)
+            self.assertEqual(dest2.name, "Berserk [anilist-21560]")
+
+
+class DeleteEpisodeFiles(unittest.TestCase):
+    """Deleting downloaded / local episode files frees space cleanly while
+    keeping watched progress, removing empty folders, and blocking remotes."""
+
+    def setUp(self):
+        base = Path(tempfile.mkdtemp(dir=support.TMP))
+        self.lib = base / "library"
+        self.lib.mkdir()
+        self.addCleanup(apply_config, dict(CONFIG))
+        self.addCleanup(shutil.rmtree, base, True)
+        apply_config(dict(CONFIG, library_root=self.lib, data_dir=base / "data"))
+        for d in (config.DATA, config.CACHE, config.POSTERS, config.EPIMGS):
+            d.mkdir(parents=True, exist_ok=True)
+        database.init_db()
+
+    def _add(self, show, name, data=b"x" * 1024):
+        d = self.lib / show
+        d.mkdir(parents=True, exist_ok=True)
+        p = d / name
+        p.write_bytes(data)
+        return p
+
+    def test_delete_single_episode_removes_video_vtt_and_empty_folder(self):
+        from animehub import progress
+        vid = self._add("Test Show", "Test Show Episode 1.mp4", b"v" * 2048)
+        vtt = self._add("Test Show", "Test Show Episode 1.vtt", b"WEBVTT\n")
+        scan = library.scan_library()
+        ep = scan[0]["seasons"][0]["episodes"][0]
+        progress.set_watched(ep["id"], True)
+        preview = library.delete_episode_files([ep["id"]], dry_run=True)
+        self.assertEqual(preview, {"ok": True, "dry_run": True, "episodes": 1, "files": 1, "subs": 1,
+                                   "bytes": 2048 + len(b"WEBVTT\n")})
+        self.assertTrue(vid.exists() and vtt.exists())  # dry_run touches nothing on disk
+        res = library.delete_episode_files([ep["id"]])
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["deleted"], 1)
+        self.assertEqual(res["files"], 1)
+        self.assertEqual(res["freed_bytes"], 2048 + len(b"WEBVTT\n"))
+        self.assertFalse(vid.exists())
+        self.assertFalse(vtt.exists())
+        self.assertFalse((self.lib / "Test Show").exists())  # empty show folder pruned
+        self.assertTrue(self.lib.exists())  # library root stays
+        self.assertEqual(library.scan_library(), [])  # scan cache invalidated
+        # Watched progress stays in DB
+        with database.db() as c:
+            row = c.execute("SELECT watched FROM episodes WHERE id=?", (ep["id"],)).fetchone()
+        self.assertEqual(row[0], 1)
+
+    def test_delete_keeps_other_episodes_and_folder(self):
+        v1 = self._add("Show A", "Show A Episode 1.mp4", b"a" * 500)
+        v2 = self._add("Show A", "Show A Episode 2.mp4", b"b" * 700)
+        eps = library.scan_library()[0]["seasons"][0]["episodes"]
+        e1 = next(e for e in eps if e["number"] == 1)
+        res = library.delete_episode_files([e1["id"]])
+        self.assertTrue(res["ok"])
+        self.assertFalse(v1.exists())
+        self.assertTrue(v2.exists())
+        self.assertEqual(len(library.scan_library()[0]["seasons"][0]["episodes"]), 1)
+
+    def test_delete_refuses_symlinks_and_unknown_ids_and_remote_blocks_it(self):
+        from animehub import remote
+        self.assertIn("/api/delete-files", remote.BLOCKED)
+        self.assertIn("error", library.delete_episode_files(["nonexistent-id"]))
+        outside = Path(tempfile.mkdtemp(prefix="animehub-out-"))
+        self.addCleanup(shutil.rmtree, outside, True)
+        secret = outside / "keep.mp4"
+        secret.write_bytes(b"important")
+        if not system.WINDOWS:
+            d = self.lib / "Linked Show"
+            d.mkdir()
+            link = d / "Linked Show Episode 1.mp4"
+            link.symlink_to(secret)
+            eps = library.scan_library()[0]["seasons"][0]["episodes"]
+            res = library.delete_episode_files([eps[0]["id"]])
+            self.assertIn("error", res)
+            self.assertTrue(secret.exists())
+            self.assertTrue(link.is_symlink())
 
 
 if __name__ == "__main__":

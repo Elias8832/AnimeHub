@@ -648,6 +648,9 @@ const aniMode = () => S.data?.spine?.mode === "anilist";
 /* The account's service (Decision 75): AniList or MyAnimeList, one at a time.
    AniList stays the catalog either way: show info, search, airing. */
 const acct = () => S.ani?.service === "mal" ? "MyAnimeList" : "AniList";
+/* A paired Wi-Fi phone: the hub refuses the PC's own settings from it (TODO 305: mpv, updates,
+   background, VPN guards), so Settings leaves those out there, as the Android app does. */
+const wifiPhone = (s = S.settings) => !!s?.phone && !s?.android;
 const here = (cap) => (S.settings?.android ? (cap ? "This phone" : "this phone") : cap ? "The PC" : "the PC"); // where the library lives: the Android app's own phone, else the PC — never "this PC", which calls whatever screen you hold a PC (Elias, TODO 320)
 const isMal = () => S.ani?.service === "mal";
 const localMode = () => S.data?.spine?.mode === "local";
@@ -981,7 +984,7 @@ function Home() {
     const out = newEps(up?.s.id, Date.now()), outIds = new Set(out.flatMap((x) => [x.e.local_show_id, x.e.stream_show_id].filter(Boolean).map(keyOfId)));
     const tiles = [...out.map(newCard), ...L.filter((x) => !outIds.has(showKey(x.s))).map((x, k) => contCard(x, out.length + k))];
     if (tiles.length) body += `<section class="hsec"><div class="sh"><h2>Continue watching</h2><span class="fill"></span>${arrows}</div><div class="strip hstrip">${tiles.join("")}</div></section>`;
-    if (aniMode() && d.spine.entries.some(airWatched) && typeof loadSched === "function" && (!S.sched || (S.sched.at && Date.now() - S.sched.at > 30 * 60e3))) loadSched(); // air times of what's already out (finales too, TODO 323)
+    if (aniMode() && d.spine.entries.some(airWatched) && typeof loadSched === "function" && schedDue()) loadSched(); // air times of what's already out (finales too, TODO 323)
     body += weekHTML(airing);
   }
   const recs = recsFor();
@@ -1096,7 +1099,7 @@ const brKey = (sp) => JSON.stringify(sp);
 S.brc = {}; // spec key → { items, page, has_next, busy, err, person?, studio? }
 function brLoad(more) {
   const sp = brSpec(), key = brKey(sp), c = (S.brc[key] ||= { items: [], page: 0, has_next: true, busy: false, err: null });
-  if (c.busy || (!more && (c.page || c.err)) || (more && !c.has_next)) return c; // a failure waits for Try again
+  if (c.busy || (!more && (c.page || c.err)) || (more && (!c.has_next || c.err))) return c; // a failure waits for Try again (or its countdown)
   c.busy = true; c.err = null;
   api(brQS(sp, c.page + 1)).then((r) => {
     if (r.error) throw r;
@@ -1110,10 +1113,13 @@ function brLoad(more) {
 }
 function brLoadOver() {
   const o = S.brOver;
-  if (o?.busy || (o?.err && !o.data) || (o?.data && Date.now() - o.at < 10 * 60e3)) return;
+  /* A failed refresh keeps the old overview and waits like a fresh one: the hub's wait, else the usual 10 min
+     (asking again at once looped: every answer repaints, and the repaint asks). */
+  const wait = o?.data && Date.now() < (o.err ? o.due || o.failed + 10 * 60e3 : o.at + 10 * 60e3);
+  if (o?.busy || (o?.err && !o.data) || wait) return;
   S.brOver = { ...(o || {}), busy: true, err: null };
   api("/api/catalog").then((r) => { if (r.error) throw r; S.brOver = { data: r, at: Date.now() }; })
-    .catch((e) => { S.brOver = { ...(S.brOver || {}), busy: false }; brFail(S.brOver, e); })
+    .catch((e) => { S.brOver = { ...(S.brOver || {}), busy: false, failed: Date.now() }; brFail(S.brOver, e); })
     .finally(() => { if (S.brOver) S.brOver.busy = false; if (S.view === "browse") brPaint(); });
 }
 /* A list AniList couldn't give heals itself (Decision 77): when the hub names a wait (AniList's Retry-After or the
@@ -1375,7 +1381,12 @@ function brWatch() {
   brIO?.disconnect(); brIO = null;
   const m = $("#brmain .brmore");
   if (!m || !("IntersectionObserver" in window)) return;
-  brIO = new IntersectionObserver(([en]) => { if (en.isIntersecting) { brLoad(true); brPaint(); } }, { rootMargin: "600px 0px" });
+  /* Paint only when a page was really asked for: each paint makes a new observer, whose first call would paint again. */
+  brIO = new IntersectionObserver(([en]) => {
+    if (!en.isIntersecting) return;
+    const was = !!S.brc[brKey(brSpec())]?.busy;
+    if (brLoad(true).busy && !was) brPaint();
+  }, { rootMargin: "600px 0px" });
   brIO.observe(m);
 }
 function brGo(list, push = true, sort = "") {
@@ -3024,11 +3035,13 @@ function paintSel() {
   const fe = S.view === "fr" ? frEntry() : null, pcDl = dlWhere() === "pc";
   const ok = !!(fe && (pcDl ? (fe.aired > 0 || fe.slots.some((x) => x.online)) : (S.data.stream_ready && fe.online.available)));
   const dl = ok ? eps.filter((x) => pcDl ? !dlJob(x.online?.id || `stream:${fe.id}:${x.number}`) : (x.online && !x.local && !dlJob(x.online.id))) : [];
+  const loc = (!S.settings?.phone || S.settings?.android) ? eps.filter((x) => (S.view === "fr" ? !!x.local : true)) : [];
   if (!bar) { bar = document.createElement("div"); bar.id = "selbar"; bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", "Selected episodes"); document.body.append(bar); }
   bar.innerHTML = `<b>${n} selected</b><button class="link-btn" data-a="selall">Select season</button><span class="fill"></span><i class="selbr"></i>
     <button class="btn" data-a="selmark" data-w="true" ${n ? "" : "disabled"}>${ico("check")}Mark watched</button>
     <button class="btn" data-a="selmark" data-w="false" ${n ? "" : "disabled"}>${ico("undo")}Mark unwatched</button>
     ${ok ? `<button class="btn" data-a="seldl" ${dl.length ? "" : "disabled"}>${ico("download")}${pcDl ? "Download on PC" : "Download"}${dl.length ? " " + dl.length : ""}</button>` : ""}
+    ${loc.length ? `<button class="btn danger" data-a="seldel">${ico("trash")}Delete ${loc.length}</button>` : ""}
     <button class="btn" data-a="selmode" aria-label="Stop selecting">${ico("close")}</button>`;
 }
 /* @detail:end */
@@ -3037,11 +3050,11 @@ function paintSel() {
    itself, and online episodes are just episodes. The only way a source
    ever surfaces is "Wrong episodes?", for the rare bad match. */
 const SLMODES = [["sub", "Sub"], ["dub", "Dub"]];
-/* Where downloads go (TODO 250; ready for phone downloads in TODO 249):
-   "pc" on a paired Android app, "phone" on an unpaired one, "local" on PC/web remote. */
-const dlWhere = () => (S.settings?.android ? (S.pcPaired ? "pc" : "phone") : "local");
+/* The Android app saves to itself (TODO 249); paired, Settings → Online episodes → Downloads can send it to the PC (Decision 115). */
+const dlWhere = () => (S.settings?.android ? (S.pcPaired && lsGet("dlWhere", null) === "pc" ? "pc" : "phone") : "local");
 const dlJobs = () => (dlWhere() === "pc" ? (S.pcDl || []) : S.dl);
 const dlJob = (id) => dlJobs().find((j) => `stream:${j.media_id}:${j.token}` === id && (j.status === "running" || j.status === "queued"));
+const dlFailed = (id) => { const all = dlJobs().filter((j) => `stream:${j.media_id}:${j.token}` === id); const last = all[all.length - 1]; return last?.status === "failed" ? last : null; };
 const epLoading = (id) => id === S.loadingEp || (!!S.data.now?.loading && S.data.now.episode_id === id);
 const dlBtn = (mid, eps, label) => `<button class="dl-btn" data-a="dlmany" data-v="${mid}" data-eps="${esc(JSON.stringify(eps))}">${ico("download")}${label}</button>`;
 
@@ -3260,17 +3273,24 @@ function slotTile(p, e, x, tgId, i = 0) {
   const pct = x.duration ? Math.min(100, (100 * x.position) / x.duration) : 0, part = resumable(x), done = slotDone(e, x);
   const pcDl = dlWhere() === "pc";
   const ok = playableSlot(e, x), loading = slotIds(x).some(epLoading);
-  const job = pcDl ? dlJob(x.online?.id || `stream:${e.id}:${x.number}`) : (x.online && !x.local && dlJob(x.online.id));
+  const dlKeyId = x.online?.id || `stream:${e.id}:${x.number}`;
+  const job = pcDl ? dlJob(dlKeyId) : (x.online && !x.local && dlJob(x.online.id));
+  const failJob = !job && (pcDl ? dlFailed(dlKeyId) : (x.online && !x.local && dlFailed(x.online.id)));
   const picking = S.sel?.show === frSelKey(), picked = picking && S.sel.ids.has(x.id);
-  const cls = ["ep", picking ? "pick" : "", picked ? "sel" : "", done && !part ? "watched" : "", x.id === tgId ? "resume" : "", art ? "" : "noart", loading ? "loading" : "", ok ? "" : "off", x.thumb && spoils(x) ? "spoil" : ""].filter(Boolean).join(" ");
+  const cls = ["ep", picking ? "pick" : "", picked ? "sel" : "", done && !part ? "watched" : "", x.id === tgId ? "resume" : "", art ? "" : "noart", loading ? "loading" : "", ok ? "" : "off", x.thumb && spoils(x) ? "spoil" : "", failJob ? "dlfail" : "", job?.indeterminate ? "dlind" : ""].filter(Boolean).join(" ");
   const files = x.local?.files || [], mins = minsOf(x.duration || x.length, e.duration), csub = x.custom_subs?.length || 0;
   const src = x.local ? `disk · ${fileLangs({ files })}` : ok ? `online · ${e.online.mode || S.settings?.stream?.mode || "sub"}` : "not available";
   const subTxt = csub ? ` · ${csub === 1 ? "custom sub" : csub + " custom subs"}` : "";
-  const meta = loading ? "loading…" : job ? (job.status === "running" ? `${pcDl ? "downloading on PC" : "downloading"} · ${Math.floor(job.percent)}%` : pcDl ? "waiting on PC" : "waiting to download")
+  const dlMeta = !job ? "" : job.status === "running"
+    ? (job.indeterminate ? `${pcDl ? "downloading on PC" : "downloading"} · ${job.size || job.time || "working…"}`
+      : job.percent > 0 ? `${pcDl ? "downloading on PC" : "downloading"} · ${Math.floor(job.percent)}%`
+      : pcDl ? "starting on PC…" : "starting…")
+    : pcDl ? "waiting on PC" : "waiting to download";
+  const meta = loading ? "loading…" : job ? dlMeta : failJob ? "download failed"
     : part ? `${fmtLeft(x.duration, x.position)} left · ${src}${subTxt}` : `${mins ? mins + " min · " : ""}${src}${subTxt}`;
   const movie = e.format === "MOVIE" && e.slots.length <= 1;
   return tileHTML({ cls, a: ok ? "playep" : "unavail", v: x.id, i, art, pos, num: movie ? "Movie" : "E" + String(x.number).padStart(2, "0"),
-    pct: part ? pct : 0, dlPct: job?.status === "running" ? job.percent : null, loading, watched: done && !part, picking, picked,
+    pct: part ? pct : 0, dlPct: job?.status === "running" ? (job.indeterminate ? 100 : job.percent) : null, loading, watched: done && !part, picking, picked,
     title: (!spoils(x) && x.title) || (movie ? e.label : "Episode " + x.number), meta, menu: `Episode ${x.number} menu` });
 }
 /* Files of the franchise's folders that are no entry ("Specials"): plain
@@ -3352,7 +3372,7 @@ function Fran() {
       ? e.slots.filter((x) => x.online && !x.local && !dlJob(x.online.id)).map((x) => ({ n: x.number, t: x.online.token }))
       : []);
   const mBusy = S.modeBusy === e.id, curMode = e.online.mode || S.settings?.stream?.mode || "sub";
-  const modeSeg = ready && linked ? `<span class="seg${mBusy ? " busy" : ""}" role="group" aria-label="Audio for online episodes" title="Audio for online episodes">${SLMODES.map(([m, l]) => `<button class="${curMode === m ? "on" : ""}" aria-pressed="${curMode === m}" data-a="smode" data-v="${m}" ${mBusy ? "disabled" : ""}>${mBusy && curMode !== m ? '<i class="spin"></i>' : ""}${l}</button>`).join("")}</span>` : "";
+  const modeSeg = ready && linked ? `<span class="seg${mBusy ? " busy" : ""}" role="group" aria-label="Audio for online episodes" title="Audio for online episodes">${SLMODES.map(([m, l]) => `<button class="${curMode === m ? "on" : ""}" aria-pressed="${curMode === m}" data-a="smode" data-v="${m}" ${mBusy ? "disabled" : ""}>${mBusy && curMode !== m ? '<i class="spin"></i> Checking…' : l}</button>`).join("")}</span>` : "";
   const local = e.slots.filter((x) => x.local).map((x) => x.number), online = e.slots.filter((x) => !x.local && x.online).map((x) => x.number);
   const span = (ns) => !ns.length ? "" : ns.length === 1 ? String(ns[0]) : `${ns[0]}–${ns[ns.length - 1]}`;
   const allDisk = local.length > 0 && local.length === e.slots.length;
@@ -3560,6 +3580,7 @@ function frMore(x0, y0, targetEl = null) {
     e.slots.some((x) => playableSlot(e, x)) ? cmRow("selmode", "", "checkc", picking ? "Stop selecting" : "Select episodes", "S") : "",
     !S.settings?.phone && e.slots.length ? cmRow("subsea", String(e.id), "cc", "Custom subtitles", "", subN ? `<span class="v">${subN}</span>` : "") : "",
     folders.length ? cmRow("folder", folders[0].show_id, "folder", "Open the folder", "F") : "",
+    (!S.settings?.phone || S.settings?.android) && localN ? cmRow("delsea", String(e.id), "trash", localN === 1 ? "Delete local file" : `Delete ${localN} local files`, "", "", 'data-warn="1"') : "",
   ].filter(Boolean);
   const fix = [
     ...folders.map((l) => cmRow("pinopen", "", "tv", `Wrong season? <small>${esc(l.season_label)}</small>`, "", "", `data-s="${esc(l.show_id)}" data-k="${esc(l.season)}" data-l="${esc(l.folder + " · " + l.season_label)}"`)),
@@ -3766,7 +3787,7 @@ function cmOther(id) {
   const to = pw === "phone" ? "pc" : "phone";
   return cmRow("playon", id, to === "pc" ? "tv" : "phone", to === "pc" ? "Play on the PC" : "Play on this phone", "", "", `data-where="${to}"`);
 }
-function cmItems({ id, ep, files, verId, online, onlineId, dlId, mode, other, local, dl, fix, playable = true, watched = ep.watched, csubs = ep.custom_subs || [] }) {
+function cmItems({ id, ep, files, verId, online, onlineId, dlId, mode, other, local, dl, dlAlt, fix, playable = true, watched = ep.watched, csubs = ep.custom_subs || [] }) {
   const vpn = S.data?.vpn, vpnTag = !vpn?.known ? "" : vpn.active ? '<span class="v ok">vpn ✓</span>' : '<span class="v warn">no vpn</span>';
   const res = resumable(ep), rows = [], pcDl = dlWhere() === "pc";
   if (playable) rows.push(cmRow("playep", id, "play", res ? `Resume at ${fmtTime(ep.position)}` : "Play", "↵"));
@@ -3786,6 +3807,9 @@ function cmItems({ id, ep, files, verId, online, onlineId, dlId, mode, other, lo
     if (csubs.length) end.push(cmRow("subrmep", id, "trash", csubs.length === 1 ? "Remove custom subtitle" : `Remove custom subtitles (${csubs.length})`, "", "", 'data-warn="1"'));
   }
   if (dl) end.push(cmRow("dlep", dlId || onlineId, "download", pcDl ? "Download on PC" : "Download", "D", pcDl ? "" : vpnTag));
+  /* A paired Android app: the other place too, as Play does (TODO 249, Decision 115). */
+  if (dlAlt) end.push(cmRow("dlep", dlId || onlineId, "download", pcDl ? "Download to this phone" : "Download on PC", "", pcDl ? vpnTag : "", `data-where="${pcDl ? "phone" : "pc"}"`));
+  if (local && (!S.settings?.phone || S.settings?.android)) end.push(cmRow("delep", verId || id, "trash", files.length > 1 ? `Delete ${files.length} files` : "Delete file", "", "", 'data-warn="1"'));
   if (fix) end.push(cmRow("srcfix", "", "search", local ? "Wrong online episodes?" : "Wrong episode?"));
   return [rows, mid, end].filter((g) => g.length).map((g) => g.join("")).join('<div class="sep"></div>');
 }
@@ -3810,7 +3834,8 @@ function frCm(id, x0, y0, targetEl = null) {
   /* The PC downloads only what is out: the same episodes as the page's Download on PC (M21). */
   const pcOk = e.slots.some((s) => s.online) ? !!x.online : x.number <= (e.aired || 0);
   const rows = cmItems({ id: x.id, ep: x, files, verId: x.local?.id, online, onlineId: x.online?.id, dlId, mode, other, local: !!x.local, playable: playableSlot(e, x),
-    watched: slotDone(e, x), dl: pcDl ? pcOk && !dlJob(dlId) : (online && !x.local && !dlJob(x.online.id)), fix: !!S.data.stream_ready && !!x.online });
+    watched: slotDone(e, x), dl: pcDl ? pcOk && !dlJob(dlId) : (online && !x.local && !dlJob(x.online.id)),
+    dlAlt: !!(S.settings?.android && S.pcPaired) && (pcDl ? !!(online && !x.local) : pcOk), fix: !!S.data.stream_ready && !!x.online });
   m.innerHTML = cmWrap(head, rows);
   cmShow(m, x0, y0, targetEl, cmAccent(e.color || p?.color || ""));
   return true;
@@ -3836,7 +3861,7 @@ function Det() {
   const facts = [s.path_label || s.path || s.title, `${epTotal(s)} episodes`, matched ? "AniList unreachable — showing the folder" : s.kept_local ? `on ${here()} only` : "not matched yet"];
   return `<div class="sp2">${backBtn()}
   <div class="hero${s.poster ? " framed" : " bare"}"><div class="hl2">
-    <div class="meta">${factLine(facts, e)}${playing}</div>
+    <div class="meta">${factLine(facts, {})}${playing}</div>
     <h1 class="${s.title.length > 26 ? "long" : s.title.length > 14 ? "mid" : ""}">${esc(s.title)}</h1>
     <div class="cta">${tg ? `<button class="btn pri big${goBusy ? " loading" : ""}" data-a="play" data-v="${esc(tg.ep.id)}"${tg.kind === "rewatch" ? ' data-rw="1"' : ""}>${goBusy ? '<i class="spin"></i>' : ico("play")}<span>${goBusy ? "Loading…" : esc(goLabel)}</span></button>` : ""}<span class="grp">${rw ? `<button class="gb" data-a="rwend" data-v="sid:${esc(s.id)}">${ico("undo")}<span>End rewatch</span></button>` : `${sea && sea.episodes.length ? `<button class="gb" data-a="bulk" data-s="${S.seasonIdx}" data-w="${!seaAll}">${ico(seaAll ? "undo" : "check")}<span>${seaAll ? "Unwatch season" : "Mark season watched"}</span></button>` : ""}${s.seasons.length > 1 && flat.length ? `<button class="gb" data-a="bulk" data-s="" data-w="${!showAll}">${ico(showAll ? "undo" : "check")}<span>${showAll ? "Unwatch all" : "Mark all watched"}</span></button>` : ""}`}${flat.length ? `<button class="gb${S.sel?.show === s.id ? " on" : ""}" data-a="selmode">${ico("checkc")}<span>${S.sel?.show === s.id ? "Done" : "Select"}</span></button>` : ""}<i class="gsep"></i>${!S.settings?.phone && flat.length ? `<button class="gb ic" aria-label="Custom subtitles" title="Custom subtitles" data-a="subshow" data-v="${esc(s.id)}">${ico("cc")}</button>` : ""}<button class="gb ic" aria-label="Add to playlist" title="Add to playlist" data-a="pladd" data-r="${esc(plShowRef(s))}" data-t="${esc(s.title)}" data-p="${esc(s.poster || "")}">${ico("list")}</button>${s.path && flat.length ? `<button class="gb ic" aria-label="Open the folder" title="Open the folder" data-a="folder" data-v="${esc(s.id)}">${ico("folder")}</button>` : ""}</span></div>
   </div>${s.poster ? `<div class="hp">${poster(s.title, s.poster)}</div>` : ""}</div>
@@ -4214,7 +4239,7 @@ const AL_KIND = { "watched episode": "watch", "rewatched episode": "watch", comp
 const watchKind = (k) => k === "watch" || k === "finish";
 let jrBusy = false, jrTries = 0;
 function loadJournal() {
-  if (jrBusy || !aniMode()) return;
+  if (jrBusy || !aniMode() || isMal()) return;
   jrBusy = true;
   api("/api/journal").then((r) => {
     jrBusy = false; S.jr = { ...r, at: Date.now() };
@@ -4226,8 +4251,10 @@ function loadJournal() {
   }, () => { jrBusy = false; }); // only the request: a drawing error should show, not hang on "Reading…"
 }
 function jEvents() {
-  if (aniMode()) {
+  /* MAL has no activity feed (Decision 75): its Journal is this PC's history, as without an account */
+  if (aniMode() && !isMal()) {
     if (!S.jr || Date.now() - S.jr.at > 120e3) loadJournal();
+    if (S.jr?.state === "none") return jDevEvents(); // the hub has no feed for this login
     if (S.jr?.state !== "ready") return null;
     return S.jr.items.map((a) => {
       const m = S.jr.media[a.mid] || {}, sp = S.data.spine?.entries?.find((e) => e.id === a.mid), kind = AL_KIND[a.status] || "other";
@@ -4286,9 +4313,9 @@ function Hist() {
   const sum = (from, to) => seen.reduce((a, e) => (e.at >= from && e.at < to ? a + e.eps : a), 0);
   if (S.histRange === "7d") {
     const w = weekStart();
-    for (let i = 0; i < 7; i++) { const d = new Date(w.getFullYear(), w.getMonth(), w.getDate() + i), on = dayKey(d) === today; bars.push([on ? "today" : DAYS[i], sum(d, new Date(d.getTime() + 864e5)), on]); }
+    for (let i = 0; i < 7; i++) { const d = new Date(w.getFullYear(), w.getMonth(), w.getDate() + i), on = dayKey(d) === today; bars.push([on ? "today" : DAYS[i], sum(d, new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)), on]); } // to the next midnight: 23 or 25 h on DST days
   } else if (S.histRange === "1mo") {
-    for (let i = 29; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i); bars.push([i ? String(d.getDate()) : "today", sum(d, new Date(d.getTime() + 864e5)), !i]); }
+    for (let i = 29; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i); bars.push([i ? String(d.getDate()) : "today", sum(d, new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)), !i]); }
   } else if (S.histRange === "1y") {
     for (let i = 11; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); bars.push([d.toLocaleDateString(undefined, { month: "short" }), sum(d, new Date(d.getFullYear(), d.getMonth() + 1, 1)), !i]); }
   } else {
@@ -4297,11 +4324,13 @@ function Hist() {
   }
   /* An AniList journal first (Elias): the big numbers are your AniList totals; the range lives in the chart. */
   const T = jTotals(), rl = (J_RANGES.find(([k]) => k === S.histRange) || [0, ""])[1].toLowerCase();
-  const band = `<div class="jband"><div class="n" style="--i:0"><b class="v">${T.hours.toLocaleString()}<small>h</small></b><span class="k">watched</span></div>
-    <div class="n" style="--i:1"><b class="v">${T.eps.toLocaleString()}</b><span class="k">episodes</span></div>
-    <div class="n" style="--i:2"><b class="v">${T.done}</b><span class="k">completed</span></div>
-    <div class="n" style="--i:3"><b class="v">${T.mean}</b><span class="k">mean score</span></div>
-    <div class="n" style="--i:4"><b class="v">${cur}<small>day${cur === 1 ? "" : "s"}</small></b><span class="k">streak · <em>best ${best}</em></span></div>
+  /* the number itself rides along for jCount: re-reading "4.567" (German grouping) counted it as a decimal */
+  const cnt = (n, dec = 0, loc = false) => isFinite(n) ? ` data-n="${+n}" data-dec="${dec}"${loc ? ' data-loc="1"' : ""}` : "";
+  const band = `<div class="jband"><div class="n" style="--i:0"><b class="v"${cnt(T.hours, 0, true)}>${T.hours.toLocaleString()}<small>h</small></b><span class="k">watched</span></div>
+    <div class="n" style="--i:1"><b class="v"${cnt(T.eps, 0, true)}>${T.eps.toLocaleString()}</b><span class="k">episodes</span></div>
+    <div class="n" style="--i:2"><b class="v"${cnt(T.done)}>${T.done}</b><span class="k">completed</span></div>
+    <div class="n" style="--i:3"><b class="v"${cnt(T.mean, 1)}>${T.mean}</b><span class="k">mean score</span></div>
+    <div class="n" style="--i:4"><b class="v"${cnt(cur)}>${cur}<small>day${cur === 1 ? "" : "s"}</small></b><span class="k">streak · <em>best ${best}</em></span></div>
     <div class="jchart" title="${esc(rl)}: ${eps} episode${eps === 1 ? "" : "s"}">${jBars(bars, "days")}</div></div>`;
   /* history: one row per show per day (its episodes merged); a finished show stands out */
   const groups = [];
@@ -4367,10 +4396,13 @@ const YIR_MN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const YIR_FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 let yirBusy = false, yirIO = null;
 function loadYearReview(year = null, force = false) {
+  /* A picked year holds while its page is open: a background refresh asks for it again, not the default year */
+  if (year) S.yirYear = year; else if (S.view !== "year") S.yirYear = null;
   if (yirBusy && !year) return;
   if (!force && !year && S.yir && Date.now() - S.yir.at < 120e3) return;
   yirBusy = true;
-  const q = year ? `?year=${encodeURIComponent(year)}` : "";
+  const want = year || S.yirYear;
+  const q = want ? `?year=${encodeURIComponent(want)}` : "";
   api("/api/year-in-review" + q).then((r) => {
     yirBusy = false;
     if (!r) return;
@@ -4627,10 +4659,11 @@ function jCount() {
   if (reduceMotion() || mq("(pointer:coarse)") || document.documentElement.dataset.motion === "calm") return;
   $$("#app .jr2 .jband .v").forEach((v, i) => {
     const t = v.firstChild, s = t?.nodeType === 3 ? t.data : "";
-    if (!/^\d[\d,.]*$/.test(s)) return; // "—": nothing to count
-    const dec = (s.split(".")[1] || "").length, to = parseFloat(s.replace(/,/g, ""));
+    if (!s || v.dataset.n == null) return; // "—": nothing to count
+    const dec = +v.dataset.dec || 0, to = +v.dataset.n;
     if (!(to > 0)) return;
-    const fmt = (x) => x.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    /* each frame written the way the end text is: grouped in the page's locale, or a plain toFixed */
+    const fmt = (x) => v.dataset.loc ? x.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec }) : x.toFixed(dec);
     v.style.minWidth = v.offsetWidth + "px";
     let last = fmt(0); t.data = last;
     const t0 = performance.now() + 60 + i * 28, dur = 480;
@@ -4791,6 +4824,7 @@ function updateRows(s) {
   const b = u.build, unstableHere = !!b && u.channel !== "unstable" && !f;
   const ver = `AnimeHub v${esc(u.version || "")}${b ? ` · build ${esc(String(b.number))} (${esc(b.commit.slice(0, 7))})` : u.head ? (u.git_build ? ` · build ${esc(String(u.git_build))} (${esc(u.head)})` : ` · commit ${esc(u.head)}`) : ""}`
     + (unstableHere ? ". This is an unstable build: Stable takes over at the next release." : "");
+  if (wifiPhone(s)) return srow("Version", ver, ""); // checks, installs and the update settings stay on the PC
   const chan = u.channel === "unstable" ? "A new build after every change. Newest fixes first, and sometimes broken." + (u.kind === "windows" ? " Not tested on Windows." : "")
     : "Every numbered release on GitHub.";
   const a = aniState(s);
@@ -4828,9 +4862,10 @@ function setSections(s) {
       + srow("Glow", "The light around pictures and progress bars.", lookSeg("glow", [["on", "On"], ["pictures", "Pictures only"], ["bars", "Progress bars only"], ["off", "Off"]], "Glow")) // TODO 236: Elias isn't sure about it yet
       + srow("Film grain", "A light texture over the background.", lookSeg("grain", [["on", "On"], ["off", "Off"]], "Film grain"))
       + srow("Motion", motionLine(), lookSeg("motion", [["full", "Full"], ["calm", "Calm"], ["off", "Off"], ["always", "Always"]], "Motion"))),
-    library: s.android && !s.files_ok ? g("Your files", filesAsk()) + g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow()) : g("Folders", srow("Library folder", `${esc(stateTxt[s.scan?.state] || "")} ${s.scan?.state === "unconfigured" ? "Choose the folder that holds your anime." : "Browse to pick another one."}${changed ? " The configured folder differs from the indexed one — connect it to pick your shows back up." : ""}`,
-      `<div class="path">${libPath("settings", s)}${dirBtn("settings")}<button class="btn" data-a="rescan">Rescan</button>${changed ? '<button class="btn pri" data-a="adopt">Connect folder</button>' : ""}</div>`, "wide") + DirPick("settings") + (s.android ? "" : lengthRow(s)) + (s.library_root ? extraGroup(s) : ""))
-      + g("Shows", srow("Hide spoilers", `Unstarted episodes show no title and a blurred picture.${s.android ? "" : " Also in mpv's list."}`, onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + (s.android ? "" : upscaleRow(s)) + plFanRow()),
+    library: s.android && !s.files_ok ? g("Your files", filesAsk()) + g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow())
+      : wifiPhone(s) ? g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture. Also in mpv's list.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow()) : g("Folders", srow("Library folder", `${esc(stateTxt[s.scan?.state] || "")} ${s.scan?.state === "unconfigured" ? "Choose the folder that holds your anime." : "Browse to pick another one."}${changed ? " The configured folder differs from the indexed one — connect it to pick your shows back up." : ""}`,
+      `<div class="path">${libPath("settings", s)}${dirBtn("settings")}<button class="btn" data-a="rescan">Rescan</button>${changed ? '<button class="btn pri" data-a="adopt">Connect folder</button>' : ""}</div>`, "wide") + DirPick("settings") + (s.android || wifiPhone(s) ? "" : lengthRow(s)) + (s.library_root ? extraGroup(s) : ""))
+      + g("Shows", srow("Hide spoilers", `Unstarted episodes show no title and a blurred picture.${s.android ? "" : " Also in mpv's list."}`, onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + (s.android || wifiPhone(s) ? "" : upscaleRow(s)) + plFanRow()),
     privacy: privacyGroup(s),
     anilist: accountGroup(ani) + `<div class="group adv2${off ? " dis" : ""}"><h3>While you watch</h3>${off ? '<p class="sub">Connect an account to use these.</p>' : ""}
     ${srow("Send watched episodes", `Sends your highest watched episode to ${acct()}.`, onoff("auto_progress_sync", "Send watched episodes", s.auto_progress_sync, off))}
@@ -4839,13 +4874,13 @@ function setSections(s) {
     phone: s.android ? syncGroup() : s.phone ? "" : phoneGroup(),
     data: s.android ? g("Updates", updateRows(s)) + g("About", srow("Data folder", `<code>${esc(s.data_dir)}</code>`, ""))
       + g("Help", srow("First-run tour", "Walk through your account and Termux again.", pkdo('<button class="btn" data-a="tour">Replay tour</button>')))
-    : g("Updates", updateRows(s)) + (s.background_ok ? g("When you close the window", bgRows(s)) : "")
+    : g("Updates", updateRows(s)) + (s.background_ok && !wifiPhone(s) ? g("When you close the window", bgRows(s)) : "")
       + g("Tools & files", toolsFold(s) + filesFold(s))
-      + g("Help", (isPhone() ? "" : srow("Keys", "Every shortcut. Press ? anywhere for this list.", pkdo('<button class="btn" data-a="menu" data-v="keys">Show keys</button>'))) + srow("First-run tour", "Walk through the library folder and your account again.", pkdo('<button class="btn" data-a="tour">Replay tour</button>'))),
+      + (wifiPhone(s) ? "" : g("Help", (isPhone() ? "" : srow("Keys", "Every shortcut. Press ? anywhere for this list.", pkdo('<button class="btn" data-a="menu" data-v="keys">Show keys</button>'))) + srow("First-run tour", "Walk through the library folder and your account again.", pkdo('<button class="btn" data-a="tour">Replay tour</button>')))),
   };
 }
 function toolsFold(s) {
-  const t = s.tools || {}, a = aniState(s), box = toolsBox(s);
+  const t = s.tools || {}, a = aniState(s), box = wifiPhone(s) ? "" : toolsBox(s); // installing runs on the PC only
   const found = [t.mpv && "mpv", t["ani-cli"] && ("ani-cli" + (s.stream?.version ? " " + s.stream.version : "")), t.upscayl && "upscayl"].filter(Boolean);
   const attn = !t.mpv || a.need || a.broken || !!box;
   const stat = !t.mpv ? foldStat(dotTxt("mpv missing", "warn"))
@@ -4862,29 +4897,35 @@ function toolsFold(s) {
   });
 }
 function filesFold(s) {
-  const body = `${srow("Config file", `<code>${esc(s.config_path)}</code>`, "")}${srow("Data folder", `<code>${esc(s.data_dir)}</code>`, "")}${srow("Server", `Port ${esc(String(s.port))} · window mode “${esc(s.window)}”.`, "")}`;
+  const rows = [];
+  if (s.config_path) rows.push(srow("Config file", `<code>${esc(s.config_path)}</code>`, ""));
+  if (s.data_dir) rows.push(srow("Data folder", `<code>${esc(s.data_dir)}</code>`, ""));
+  rows.push(srow("Server", `Port ${esc(String(s.port))} · window mode “${esc(s.window)}”.`, ""));
   return foldRow("files", "Files &amp; server", {
-    desc: "Config file, data folder and local server details.",
+    desc: rows.length === 1 ? "Local server details." : "Config file, data folder and local server details.",
     summary: `Port ${esc(String(s.port))} · window mode “${esc(s.window)}”`,
-    ctl: foldStat("3 items"),
-    body,
+    ctl: foldStat(rows.length === 1 ? "1 item" : `${rows.length} items`),
+    body: rows.join(""),
   });
 }
 /* Settings → Account (Decision 75): AniList and MyAnimeList can both stay
    logged in; "Lists from" picks the one in use, the other is paused. */
 function accountGroup(ani) {
   const acc = ani.accounts || {}, al = acc.anilist || {}, ml = acc.mal || {}, use = ani.service, both = !!(al.user && ml.user);
+  const ro = wifiPhone(S.settings);
   const who = (u) => `<span class="who"><i class="avatar">${esc((u || "?")[0].toUpperCase())}</i>${esc(u || "")}</span>`;
   const txt = (a, name, on) => !a.user ? (name === "AniList" ? "Not connected." : "Use your MyAnimeList lists, progress and scores.")
-    : a.expired || a.connected === false ? "The login has run out — reconnect."
+    : a.expired || a.connected === false ? (ro ? "The login has run out — reconnect on the PC." : "The login has run out — reconnect.")
     : on ? `In use: your ${name} lists are the sections of your library.${a.expires_at ? " Token expires " + new Date(a.expires_at * 1000).toLocaleDateString() + "." : ""}`
     : "Logged in, paused. Switch Lists from to use it.";
-  const row = (name, a, act, on) => srow(name, txt(a, name, on), pkdo(a.user ? who(a.user) + `<button class="btn" data-a="${act}">Manage</button>` : `<button class="btn${use ? "" : " pri"}" data-a="${act}">Connect ${name}</button>`));
-  return `<div class="group"><h3>Account</h3><p class="sub">${use ? "Show info, art and airing times come from AniList either way." : `Not connected. Everything runs on what you watch on this ${S.settings?.android ? "phone" : "PC"}.`}</p>
+  const row = (name, a, act, on) => srow(name, txt(a, name, on), ro ? (a.user ? pkdo(who(a.user)) : "") : pkdo(a.user ? who(a.user) + `<button class="btn" data-a="${act}">Manage</button>` : `<button class="btn${use ? "" : " pri"}" data-a="${act}">Connect ${name}</button>`));
+  const sub = ro ? (use ? "Show info, art and airing times come from AniList either way. Change accounts on the PC." : "Not connected. Change accounts on the PC.")
+    : (use ? "Show info, art and airing times come from AniList either way." : `Not connected. Everything runs on what you watch on this ${S.settings?.android ? "phone" : "PC"}.`);
+  return `<div class="group"><h3>Account</h3><p class="sub">${sub}</p>
     ${row("AniList", al, "ani", use === "anilist")}${row("MyAnimeList", ml, "mal", use === "mal")}
-    ${both ? srow("Lists from", "Your library's sections, and where watched episodes and scores go.", pick("Lists from", "acctuse", null, [["anilist", "AniList"], ["mal", "MyAnimeList"]], use)) : ""}
+    ${both && !ro ? srow("Lists from", "Your library's sections, and where watched episodes and scores go.", pick("Lists from", "acctuse", null, [["anilist", "AniList"], ["mal", "MyAnimeList"]], use)) : ""}
     ${use && ani.connected ? srow("Refresh lists", S.alRefreshing || S.lists?.loading ? `Fetching your ${acct()} lists…` : S.lists?.stamp ? `Updated ${syncAgo(new Date(S.lists.stamp * 1000).toISOString().replace("T", " ").slice(0, 19))}.` : `Fetch your latest ${acct()} progress now.`, pkdo(`<button class="btn" data-a="alrefresh"${S.alRefreshing || S.lists?.loading ? " disabled" : ""}>${S.alRefreshing || S.lists?.loading ? "Refreshing…" : "Refresh"}</button>`)) : ""}
-    ${use && ani.connected ? srow(`Compare with ${acct()}`, "The check you get when connecting, any time.", pkdo(`<button class="btn" data-a="reccheck">Compare</button>`)) : ""}</div>
+    ${use && ani.connected && !ro ? srow(`Compare with ${acct()}`, "The check you get when connecting, any time.", pkdo(`<button class="btn" data-a="reccheck">Compare</button>`)) : ""}</div>
   `;
 }
 /* Everything that asks before going out without a VPN, in one place (Decision 73). */
@@ -4892,10 +4933,10 @@ function privacyGroup(s) {
   const v = S.data?.vpn, up = !!v?.active, noAni = !s.tools?.["ani-cli"];
   return `<div class="group"><h3>Right now</h3>${srow("VPN", up ? "A VPN is on." : "No VPN is on right now.", pkdo(`<span class="chip${up ? "" : " warn"}"><i class="dot${up ? " ok" : ""}"></i>${up ? "On" : "Off"}</span>`))}
     ${srow("VPN in the status line", "Shows in the bottom line whether a VPN is up.", onoff("vpn_icon", "VPN in the status line", s.vpn_icon !== false, noAni))}</div>
-    <div class="group"><h3>Ask first without a VPN</h3><p class="sub">Each one asks before it goes out while no VPN is on.</p>
+    ${wifiPhone(s) ? "" : `<div class="group"><h3>Ask first without a VPN</h3><p class="sub">Each one asks before it goes out while no VPN is on.</p>
     ${srow("Online episodes and downloads", "The streaming site sees your IP address.", onoff("vpn_warn", "Online episodes and downloads", s.vpn_warn !== false, noAni))}
     ${srow("AniSkip", "AniSkip sees the episode, its length and your IP address. Only when Skip times from AniSkip is on (Skipping).", onoff("aniskip_vpn_warn", "AniSkip", s.aniskip_vpn_warn !== false, s.aniskip !== true))}
-    ${srow("Update checks", "No update check or download at all without a VPN.", onoff("update_vpn_only", "Update checks", s.update?.vpn_only))}</div>`;
+    ${srow("Update checks", "No update check or download at all without a VPN.", onoff("update_vpn_only", "Update checks", s.update?.vpn_only))}</div>`}`;
 }
 /* The filter: every word must be in a row's title, text or search words.
    A group whose name matches stays whole. */
@@ -5199,7 +5240,9 @@ function hkName(e) {
   const named = !!base;
   if (!base && [...e.key].length === 1 && e.key.trim()) base = e.key;
   if (!base) return null;
-  return (e.ctrlKey ? "Ctrl+" : "") + (e.altKey ? "Alt+" : "") + (e.metaKey ? "Meta+" : "") + (e.shiftKey && named ? "Shift+" : "") + base;
+  /* AltGr (@ { [ on a German keyboard) comes as Ctrl+Alt on Windows; mpv gets the plain character, so that's the key */
+  const altGr = !named && !!e.getModifierState?.("AltGraph");
+  return (e.ctrlKey && !altGr ? "Ctrl+" : "") + (e.altKey && !altGr ? "Alt+" : "") + (e.metaKey ? "Meta+" : "") + (e.shiftKey && named ? "Shift+" : "") + base;
 }
 /* One key slot: "pause" is the first key, "pause:2" the second. */
 const hkSlot = (v) => { const [a, n] = String(v).split(":"); return [a, n === "2" ? 2 : 1]; };
@@ -5322,7 +5365,7 @@ function playerGroup(s) {
     body: srow("Remind me after", "Only if you finished the last season at least this long ago.", pick("Remind me after", "spref", "recap_after", rcOpts, rcCur)),
   }) : srow("Season reminder", rcDesc, rcCtl);
   const rc = `<div class="group"><h3>Before a new season</h3>${rcRow}</div>`;
-  if (s.android) return here + rc; // the Android app has no mpv (Decision 88); paired, Play may start on the PC (TODO 263)
+  if (s.android || wifiPhone(s)) return here + rc; // the Android app has no mpv (Decision 88); paired, Play may start on the PC (TODO 263)
   const pf = profileRow("player", m);
   const wheelOpts = [["own", "My config"], ["volume", "Volume"], ["seek", "Skip"]];
   const mLbl = (k, opts = CLICKS) => opts.find(([v]) => v === m[k])?.[1];
@@ -5775,16 +5818,16 @@ function subsGroup(s) {
     ...mine.filter((f) => /\.(ttf|otf)$/i.test(f.id)).map((f) => ["u:" + f.id, f.name, `"${userFam(f.id)}", sans-serif`])];
   const curSize = m.sub_size || "own", customSz = /^\d+$/.test(curSize);
   const sizeOpts = [...SUB_SIZES, customSz ? [curSize, `${curSize} px`, "", "", "Custom", 1] : ["__custom__", "Custom size…", "", "", "", 1]];
-  const pf = profileRow("sub", m);
+  const pf = profileRow("sub", m), noMpv = s.android || wifiPhone(s); // the PC's mpv rows: not in the app, refused from a Wi-Fi phone
   const fontHelp = s.phone ? "Add fonts on your PC." : 'Any font you added shows up here. <button class="lnk" data-a="fontpick">Add a font</button>';
   return `<div class="group"><h3>Audio and subtitle tracks</h3>
     ${srow("Sub or dub", "For online episodes. Each episode's menu can play the other one.", pick("Sub or dub", "spref", "stream_mode", SLMODES, st.mode, { off: !s.tools?.["ani-cli"] }))}
     ${srow("Remember audio and subtitles", "Switch tracks once and the show's next episodes use the same ones.", onoff("remember_tracks", "Remember audio and subtitles", s.remember_tracks !== false))}
-    ${s.android ? "" : srow("Preferred audio", "Default audio language for multi-track files before track memory takes over.", mpick(m, "alang", "Preferred audio", SUB_ALANGS))
+    ${noMpv ? "" : srow("Preferred audio", "Default audio language for multi-track files before track memory takes over.", mpick(m, "alang", "Preferred audio", SUB_ALANGS))
       + srow("Preferred subtitles", "Default subtitle language for multi-track files.", mpick(m, "slang", "Preferred subtitles", SUB_SLANGS))
       + srow("Hide [SDH] cues", "Strips [music], (sighs) and sound effects from closed-caption tracks.", onoff("mpv_sub_sdh", "Hide [SDH] cues", m.sub_sdh === true))}</div>
-    ${s.android ? `<div class="group"><h3>Easy-read</h3>${subPreview(m)}${easyReadRows(m)}</div>` : ""}
-    ${s.android ? "" : `<div class="group"><h3>Subtitle look</h3><p class="sub">From the next episode on. My config leaves an option to your mpv.conf.${pf.reset}</p>
+    ${noMpv ? `<div class="group"><h3>Easy-read</h3>${subPreview(m)}${easyReadRows(m)}</div>` : ""}
+    ${noMpv ? "" : `<div class="group"><h3>Subtitle look</h3><p class="sub">From the next episode on. My config leaves an option to your mpv.conf.${pf.reset}</p>
     ${subPreview(m)}
     ${pf.row}
     ${srow("Styled subtitles", styledDesc, mpick(m, "sub_styled", "Styled subtitles", SUB_STYLED.map(([v, l]) => [v, l])))}
@@ -5812,7 +5855,7 @@ function skipGroup(s) {
   return `<div class="group"><h3>Openings and endings</h3>
     ${srow("Skip openings", "Ask: shows a skip button. Auto: skips right away.", seg("op", "Skip openings"))}
     ${srow("Skip endings", "Anything after the ending still plays.", seg("ed", "Skip endings"))}
-    ${s.android ? "" : srow("Mark them on the seek bar", "Shows openings and endings on mpv's seek bar. Needs skipping on.", onoff("mpv_marks", "Mark them on the seek bar", m.marks !== false))}</div>
+    ${s.android || wifiPhone(s) ? "" : srow("Mark them on the seek bar", "Shows openings and endings on mpv's seek bar. Needs skipping on.", onoff("mpv_marks", "Mark them on the seek bar", m.marks !== false))}</div>
     <div class="group"><h3>AniSkip</h3>
     ${srow("Skip times from AniSkip", "For files without chapters and online episodes. AniSkip sees the episode, its length and your IP address. Privacy & VPN can ask first.", onoff("aniskip", "Skip times from AniSkip", s.aniskip === true))}</div>`;
 }
@@ -5909,16 +5952,53 @@ async function remoteSet(body) {
   render(true);
 }
 const QLABEL = { best: "Best available", worst: "Smallest" };
+function dlSetupRows(s, compact = false) {
+  const r = s.dl_ready || {}, j = r.install_job || {}, busy = j.state === "working";
+  const cmd = (t) => `<div class="tcmd"><code>${esc(t)}</code><button class="btn sm" data-a="copy" data-v="${esc(t)}">Copy</button></div>`;
+  if (compact && r.ok) {
+    const tools = r.ytdlp && r.ffmpeg ? "yt-dlp + ffmpeg in Termux" : r.ytdlp ? "yt-dlp in Termux" : "ffmpeg in Termux";
+    return srow("Phone downloads", `Ready (${tools}). Saves into your library folder.`, pkdo(`<button class="btn" data-a="dlrecheck"${S.dlCheckBusy ? " disabled" : ""}>${S.dlCheckBusy ? "Checking…" : "Check again"}</button>${dotTxt("Ready", "ok")}`));
+  }
+  const rows = [];
+  if (!compact || !r.files_ok) rows.push(srow("Android file access", r.files_ok ? "Allowed." : "Needed so Anime Hub can save and play episodes in your library folder.", pkdo(r.files_ok ? dotTxt("Allowed", "ok") : '<button class="btn pri" data-a="askfiles">Allow file access</button>')));
+  if (!compact || !r.library_ok) rows.push(srow("Library folder", r.library_ok ? esc(s.library_root || "Chosen.") : "Choose where downloaded episodes are saved.", pkdo(r.library_ok ? dotTxt("Set", "ok") : '<button class="btn pri" data-a="dlsetlib">Choose folder</button>')));
+  if (!r.checked) {
+    rows.push(srow("Termux downloads", S.dlCheckBusy ? "Checking Termux…" : "Check yt-dlp, ffmpeg and storage access in Termux.", pkdo(`<button class="btn" data-a="dlrecheck"${S.dlCheckBusy ? " disabled" : ""}>${S.dlCheckBusy ? "Checking…" : "Check now"}</button>`)));
+  } else if (r.problem) {
+    rows.push(srow("Termux", esc(r.problem), pkdo(`<button class="btn" data-a="dlrecheck"${S.dlCheckBusy ? " disabled" : ""}>${S.dlCheckBusy ? "Checking…" : "Check again"}</button>`)));
+  } else {
+    const haveTools = r.ytdlp && r.ffmpeg;
+    if (!compact || !r.tools_ok) {
+      const desc = haveTools ? "yt-dlp and ffmpeg installed." : r.tools_ok ? `${r.ytdlp ? "yt-dlp" : "ffmpeg"} installed; installing both is best for all streams.` : "Needs yt-dlp and ffmpeg in Termux.";
+      const ctl = haveTools ? dotTxt("Ready", "ok") : `<button class="btn${r.tools_ok ? "" : " pri"}" data-a="dlinstall"${busy ? " disabled" : ""}>${busy ? "Installing…" : "Install in Termux"}</button>`;
+      rows.push(srow("yt-dlp & ffmpeg", desc, pkdo(ctl))
+        + (j.state === "failed" && j.error ? `<p class="note">${swarn("Install failed.")} ${esc(j.error)}</p>` : "")
+        + (!haveTools ? cmd(TERMUX_DL_TOOLS) : ""));
+    }
+    if (!compact || !r.storage) {
+      rows.push(srow("Termux storage access", r.storage ? "Termux can write to your library folder." : "Run this once in Termux and allow Android's prompt:", pkdo(r.storage ? dotTxt("Ready", "ok") : `<button class="btn" data-a="dlrecheck"${S.dlCheckBusy ? " disabled" : ""}>${S.dlCheckBusy ? "Checking…" : "Check again"}</button>`))
+        + (!r.storage ? cmd(TERMUX_DL_STORAGE) : ""));
+    }
+  }
+  return rows.join("");
+}
+function dlCheckSoon() {
+  if (!S.settings?.android || S.dlCheckBusy || S.dlCheckedOnce) return;
+  S.dlCheckedOnce = true;
+  A.dlrecheck(true);
+}
 function streamGroup(s) {
   const st = s.stream || {}, off = !s.tools?.["ani-cli"], a = aniState(s);
   if (s.android) {
-    const dlDesc = S.pcPaired
-      ? `Queued on ${esc(S.peer?.pc || "your paired PC")} (uses its library folder, quality and VPN). Phone downloads aren't in the app yet.`
-      : "Phone downloads aren't in the app yet. Pair with a PC in PC sync to download there.";
+    if (s.dl_ready && !s.dl_ready.checked) setTimeout(dlCheckSoon, 0);
+    const dlPc = dlWhere() === "pc", r = s.dl_ready || {};
+    const dlDesc = dlPc ? `Queued on ${esc(S.peer?.pc || "your paired PC")}, in its library folder.` : "Saves into your library folder on this phone for offline playback.";
+    const dlTo = S.pcPaired ? pick("Download to", "dlwhere", null, [["phone", "This phone"], ["pc", "The PC"]], dlPc ? "pc" : "phone") : dotTxt(r.ok ? "This phone" : "Needs setup", r.ok ? "ok" : "warn");
     return `<div class="group"><h3>Termux</h3><p class="sub">Anime Hub finds online episodes with ani-cli, which runs in the Termux app.</p>${termuxBox(s)}</div>
     <div class="group ${termuxReady(s) ? "" : "off"}"><h3>Online episodes</h3><p class="sub">Sub or dub is in Subtitles, the VPN warning in Privacy &amp; VPN.</p>
-    ${srow("Quality", "For watching.", pick("Quality", "spref", "stream_quality", (st.qualities || []).map((q) => [q, QLABEL[q] || q + "p"]), st.quality, { off: !termuxReady(s) }))}</div>
-    <div class="group"><h3>Downloads</h3>${srow("Download to", dlDesc, pkdo(dotTxt(S.pcPaired ? "The PC" : "Not paired", S.pcPaired ? "ok" : "")))}</div>`;
+    ${srow("Quality", "For watching and downloading.", pick("Quality", "spref", "stream_quality", (st.qualities || []).map((q) => [q, QLABEL[q] || q + "p"]), st.quality, { off: !termuxReady(s) }))}</div>
+    <div class="group dlset"><h3>Downloads</h3>${srow("Download to", dlDesc, pkdo(dlTo))}${dlPc ? "" : dlSetupRows(s, true)}
+    <div id="dlset-box" class="dlset-box">${dlEmbeddedHTML()}</div></div>`;
   }
   const bad = !off && st.check?.ok === false; // anicli_check: this ani-cli lacks a setting/menu the bridge uses
   const aniDesc = off
@@ -6073,6 +6153,7 @@ async function dirSet(path) {
   if (!S.dir) return;
   if (!r.ok) { S.dir.confirm = false; S.dir.err = r.error || "Could not use this folder."; paintDir(); return; }
   S.dir = null;
+  S.dlCheckedOnce = false;
   toast("Library folder set — scanning…");
   await loadSettings();
   await refreshAndWatch();
@@ -6123,7 +6204,7 @@ function extraGroup(s) {
     desc: "Their shows join your library. Downloads go where a show already is.",
     summary: sum,
     ctl: stat,
-    open: foldOpen("extra", miss) || S.dirPick?.for === "extra",
+    open: foldOpen("extra", miss) || S.dir?.ctx === "extra", // its folder browser is up: keep it open
     body,
   });
 }
@@ -6157,6 +6238,7 @@ async function loadSettings() {
     if (nowSig !== wasSig && (S.view === "home" || S.view === "fr" || S.view === "settings")) render(true);
     if (S.settings?.android && S.pcPaired === undefined) pcPoll();
   }
+  if (S.settings?.tools_install?.job?.state === "working" && !S.toolsPolling) ensureToolsPoll();
   return S.settings;
 }
 
@@ -6321,6 +6403,17 @@ const alSearchable = () => aniMode() || !!S.data?.stream_ready;
 const dlKey = (j) => `${j.media_id}:${j.token}`;
 const dlLive = (j) => j.status === "running" || j.status === "queued";
 const dlGone = new Set(); // cancelled here: hidden before the hub says so
+const dlFold = new Map(); // media_id -> explicit collapsed state (TODO 249)
+const dlIsFolded = (m, js) => js.length > 1 && (dlFold.has(m) ? dlFold.get(m) : js.length > 3);
+function dlGroupMeta(js, folded) {
+  if (!folded) return `${js.length} episodes`;
+  const f = js.filter((j) => j.status === "failed").length, q = js.filter((j) => j.status === "queued").length, d = js.filter((j) => j.status === "done").length;
+  const parts = [];
+  if (f) parts.push(`${f} failed`);
+  if (q) parts.push(`${q} waiting`);
+  if (d) parts.push(`${d} done`);
+  return parts.join(" · ") || `${js.length} episodes`;
+}
 let dlHold = 0, dlHoldT = 0; // while a row slides off, polls only patch numbers
 function dlView() {
   const jobs = dlJobs(), one = new Map();
@@ -6340,7 +6433,11 @@ function dlShow(mid) {
 const dlEp = (j, movie) => (movie ? "Movie" : `Episode ${j.token}`);
 /* The numbers of the running one, for the @D…@ marks. */
 function dlNums(lead) {
-  const run = lead?.status === "running", p = run ? Math.max(0, Math.min(100, lead.percent || 0)) : 0;
+  const run = lead?.status === "running";
+  if (run && lead.indeterminate) {
+    return { w: 100, n: null, m: [lead.size, lead.time].filter(Boolean).join(" · ") || "Downloading", ind: true };
+  }
+  const p = run ? Math.max(0, Math.min(100, lead.percent || 0)) : 0;
   return { w: p, n: Math.floor(p), m: run ? [lead.size, lead.eta ? lead.eta + " left" : null].filter(Boolean).join(" · ") || "Starting" : "Starting" };
 }
 function dlRow(j, movie) {
@@ -6352,23 +6449,31 @@ function dlRow(j, movie) {
 }
 function dlPop() {
   const pc = dlWhere() === "pc", { list, lead } = dlView();
-  const fin = list.some((j) => !dlLive(j)), d = lead && dlShow(lead.media_id);
+  const fin = list.some((j) => !dlLive(j)), liveN = list.filter(dlLive).length, d = lead && dlShow(lead.media_id);
   const acc = d && accentGet() === "follow" ? hexAccent(d.color) : null;
-  let h = lead ? `<div class="dqh" data-k="${esc(dlKey(lead))}"${d.art ? ` style="--art:${esc(cssUrl(d.art))}"` : ""}><span class="dqp"${d.poster || d.art ? ` style="background-image:${esc(cssUrl(d.poster || d.art))}"` : ""}></span>
+  const ind = !!(lead?.status === "running" && lead.indeterminate);
+  let h = lead ? `<div class="dqh${ind ? " ind" : ""}" data-k="${esc(dlKey(lead))}"${d.art ? ` style="--art:${esc(cssUrl(d.art))}"` : ""}><span class="dqp"${d.poster || d.art ? ` style="background-image:${esc(cssUrl(d.poster || d.art))}"` : ""}></span>
       <div class="dqi"><span class="dqc">${pc ? "On the PC" : "Now"} · ${dlEp(lead, d.movie)}</span><h3${(lead.show || "").length > 26 ? ' class="long"' : ""}>${esc(lead.show || "")}</h3><div class="dqb"><i style="width:@DW@%"></i></div>
-      <div class="dqm"><span class="dqmt">@DM@</span><button class="dqa" data-a="dlcancel" data-v="${lead.id}">Cancel</button></div></div><b class="dqpc" aria-hidden="true">@DN@<small>%</small></b></div>`
+      <div class="dqm"><span class="dqmt">@DM@</span><button class="dqa" data-a="dlcancel" data-v="${lead.id}">Cancel</button></div></div>${ind ? "" : `<b class="dqpc" aria-hidden="true">@DN@<small>%</small></b>`}</div>`
     : `<div class="dqhd"><h2>Downloads</h2>${pc ? "<span>on the PC</span>" : ""}</div>`;
   const rest = list.filter((j) => j !== lead), mids = [];
   for (const j of rest) if (!mids.includes(j.media_id)) mids.push(j.media_id);
   /* Shows still downloading first, in queue order; then the newest finished. */
   const ids = (m) => rest.filter((j) => j.media_id === m).map((j) => j.id), live = (m) => rest.some((j) => j.media_id === m && dlLive(j));
   mids.sort((a, b) => live(b) - live(a) || (live(a) ? Math.min(...ids(a)) - Math.min(...ids(b)) : Math.max(...ids(b)) - Math.max(...ids(a))));
+  for (const k of [...dlFold.keys()]) if (!list.some((j) => j.media_id === k)) dlFold.delete(k);
   if (rest.length) h += `<div class="dqs">${mids.map((m) => {
     const js = rest.filter((j) => j.media_id === m).sort((a, b) => parseFloat(a.token) - parseFloat(b.token)), sd = dlShow(m);
-    return `<div class="dqg" data-g="${m}"><div class="dqgh"><span class="dqth"${sd.art ? ` style="background-image:${esc(cssUrl(sd.art))}"` : ""}></span><b>${esc(js[0].show || "")}</b>${js.length > 1 ? `<small>${js.length} episodes</small>` : ""}</div>${js.map((j) => dlRow(j, sd.movie)).join("")}</div>`;
+    const multi = js.length > 1, folded = dlIsFolded(m, js), hasFail = js.some((j) => j.status === "failed");
+    const qIds = js.filter((j) => j.status === "queued").map((j) => j.id);
+    const head = multi
+      ? `<button type="button" class="dqgh dqg-btn" data-a="dlfold" data-v="${m}" aria-expanded="${!folded}"><span class="dqth"${sd.art ? ` style="background-image:${esc(cssUrl(sd.art))}"` : ""}></span><b>${esc(js[0].show || "")}</b><small${hasFail && folded ? ' class="bad"' : ""}>${dlGroupMeta(js, folded)}</small>${ico("chevr", "dqchv")}</button>`
+      : `<div class="dqgh"><span class="dqth"${sd.art ? ` style="background-image:${esc(cssUrl(sd.art))}"` : ""}></span><b>${esc(js[0].show || "")}</b></div>`;
+    const bulk = !folded && qIds.length >= 2 ? `<div class="dqg-act"><button type="button" class="dqa bad" data-a="dlcancelmany" data-v="${qIds.join(",")}">Cancel ${qIds.length} waiting</button></div>` : "";
+    return `<div class="dqg${folded ? " folded" : ""}" data-g="${m}">${head}${bulk}${folded ? "" : js.map((j) => dlRow(j, sd.movie)).join("")}</div>`;
   }).join("")}</div>`;
   else if (!lead) h += `<p class="dqempty">${pc || S.data?.stream_ready ? `Nothing downloading.${mq("(pointer:coarse)") ? "" : `<small>Press <kbd class="kb">D</kbd> on a show page.</small>`}` : "Install ani-cli to download episodes."}</p>`;
-  if (fin) h += `<div class="dqf"><button class="dqa" data-a="dlclear">Clear finished</button></div>`;
+  if (liveN >= 2 || fin) h += `<div class="dqf">${liveN >= 2 ? `<button class="dqa bad" data-a="dlcancelall">Cancel all</button>` : ""}${fin ? `<button class="dqa" data-a="dlclear">Clear finished</button>` : ""}</div>`;
   return `<div class="pop dq${lead ? "" : " nolead"}"${acc ? ` style="--acc:${acc}"` : ""}>${h}</div>`;
 }
 /* What changed since the last paint, so the next full paint can animate
@@ -6410,6 +6515,174 @@ function dlOut(el) {
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("gone")));
   return 380;
 }
+/* Phones hide the bottom status line (TODO 249): announce finished/failed
+   downloads with a toast, show a compact pill in the top bar, and open
+   Decision 116's queue as a bottom sheet or inside Settings → Downloads. */
+const dlTold = new Set();
+let dlBaseline = false;
+function dlTell(prev, next) {
+  if (!isPhone()) return;
+  const jobs = next || [];
+  if (!dlBaseline) {
+    dlBaseline = true;
+    if (!S.dlAsked) { for (const j of jobs) if (j.status === "done" || j.status === "failed") dlTold.add(j.id); return; }
+  }
+  const was = new Map((prev || []).map((j) => [j.id, j.status]));
+  for (const j of jobs) {
+    const ended = j.status === "done" || j.status === "failed";
+    if (!ended || dlTold.has(j.id)) continue;
+    const st = was.get(j.id);
+    if (st !== "running" && st !== "queued" && !(st == null && S.dlAsked)) continue;
+    dlTold.add(j.id);
+    const ep = /^\d+$/.test(j.token) ? "E" + String(j.token).padStart(2, "0") : "E" + j.token;
+    if (j.status === "done") toast(`${j.show} · ${ep} downloaded`, "ok", "Saved on this phone");
+    else { toast(`${j.show} · ${ep} didn't download`, "err", j.error || "Tap the download pill at the top to retry."); clearTimeout(toast.h); toast.h = setTimeout(() => $("#toast").classList.remove("on"), 9000); }
+  }
+}
+function dlFill(tpl, dn) {
+  return tpl.replaceAll("@DW@", dn.w).replaceAll("@DN@", dn.n ?? "").replaceAll("@DM@", esc(dn.m));
+}
+let dlLastSheetTpl = "", dlLastEmbedTpl = "";
+function dlEmbeddedHTML(dv = dlView(), dn = dlNums(dv.lead)) {
+  dlLastEmbedTpl = dlPop().replace('<div class="pop dq', '<div class="dq dqembed');
+  return dlFill(dlLastEmbedTpl, dn);
+}
+function DlDlg() {
+  const dv = dlView(), dn = dlNums(dv.lead);
+  dlLastSheetTpl = dlPop().replace('<div class="pop dq', '<div class="dq dqsheet');
+  return dlFill(dlLastSheetTpl, dn);
+}
+function DlSetupDlg() {
+  const s = S.settings || {}, r = s.dl_ready || {}, m = S.modal || {};
+  const ready = !!r.ok;
+  const sub = ready ? "Everything is ready to save episodes to this phone." : "One-time setup to download episodes into your library folder.";
+  const btns = ready
+    ? escBtn("close", "Close") + (m.retry ? `<button class="btn pri" data-a="dlsetupgo">Download now${kb("↵")}</button>` : `<button class="btn pri" data-a="close">Done${kb("↵")}</button>`)
+    : escBtn("close", "Close") + `<button class="btn pri" data-a="dlrecheck"${S.dlCheckBusy ? " disabled" : ""}>${S.dlCheckBusy ? "Checking…" : "Check again"}</button>`;
+  return dlHead("Download to this phone", sub)
+    + dlBody(`${m.err && !ready ? `<div class="msg" style="margin:0 0 12px">${esc(m.err)}</div>` : ""}${dlSetupRows(s, false)}`, "anib")
+    + dlFoot("", btns);
+}
+function openDlSetup(opts = {}) {
+  openModal({ t: "dlsetup", ...opts });
+  if (S.settings?.android) A.dlrecheck(true);
+}
+function fmtBytes(b) {
+  if (!b || b < 0) return "";
+  if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(1)} GB`;
+  if (b >= 1024 ** 2) return `${Math.round(b / 1024 ** 2)} MB`;
+  if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+  return `${b} B`;
+}
+function delRange(nums) {
+  const xs = [...new Set(nums.filter((n) => typeof n === "number" && Number.isFinite(n)))].sort((a, b) => a - b);
+  if (!xs.length) return "";
+  if (xs.length === 1) return `Episode ${xs[0]}`;
+  const runs = [];
+  for (const n of xs) {
+    const last = runs[runs.length - 1];
+    if (last && n === last[1] + 1) last[1] = n; else runs.push([n, n]);
+  }
+  if (runs.length <= 2) return `Episodes ${runs.map(([a, b]) => (a === b ? a : `${a}–${b}`)).join(", ")}`;
+  return `${xs.length} episodes`;
+}
+function delMetricHTML(m) {
+  const n = (m.ids || []).length, where = S.settings?.android ? "this phone" : "disk";
+  if (m.info) {
+    const sz = fmtBytes(m.info.bytes), [num, unit] = sz ? sz.split(" ") : ["", ""];
+    const fn = m.info.files || n, sn = m.info.subs || 0;
+    const files = `${fn} video file${fn === 1 ? "" : "s"}${sn ? ` · ${sn} subtitle${sn === 1 ? "" : "s"}` : ""}`;
+    return `${num ? `<b class="delb">${esc(num)}${unit ? `<small>${esc(unit)}</small>` : ""}</b>` : ""}<div class="delc"><span>${num ? `Freed on ${where}` : `Removing from ${where}`}</span><small>${files}</small></div>`;
+  }
+  return `<div class="delc left"><span>Removing from ${where}</span><small>${n} episode${n === 1 ? "" : "s"}</small></div>`;
+}
+function DelEpDlg() {
+  const m = S.modal || {}, n = (m.ids || []).length;
+  const where = S.settings?.android ? "from this phone" : "from disk";
+  const head = dlHead(esc(m.title || (n === 1 ? "Delete episode" : `Delete ${n} episodes`)), esc(m.sub || ""), m.art || null, `<span class="dlcap">Remove ${where}</span>`, "var(--bad)");
+  const body = `<div class="delm" id="delm">${delMetricHTML(m)}</div>
+    <ul class="delk"><li><i class="deli ok">${ico("check")}</i><span>Watched progress stays</span></li></ul>`;
+  const btn = `<button class="btn danger" data-a="delepgo"${m.busy ? " disabled" : ""}>${m.busy ? '<i class="spin"></i><span>Deleting…</span>' : `${ico("trash")}<span>${n === 1 ? "Delete file" : `Delete ${n} files`}</span>`}${kb("↵")}</button>`;
+  return head + dlBody(body, "delbody") + dlFoot("", escBtn("close", "Cancel") + btn);
+}
+function openDelEp(ids, opts = {}, after) {
+  if (!ids.length) return;
+  const m = { t: "delep", ids, ...(typeof opts === "string" ? { title: opts } : opts), after };
+  openModal(m);
+  api("/api/delete-files", { episode_ids: ids, dry_run: true }).then((r) => {
+    if (!r?.ok || S.modal !== m) return;
+    m.info = r;
+    const el = $("#delm");
+    if (el) el.innerHTML = delMetricHTML(m);
+  }).catch(() => {});
+}
+const DL_RING_C = 72.26; // 2 * pi * 11.5
+function paintDlChip(dv = dlView(), dn = dlNums(dv.lead)) {
+  const chip = $("#dlchip");
+  if (!chip) return;
+  const list = dv.list, show = isPhone() && list.length > 0;
+  chip.hidden = !show;
+  document.body.classList.toggle("dlchip-on", show);
+  if (!show) return;
+  const live = list.filter(dlLive), fail = list.filter((j) => j.status === "failed"), done = list.filter((j) => j.status === "done");
+  const starting = dv.lead && (dn.ind || dv.lead.status !== "running" || !dv.lead.percent);
+  const mode = dv.lead ? (starting ? "ind" : "live") : fail.length ? "fail" : "done";
+  const label = dv.lead
+    ? (dn.ind ? `Downloading (${dv.lead.size || "working"})` : `Downloading (${live.length}, ${dn.n}%)`)
+    : fail.length ? `${fail.length} download${fail.length === 1 ? "" : "s"} failed`
+    : `${done.length} download${done.length === 1 ? "" : "s"} done`;
+  const off = mode === "live" ? (DL_RING_C * (1 - dn.w / 100)).toFixed(2)
+    : mode === "ind" ? (DL_RING_C * 0.72).toFixed(2) : "0";
+  chip.className = `dlchip ${mode}`;
+  chip.setAttribute("aria-label", label);
+  if (chip.dataset.mode !== mode) {
+    chip.dataset.mode = mode;
+    chip.innerHTML = `<svg class="dlring" viewBox="0 0 28 28" aria-hidden="true"><circle class="trk" cx="14" cy="14" r="11.5"/><circle class="arc" cx="14" cy="14" r="11.5" stroke-dasharray="${DL_RING_C}" stroke-dashoffset="${off}"/></svg>${ico(mode === "done" ? "check" : "download", "dlic")}`;
+  } else {
+    const arc = chip.querySelector(".arc");
+    if (arc && mode === "live") arc.setAttribute("stroke-dashoffset", off);
+  }
+}
+function patchDlViews(dv = dlView(), dn = dlNums(dv.lead)) {
+  const raw = dlPop();
+  for (const [sel, cls, seed] of [["#dlset-box", "dqembed", dlLastEmbedTpl], ["#modal .overlay[data-t=dl] .dqsheet", "dqsheet", dlLastSheetTpl]]) {
+    const host = $(sel);
+    if (!host) continue;
+    const box = host.matches(".dq") ? host.parentElement : host;
+    if (box._dlTpl === undefined && seed) box._dlTpl = seed;
+    const tpl = raw.replace('<div class="pop dq', `<div class="dq ${cls}`);
+    if (box._dlTpl === tpl) {
+      for (const i of box.querySelectorAll(".dqb i")) i.style.width = dn.w + "%";
+      const big = box.querySelector(".dqpc"), mt = box.querySelector(".dqmt");
+      if (big && dn.n != null) big.firstChild.textContent = dn.n;
+      if (mt) mt.textContent = dn.m;
+    } else if (Date.now() >= dlHold && !pull?.live) {
+      const sc = box.querySelector(".dqs")?.scrollTop || 0;
+      const tmp = document.createElement("div");
+      tmp.innerHTML = dlFill(tpl, dn);
+      const next = tmp.firstElementChild;
+      const curDq = host.matches(".dq") ? host : box.querySelector(".dq");
+      const curH = curDq?.querySelector(":scope > .dqh, :scope > .dqhd"), nextH = next?.querySelector(":scope > .dqh, :scope > .dqhd");
+      const curS = curDq?.querySelector(":scope > .dqs"), nextS = next?.querySelector(":scope > .dqs");
+      const curF = curDq?.querySelector(":scope > .dqf"), nextF = next?.querySelector(":scope > .dqf");
+      if (curDq && curH && nextH && curS && nextS && curH.className === nextH.className && curH.dataset.k === nextH.dataset.k && (!!curF) === (!!nextF)) {
+        // Only the list rows changed (e.g. collapse/expand or a queued episode): swap .dqs without flashing the hero
+        curS.replaceWith(nextS);
+      } else if (host.matches(".dq")) {
+        host.replaceWith(next);
+      } else {
+        box.innerHTML = "";
+        box.append(next);
+      }
+      box._dlTpl = tpl;
+      const dqs = box.querySelector(".dqs");
+      if (dqs) dqs.scrollTop = sc;
+    } else {
+      clearTimeout(dlHoldT);
+      dlHoldT = setTimeout(paintNav, Math.max(80, dlHold - Date.now() + 20));
+    }
+  }
+}
 /* The sync chip's list (TODO 14): what is queued for AniList, why it is
    still waiting, and a cancel per change — the local change stays. */
 const LIST_WORD = Object.fromEntries(LISTS);
@@ -6432,15 +6705,16 @@ function obState(it) {
   return "Waiting to send";
 }
 function obPop() {
-  const items = S.obItems;
+  const items = S.obItems, ro = !!(S.settings?.phone && !S.settings?.android);
   const rows = (items || []).map((it) => `<div class="dlj"><div class="dlj-t"><b>${esc(it.title)}</b><small class="obc">${esc(obChange(it))}</small><small>${esc(obState(it))}</small></div>
-    <button class="chip ib" aria-label="Cancel this change" title="Don't send this to ${acct()}" data-a="obcancel" data-v="${it.id}">${ico("close")}</button></div>`).join("");
+    ${ro ? "" : `<button class="chip ib" aria-label="Cancel this change" title="Don't send this to ${acct()}" data-a="obcancel" data-v="${it.id}">${ico("close")}</button>`}</div>`).join("");
   return `<div class="pop dl ob"><div class="cap">Waiting to sync with ${acct()}</div>
-    ${!items ? '<p class="dl-empty"><i class="spin"></i></p>' : rows ? `<div class="dlist">${rows}</div>` : '<p class="dl-empty">Nothing waiting.</p>'}
-    <p class="dl-empty">Cancelling keeps the change in the app — only ${acct()} won't get it.</p>
+    ${S.obErr ? `<p class="dl-empty">${esc(S.obErr)}</p>` : !items ? '<p class="dl-empty"><i class="spin"></i></p>' : rows ? `<div class="dlist">${rows}</div>` : '<p class="dl-empty">Nothing waiting.</p>'}
+    ${ro ? "" : `<p class="dl-empty">Cancelling keeps the change in the app — only ${acct()} won't get it.</p>`}
     <div class="row" style="padding:6px 8px 0"><button class="btn" data-a="sync">${ico("refresh")}Sync now</button></div></div>`;
 }
-const obLoad = () => api("/api/outbox").then((r) => { S.obItems = r.items || []; if (S.menu === "ob") paintNav(); }).catch(() => {});
+/* A refused list (a paired Wi-Fi phone, TODO 305) says why, never "Nothing waiting." */
+const obLoad = () => api("/api/outbox").then((r) => { S.obErr = r?.error || ""; S.obItems = r?.items || []; if (S.menu === "ob") paintNav(); }).catch(() => {});
 
 let navSig = "", nrLast = "";
 /* VPN status (E5): a chip in the top bar and a question before online
@@ -6475,7 +6749,7 @@ const dotTxt = (t, c = "ok") => `<span class="chip${c === "live" || c === "warn"
 const setLink = (tab, row, label) => `<button class="lnk" data-a="setgo" data-t="${tab}" data-v="${esc(row)}">${label} settings ›</button>`;
 const whoTxt = (u) => `<span class="who"><i class="avatar">${esc((u || "?")[0].toUpperCase())}</i>${esc(u || "")}</span>`;
 /* The pop-ups drawn this way (paintModal gives them the .dl2 frame). */
-const DL2 = new Set(["vpn", "skp", "nxt", "tip", "up", "aniup", "where", "src", "pin", "ani", "mal", "tour", "pln", "fonts", "done", "peer", "subs"]);
+const DL2 = new Set(["vpn", "skp", "nxt", "tip", "up", "aniup", "dl", "dlsetup", "delep", "where", "src", "pin", "ani", "mal", "tour", "pln", "fonts", "done", "peer", "subs"]);
 
 /* ---------- custom subtitles (episode + whole-season batch) ---------- */
 const readB64 = (file) => new Promise((ok, no) => {
@@ -6748,9 +7022,9 @@ function AniUpDlg() {
   const v = st.version || "", min = st.min_version || "5.2", want = a.upd?.version || "";
   const done = !!m.done || (j.state === "done" && !a.broken && !a.upd);
   const title = done ? "ani-cli is ready" : "Update ani-cli";
-  const sub = done ? (v ? `Version ${v}` : "Updated")
-    : want ? `${v ? v + " → " : ""}${want}`
-    : a.old ? `${v ? v + " → " : ""}${min} or newer` : "";
+  const sub = done ? (v ? `Version ${esc(v)}` : "Updated") // dlHead puts it in as HTML: the versions come from ani-cli -V and GitHub
+    : want ? `${v ? esc(v) + " → " : ""}${esc(want)}`
+    : a.old ? `${v ? esc(v) + " → " : ""}${esc(min)} or newer` : "";
   const intro = done
     ? `ani-cli${v ? " " + esc(v) : ""} is installed and ready. Online episodes and downloads work again.`
     : a.remote ? "ani-cli runs on your PC. Open Anime Hub on the PC to update it."
@@ -6882,7 +7156,9 @@ function keysSheet() {
 let keysLast = "", keysT = 0, keysFrom = null;
 function paintKeys() {
   const box = $("#keys"), on = S.menu === "keys";
-  if (on && !S.settings) loadSettings(); // repaints the nav (and this) when it lands
+  /* once per opening: a failed read repaints the nav, which lands here again (a tight loop while the hub is away) */
+  if (on && !S.settings && !paintKeys.asked) { paintKeys.asked = true; loadSettings(); } // repaints the nav (and this) when it lands
+  if (!on) paintKeys.asked = false;
   clearTimeout(keysT);
   if (!on) {
     if (!box.firstChild) return;
@@ -6972,6 +7248,8 @@ function paintNav() {
       oldDq.addEventListener("animationend", drop, { once: true }); setTimeout(drop, 450);
     }
   }
+  paintDlChip(dv, dn);
+  patchDlViews(dv, dn);
 }
 
 /* ---------- phone and tablet layout (Decision 44) ---------- */
@@ -7071,7 +7349,7 @@ function HomePhone() {
   const sum = [L.length + (up ? 1 : 0) ? `<span><b>${L.length + (up ? 1 : 0)}</b> in progress</span>` : "", airing.length ? `<span><b>${airing.length}</b> airing</span>` : ""].filter(Boolean).join('<i class="sep"></i>');
   let body = (up ? upHero(up) : "") + aniBanner();
   // no count beside the title: the cards show how many (TODO 236, like the PC)
-  if (aniMode() && d.spine.entries.some(airWatched) && (!S.sched || (S.sched.at && now - S.sched.at > 30 * 60e3))) loadSched(); // air times of what's already out, as on the PC
+  if (aniMode() && d.spine.entries.some(airWatched) && schedDue(now)) loadSched(); // air times of what's already out, as on the PC
   const tiles = [...out.map(newStill), ...L.filter((x) => !outIds.has(showKey(x.s))).map(contStill)];
   if (tiles.length) body += `<section class="psec"><div class="sh"><h2>Continue watching</h2></div><div class="crail">${tiles.join("")}</div></section>`;
   if (soon.length) body += `<section class="psec"><div class="sh"><h2>This week</h2><span class="fill"></span><button class="link-btn" data-a="go" data-v="week">Whole week${ico("arrowr")}</button></div>${soon.map((e) => airRow(e, now)).join("")}</section>`;
@@ -7247,11 +7525,14 @@ const monthName = (d) => d.toLocaleDateString(undefined, { month: "long" });
 const airKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 /* Countdowns on Home tick while you look (the week page re-renders itself). */
 setInterval(() => { const now = Date.now(); for (const el of document.querySelectorAll("#app [data-cd]")) el.textContent = cdText(+el.dataset.cd, now, el.dataset.pre || ""); }, 30e3);
+/* Time to ask for the schedule: never asked, older than 30 min, or a "loading" answer
+   (the hub's first build) more than 2.5 s old, so the Calendar opened later asks again. */
+const schedDue = (now = Date.now()) => !S.sched || (S.sched.at ? now - S.sched.at > 30 * 60e3 : now - (S.sched.tried || 0) > 2500);
 function loadSched() {
   if (S.schedBusy) return;
   S.schedBusy = true;
   api("/api/schedule").then((r) => {
-    S.schedBusy = false; S.sched = { at: r.state === "loading" ? 0 : Date.now(), state: r.state, items: r.items || [] };
+    S.schedBusy = false; S.sched = { at: r.state === "loading" ? 0 : Date.now(), tried: Date.now(), state: r.state, items: r.items || [] };
     if (S.view === "week") render(true);
     else pagerStale(); // the tab pager's copy of the Calendar
     if (S.view === "home" && !isPhone() && !isTabletP()) { const el = $("#app .hsec.tw"); if (el) el.outerHTML = weekHTML(airingList()); }
@@ -7327,7 +7608,7 @@ function airWeek(c, days, today) {
 }
 function CalDesk() {
   const now = Date.now(), today = new Date(now), c = (S.airCal ||= { y: today.getFullYear(), m: today.getMonth(), sel: airKey(today), scope: "all", mode: lsGet("airMode", "month") });
-  if (!S.sched || (S.sched.at && now - S.sched.at > 30 * 60e3)) loadSched();
+  if (schedDue(now)) loadSched();
   const days = calEvents(), facts = airFacts(days, now), week = c.mode === "week", first = new Date(c.y, c.m, 1);
   const sel = new Date(`${c.sel}T00:00:00`), picked = days.get(c.sel) || [], seen = new Set();
   const mon = new Date(sel.getFullYear(), sel.getMonth(), sel.getDate() - (sel.getDay() + 6) % 7), sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6), md = (d) => d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
@@ -7361,7 +7642,7 @@ function CalDesk() {
 function CalPhone() {
   const now = Date.now(), today = new Date(now), tk = airKey(today);
   const c = (S.airCal ||= { y: today.getFullYear(), m: today.getMonth(), sel: tk, scope: "all", mode: lsGet("airMode", "month") });
-  if (!S.sched || (S.sched.at && now - S.sched.at > 30 * 60e3)) loadSched();
+  if (schedDue(now)) loadSched();
   const days = calEvents(), day = (i) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
   const end = airKey(day(28)), wk = airKey(day(7));
   const keys = [...days.keys()].filter((k) => k >= tk && k < end).sort();
@@ -7900,7 +8181,7 @@ function openCm(id, x, y, targetEl = null) {
   const fact = part ? `${fmtLeft(ep.duration, ep.position)} left · disk · ${lang}` : `${mins ? mins + " min · " : ""}disk · ${lang}`;
   const hasTitle = !!(title && !spoils(ep));
   const head = cmHead({ eyebrow: hasTitle ? epCode(sea, ep) : sea.label || "", title: hasTitle ? title : `Episode ${String(ep.number).padStart(2, "0")}`, fact, art, kind: "still", pos, pct, spoil: !!(rt && spoils(ep)) });
-  m.innerHTML = cmWrap(head, cmItems({ id, ep, files: ep.files || [], verId: id, online: false, watched: slotSeen(s, ep) }));
+  m.innerHTML = cmWrap(head, cmItems({ id, ep, files: ep.files || [], verId: id, online: false, local: true, watched: slotSeen(s, ep) }));
   cmShow(m, x, y, targetEl, accentHex(s) || "");
 }
 
@@ -7967,21 +8248,103 @@ const IMP_BTN = '<button class="btn sm" data-a="ext" data-v="https://github.com/
 /* Each group is a choice (Elias: ani-cli and yt-dlp must be optional); Downloads needs Online episodes. */
 const toolsPicked = (ti) => (ti.groups || []).filter((g) => S.toolSkip?.[g.id] !== true).map((g) => g.id);
 const TOOL_HINT = { play: "mpv · the video player, required", online: "ani-cli · streams episodes you don't own", download: "yt-dlp · saves streamed episodes as files" };
+const STEP_DESC = {
+  scoop: "User-folder package manager — no admin rights needed.",
+  git: "Bash runtime and Git for Windows.",
+  extras: "Scoop bucket containing mpv.",
+  mpv: "Video player.",
+  "ani-cli": "Online episode streaming.",
+  "yt-dlp": "Episode downloads.",
+};
+const toolsDur = (sec) => (sec == null ? "" : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`);
 const toolsBtn = (ti, cls) => { const failed = ti.job?.state === "failed";
   return `<button class="${cls}" data-a="toolsinstall"${toolsPicked(ti).length || failed ? "" : " disabled"}>${failed ? "Try again" : "Install"}</button>`; };
 const toolsShown = (ti) => ti.can && (ti.groups?.length || ["working", "failed"].includes(ti.job?.state));
+function toolsScrollLog() {
+  const el = $(".tlog");
+  if (!el) return;
+  const nearEnd = !el.dataset.stick || el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  el.dataset.stick = "1";
+  if (nearEnd) el.scrollTop = el.scrollHeight;
+}
+async function ensureToolsPoll(announce = false) {
+  if (S.toolsPolling) return;
+  S.toolsPolling = true;
+  const paint = () => {
+    if (S.modal?.t === "tour") paintModal();
+    else if (S.view === "settings") render(true);
+    else { paintNav(); paintWork(); }
+    if (S.toolsLogOpen) toolsScrollLog();
+  };
+  try {
+    do {
+      await loadSettings();
+      paint();
+      if (S.settings?.tools_install?.job?.state !== "working") break;
+      await sleep(700);
+    } while (S.settings?.tools_install?.job?.state === "working");
+    await loadSettings();
+    if (typeof refreshData === "function") await refreshData().catch(() => {});
+    paint();
+    const j = S.settings?.tools_install?.job;
+    if (j?.state === "failed") toast(j.error || "Something didn't install.", "err");
+    else if (j?.state === "done" || (announce && j)) toast("Tools installed");
+  } finally {
+    S.toolsPolling = false;
+  }
+}
 /* In the tour, Install takes Continue's place in the dialog's own buttons (inTour). */
 function toolsBox(s, inTour) {
   const ti = s.tools_install || {}, j = ti.job || {}, busy = j.state === "working", failed = j.state === "failed";
   if (!toolsShown(ti)) return "";
-  const word = { ok: ["Done", "ok"], working: ["installing…", "live"], failed: ["Failed", "warn"] };
   const picked = toolsPicked(ti);
+  const steps = j.steps || [], total = steps.length;
+  const doneN = steps.filter((x) => x.state === "ok").length;
+  const curIdx = steps.findIndex((x) => x.state === "working");
+  const failIdx = steps.findIndex((x) => x.state === "failed");
+  const cur = curIdx >= 0 ? steps[curIdx] : null;
+  let prog = "";
+  if ((busy || failed) && total) {
+    const stepNo = failed ? (failIdx >= 0 ? failIdx + 1 : Math.min(doneN + 1, total)) : Math.min(doneN + 1, total);
+    const pct = Math.min(100, Math.round(((doneN + (cur?.percent != null ? cur.percent / 100 : 0)) / total) * 100));
+    const head = failed ? `Stopped at step ${stepNo} of ${total}` : `Step ${stepNo} of ${total}`;
+    const elap = toolsDur(j.elapsed);
+    prog = `<div class="tprog"><div class="thead"><span>${esc(head)}</span>${elap ? `<span class="telap">${esc(elap)}</span>` : ""}</div>`
+      + `<span class="tibar${busy && cur?.percent == null ? " ind" : ""}${failed ? " tbad" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${doneN}"><b style="width:${pct}%"></b></span></div>`;
+  }
+  const stepRow = (x) => {
+    const st = x.state;
+    const cls = st === "working" ? "on tstep-live" : st === "ok" ? "tstep-ok" : st === "failed" ? "tstep-bad" : "tstep-wait";
+    const desc = st === "working" ? esc(x.detail || STEP_DESC[x.id] || "")
+      : st === "failed" && x.detail ? esc(x.detail) : "";
+    let ctl;
+    if (st === "ok") {
+      const ver = x.version ? `<span class="tver">${esc(x.version)}</span>` : "";
+      ctl = ver + dotTxt(x.phase === "Already installed" ? "Already installed" : "Done", "ok");
+    } else if (st === "working") {
+      const ph = x.phase || "Installing";
+      ctl = dotTxt(x.percent != null ? `${esc(ph)} · ${x.percent}%` : `${esc(ph)}…`, "live");
+    } else if (st === "failed") {
+      ctl = dotTxt("Failed", "warn");
+    } else {
+      ctl = `<span class="chip twait">${failed ? "Not run" : "Waiting"}</span>`;
+    }
+    return srow(esc(x.name), desc, pkdo(ctl), cls);
+  };
   const rows = busy || failed
-    ? (j.steps || []).map((x) => srow(esc(x.name), "", pkdo(word[x.state] ? dotTxt(...word[x.state]) : ""))).join("")
+    ? steps.map(stepRow).join("")
     : ti.groups.map((g) => srow(esc(g.name), esc(TOOL_HINT[g.id] || ""), pick(`Install ${g.name}`, "toolpick", g.id, [["on", "Install"], ["off", "Skip"]], picked.includes(g.id) ? "on" : "off"))).join("");
-  const foot = busy ? "Installing… you can keep going." : failed ? j.error || "Something didn't install." : "No admin rights needed. The rest can come later.";
+  const logLines = (busy || failed) && Array.isArray(j.log) ? j.log : [];
+  const logToggle = logLines.length
+    ? `<button class="btn tlog-btn" data-a="toolslog" aria-expanded="${S.toolsLogOpen ? "true" : "false"}">${S.toolsLogOpen ? "Hide output" : "Show output"}</button>` : "";
+  const logView = logLines.length && S.toolsLogOpen
+    ? `<pre class="tlog" aria-live="off">${esc(logLines.join("\n"))}</pre>` : "";
+  const failStep = failIdx >= 0 ? steps[failIdx] : null;
+  const foot = busy ? "You can keep going — setup continues in the background."
+    : failed ? (failStep?.detail ? `${failStep.name} didn't install.` : j.error || "Something didn't install.")
+    : "No admin rights needed. The rest can come later.";
   const btn = busy || inTour ? "" : toolsBtn(ti, "btn pri sm");
-  return `<div class="tinst">${rows}<div class="tfoot"><p class="${failed ? "swarn" : ""}">${esc(foot)}</p>${btn}</div></div>`;
+  return `<div class="tinst">${prog}${rows}${logView}<div class="tfoot"><p class="${failed ? "swarn" : ""}">${esc(foot)}</p>${logToggle}${btn}</div></div>`;
 }
 function tourTools(s) {
   const st = s.stream || {}, ani = s.tools?.["ani-cli"], up = s.tools?.upscayl, need = st.needs?.length ? `${ani && !st.outdated ? "." : ""} It also needs ${st.needs.join(", ")}.` : "";
@@ -7995,12 +8358,38 @@ function tourTools(s) {
       : tourRow("opt", "Sharper banners", "Optional: install Upscayl for sharper show banners.", UPSCAYL_BTN),
   ].join("");
 }
+/* A tool the one-click setup is still on (page 4 says "you can keep going"): the summary says so, not "Not found". */
+function toolJobRow(s, id, k) {
+  const j = s.tools_install?.job || {}, st = s.tools?.[id] ? "" : (j.steps || []).find((x) => x.id === id)?.state;
+  if (j.state === "working" && (st === "wait" || st === "working")) return srow(k, `${id} · finishes in the background.`, pkdo(dotTxt("Installing…", "live")));
+  if (st === "failed") return srow(k, esc(j.error || `${id} didn't install.`), pkdo(dotTxt("Failed", "warn")), "bad");
+  return "";
+}
+/* Installed through Get mpv / Get Upscayl (in the browser, outside the hub): the tools page asks the hub
+   again when the window is back in front, and every few seconds while it shows something missing, so
+   "Optional" turns into "Found" without leaving the page. Repaints only when a tool appeared or went. */
+const toolSig = (s) => `${!!s?.tools?.mpv}|${!!s?.tools?.upscayl}`;
+const toolsPage = () => !S.settings?.android && ((S.modal?.t === "tour" && S.tour?.step === 3) || (!S.modal && S.view === "settings"));
+let toolsAsking = false;
+async function toolsRecheck(pollOnly) {
+  const s = S.settings;
+  if (toolsAsking || document.hidden || !s || !toolsPage() || (s.tools?.mpv && s.tools?.upscayl)) return;
+  if (pollOnly && S.modal?.t !== "tour") return; // Settings asks again only on focus: it's a long page to redraw
+  toolsAsking = true;
+  const was = toolSig(s);
+  try { await loadSettings(); } finally { toolsAsking = false; }
+  if (toolSig(S.settings) === was || !toolsPage()) return;
+  if (S.modal?.t === "tour") paintModal(); else render(true);
+}
+addEventListener("focus", () => toolsRecheck(false));
+document.addEventListener("visibilitychange", () => toolsRecheck(false));
+setInterval(() => toolsRecheck(true), 5000);
 function tourFound(s, a, n, ok) {
   const row = tourRow, T = S.tour || {};
   return [
     row(ok ? "ok" : "bad", "Library", ok ? `${s.library_root} · ${n} show${n === 1 ? "" : "s"}` : s.library_root ? `${s.library_root} · can't be read` : "no folder chosen yet", "", ok ? "" : "Not set"),
-    row(s.tools?.mpv ? "ok" : "bad", "Player", s.tools?.mpv ? `mpv${s.mpv_version ? " " + s.mpv_version : ""} found` : "mpv not found — install it to play files", "", s.tools?.mpv ? "" : "Not found"),
-    row(s.tools?.["ani-cli"] ? "ok" : "opt", "Online episodes", s.tools?.["ani-cli"] ? aniLine(s) : "not set up, optional"),
+    toolJobRow(s, "mpv", "Player") || row(s.tools?.mpv ? "ok" : "bad", "Player", s.tools?.mpv ? `mpv${s.mpv_version ? " " + s.mpv_version : ""} found` : "mpv not found — install it to play files", "", s.tools?.mpv ? "" : "Not found"),
+    toolJobRow(s, "ani-cli", "Online episodes") || row(s.tools?.["ani-cli"] ? "ok" : "opt", "Online episodes", s.tools?.["ani-cli"] ? aniLine(s) : "not set up, optional"),
     tourAcct(a, T),
   ].join("");
 }
@@ -8088,13 +8477,15 @@ const tourPickAcct = (T, a, skipLine) => a.connected ? tourSvcRows(a)
 const tourSwitches = (s, a) => `<div class="group"><h3>While you watch</h3>${srow("Send watched episodes", `Sends your highest watched episode to ${acct()}.`, onoff("auto_progress_sync", "Send watched episodes", s.auto_progress_sync, !a.connected))}${srow("Add shows automatically", "A first watch of a matched show adds it to Watching.", onoff("auto_add_watch", "Add shows automatically", s.auto_add_watch, !a.connected))}</div>`;
 /* Termux commands (Decision 88), the same words the hub's errors use. */
 const TERMUX_INSTALL = "pkg upgrade -y && pkg install -y ani-cli";
+const TERMUX_DL_TOOLS = "pkg install -y python-yt-dlp ffmpeg"; // Termux packages yt-dlp as python-yt-dlp (TODO 249)
+const TERMUX_DL_STORAGE = "termux-setup-storage";
 const TERMUX_ALLOW = "mkdir -p ~/.termux && echo allow-external-apps=true >> ~/.termux/termux.properties && termux-reload-settings";
 const termuxReady = (s) => !!s.tools?.["ani-cli"] && !s.termux && !s.stream?.outdated && s.stream?.check?.ok !== false;
 /* Online episodes on Android: ready, or the setup steps with a live check. */
 /* Android (Decision 88): the app may not read the phone's files until Android's "All files access" is on. */
 const filesAsk = () => srow("Your anime files", "To play episodes saved on this phone, Anime Hub needs Android's file access. Online episodes work without it.", pkdo('<button class="btn pri" data-a="askfiles">Allow file access</button>'));
 /* Back from Android's file-access screen: fresh settings, same page (the tour keeps its step). */
-window.hubFilesBack = () => loadSettings().then(() => { if (S.modal) paintModal(); else render(true); }).catch(() => {});
+window.hubFilesBack = () => loadSettings().then(() => { if (S.modal?.t === "dlsetup") A.dlrecheck(true); else if (S.modal) paintModal(); else render(true); }).catch(() => {});
 function termuxBox(s) {
   const cmd = (t) => `<div class="tcmd"><code>${esc(t)}</code><button class="btn sm" data-a="copy" data-v="${esc(t)}">Copy</button></div>`;
   const a = aniState(s);
@@ -8246,12 +8637,14 @@ function Done() {
    place: nothing replays and focus stays. Closing fades out before the node is removed. */
 function paintModal(focus) {
   const m = S.modal, el = $("#modal");
+  document.documentElement.classList.toggle("modal-open", !!m);
+  document.body.classList.toggle("modal-open", !!m);
   if (!m) {
     const o = el.querySelector(".overlay:not(.leave)");
     if (o) { o.classList.add("leave"); setTimeout(() => { if (!S.modal) el.innerHTML = ""; }, 200); }
     return;
   }
-  const body = (isPhone() && m.t !== "tour" ? grab : "") + { ani: AniDlg, mal: MalDlg, tour: Tour, rec: Rec, done: Done, src: SrcDlg, vpn: VpnDlg, skp: SkpDlg, tip: TipDlg, up: UpDlg, aniup: AniUpDlg, pin: PinDlg, pln: PlNameDlg, plfd: PlFindDlg, fonts: FontDlg, subs: SubDlg, where: WhereDlg, peer: PeerDlg, recap: RecapDlg, nxt: NextDlg, entry: EntryDlg, match: MatchDlg }[m.t]();
+  const body = (isPhone() && m.t !== "tour" ? grab : "") + { ani: AniDlg, mal: MalDlg, tour: Tour, rec: Rec, done: Done, src: SrcDlg, vpn: VpnDlg, skp: SkpDlg, tip: TipDlg, up: UpDlg, aniup: AniUpDlg, dl: DlDlg, dlsetup: DlSetupDlg, delep: DelEpDlg, pin: PinDlg, pln: PlNameDlg, plfd: PlFindDlg, fonts: FontDlg, subs: SubDlg, where: WhereDlg, peer: PeerDlg, recap: RecapDlg, nxt: NextDlg, entry: EntryDlg, match: MatchDlg }[m.t]();
   const cur = el.querySelector(".overlay:not(.leave)");
   if (cur && cur.dataset.t === m.t) {
     const dlg = cur.querySelector(".dialog");
@@ -8261,7 +8654,7 @@ function paintModal(focus) {
     dlg._html = body;
     if (!same) dlg.classList.remove("swap");
     if (same) { /* keep what shows */ }
-    else if ((m.t === "tour" || m.t === "aniup" || m.t === "rec") && !focus) morphHTML(dlg, body); // Update → Updating… → Ready, a pick in Mark what you watched: the same page, its words change (TODO 319)
+    else if ((m.t === "tour" || m.t === "aniup" || m.t === "dlsetup" || m.t === "rec") && !focus) morphHTML(dlg, body); // Update → Updating… → Ready, download setup, or a pick in Mark what you watched: the same page, its words change (TODO 249, 319)
     else {
       const w0 = dlg.offsetWidth, h0 = dlg.offsetHeight; // mid-ease on a quick click: start from what shows
       dlg._size?.cancel(); dlg._size = null; dlg.style.removeProperty("overflow");
@@ -8280,6 +8673,7 @@ function paintModal(focus) {
   } else {
     el.innerHTML = `<div class="overlay" data-t="${m.t}" ${m.t === "tour" ? "" : 'data-a="scrim"'}><div class="dialog ${m.t === "rec" ? "recon dl2" : m.t === "recap" || m.t === "plfd" ? m.t + " dl2" : m.t === "entry" || m.t === "match" ? m.t : DL2.has(m.t) ? "dl2" : ""}" role="dialog" aria-modal="true" aria-labelledby="dt" tabindex="-1">${body}</div></div>`;
     el.querySelector(".dialog")._html = body;
+    if (m.t === "dl") el.querySelector(".dialog")._dlTpl = dlLastSheetTpl;
   }
   if (m.t === "entry" && S.entry?.mid && !entryLoadedFor()) loadEntry(S.entry.mid); // the editor's own pick (Decision 83)
   else if (m.t === "entry" && S.entry?.f) entryPaint(S.entry.f, !!(S.entry.res?.pending || S.entry.res?.queued));
@@ -8319,6 +8713,8 @@ function burstAt(el) {
 /* ---------- AniList account, reconcile, completion, tour ---------- */
 async function aniStatusRefresh() {
   try { S.ani = await api("/api/auth/status"); } catch { S.ani = { connected: false }; }
+  const d = Number(S.ani?.discarded) || 0;
+  if (d > 0) toast(`Discarded ${d} unsynced ${d === 1 ? "change" : "changes"} from the previous account`);
   paintNav();
   if (S.ani.connected) maybeReconcile();
 }
@@ -8416,7 +8812,10 @@ async function pollOauth(want = "anilist") {
 }
 function accountConnected(st, name) {
   S.listsAsked = Date.now(); paintWork(); // the lists are read next: say so at once (TODO 320)
-  S.ani = st; S.alData = null; toast(`${name} connected as ${st.user}`); closeModal(); aniStatusRefresh(); setTimeout(reload, 2500);
+  const d = Number(st?.discarded) || 0;
+  S.ani = st; S.alData = null;
+  toast(d > 0 ? `${name} connected as ${st.user} — discarded ${d} unsynced ${d === 1 ? "change" : "changes"} from the previous account` : `${name} connected as ${st.user}`);
+  closeModal(); aniStatusRefresh(); setTimeout(reload, 2500);
 }
 
 /* ---------- render ---------- */
@@ -8941,9 +9340,16 @@ async function libFetch() {
   libTag = res.headers.get("ETag");
   return d;
 }
-async function reload() {
-  if (reloading) return;
-  reloading = true;
+/* A reload asked for while one runs is not dropped: that one's answer may
+   predate the change (its caller has already taken the change as seen), so
+   one more runs after it, and awaiting either waits for the fresh data. */
+let reloadAgain = false, reloadRun = null;
+function reload() {
+  if (reloading) { reloadAgain = true; return reloadRun; }
+  reloading = true; reloadAgain = false;
+  return (reloadRun = reloadOnce());
+}
+async function reloadOnce() {
   let d;
   try { d = await libFetch(); }
   catch (e) { return retryLoad(`Can't reach the hub (${e.message}) — retrying…`); }
@@ -8954,8 +9360,9 @@ async function reload() {
   try { softRender(); }
   catch (e) { console.error(e); offlineNote(true, `Display error: ${e.message} (see the browser console)`); }
   reloading = false;
+  if (reloadAgain) return reload();
 }
-function retryLoad(msg) { offlineNote(true, msg); setTimeout(() => { reloading = false; reload(); }, 4000); }
+function retryLoad(msg) { offlineNote(true, msg); setTimeout(() => { reloading = false; reload(); }, 4000); } // the retry fetches afresh: it covers any reload asked for meanwhile
 /* Watch-state changes (mark / bulk / reset) patch the show page in place
    instead of rebuilding #app: a rebuild recreates every image element — the
    episode tiles lose their background for a frame or two and the hero poster
@@ -9076,6 +9483,15 @@ function loadLine(t, label, row) {
    The Library shows the full line itself, so there it says nothing. A tap
    opens the Library. */
 function workNow() {
+  const ti = S.settings?.tools_install?.job;
+  if (ti?.state === "working") {
+    const steps = ti.steps || [], cur = steps.find((x) => x.state === "working"), done = steps.filter((x) => x.state === "ok").length;
+    const what = cur ? `Installing ${cur.name}` : "Installing tools";
+    const count = steps.length ? `${Math.min(done + 1, steps.length)} / ${steps.length}` : "";
+    const pct = steps.length ? Math.round(((done + (cur?.percent != null ? cur.percent / 100 : 0)) / steps.length) * 100) : null;
+    const tip = cur ? `${cur.name}: ${cur.phase || "Installing"}${cur.detail ? ` — ${cur.detail}` : ""}` : "Installing tools";
+    return { k: "tools", what, count, pct, tip };
+  }
   const l = S.lists?.loading;
   if (l || (S.listsAsked && Date.now() - S.listsAsked < 20e3)) {
     const t = listLoadState();
@@ -9088,10 +9504,17 @@ function workNow() {
   }
   return null;
 }
-const workShown = () => (S.view === "library" ? null : workNow());
+const workShown = () => {
+  const w = workNow();
+  if (!w) return null;
+  if (w.k === "tools") return S.modal?.t === "tour" || S.view === "settings" ? null : w;
+  return S.view === "library" ? null : w;
+};
 function workChip() {
   const w = workShown();
-  return w ? `<button class="st work" data-a="go" data-v="library" title="${esc(w.tip)}"><i class="spin"></i><span>${esc(w.what.toLowerCase())}</span>${w.count ? `<b>${esc(w.count)}</b>` : ""}</button>` : "";
+  if (!w) return "";
+  const act = w.k === "tools" ? 'data-a="setgo" data-t="data" data-v="Tools"' : 'data-a="go" data-v="library"';
+  return `<button class="st work" ${act} title="${esc(w.tip)}"><i class="spin"></i><span>${esc(w.what.toLowerCase())}</span>${w.count ? `<b>${esc(w.count)}</b>` : ""}</button>`;
 }
 function paintWork() {
   const el = $("#work");
@@ -9179,6 +9602,7 @@ async function pollNow() {
     S.artWorking = !!now.art?.working;
     if (now.art && now.art.stamp !== S.artStamp) { S.artStamp = now.art.stamp; swapArt(now.art.changed); }
     const dls = now.downloads || [], done = (l) => l.filter((j) => j.status === "done").length;
+    dlTell(S.dl, dls);
     const finished = done(dls) > done(S.dl);
     const dlChanged = JSON.stringify(dls) !== JSON.stringify(S.dl);
     S.dl = dls;
@@ -9197,8 +9621,8 @@ async function pollNow() {
     if (now.next_prompt) maybeNextPrompt(now.next_prompt);
     else if (S.modal?.t === "nxt") closeModal(); // answered elsewhere
   } catch {}
-  const pcDlLive = (S.pcDl || []).some((j) => j.status === "running" || j.status === "queued");
-  pollSoon(S.rmtOpen || S.data?.now || S.pcNow || pcDlLive || S.lists?.loading ? 1000 : S.artWorking ? 1500 : 2000); // while playing: Home follows mpv within a second; idle: a sync with the phone or PC shows within 2 s (Decision 99)
+  const dlLiveAny = [...(S.dl || []), ...(S.pcDl || [])].some((j) => j.status === "running" || j.status === "queued");
+  pollSoon(S.rmtOpen || S.data?.now || S.pcNow || dlLiveAny || S.lists?.loading ? 1000 : S.artWorking ? 1500 : 2000); // while playing: Home follows mpv within a second; idle: a sync with the phone or PC shows within 2 s (Decision 99)
 }
 /* A banner was upscaled (or put back) under the same name: point every
    copy of its URL at the new ?v= stamp — the data the page draws from and
@@ -9317,14 +9741,18 @@ const ppVideo = () => $("#pp video");
    screen later), then waits for the hub: a file at once, an online episode
    once ani-cli has found it (up to a minute and a half). */
 async function phonePlay(id, version = 0, fromStart = false, mode, skipOk, rewatch = false) {
-  if (PP.id && !PP.ended) ppReport({ stop: true });
+  /* The old episode's stop lands first: sent alongside, the new session could start before it and the hub
+     would drop it (no watched mark at 95 %). A newer pick, or closing the player, meanwhile wins. */
+  const ask = phonePlay.ask = (phonePlay.ask || 0) + 1, from = PP.id;
+  /* …but a stalled link to the PC never holds the new pick for long. */
+  if (from && !PP.ended) { await Promise.race([ppReport(PP.endFailed ? { ended: true, stop: true, onward: true } : { stop: true }), sleep(1500)]); if (ask !== phonePlay.ask || PP.id !== from) return; }
   PP.ac?.abort();
   ppTeardown();
   const online = id.startsWith("stream:"), ctx = findEpContext(id);
   const what = ctx ? `${ctx.s.title} · ${epCode(ctx.sea, ctx.ep)}` : "the episode";
   PP.eps = null; // the list's ticks and "playing now" change with every episode
   const tok = PP.tok = (PP.tok || 0) + 1;
-  Object.assign(PP, { id, version, ended: false, segs: [], skipped: new Set(), next: null, closing: false, hls: null, triedHls: false, subDelay: 0 });
+  Object.assign(PP, { id, version, ended: false, ending: false, endFailed: false, segs: [], skipped: new Set(), next: null, closing: false, hls: null, triedHls: false, subDelay: 0 });
   clearInterval(PP.cd); clearInterval(PP.tick);
   let el = $("#pp");
   if (!el) { el = document.createElement("div"); el.id = "pp"; document.body.appendChild(el); }
@@ -9401,7 +9829,7 @@ async function ppLoad(id, version, r) {
   on("playing", () => { ppPaintPlay(); ppShowBar(); }); // really started: the controls' 3 s count from here
   on("ended", () => { if (!PP.ended) ppReport({ ended: true }); });
   on("error", () => {
-    if (PP.tok !== tok || PP.id !== id || PP.closing) return;
+    if (PP.tok !== tok || PP.id !== id || PP.closing || PP.hls) return; // hls.js owns errors while attached (S4-4)
     if (online && !PP.triedHls) return ppSource(v, r, true, tok); // not what its address said: try it as HLS
     el.classList.remove("wait");
     toast(online ? "This phone couldn't play the episode." : "This phone can't play this file.", "err");
@@ -9443,7 +9871,21 @@ async function ppSource(v, r, forceHls, tok = PP.tok) {
       /* The full build (split audio, TODO 322) would also draw captions baked into the video
          over our own subtitles: those stay off, as the light build had them. */
       const h = PP.hls = new Hls({ maxBufferLength: 60, enableCEA708Captions: false });
-      h.on(Hls.Events.ERROR, (_, d) => { if (d.fatal && PP.hls === h) { toast("This phone couldn't play the episode.", "err"); h.destroy(); PP.hls = null; $("#pp")?.classList.remove("wait"); } });
+      /* Keep the stream's own HLS subtitle tracks off so they never draw over the app's <track>s (S4-6). */
+      h.subtitleDisplay = false;
+      h.subtitleTrack = -1;
+      if (Hls.Events?.SUBTITLE_TRACKS_UPDATED) h.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => { h.subtitleTrack = -1; h.subtitleDisplay = false; });
+      /* A stream that drops mid-episode gets hls.js's own recovery first, as mpv reconnects (TODO 303):
+         reload for a network error, recoverMediaError for a decode one, at most 3 a minute; then it gives up as before. */
+      let parsed = false, fixes = [];
+      h.on(Hls.Events.MANIFEST_PARSED, () => { parsed = true; });
+      h.on(Hls.Events.ERROR, (_, d) => {
+        if (!d.fatal || PP.hls !== h) return;
+        const now = Date.now(), net = d.type === Hls.ErrorTypes.NETWORK_ERROR, media = d.type === Hls.ErrorTypes.MEDIA_ERROR;
+        fixes = fixes.filter((t) => now - t < 60e3);
+        if (parsed && (net || media) && fixes.length < 3) { fixes.push(now); if (net) h.startLoad(); else h.recoverMediaError(); return; }
+        toast("This phone couldn't play the episode.", "err"); h.destroy(); PP.hls = null; $("#pp")?.classList.remove("wait");
+      });
       h.loadSource(r.src); h.attachMedia(v);
       return true;
     }
@@ -9674,7 +10116,9 @@ function ppEpsLoad() {
 const ppNextEp = () => { const eps = PP.eps || [], i = eps.findIndex((x) => x.id === PP.id); return i >= 0 ? eps[i + 1] || null : null; };
 function ppGo(id, version = 0) {
   if (!id.startsWith("stream:")) return phonePlay(id, version);
-  if (document.fullscreenElement && S.data?.vpn?.known && !vpnOn() && S.settings?.vpn_warn !== false) document.exitFullscreen().catch(() => {});
+  /* A question (VPN, or AniSkip's VPN question) opens outside the full-screen player: leave full screen first */
+  const vpnAsk = S.data?.vpn?.known && !vpnOn() && S.settings?.vpn_warn !== false;
+  if (document.fullscreenElement && (vpnAsk || aniskipAsk())) document.exitFullscreen().catch(() => {});
   play(id, 0, undefined, undefined, false, undefined, "phone");
 }
 /* Sub/Dub (Decision 70 on the phone): pause at once, find the other
@@ -9889,17 +10333,37 @@ function ppDoSkip(seg) {
   if (!v || !seg) return;
   if (seg.finish) { if (!PP.ended) { v.pause(); ppReport({ ended: true }); } } else v.currentTime = seg.end;
 }
-async function ppReport({ ended = false, stop = false }) {
+async function ppReport({ ended = false, stop = false, onward = false }) {
   const v = ppVideo(), id = PP.id;
-  if (!v || !id || PP.ended) return;
-  if (ended) PP.ended = true;
+  if (!v || !id || PP.ended) return false;
+  if (PP.ending && !stop) return false;
+  if (ended) { PP.ending = true; PP.endFailed = false; }
   const body = { id, position: ended ? v.duration || 0 : v.currentTime || 0, duration: v.duration || 0, ended, stop };
   if (!isFinite(body.duration)) body.duration = 0;
-  const r = await fetch("/api/phone/progress", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: stop || ended })
-    .then((x) => x.json()).catch(() => null);
-  if (!r || PP.id !== id) return;
-  if (r.stopped) { toast(r.stopped); return ppClose(false, true); }
-  if (ended) ppEnd(r.next);
+  const send = () => fetch("/api/phone/progress", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: stop || ended })
+    .then((x) => x.json().then((d) => (x.ok !== false ? d : (d?.error ? d : { error: `HTTP ${x.status}` })), () => (x.ok !== false ? null : { error: `HTTP ${x.status}` }))).catch(() => null);
+  let r = await send();
+  if (ended && (!r || r.error) && PP.id === id && !PP.closing) {
+    for (const wait of [600, 1500]) {
+      await sleep(wait);
+      if (PP.id !== id || PP.closing) { PP.ending = false; return false; }
+      r = await send();
+      if (r && !r.error) break;
+    }
+  }
+  if (ended) PP.ending = false;
+  if (PP.id !== id) return false;
+  if (!r || r.error) {
+    if (ended) {
+      PP.endFailed = true;
+      ppNote(r?.error || "Couldn't reach the PC — not marked watched", "err");
+    }
+    return false;
+  }
+  if (ended) { PP.ended = true; PP.endFailed = false; }
+  if (r.stopped) { toast(r.stopped); ppClose(false, true); return true; }
+  if (ended && !onward) ppEnd(r.next);
+  return true;
 }
 /* The end of an episode: the next file plays here after 5 s, an online one is offered on the PC. */
 function ppEnd(next) {
@@ -9919,7 +10383,7 @@ function ppClose(fromBack, quiet) {
   const el = $("#pp");
   if (!el) return;
   const v = ppVideo();
-  if (!quiet && PP.id && v && !PP.ended) ppReport({ stop: true });
+  if (!quiet && PP.id && v && !PP.ended) ppReport(PP.endFailed ? { ended: true, stop: true, onward: true } : { stop: true });
   PP.closing = true;
   PP.tok = (PP.tok || 0) + 1;
   PP.ac?.abort(); ppSleep(null); PP.panel = null;
@@ -10033,20 +10497,21 @@ async function rwSet(ref, active, restore) {
   return r;
 }
 /* Queue ani-cli downloads; they land in the library folder as ordinary files.
-   On Android: paired with a PC queues on the PC via /api/peer (TODO 250);
-   unpaired honestly says phone downloads aren't in the app yet (TODO 249). */
+   On Android: the phone's own library through Termux (TODO 249), or the
+   paired PC's via /api/peer (TODO 250), as dlWhere says. */
 async function download(mid, eps, asked, where) {
   const w = where || dlWhere();
   if (w === "pc") return pcDownload(mid, eps);
-  if (S.settings?.android) return toast("Downloads to this phone aren't in the Android app yet. Pair with a PC to download there.");
   if (!asked) return vpnGate(() => download(mid, eps, true, w));
+  S.dlAsked = Date.now();
   const r = await api("/api/download", { media_id: mid, episodes: eps }).catch(() => null);
   if (!r || r.error) {
     if (r?.anicli_update) return openAniUp({ err: r.error, retryLabel: "Download now", retry: () => download(mid, eps, true, w) });
-    return toast(r?.error || "Could not reach the hub.");
+    if (r?.dl_setup) return openDlSetup({ err: r.error, retry: () => download(mid, eps, true, w) });
+    return toast(r?.error || "Could not reach the hub.", "err");
   }
   toast(r.queued ? `Downloading ${r.queued} episode${r.queued === 1 ? "" : "s"}` : "Already downloaded or downloading");
-  pollSoon(300);
+  pollSoon(250);
 }
 /* Queue downloads on the paired PC from the Android app (TODO 250).
    The PC checks its own VPN first (like pcPlay, TODO 274). */
@@ -10254,8 +10719,9 @@ const A = {
   },
   reset: (v) => {
     const f = S.view === "fr" && frFind(v);
-    if (f) return Promise.all(slotIds(f.x).map((id) => api("/api/reset", { id }))).then(() => { toast("Progress reset"); frApplyWatch(f.e, [f.x.number], false, true); }).catch(() => toast("Could not save — is the hub running?"));
-    api("/api/reset", { id: v }).then(() => { toast("Progress reset"); watchPatch([v], false, true); }).catch(() => toast("Could not save — is the hub running?")); },
+    const bad = (r) => !r || r.error; // the hub's error answer resets nothing: say so, leave the page as it is
+    if (f) return Promise.all(slotIds(f.x).map((id) => api("/api/reset", { id }))).then((rs) => { if (rs.some(bad)) return toast(rs.find((r) => r?.error)?.error || "Could not reset — try again.", "err"); toast("Progress reset"); frApplyWatch(f.e, [f.x.number], false, true); }).catch(() => toast("Could not save — is the hub running?"));
+    api("/api/reset", { id: v }).then((r) => { if (bad(r)) return toast(r?.error || "Could not reset — try again.", "err"); toast("Progress reset"); watchPatch([v], false, true); }).catch(() => toast("Could not save — is the hub running?")); },
   bulk: (v, t) => {
     const w = t.dataset.w === "true", body = { show_id: S.showId, watched: w };
     if (t.dataset.s !== "") body.season = +t.dataset.s;
@@ -10327,9 +10793,105 @@ const A = {
   playon: (v, t) => play(v, 0, undefined, false, undefined, undefined, t.dataset.where),
   pcplay: (v) => play(v, 0, undefined, false, undefined, undefined, "pc"), // the remote's episodes, app on the PC (TODO 263)
   unavail: (v, t, e) => (S.sel?.show === selKey() || e?.ctrlKey || e?.metaKey) ? selToggle(v, e?.shiftKey) : toast(S.data.stream_ready ? "This episode isn't available to watch online." : "Install ani-cli to watch this online."),
-  dlep: (v) => { const [, mid, ep] = v.split(":"); download(+mid, [ep]); },
+  dlep: (v, t) => { const [, mid, ep] = v.split(":"); download(+mid, [ep], false, t?.dataset?.where); },
   dlmany: (v, t) => download(+v, JSON.parse(t.dataset.eps || "[]")),
-  obox: () => { S.menu = S.menu === "ob" ? null : "ob"; S.obItems = null; paintNav(); if (S.menu) obLoad(); },
+  delep: (v) => {
+    const f = S.view === "fr" ? frFind(v) : null;
+    const ctx = !f ? findEpContext(v) : null;
+    if (f) {
+      const { e, x } = f, p = S.fr?.page, epT = x.title && !spoils(x) ? ` · ${x.title}` : "";
+      openDelEp([v], {
+        title: e.title || p?.title || "",
+        sub: `Episode ${x.number}${epT}`,
+        art: x.thumb || e.banner || p?.banner || e.poster || p?.poster || null,
+      });
+    } else if (ctx) {
+      const { s, sea, ep } = ctx;
+      openDelEp([v], {
+        title: s.title,
+        sub: epCode(sea, ep),
+        art: epThumbOf(sea.thumbs, ep) || s.banner || s.poster || null,
+      });
+    } else openDelEp([v], { title: "Delete episode" });
+  },
+  delsea: () => {
+    const e = frEntry(), p = S.fr?.page;
+    const slots = (e?.slots || []).filter((x) => x.local?.id);
+    if (slots.length) openDelEp(slots.map((x) => x.local.id), {
+      title: e.title || p?.title || "",
+      sub: delRange(slots.map((x) => x.number)),
+      art: e.banner || p?.banner || e.poster || p?.poster || null,
+    });
+  },
+  seldel: () => {
+    const eps = selEps();
+    if (S.view === "fr") {
+      const e = frEntry(), p = S.fr?.page, slots = eps.filter((x) => x.local?.id);
+      if (slots.length) openDelEp(slots.map((x) => x.local.id), {
+        title: e?.title || p?.title || "",
+        sub: delRange(slots.map((x) => x.number)),
+        art: (slots.length === 1 ? slots[0].thumb : null) || e?.banner || p?.banner || e?.poster || p?.poster || null,
+      }, selEnd);
+    } else {
+      const s = showById(S.showId);
+      if (eps.length) openDelEp(eps.map((x) => x.id), {
+        title: s?.title || "",
+        sub: delRange(eps.map((x) => x.number)),
+        art: s?.banner || s?.poster || null,
+      }, selEnd);
+    }
+  },
+  delepgo: async () => {
+    const m = S.modal;
+    if (!m || m.t !== "delep" || m.busy) return;
+    m.busy = true; paintModal();
+    const r = await api("/api/delete-files", { episode_ids: m.ids }).catch(() => null);
+    if (!r || !r.ok) { m.busy = false; paintModal(); return toast(r?.error || "Could not delete the file.", "err"); }
+    const after = m.after;
+    closeModal();
+    after?.();
+    const freed = fmtBytes(r.freed_bytes);
+    toast(`Deleted ${r.deleted} episode${r.deleted === 1 ? "" : "s"}${freed ? ` · ${freed} freed` : ""}`);
+    await reload();
+    if (S.view === "show" && !showById(S.showId)) nav("library");
+  },
+  dlsheet: () => openModal({ t: "dl" }),
+  dlfold: (v) => {
+    const mid = Number(v), { list, lead } = dlView();
+    const js = list.filter((j) => j !== lead && j.media_id === mid);
+    if (js.length <= 1) return;
+    dlFold.set(mid, !dlIsFolded(mid, js));
+    paintNav();
+  },
+  dlwhere: (v) => { lsSet("dlWhere", v === "pc" ? "pc" : null); render(true); paintNav(); },
+  dlsetlib: () => { closeModal(); S.setTab = "library"; nav("settings"); },
+  dlsetupgo: () => { const fn = S.modal?.retry; closeModal(); if (typeof fn === "function") fn(); },
+  dlrecheck: async (quiet) => {
+    if (S.dlCheckBusy) return;
+    S.dlCheckBusy = true;
+    if (S.modal?.t === "dlsetup") paintModal(); else if (S.view === "settings") render(true);
+    await api("/api/termux-dl-check", {}).catch(() => null);
+    await loadSettings().catch(() => {});
+    S.dlCheckBusy = false;
+    if (S.modal?.t === "dlsetup") paintModal(); else if (S.view === "settings") render(true);
+    if (quiet !== true && S.settings?.dl_ready) toast(S.settings.dl_ready.ok ? "Phone downloads are ready" : "Some download setup steps are still missing", S.settings.dl_ready.ok ? "ok" : "err");
+  },
+  dlinstall: async () => {
+    const r = await api("/api/termux-dl-install", {}).catch(() => ({ error: "Could not reach the hub." }));
+    if (r?.error) return toast(r.error, "err");
+    await loadSettings().catch(() => {});
+    if (S.modal?.t === "dlsetup") paintModal(); else if (S.view === "settings") render(true);
+    const poll = async () => {
+      await loadSettings().catch(() => {});
+      const st = S.settings?.dl_ready?.install_job?.state;
+      if (S.modal?.t === "dlsetup") paintModal(); else if (S.view === "settings") render(true);
+      if (st === "working") setTimeout(poll, 1200);
+      else if (st === "done") toast("yt-dlp and ffmpeg installed in Termux");
+      else if (st === "failed") toast(S.settings?.dl_ready?.install_job?.error || "Install failed", "err");
+    };
+    setTimeout(poll, 1200);
+  },
+  obox: () => { S.menu = S.menu === "ob" ? null : "ob"; S.obItems = null; S.obErr = ""; paintNav(); if (S.menu) obLoad(); },
   obcancel: (v) => {
     api("/api/outbox/cancel", { id: +v }).then((r) => {
       if (r && r.error) return toast(r.error);
@@ -10339,17 +10901,20 @@ const A = {
     }).catch(() => toast("Could not reach the hub — is it running?"));
   },
   dlcancel: (v, t) => {
-    const pc = dlWhere() === "pc", wait = dlOut(t?.closest(".dqr,.dqh"));
-    dlGone.add(+v); setTimeout(paintNav, wait); // hidden at once; back if the hub says no
-    const back = () => { dlGone.delete(+v); paintNav(); };
-    api(pc ? "/api/peer" : "/api/download/cancel", pc ? { op: "download_cancel", id: +v } : { id: +v }).then((r) => {
+    const id = +v, pc = dlWhere() === "pc", isHead = !!t?.closest(".dqh");
+    // Queued rows vanish immediately so the next episode's × lands under the same spot (Chrome-tab rapid cancel, zero horizontal overflow/lag).
+    const wait = isHead ? dlOut(t.closest(".dqh")) : 0;
+    dlGone.add(id);
+    if (wait) setTimeout(paintNav, wait); else paintNav();
+    const back = () => { dlGone.delete(id); paintNav(); };
+    api(pc ? "/api/peer" : "/api/download/cancel", pc ? { op: "download_cancel", id } : { id }).then((r) => {
       if (r?.error) toast(r.error, "err");
       if (r?.error) back();
       if (pc) pcPoll(); pollSoon(200);
     }).catch(() => { back(); toast(pc ? "Could not reach the PC" : "Could not reach the hub — is it running?", "err"); });
   },
   dlclear: () => {
-    const pc = dlWhere() === "pc", rows = [...($("#nr .pop.dq")?.querySelectorAll(".dqr.done,.dqr.failed") || [])], t0 = Date.now();
+    const pc = dlWhere() === "pc", rows = [...$$("#nr .pop.dq .dqr.done,#nr .pop.dq .dqr.failed,#modal .dqsheet .dqr.done,#modal .dqsheet .dqr.failed,#dlset-box .dqr.done,#dlset-box .dqr.failed")], t0 = Date.now();
     rows.forEach((el, i) => setTimeout(() => dlOut(el), i * 40));
     const wait = rows.length && !reduceMotion() ? 380 + rows.length * 40 : 0, after = () => setTimeout(paintNav, Math.max(0, wait - (Date.now() - t0)));
     S.dlClearing = true; after(); // hidden at once; back if the hub says no
@@ -10361,11 +10926,28 @@ const A = {
       after();
     }).catch(() => { S.dlClearing = false; paintNav(); toast(pc ? "Could not reach the PC" : "Could not reach the hub — is it running?", "err"); });
   },
+  /* Bulk cancel: one atomic call for a show's waiting queue or the whole active queue. */
+  dlcancelmany: (v) => {
+    const ids = String(v || "").split(",").map((x) => +x).filter((n) => Number.isInteger(n) && n > 0);
+    if (!ids.length) return;
+    const pc = dlWhere() === "pc";
+    for (const id of ids) dlGone.add(id);
+    paintNav();
+    const back = () => { for (const id of ids) dlGone.delete(id); paintNav(); };
+    api(pc ? "/api/peer" : "/api/download/cancel", pc ? { op: "download_cancel", ids } : { ids }).then((r) => {
+      if (r?.error) { toast(r.error, "err"); back(); }
+      if (pc) pcPoll(); pollSoon(200);
+    }).catch(() => { back(); toast(pc ? "Could not reach the PC" : "Could not reach the hub — is it running?", "err"); });
+  },
+  dlcancelall: () => {
+    const ids = dlView().list.filter(dlLive).map((j) => j.id);
+    if (ids.length) A.dlcancelmany(ids.join(","));
+  },
   /* A finished download plays its own episode (the file on disk; the paired
      PC's pick in the app); no episode found yet → its show page. */
   dlplay: (v) => {
     const [mid, tok] = v.split(":"), eps = epIndex()?.bySlot.get(`${mid}:${tok}`) || [], ep = eps.find((x) => !streamEp(x)) || eps[0];
-    S.menu = null; paintNav();
+    S.menu = null; if (S.modal?.t === "dl") closeModal(); paintNav();
     if (ep) play(ep.id, 0, undefined, false, false, undefined, dlWhere() === "pc" ? "pc" : undefined);
     else openFranchise(+mid);
   },
@@ -10411,6 +10993,7 @@ const A = {
   sync: () => {
     toast(`Syncing with ${acct()}…`);
     api("/api/outbox/flush", {}).then((r) => {
+      if (!r || r.error) return toast(r?.error || "Could not sync — try again.", "err"); // an error answer synced nothing
       S.outbox = r.left; if (S.menu === "ob") obLoad(); paintNav();
       toast(!r.left ? `All changes synced to ${acct()}` : r.left < r.before ? `Synced ${r.before - r.left} — ${r.left} still waiting`
         : `${acct()} is still unreachable — your changes are saved and will sync when it's back.`);
@@ -10516,8 +11099,12 @@ const A = {
     if (!e || S.modeBusy || (e.online.mode || "sub") === v) return;
     S.modeBusy = e.id; pagePatch();
     api("/api/stream/mode", { media_id: e.id, mode: v }).then((r) => {
-      if (r.error) toast(r.error); else toast(v === "dub" ? "Online episodes are dubbed now" : "Online episodes are subbed now");
-    }).catch(() => toast("Could not switch — is the hub running?")).finally(() => { S.modeBusy = null; frLoad(e.id); });
+      S.modeBusy = null; pagePatch();
+      if (r?.anicli_update) { openAniUp({ err: r.error, retryLabel: "Try again", retry: () => A.smode(v) }); return; }
+      if (r?.error) { toast(r.error); return; }
+      toast(v === "dub" ? "Online episodes are dubbed now" : "Online episodes are subbed now");
+      frLoad(e.id);
+    }).catch(() => { S.modeBusy = null; pagePatch(); toast("Could not switch — is the hub running?"); });
   },
   selep: (v) => selToggle(v),
   selmode: () => { if (S.sel?.show === selKey()) return selEnd(); S.sel = { show: selKey(), ids: new Set(), anchor: null }; pagePatch(); paintSel(); },
@@ -10580,7 +11167,13 @@ const A = {
     el.classList.toggle("locked", PP.locked); el.classList.remove("unl");
     if (PP.locked) { el.classList.remove("ui"); ppUnlockHint(); } else ppShowBar();
   },
-  ppnextep: async () => { await ppEpsLoad(); const n = ppNextEp(); if (n) ppGo(n.id, n.online ? 0 : PP.version); else ppNote("That was the last episode"); },
+  /* Next episode from the ending finishes this one first, as mpv's ending button does (parity): no Up-next card, it moves on. */
+  ppnextep: async () => {
+    await ppEpsLoad(); const n = ppNextEp(), id = PP.id;
+    if (!n) return ppNote("That was the last episode");
+    if (!PP.ended) { ppVideo()?.pause(); await ppReport({ ended: true, onward: true }); }
+    if (PP.id === id) ppGo(n.id, n.online ? 0 : PP.version);
+  },
   ppspeed: (val, t) => { lsSet("ppSpeed", +val); const v = ppVideo(); if (v) v.defaultPlaybackRate = v.playbackRate = +val; ppPicked(t); },
   ppsleep: (val, t) => { ppSleep(val === "" ? null : val === "end" ? "end" : +val); ppPicked(t); if (val) ppNote(val === "end" ? "Stops after this episode" : `Pauses in ${val} minutes`); },
   ppfill: (val, t) => { lsSet("ppFill", val === "1"); $("#pp")?.classList.toggle("fill", val === "1"); ppPicked(t); },
@@ -10921,11 +11514,13 @@ const A = {
     t.disabled = false;
     if (!r || r.error) return setMsg(r?.error || "Could not reach the hub.");
     const st = await api("/api/auth/status").catch(() => null);
-    accountConnected(st || { connected: true, service: "mal", user: r.user }, "MyAnimeList");
+    const out = st ? { ...st, discarded: st.discarded || r.discarded } : { connected: true, service: "mal", user: r.user, discarded: r.discarded };
+    accountConnected(out, "MyAnimeList");
   },
   aniout: async (v) => {
     const which = v === "mal" ? "mal" : "anilist";
-    await api("/api/auth/logout", { service: which }).catch(() => {});
+    const r = await api("/api/auth/logout", { service: which }).catch(() => null);
+    if (!r || r.error) return toast(r?.error || "Could not disconnect — try again.", "err");
     toast(`${which === "mal" ? "MyAnimeList" : "AniList"} disconnected`); S.alData = null; closeModal(); await aniStatusRefresh(); reload();
   },
   anitoken: async (v, t) => {
@@ -10935,7 +11530,9 @@ const A = {
     const r = await api("/api/auth/token", { token: tok }).catch(() => null);
     t.disabled = false;
     if (!r || r.error) return setMsg(r?.error || "Could not reach the hub.");
-    S.listsAsked = Date.now(); toast(`AniList connected as ${r.user}`); S.alData = null; closeModal(); aniStatusRefresh(); setTimeout(reload, 2500);
+    const st = await api("/api/auth/status").catch(() => null);
+    const out = st ? { ...st, discarded: st.discarded || r.discarded } : { connected: true, service: "anilist", user: r.user, discarded: r.discarded };
+    accountConnected(out, "AniList");
   },
   anioauth: async () => {
     /* Open the tab inside the click so the browser keeps popup permission.
@@ -11025,17 +11622,15 @@ const A = {
     if (v === "download" && !off) skip.online = false;
     if (S.modal?.t === "tour") paintModal(); else if (S.view === "settings") render(true);
   },
+  toolslog: () => {
+    S.toolsLogOpen = !S.toolsLogOpen;
+    if (S.modal?.t === "tour") paintModal(); else if (S.view === "settings") render(true);
+    if (S.toolsLogOpen) toolsScrollLog();
+  },
   toolsinstall: async () => {
     const r = await api("/api/tools-install", { groups: toolsPicked(S.settings?.tools_install || {}) }).catch(() => ({ error: "Could not reach the hub." }));
     if (r.error) return toast(r.error, "err");
-    const paint = () => { if (S.modal?.t === "tour") paintModal(); else if (S.view === "settings") render(true); };
-    do {
-      await loadSettings(); paint();
-      await sleep(1500);
-    } while (S.settings?.tools_install?.job?.state === "working");
-    await loadSettings(); paint();
-    const j = S.settings?.tools_install?.job;
-    toast(j?.state === "failed" ? j.error || "Something didn't install." : "Tools installed", j?.state === "failed" ? "err" : undefined);
+    await ensureToolsPoll(true);
   },
   aniget: async () => {
     S.aniGet = true; if (S.modal?.t === "tour" || S.modal?.t === "aniup") paintModal(); if (S.view === "settings" || S.view === "home" || S.view === "fr") render(true);
@@ -12338,7 +12933,7 @@ const PULL = [
   { sel: "#deck .deck", scroller: () => ({ scrollTop: S.deck?.i ? 3 : 0 }), close: () => closeDeck() }, // deckPager moves a transform, not a scroll
   { sel: "#pal .pbox", scroller: (el) => { const l = el.querySelector(".plist"); return l?.closest(".up") ? { scrollTop: l.scrollHeight - l.clientHeight + l.scrollTop } : l; }, close: () => A.srclose(), when: () => touchSearch(), fade: () => $("#pal") },
   { sel: ".fsheet .filters", scroller: (el) => el, close: () => A.fltclose() },
-  { sel: "#modal .dialog", scroller: (el) => el.querySelector(".rcbody") || el, close: () => modalDismiss(), /* the connect dialog scrolls its rows, not itself */ when: () => isPhone() && S.modal && S.modal.t !== "tour" },
+  { sel: "#modal .dialog", scroller: (el, t) => t?.closest?.(".dqs, .rcbody") || (t?.closest?.(".dqh, .dqhd, .grabber") ? null : el.querySelector(".rcbody, .dqs") || el), close: () => modalDismiss(), fade: () => $("#modal .overlay") || { style: {} }, /* the connect dialog and downloads sheet scroll their own list */ when: () => isPhone() && S.modal && S.modal.t !== "tour", sheet: true },
   { sel: "#cm", scroller: (el) => el, close: () => { cmHide(); ovClosed("cm"); }, when: () => isPhone() },
 ];
 const NO_PULL = "input[type=range], .fsl, .rng .rt, .seg, .strip, .eps.strip, .srposters, .hstrip, .srscope, .dgen, .gtray, .switch";
@@ -12767,7 +13362,7 @@ document.addEventListener("touchstart", (e) => {
   const inApp = t.closest?.("#app") && !t.closest("input[type=range], .seg, .switch, .hstrip, .srposters, .srscope, .dgen, .gtray, .tabs, .rels, .looks, .rdy, .agenda, .crail, .jchips, .brrow")
     && !(t.closest(".strip") && !(isPhone() && t.closest(".eps") && !t.closest(".frpage")));
   if (L) {
-    const el = t.closest(L.sel), sc = L.scroller(el);
+    const el = t.closest(L.sel), sc = L.scroller(el, t);
     if ((sc && sc.scrollTop > 2) || t.closest(NO_PULL)) return;
     pull = { kind: "close", L, el, x, y, t: Date.now(), dy: 0, live: false };
   } else if (t.closest?.(".rbar") && !t.closest("button")) pull = { kind: "rbar", y };
@@ -12844,11 +13439,16 @@ document.addEventListener("touchmove", (e) => {
   p.dy = Math.max(0, y - p.y);
   e.preventDefault();
   const k = Math.min(p.dy / 320, 1), fade = p.L.fade ? p.L.fade(p.el) : p.el, dy = p.dy;
-  /* It becomes a card: a little smaller, rounded, sliding down. */
+  /* It becomes a card: a little smaller, rounded, sliding down. Bottom sheets stay full-width and only translate (no border-radius repaint on mobile GPUs). */
   swSet(() => {
-    p.el.style.transform = `translate3d(0,${dy}px,0) scale(${1 - k * 0.07})`;
-    p.el.style.borderRadius = `${Math.round(k * 28)}px`;
-    fade.style.opacity = String(1 - k * 0.45);
+    if (p.L.sheet) {
+      p.el.style.transform = `translate3d(0,${dy}px,0)`;
+      fade.style.opacity = String(1 - k * 0.45);
+    } else {
+      p.el.style.transform = `translate3d(0,${dy}px,0) scale(${1 - k * 0.07})`;
+      p.el.style.borderRadius = `${Math.round(k * 28)}px`;
+      fade.style.opacity = String(1 - k * 0.45);
+    }
   });
   if (p.dy > 120 && !p.armed) { p.armed = true; buzz(); } else if (p.dy <= 120) p.armed = false;
 }, { passive: false });
@@ -12886,14 +13486,14 @@ document.addEventListener("touchend", () => {
   }
   if (p.kind !== "close" || !p.live) return;
   const v = p.dy / Math.max(1, Date.now() - p.t), el = p.el, fade = p.L.fade ? p.L.fade(el) : el;
-  el.style.transition = fade.style.transition = "transform .26s cubic-bezier(.2,.8,.2,1), opacity .26s, border-radius .26s";
+  el.style.transition = fade.style.transition = p.L.sheet ? "transform .24s cubic-bezier(.2,.8,.2,1), opacity .24s" : "transform .26s cubic-bezier(.2,.8,.2,1), opacity .26s, border-radius .26s";
   if (p.dy > 120 || (p.dy > 50 && v > 0.5)) {
-    el.style.transform = "translateY(100%) scale(.93)"; fade.style.opacity = "0";
+    el.style.transform = p.L.sheet ? "translate3d(0,100%,0)" : "translateY(100%) scale(.93)"; fade.style.opacity = "0";
     /* the inline offset stays until the layer is gone: clearing it first made
        a sheet's own close animation start from the top again */
     setTimeout(() => { p.L.close(); setTimeout(() => { unstyle(el, fade); document.body.classList.remove("peek"); }, 280); }, 240);
   } else {
-    el.style.transition = fade.style.transition = "transform .38s cubic-bezier(.3,1.35,.5,1), opacity .3s, border-radius .3s";
+    el.style.transition = fade.style.transition = p.L.sheet ? "transform .3s cubic-bezier(.2,.8,.2,1), opacity .24s" : "transform .38s cubic-bezier(.3,1.35,.5,1), opacity .3s, border-radius .3s";
     el.style.transform = ""; el.style.borderRadius = ""; fade.style.opacity = "";
     setTimeout(() => { unstyle(el, fade); document.body.classList.remove("peek"); }, 400);
   }

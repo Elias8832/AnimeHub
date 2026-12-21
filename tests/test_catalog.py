@@ -40,7 +40,8 @@ class Variables(unittest.TestCase):
 
     def test_years_are_whole_years_movies_included(self):
         v = catalog.variables({"list": "all", "fyear": (2010, 2019)})
-        self.assertEqual((v["from"], v["to"]), (20100000, 20200000))
+        # P8-features-7: "greater" is strict and a year-only start is 20100000
+        self.assertEqual((v["from"], v["to"]), (20099999, 20200000))
         self.assertNotIn("year", v)
 
     def test_a_season_list_keeps_its_year(self):

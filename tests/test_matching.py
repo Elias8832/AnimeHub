@@ -166,5 +166,11 @@ class SequelHopTests(unittest.TestCase):
              mock.patch.object(metadata.time, "sleep"):
             self.assertEqual(metadata.resolve_match(three)["id"], 3)
 
+    def test_batch_torrent_folder_is_also_searched_without_tags(self):
+        """S6-6: '[SubsPlease] Sousou no Frieren (01-28) (1080p) [Batch]' adds a clean query."""
+        s = show("[SubsPlease] Sousou no Frieren (01-28) (1080p) [Batch]")
+        cands = metadata.search_candidates(s, 1)
+        self.assertIn("Sousou no Frieren", cands)
+
 if __name__ == "__main__":
     unittest.main()

@@ -74,12 +74,14 @@ chmod +x AnimeHub-x86_64.AppImage
 6. **Click** "Run anyway"
 7. Installed, open it like any other app
 
+> **Note (v0.6 and older):** If Windows says `VCRUNTIME140.dll was not found`, use the **Unstable** release instead, or install the [Microsoft Visual C++ Redistributable (X64)](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist).
+
 ## Android
 
 **Important**, following install will be different for everybody and on some phones specific security settings will need to be turned off, but something like this:
 
 **Required**
-- **Termux** for online episodes (download from **[F-Droid](https://f-droid.org/packages/com.termux/)**, the Play Store version is too old, install is similar to AnimeHub)
+- **Termux** for online episodes (download from **[F-Droid](https://f-droid.org/packages/com.termux/)**, the Play Store version is too old, install is similar to AnimeHub). To also download episodes to the phone, run `pkg install -y python-yt-dlp ffmpeg && termux-setup-storage` in Termux (or use the Install button in Settings → Online episodes) and allow file access in Settings → Library.
 
 1. **Download** `AnimeHub-android.apk` from the [Releases page](https://github.com/Elias8832/AnimeHub/releases)
 2. **Open** it
@@ -143,6 +145,7 @@ Anime/
 ### Internet:
 - [AniList](https://anilist.co): info, art, your list.
 - [ani.zip](https://api.ani.zip): episode titles and pictures.
+- Crunchyroll's and TheTVDB's image servers: the episode pictures themselves, at the links AniList and ani.zip give.
 - [MyAnimeList](https://myanimelist.net): your list, only if you connect it.
 - [AniSkip](https://aniskip.com): only if you turn it on, skipping times
 - YouTube/Dailymotion: a show's trailer picture, if it has a trailer. Trailers and "watch on" links open in your browser only on your click.
@@ -165,6 +168,7 @@ Anime/
 ### Phone-sync
 
 - The Android app talks straight to the PC you paired it with, over your own network. No server in between, and nothing about the sync goes to AniList.
+- When the PC uses a system HTTP(S) proxy, the phone stream relay sends requests through that proxy; the stream host is still checked before sending, though DNS-rebinding IP pinning cannot apply behind a proxy.
 
 ## Streaming/downloading/hosting/etc.-notice
 

@@ -40,6 +40,24 @@ public class Lan {
         return null;
     }
 
+    /**
+     * An unmetered Wi-Fi or Ethernet network under any VPN: the background
+     * sync's condition (Decision 121). Judged on the real network, not the
+     * VPN, which Android counts as metered unless the VPN app says otherwise.
+     */
+    public static boolean unmeteredHome() {
+        ConnectivityManager cm = NetCheck.ctx == null ? null : NetCheck.ctx.getSystemService(ConnectivityManager.class);
+        if (cm == null) return false;
+        for (Network n : cm.getAllNetworks()) {
+            NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+            if (caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue;
+            if ((caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return true;
+        }
+        return false;
+    }
+
     /** True only for RFC1918 private, link-local, or IPv6 ULA (fc00::/7) addresses. */
     static boolean isHomeAddress(InetAddress a) {
         if (a == null || a.isLoopbackAddress() || a.isAnyLocalAddress() || a.isMulticastAddress()) return false;

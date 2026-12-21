@@ -51,16 +51,7 @@ public class MainActivity extends Activity {
         NetCheck.ctx = getApplicationContext();
         Updater.ctx = getApplicationContext();
         SyncJobService.ctx = getApplicationContext();
-        web = new WebView(this);
-        android.webkit.WebSettings ws = web.getSettings();
-        ws.setJavaScriptEnabled(true);
-        ws.setDomStorageEnabled(true);
-        ws.setMediaPlaybackRequiresUserGesture(false);
-        ws.setAllowFileAccess(false);
-        ws.setAllowContentAccess(false);
-        web.setWebViewClient(new Links());
-        web.addJavascriptInterface(new Page(), "AnimeHubApp");
-        web.setBackgroundColor(0xff101114);
+        web = newWeb();
         if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
             WebView.setWebContentsDebuggingEnabled(true);  // test builds only: chrome://inspect
         setContentView(fitted(web));
@@ -78,6 +69,45 @@ public class MainActivity extends Activity {
             pairLink(launch);
         }
         new Thread(this::startHub, "hub-start").start();
+    }
+
+    /** The page's WebView, set up the same way every time (onCreate, renewWeb). */
+    WebView newWeb() {
+        WebView w = new WebView(this);
+        android.webkit.WebSettings ws = w.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setMediaPlaybackRequiresUserGesture(false);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+        w.setWebViewClient(new Links());
+        w.addJavascriptInterface(new Page(), "AnimeHubApp");
+        w.setBackgroundColor(0xff101114);
+        return w;
+    }
+
+    /**
+     * The page's renderer died (crashed, or Android took it back for memory):
+     * that WebView can't be used again. A new one takes its place and opens
+     * the hub, which kept running in this process.
+     */
+    void renewWeb() {
+        WebView old = web;
+        web = null;
+        if (old != null) {
+            if (root != null) root.removeView(old);
+            old.destroy();
+        }
+        if (isDestroyed() || isFinishing() || root == null) return;
+        web = newWeb();
+        root.addView(web);
+        lastCutout = "";  // the new page has none of the old one's cutout values
+        if (fullscreen) setFullscreen(false);  // the new page starts outside the player
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        root.requestApplyInsets();
+        String h = hub;
+        if (h != null) web.loadUrl(h);  // else startHub opens it once the hub answers
+        else web.loadData("<body style='background:#101114'></body>", "text/html", "utf-8");
     }
 
     /**
@@ -156,6 +186,10 @@ public class MainActivity extends Activity {
         boolean signingIn;
 
         @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap favicon) {
+            // Back from an unfinished sign-in never passes shouldOverrideUrlLoading:
+            // once the hub's page loads again, AniList links go to the browser again.
+            String h = hub;
+            if (h != null && url != null && url.startsWith(h)) signingIn = false;
             if (fullscreen) setFullscreen(false);
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);  // a player left turned
         }
@@ -163,6 +197,22 @@ public class MainActivity extends Activity {
         @Override public void onPageFinished(WebView v, String url) {
             String h = hub;
             if (h != null && url != null && url.startsWith(h)) handOver();
+        }
+
+        /**
+         * Without this, Android kills the whole app when the page's renderer
+         * goes, the hub inside it too (S8-1). Returning true keeps the app.
+         */
+        @Override public boolean onRenderProcessGone(WebView v, android.webkit.RenderProcessGoneDetail d) {
+            Log.e(TAG, "the page's renderer " + (d != null && d.didCrash() ? "crashed" : "was stopped")
+                    + ": opening the page again");
+            if (v == web) {
+                renewWeb();
+            } else {  // an older WebView, already replaced: only let it go
+                if (v.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) v.getParent()).removeView(v);
+                v.destroy();
+            }
+            return true;
         }
 
         @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
@@ -215,6 +265,14 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         active = this;
+        Intent ask = Updater.takeWaiting();
+        if (ask != null) {
+            try {
+                startActivity(ask);
+            } catch (Exception e) {
+                Log.e(TAG, "could not open Android's update prompt", e);
+            }
+        }
         if (fullscreen) applyFullscreen();
         if (askedFiles) {
             askedFiles = false;
@@ -451,6 +509,7 @@ public class MainActivity extends Activity {
                     startedHere = true;
                 }
             }
+            final String waited = hub;
             for (int i = 0; i < 400; i++) {
                 if (up()) {
                     final boolean reload = startedHere;
@@ -470,6 +529,17 @@ public class MainActivity extends Activity {
                     });
                     return;
                 }
+                // Its thread ended (a failed bind, a broken database): no use
+                // waiting, and the next start in this process starts it again
+                // instead of waiting on a dead port.
+                if (i % 10 == 9 && !hubAlive()) {
+                    synchronized (MainActivity.class) {
+                        if (waited != null && waited.equals(hub) && !hubAlive()) hub = null;
+                    }
+                    Log.e(TAG, "the hub stopped while starting");
+                    showStartError("The local hub stopped while starting.");
+                    return;
+                }
                 Thread.sleep(100);
             }
             Log.e(TAG, "the hub did not start within 40 s");
@@ -477,6 +547,17 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             Log.e(TAG, "the hub could not start", e);
             showStartError(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+        }
+    }
+
+    /** animehub_start's "hub" thread is still there (false only when Python says so). */
+    static boolean hubAlive() {
+        try {
+            for (com.chaquo.python.PyObject t : Python.getInstance().getModule("threading").callAttr("enumerate").asList())
+                if ("hub".equals(String.valueOf(t.get("name")))) return true;
+            return false;
+        } catch (Exception e) {
+            return true;  // can't tell: keep waiting as before
         }
     }
 

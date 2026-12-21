@@ -499,5 +499,85 @@ class ReviewFixesL17(unittest.TestCase):
             self.assertEqual(Path(lc).read_text(), "plain")
 
 
+class WindowsPackageTests(unittest.TestCase):
+    """AnimeHub.exe must start on a clean Windows install without the Visual
+    C++ Redistributable (VCRUNTIME140.dll, TODO 325)."""
+
+    def fake_pe(self, dlls):
+        """Minimal valid PE32+ with an .rdata import table listing `dlls`."""
+        import struct
+        pe_off = 0x80
+        sec_rva, sec_raw = 0x1000, 0x200
+        # Import descriptors (20 bytes each + 20-byte terminator), then NUL-terminated names.
+        desc_len = (len(dlls) + 1) * 20
+        descs, strings = bytearray(), bytearray()
+        for name in dlls:
+            name_rva = sec_rva + desc_len + len(strings)
+            descs += struct.pack("<IIIII", 0, 0, 0, name_rva, 0)
+            strings += name.encode("ascii") + b"\0"
+        descs += b"\0" * 20
+        rdata = bytes(descs + strings)
+
+        opt = bytearray(240)
+        struct.pack_into("<H", opt, 0, 0x20B)  # PE32+
+        struct.pack_into("<I", opt, 108, 16)  # NumberOfRvaAndSizes
+        struct.pack_into("<II", opt, 112 + 8, sec_rva, desc_len)  # Import table
+
+        sec = bytearray(40)
+        sec[:6] = b".rdata"
+        struct.pack_into("<IIII", sec, 8, len(rdata), sec_rva, len(rdata), sec_raw)
+
+        buf = bytearray(sec_raw)
+        buf[:2] = b"MZ"
+        struct.pack_into("<I", buf, 0x3C, pe_off)
+        buf[pe_off:pe_off + 4] = b"PE\0\0"
+        struct.pack_into("<HHIIIHH", buf, pe_off + 4, 0x8664, 1, 0, 0, 0, len(opt), 0)
+        buf[pe_off + 24:pe_off + 24 + len(opt)] = opt
+        buf[pe_off + 24 + len(opt):pe_off + 24 + len(opt) + 40] = sec
+        return bytes(buf) + rdata
+
+    def load_smoke(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("win_smoke", support.ROOT / "desktop" / "windows" / "smoke.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_windows_wrapper_statically_links_crt(self):
+        cfg = (support.ROOT / "desktop" / ".cargo" / "config.toml").read_text(encoding="utf-8")
+        self.assertIn('target_os = "windows"', cfg)
+        self.assertIn('target_env = "msvc"', cfg)
+        self.assertIn("target-feature=+crt-static", cfg)
+
+    def test_smoke_rejects_vcruntime_import_and_accepts_static_crt(self):
+        import zipfile
+        smoke = self.load_smoke()
+        bad_exe = self.fake_pe(["KERNEL32.dll", "VCRUNTIME140.dll"])
+        good_exe = self.fake_pe(["KERNEL32.dll", "USER32.dll", "SHELL32.dll"])
+        py_exe = self.fake_pe(["KERNEL32.dll", "python312.dll", "VCRUNTIME140.dll"])
+
+        self.assertEqual(smoke.pe_imports(bad_exe), ["KERNEL32.dll", "VCRUNTIME140.dll"])
+        self.assertEqual(smoke.pe_imports(good_exe), ["KERNEL32.dll", "USER32.dll", "SHELL32.dll"])
+
+        def make_zip(exe_bytes, bundle_py_vcrt=True):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("AnimeHub/AnimeHub.exe", exe_bytes)
+                z.writestr("AnimeHub/python/python.exe", py_exe)
+                if bundle_py_vcrt:
+                    z.writestr("AnimeHub/python/vcruntime140.dll", b"")
+            buf.seek(0)
+            return zipfile.ZipFile(buf)
+
+        with make_zip(bad_exe) as z:
+            with self.assertRaisesRegex(AssertionError, "VCRUNTIME140.dll"):
+                smoke.check_runtime_deps(z)
+        with make_zip(good_exe, bundle_py_vcrt=False) as z:
+            with self.assertRaisesRegex(AssertionError, "VCRUNTIME140.dll"):
+                smoke.check_runtime_deps(z)
+        with make_zip(good_exe, bundle_py_vcrt=True) as z:
+            smoke.check_runtime_deps(z)
+
+
 if __name__ == "__main__":
     unittest.main()

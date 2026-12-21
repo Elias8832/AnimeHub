@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import uuid
+from pathlib import Path
 
 from . import anicli, database, fonts, library, mapping, pages, prepare, progress, settings, skips, streaming, subtitles, system, tracks, util
 from .config import config, PLAYER_FONTS, PLAYER_LOOKS, PLAYER_MOUSE_LUA, PLAYER_THUMB_LUA, SKIP_CREDITS_LUA, SUB_EASYREAD_LUA
@@ -154,14 +155,36 @@ def track_shows(ep_id):
     return keys
 
 
-def follow_tracks(sock_path, ep_id, state, data, has_custom_sub=False):
+def _is_custom_sub_track(track, custom_subs=None):
+    """Whether an external subtitle track is one of the hub's managed custom
+    subtitles (rather than a sidecar file or provider --sub-file)."""
+    if not track.get("external"):
+        return False
+    ext_fn = track.get("external-filename")
+    if not isinstance(ext_fn, str) or not ext_fn.strip():
+        return False
+    keys = _sub_path_keys(ext_fn)
+    if custom_subs is not None:
+        with _active_lock:
+            cmap = custom_subs.get("map") or {}
+            if any(k in cmap for k in keys):
+                return True
+    try:
+        resolved = Path(ext_fn).resolve()
+        managed = subtitles.sub_dir().resolve()
+        return resolved == managed or managed in resolved.parents
+    except OSError:
+        return False
+
+
+def follow_tracks(sock_path, ep_id, state, data, has_custom_sub=False, custom_subs=None):
     """Called on every poll once mpv plays, with mpv's track-list: the
     first time, pick the show's remembered tracks; after that, remember a
     track the user switched to (in mpv or on the phone remote). state
     carries the show keys and what mpv played last poll. When this episode
     has a custom subtitle attached, keep it selected on startup instead of
     overriding it with the show's general subtitle preference, and don't
-    overwrite the show's general preference with a per-episode external file."""
+    overwrite the show's general preference with a hub custom subtitle."""
     if not isinstance(data, list) or not data:
         return
     if "shows" not in state:
@@ -177,9 +200,10 @@ def follow_tracks(sock_path, ep_id, state, data, has_custom_sub=False):
     elif not state["shows"]:
         return
     now = tracks.selection(data)
-    ext_sub = any(t.get("type") == "sub" and t.get("selected") and t.get("external") for t in data)
+    custom_sub = any(t.get("type") == "sub" and t.get("selected")
+                     and _is_custom_sub_track(t, custom_subs) for t in data)
     for kind in tracks.KINDS:
-        if kind == "sub" and ext_sub:
+        if kind == "sub" and custom_sub:
             continue
         if "seen" in state and now[kind] != state["seen"][kind] and now[kind]:
             tracks.save(state["shows"], kind, now[kind])
@@ -249,6 +273,18 @@ def follow_custom_subs(sock_path, ep_id, state, track_list, sub_delay, video_pat
         the next playback starts with the same timing offset."""
     if not isinstance(track_list, list):
         return
+    if state.get("seeded") is False:
+        # Seed with every external subtitle mpv already loaded at startup
+        # (sidecars, sub-auto=fuzzy/all, sub-file-paths=Subs, --sub-file) so
+        # only files dropped into mpv during playback are captured.
+        with _active_lock:
+            for t in track_list:
+                if t.get("type") == "sub" and t.get("external"):
+                    ext_fn = t.get("external-filename")
+                    if isinstance(ext_fn, str) and ext_fn.strip():
+                        for k in _sub_path_keys(ext_fn):
+                            state["seen_ext"].add(k)
+        state["seeded"] = True
     for t in track_list:
         if t.get("type") != "sub" or not t.get("external"):
             continue
@@ -551,11 +587,14 @@ def next_up(ep_id):
                 return {"id": pid, "source": "local"} if pid else missing
 
             # Aired on AniList but no slot (no ani-cli, nothing on disk):
-            # it exists, it just can't play.
+            # it exists, it just can't play. Never skip ahead over a gap.
+            aired = e.get("aired") or 0
             nxt = next((x for x in e["slots"] if x["number"] > n), None)
             if nxt:
+                if isinstance(n, int) and isinstance(nxt["number"], int) and nxt["number"] > n + 1 and (not aired or n + 1 <= aired):
+                    return missing
                 return playable(e, nxt)
-            if isinstance(n, int) and n < (e.get("aired") or 0):
+            if isinstance(n, int) and n < aired:
                 return missing
             if e["group"] != "main":
                 return end
@@ -564,7 +603,10 @@ def next_up(ep_id):
             if not later:
                 return end
             if later[0]["slots"]:
-                return playable(later[0], later[0]["slots"][0])
+                first = later[0]["slots"][0]
+                if isinstance(first["number"], (int, float)) and first["number"] > 1:
+                    return missing
+                return playable(later[0], first)
             return missing if later[0].get("aired") else end
     s, ep = library.episode_by_id(ep_id)
     if not ep:
@@ -1238,7 +1280,7 @@ def _watch(proc, ep_id, sock_path, startup, failure):
     skips_sent = False
     customs_loaded = False
     has_custom_sub = False
-    custom_subs = {"map": {}, "seen_ext": set(), "delays": {}, "active": None}
+    custom_subs = {"map": {}, "seen_ext": set(), "delays": {}, "active": None, "seeded": False}
     picks = {} if tracks.enabled() else None
     speed_set = False
     last_volume = sleep_seen = audio_seen = easy_seen = None
@@ -1402,16 +1444,17 @@ def _watch(proc, ep_id, sock_path, startup, failure):
                         if entry is not None and entry.get("proc") is proc:
                             entry["stop_after"] = True
                     mpv_ipc(sock_path, ["quit"])
-                if picks is not None:
-                    try:
-                        follow_tracks(sock_path, ep_id, picks, track_list, has_custom_sub=has_custom_sub)
-                    except Exception as exc:
-                        util.log("track memory: %s" % exc)
-                        picks = None
                 try:
                     follow_custom_subs(sock_path, ep_id, custom_subs, track_list, live.get("sub_delay"), video_path)
                 except Exception as exc:
                     util.log("custom subtitles watch: %s" % exc)
+                if picks is not None:
+                    try:
+                        follow_tracks(sock_path, ep_id, picks, track_list,
+                                      has_custom_sub=has_custom_sub, custom_subs=custom_subs)
+                    except Exception as exc:
+                        util.log("track memory: %s" % exc)
+                        picks = None
                 if not prepared and duration and last_time / duration >= PREPARE_AT:
                     prepared = True
                     if settings.automation_enabled("prepare_online"):
@@ -1421,6 +1464,8 @@ def _watch(proc, ep_id, sock_path, startup, failure):
                     entry = _active.get(ep_id)
                     if entry is not None and entry.get("proc") is proc:
                         entry["percent"] = (last_time / duration * 100) if duration else 0
+                        entry["position"] = last_time
+                        entry["duration"] = duration
                         entry.update(live)
                         entry["tracks"] = track_menu(track_list)
             except (FileNotFoundError, ConnectionRefusedError, socket.error) as exc:
@@ -1482,7 +1527,8 @@ def _watch(proc, ep_id, sock_path, startup, failure):
     with _active_lock:
         retired = retired or getattr(proc, "hub_retired", False)
         entry = _active.get(ep_id, {})
-        menu, show = (entry.get("menu"), entry.get("show_title")) if entry.get("proc") is proc else (None, None)
+        mine_entry = entry if entry.get("proc") is proc else {}
+        menu, show, segs = mine_entry.get("menu"), mine_entry.get("show_title"), mine_entry.get("segments")
     picked = None if retired else _picked_episode(sock_path, menu)
     eof = None if retired else _eof_marker(sock_path)
     settings.remember_volume(last_volume)
@@ -1497,8 +1543,8 @@ def _watch(proc, ep_id, sock_path, startup, failure):
         last_time = max(last_time, eof_pos)
     done = False if premature_exit else bool((duration and duration - last_time <= 3) or marker.exists())
     if not retired and not premature_exit:
-        finish_episode(ep_id, last_time, duration, done)
-        if done or (duration and last_time / duration >= 0.9):
+        finished = finish_episode(ep_id, last_time, duration, done, segments=segs)
+        if finished:
             clear_thumb_cache(ep_id)
         from . import peersync  # here: peersync reaches player through library
         peersync.touched()  # a paired phone hears of it at once (Decision 99)
@@ -1545,13 +1591,38 @@ def save_position(ep_id, position, duration):
         )
 
 
-def finish_episode(ep_id, last_time, duration, done):
+WATCHED_RATIO = 0.85
+
+
+def in_ending(position, duration, segments):
+    """True when `position` sits at or past the start of a known ending
+    segment (chapters or AniSkip) in the second half of the episode."""
+    if not position or not duration or not segments:
+        return False
+    for seg in segments:
+        if seg.get("kind") == "ed":
+            start = seg.get("start")
+            if isinstance(start, (int, float)) and start >= duration * 0.5 and position >= start:
+                return True
+    return False
+
+
+def _is_watched(last_time, duration, done, segments=None):
+    if not duration:
+        return False
+    return bool(done or last_time / duration >= WATCHED_RATIO or in_ending(last_time, duration, segments))
+
+
+def finish_episode(ep_id, last_time, duration, done, segments=None):
     """An episode stopped playing (mpv or the phone player): the watched
     rule, the completion popup and AniList, one place for both players.
     `done` = it reached its end (or the finish gesture). True if watched."""
-    if not (duration and (done or last_time / duration >= 0.9)):
+    if not _is_watched(last_time, duration, done, segments):
         return False
-    pos_save = duration if done and last_time / duration < 0.9 else last_time
+    # Save >= 92% (duration) when marked watched below the 92% resume cutoff
+    # (e.g. quitting during a long outro at 86-88%) so resume_seconds doesn't
+    # keep the finished episode in Continue watching.
+    pos_save = duration if last_time / duration < 0.92 else last_time
     with database.db() as c:
         c.execute(
             """INSERT INTO episodes(id,watched,last_played,position,duration) VALUES(?,?,datetime('now'),?,?)
@@ -1669,6 +1740,28 @@ def retire_session(proc, handoff=None):
     anicli.stop_process_group(proc)
 
 
+def finish_superseded(old, new_ep_id, handoff=None):
+    """S3-3: starting a *different* episode while one is already past the
+    watched rule (e.g. in its credits) finishes the old episode before
+    retiring it. Same-episode replays and Sub/Dub handoffs keep no-effects."""
+    if not old or handoff:
+        return False
+    old_ep = old.get("ep_id")
+    if not old_ep or old_ep == new_ep_id:
+        return False
+    pos = old.get("position") or 0
+    dur = old.get("duration") or 0
+    segs = old.get("segments")
+    if not _is_watched(pos, dur, False, segs):
+        return False
+    ok = finish_episode(old_ep, pos, dur, False, segments=segs)
+    if ok:
+        clear_thumb_cache(old_ep)
+        from . import peersync
+        peersync.touched()
+    return ok
+
+
 def start_play(ep_id, version=0, from_start=False, handoff=None, expected_gen=None):
     if expected_gen is not None and play_gen() != expected_gen:
         return {"ok": False, "aborted": True}
@@ -1706,6 +1799,7 @@ def start_play(ep_id, version=0, from_start=False, handoff=None, expected_gen=No
         with _active_lock:
             old = next(iter(_active.values()), None)
         if old:
+            finish_superseded(old, ep_id, handoff)
             retire_session(old["proc"], handoff)
 
         def spawn():

@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import time
 import unittest
 import zipfile
@@ -230,6 +231,36 @@ class Restarting(unittest.TestCase):
         self.assertFalse(update.restart_wanted())
         self.assertEqual(update.restart(), {"ok": True})
         self.assertTrue(update.restart_wanted())
+
+    def test_never_on_android(self):
+        # P7-sys-4: the hub there is a thread in the app; nothing to exec.
+        update._job.update(state="done")
+        with mock.patch.object(update, "kind", return_value="android"):
+            self.assertIn("error", update.restart())
+        self.assertFalse(update.restart_wanted())
+
+    def test_androids_refusal_fails_the_job(self):
+        # N1-5: Updater.java reports PackageInstaller's answer.
+        update._job.update(state="done", percent=100, error=None, note="Android asks you to install it.")
+        update.android_install_result(7, "INSTALL_FAILED_UPDATE_INCOMPATIBLE")
+        self.assertEqual((update._job["state"], update._job["note"]), ("failed", None))
+        self.assertIn("INSTALL_FAILED_UPDATE_INCOMPATIBLE", update._job["error"])
+        update._job.update(state="done", error=None)
+        update.android_install_result(2, "")
+        self.assertIn("2", update._job["error"])
+        update._job.update(state="working", error=None)  # a new install meanwhile: left alone
+        update.android_install_result(1, "x")
+        self.assertEqual(update._job["state"], "working")
+
+    def test_a_cancel_resets_quietly_to_idle(self):
+        # N1-5: cancelling Android's install prompt returns the Update button with no error text.
+        update._job.update(state="done", percent=100, error=None, note="Android asks you to install it.")
+        update.android_install_result(update.ABORTED, "Cancelled")
+        self.assertEqual((update._job["state"], update._job["percent"], update._job["error"], update._job["note"]),
+                         ("idle", 0, None, None))
+
+    def test_a_cancel_is_still_left_open(self):
+        self.assertEqual(update.ABORTED, 3)
 
     def test_what_starts_again(self):
         argv = ["/old/hub.py", "--config", "/c.json"]
@@ -634,6 +665,106 @@ class WindowsZip(unittest.TestCase):
                     break
                 time.sleep(0.02)
         swap.assert_called_once()
+
+
+
+class AndroidInstallPermission(unittest.TestCase):
+    """S8-3: a phone that never allowed "Install unknown apps" used to
+    download the whole APK, throw it away, and show Java's class name."""
+
+    FOUND = {"download": update.DOWNLOADS + "unstable/AnimeHub-android.apk", "sha256": "ab" * 32}
+
+    def setUp(self):
+        self.addCleanup(update._job.update, dict(update._job))
+        update._job.update(state="idle", percent=0, error=None, note=None)
+        for attr, value in (("kind", lambda: "android"), ("stored", lambda: dict(self.FOUND)),
+                            ("vpn_missing", lambda: False)):
+            p = mock.patch.object(update, attr, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def fake_java(self, updater):
+        import sys
+        import types
+        java = types.ModuleType("java")
+        java.jclass = lambda name: updater
+        return mock.patch.dict(sys.modules, {"java": java})
+
+    def test_not_allowed_means_no_download(self):
+        with mock.patch.object(update, "apk_allowed", return_value=False), \
+                mock.patch.object(update, "_fetch") as fetch, mock.patch.object(update, "_apk") as apk:
+            got = update.install()
+        self.assertEqual(got, {"error": update.NO_INSTALL})
+        self.assertNotIn("java.", got["error"])
+        self.assertNotIn("Exception", got["error"])
+        fetch.assert_not_called()
+        apk.assert_not_called()
+        self.assertEqual(update._job["state"], "idle")
+
+    def test_allowed_goes_on_to_the_download(self):
+        started = threading.Event()
+        with mock.patch.object(update, "apk_allowed", return_value=True), \
+                mock.patch.object(update, "_apk", side_effect=lambda found: started.set()):
+            self.assertEqual(update.install(), {"ok": True})
+            self.assertTrue(started.wait(5))
+        self.assertEqual(update._job["state"], "working")
+
+    def test_a_running_update_is_not_asked_again(self):
+        update._job.update(state="working")
+        with mock.patch.object(update, "apk_allowed") as allowed:
+            self.assertEqual(update.install(), {"ok": True})
+        allowed.assert_not_called()
+
+    def test_other_copies_are_never_asked(self):
+        with mock.patch.object(update, "kind", return_value="git"), \
+                mock.patch.object(update, "installable", return_value=True), \
+                mock.patch.object(update, "apk_allowed") as allowed, mock.patch.object(update, "_pull"):
+            update.install()
+        allowed.assert_not_called()
+
+    def test_the_check_asks_updater_and_opens_androids_screen(self):
+        class Updater:
+            allowed = False
+            asked = 0
+
+            @classmethod
+            def canInstall(cls):
+                if isinstance(cls.allowed, Exception):
+                    raise cls.allowed
+                return cls.allowed
+
+            @classmethod
+            def askInstall(cls):
+                cls.asked += 1
+
+        with self.fake_java(Updater):
+            self.assertFalse(update._java_can_install())
+            self.assertEqual(Updater.asked, 1)
+            Updater.allowed = True
+            self.assertTrue(update._java_can_install())
+            self.assertEqual(Updater.asked, 1)
+            # can't tell: go on; Updater.install checks again after the download
+            Updater.allowed = RuntimeError("no context")
+            self.assertTrue(update._java_can_install())
+
+    def test_a_java_refusal_shows_only_its_message(self):
+        def refuse(path):
+            raise Exception('java.lang.SecurityException: Allow "Install unknown apps" for AnimeHub in '
+                            "Android's settings, then tap Update again.")
+
+        def fetch(found, path, share=99):
+            Path(path).write_bytes(b"PK\x03\x04rest")
+            return b"PK\x03\x04"
+
+        with mock.patch.object(update, "_fetch", fetch), mock.patch.object(update, "apk_installer", refuse):
+            update._apk(dict(self.FOUND))
+        self.assertEqual(update._job["state"], "failed")
+        self.assertEqual(update._job["error"], "Android couldn't start the install: " + update.NO_INSTALL)
+        for text, shown in (("android.content.ActivityNotFoundException: No Activity found", "No Activity found"),
+                            ("java.lang.IllegalStateException: Session was abandoned", "Session was abandoned"),
+                            ("plain words: kept", "plain words: kept"),
+                            ("java.lang.NullPointerException", "java.lang.NullPointerException")):
+            self.assertEqual(update._java_message(Exception(text)), shown)
 
 
 if __name__ == "__main__":
