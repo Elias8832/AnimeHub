@@ -100,6 +100,41 @@ class Guard(unittest.TestCase):
         self.assertIn("model", model.lower())
         self.assertIsNone(upscale.fatal_error(1, b"decode image failed\n"))
 
+    def test_vulkan_errors_are_detected(self):
+        """upscayl-bin prints Vulkan tile/memory failures while still exiting 0."""
+        self.assertEqual(upscale.vulkan_error(b"0%\nvkQueueSubmit failed -4\n100%\n"), "vkQueueSubmit failed -4")
+        self.assertEqual(upscale.vulkan_error(b"", b"vkAllocateMemory failed -2\n"), "vkAllocateMemory failed -2")
+        self.assertEqual(upscale.vulkan_error(b"FATAL ERROR! out of hardware queue 0\n"), "FATAL ERROR! out of hardware queue 0")
+        self.assertIsNone(upscale.vulkan_error(b"0%\n50%\n100.00%\nUpscayled Successfully!\n"))
+        self.assertIsNone(upscale.vulkan_error(b"vkGetPhysicalDeviceCooperativeMatrixPropertiesNV failed -1\n"))
+
+    def test_grids_match_catches_partial_black_and_allows_dark_borders(self):
+        """Half-black or single-tile black outputs fail; banners whose original
+        art already has black margins still pass."""
+        n = upscale.GRID_W * upscale.GRID_H
+        src = bytes([160] * n)
+        # Healthy upscale with small brightness drift passes.
+        self.assertTrue(upscale.grids_match(src, bytes([156] * n)))
+        # Legitimately black-bordered banner (80% black in both src and out) passes.
+        bordered = bytes([0] * 320 + [180] * 80)
+        self.assertTrue(upscale.grids_match(bordered, bytes([0] * 320 + [176] * 80)))
+        # Half-black output (failed second tile row, like Bocchi) is caught.
+        half_black = bytes([160] * (n // 2) + [0] * (n // 2))
+        self.assertFalse(upscale.grids_match(src, half_black))
+        # Single failed 200x200 tile (~5% of cells zeroed) is caught.
+        one_tile_black = bytes([160] * (n - 20) + [0] * 20)
+        self.assertFalse(upscale.grids_match(src, one_tile_black))
+        # Non-black corrupted/blown-out tile (5% shifted sharply) is caught.
+        blown_out = bytes([160] * (n - 20) + [255] * 20)
+        self.assertFalse(upscale.grids_match(src, blown_out))
+
+    def test_unreadable_output_is_rejected_when_source_decoded(self):
+        src_grid = bytes([150] * (upscale.GRID_W * upscale.GRID_H))
+        with patch.object(upscale, "_luma_grid", side_effect=[src_grid, None]):
+            self.assertFalse(upscale.picture_matches(Path("src.jpg"), Path("out.jpg")))
+        with patch.object(upscale, "_luma_grid", return_value=None):
+            self.assertTrue(upscale.picture_matches(Path("src.jpg"), Path("out.jpg")))
+
 
 class Tool(unittest.TestCase):
     def setUp(self):
@@ -223,6 +258,7 @@ class Worker(unittest.TestCase):
             setattr(config, name, value)
         self.addCleanup(upscale.status.update, state="idle", done=0, left=0, error=None)
         self.addCleanup(upscale._skipped.clear)
+        self.addCleanup(setattr, upscale, "_viewed", None)
         self.addCleanup(upscale.art.update, stamp=0, changed={})  # /api/now would report it to later tests
         self.found = patch.object(upscale, "find_upscayl", return_value=self.tool)
         self.found.start()
@@ -271,6 +307,43 @@ class Worker(unittest.TestCase):
         self.assertEqual(upscale.payload()["state"], "broken")
         upscale.queue_banner(self.posters / "a.banner.jpg")  # stays stopped
         self.assertEqual(upscale.status["left"], 0)
+
+    def test_vulkan_error_on_stderr_rejects_output_and_keeps_original(self):
+        """A transient mid-run Vulkan error with exit code 0 never overwrites
+        the original, and later banners in the queue still run."""
+        script = self.tmp / "fake_vk.py"
+        script.write_text(
+            'import os, sys\n'
+            'src = sys.argv[sys.argv.index("-i") + 1]\n'
+            'out = sys.argv[sys.argv.index("-o") + 1]\n'
+            'open(out, "wb").write(open(os.environ["FAKE_OUT"], "rb").read())\n'
+            'if os.path.basename(src) == "a.banner.jpg":\n'
+            '    sys.stderr.write("vkQueueSubmit failed -4\\n")\n'
+        )
+        self.tool["cmd"] = [sys.executable, str(script)]
+        self.out(big := real(7600, 1600))
+        (self.posters / "a.banner.jpg").write_bytes(orig_a := real(1900, 400))
+        (self.posters / "b.banner.jpg").write_bytes(real(1900, 400))
+        upscale.queue_all()
+        self.wait()
+        self.assertEqual((self.posters / "a.banner.jpg").read_bytes(), orig_a)
+        self.assertFalse(upscale.original_of(self.posters / "a.banner.jpg").exists())
+        self.assertEqual((self.posters / "b.banner.jpg").read_bytes(), big)
+        self.assertEqual(upscale.status["done"], 1)
+        self.assertEqual(upscale.payload()["state"], "idle")
+
+    def test_partial_black_output_keeps_original(self):
+        """A half-black output that fools jpeg_looks_blank() is still rejected
+        by picture_matches(), leaving the original banner intact."""
+        self.out(real(7600, 1600))
+        banner = self.posters / "a.banner.jpg"
+        banner.write_bytes(src := real(1900, 400))
+        n = upscale.GRID_W * upscale.GRID_H
+        with patch.object(upscale, "_luma_grid", side_effect=[bytes([170] * n), bytes([170] * (n // 2) + [0] * (n // 2))]):
+            self.assertIs(upscale.upscale_banner(banner, self.tool), False)
+        self.assertEqual(banner.read_bytes(), src)
+        self.assertFalse(upscale.original_of(banner).exists())
+        self.assertEqual(list(self.posters.glob("*.upscayl.jpg")), [])
 
     def test_keeps_the_original_and_redoes_after_a_model_change(self):
         """The original stays beside the upscale: a new model starts again
@@ -470,6 +543,173 @@ class Worker(unittest.TestCase):
             self.assertIs(upscale.upscale_banner(banner2, self.tool), True)
         self.assertEqual(recorded.read_text(), "ACTIVE")
 
+    def test_turned_on_and_style_changed_report_working_immediately(self):
+        """Settings only starts polling when the POST answer already says
+        'working'; queueing must set state='working' before _work() runs."""
+        (self.posters / "a.banner.jpg").write_bytes(real(1900, 400))
+        with patch.object(upscale.threading.Thread, "start"):
+            upscale.turned_on()
+            p = upscale.payload()
+            self.assertEqual(p["state"], "working")
+            self.assertEqual(p["left"], 1)
+            # Calling turned_on() again while already queued must not flip back to idle.
+            upscale.turned_on()
+            self.assertEqual(upscale.payload()["state"], "working")
+        with upscale._lock:
+            upscale._queue.clear()
+            upscale._queued.clear()
+            upscale._worker["thread"] = None
+            upscale.status.update(state="idle", done=0, left=0)
+
+    def test_quick_off_then_on_aborts_pending_restore(self):
+        """Toggling off then right back on while a run holds _run_lock must
+        not let the superseded restore_originals() wipe the upscaled banners."""
+        self.out(big := real(7600, 1600))
+        banner = self.posters / "a.banner.jpg"
+        banner.write_bytes(real(1900, 400))
+        self.assertIs(upscale.upscale_banner(banner, self.tool), True)
+        with upscale._run_lock:
+            config.UPSCALE_BANNERS = False
+            upscale.turned_off()
+            time.sleep(0.05)  # restore thread is now waiting on _run_lock
+            config.UPSCALE_BANNERS = True
+            upscale.turned_on()
+        time.sleep(0.1)  # let the superseded restore thread acquire _run_lock and exit
+        self.assertEqual(banner.read_bytes(), big)
+        self.assertTrue(upscale.original_of(banner).exists())
+
+    def test_prioritize_moves_banner_to_front_while_worker_runs(self):
+        """Opening a show moves its banner ahead of the waiting queue without
+        dropping or displacing the banner currently on the GPU."""
+        order = []
+        script = self.tmp / "fake_order.py"
+        script.write_text(
+            'import os, sys, time\n'
+            'src, out = sys.argv[sys.argv.index("-i") + 1], sys.argv[sys.argv.index("-o") + 1]\n'
+            'd = os.path.dirname(out)\n'
+            'open(os.path.join(d, "order.txt"), "a").write(os.path.basename(src) + "\\n")\n'
+            'if os.path.basename(src) == "a.banner.jpg":\n'
+            '    open(os.path.join(d, "started"), "w").close()\n'
+            '    while not os.path.exists(os.path.join(d, "go")):\n'
+            '        time.sleep(0.02)\n'
+            'open(out, "wb").write(open(os.environ["FAKE_OUT"], "rb").read())\n'
+        )
+        self.tool["cmd"] = [sys.executable, str(script)]
+        self.out(real(7600, 1600))
+        for n in "abcd":
+            (self.posters / f"{n}.banner.jpg").write_bytes(real(1900, 400))
+        upscale.queue_all()
+        for _ in range(200):
+            if (self.posters / "started").exists():
+                break
+            time.sleep(0.02)
+        upscale.prioritize(self.posters / "d.banner.jpg")
+        (self.posters / "go").touch()
+        self.wait()
+        order = (self.posters / "order.txt").read_text().splitlines()
+        self.assertEqual(order, ["a.banner.jpg", "d.banner.jpg", "b.banner.jpg", "c.banner.jpg"])
+        self.assertEqual(upscale.status["done"], 4)
+        self.assertEqual(upscale.status["left"], 0)
+
+    def test_opening_a_show_prioritizes_its_banner_but_hover_peek_does_not(self):
+        """franchise_view() bumps the clicked show's banner to the front; a
+        hover prefetch (peek=True) leaves the queue order alone."""
+        from animehub import pages
+        fake_page = {"entries": [{"id": 130003, "banner": "/img/z.banner.jpg?v=1"}], "banner": "/img/z.banner.jpg?v=1"}
+        with patch.object(pages.franchise, "franchise_of", return_value=(130003, [{"id": 130003}])), \
+             patch.object(pages, "franchise_page", return_value=fake_page), \
+             patch.object(pages, "drop_premature_links"), \
+             patch.object(pages.streaming, "stream_links_all", return_value=[]), \
+             patch.object(pages.streaming, "_stream_rows", return_value=[]), \
+             patch.object(pages.streaming, "stream_missed_ids", return_value=set()), \
+             patch.object(pages.streaming, "stream_resolve_async"), \
+             patch.object(pages.mapping, "entry_art_all", return_value={130003: {}}), \
+             patch.object(pages.progress, "rewatches_all", return_value={}), \
+             patch.object(pages.subtitles, "summary_for_entries", return_value={}), \
+             patch.object(upscale, "prioritize") as prio:
+            pages.franchise_view(130003, peek=True)
+            prio.assert_not_called()
+            pages.franchise_view(130003, peek=False)
+            prio.assert_called_once_with(self.posters / "z.banner.jpg")
+
+    def test_opening_a_show_whose_banner_is_only_on_anilist(self):
+        """Most of a list has no folder and no linked release, so its banner
+        was never saved and never upscaled: opening the show does both."""
+        from animehub import metadata, pages
+        self.out(big := real(7600, 1600))
+        url = "https://s4.anilist.co/b/7.jpg"
+        page = {"entries": [{"id": 7, "banner": url}, {"id": 8, "banner": None}], "banner": url}
+        banner = self.posters / "stream-7.banner.jpg"
+        for opened in (7, 8):  # 8 has no banner of its own and shows 7's
+            with self.subTest(opened=opened), patch.object(metadata, "_fetch_image", return_value=real(1900, 400)) as get:
+                upscale._viewed = None
+                banner.unlink(missing_ok=True)
+                upscale.original_of(banner).unlink(missing_ok=True)
+                with metadata.database.db() as c:
+                    c.execute("DELETE FROM art_sources")
+                pages._sharpen_first(page, opened)
+                for _ in range(200):
+                    if banner.is_file() and banner.read_bytes() == big:
+                        break
+                    time.sleep(0.02)
+                self.wait()
+                get.assert_called_once_with(url)
+                self.assertEqual(banner.read_bytes(), big)
+        self.assertFalse(upscale._fetching)
+        # Switched off, opening a show downloads nothing.
+        config.UPSCALE_BANNERS = False
+        with patch.object(metadata, "_fetch_image") as get:
+            pages._sharpen_first({"entries": [{"id": 9, "banner": url}], "banner": url}, 9)
+            time.sleep(0.05)
+        get.assert_not_called()
+
+    def test_a_new_banner_is_saved_while_another_is_on_the_gpu(self):
+        """The worker takes the run lock again at once, so an opened show's
+        first download would wait behind the whole queue."""
+        from animehub import metadata
+        saved = []
+        with patch.object(metadata, "_fetch_image", return_value=real(1900, 400)), \
+             patch.object(upscale, "queue_banner"), upscale._run_lock:
+            t = threading.Thread(target=lambda: saved.append(metadata.save_art("https://x/n.jpg", self.posters / "n.banner.jpg")), daemon=True)
+            t.start()
+            t.join(5)
+        self.assertEqual(saved, [True])
+
+    def test_the_open_show_goes_first_when_everything_is_redone(self):
+        """Switching the look with a show open: that show is redone first,
+        without opening it again."""
+        for n in "abc":
+            (self.posters / f"{n}.banner.jpg").write_bytes(real(1900, 400))
+        config.UPSCALE_BANNERS = False
+        upscale.prioritize(self.posters / "c.banner.jpg")
+        config.UPSCALE_BANNERS = True
+        self.addCleanup(upscale._queued.clear)
+        self.addCleanup(upscale._queue.clear)
+        self.addCleanup(upscale._worker.update, thread=None)
+        with patch.object(upscale.threading.Thread, "start"):
+            upscale.style_changed()
+            self.assertEqual([p.name[0] for p in upscale._queue], ["c", "a", "b"])
+
+    def test_look_changed_while_a_banner_is_on_the_gpu(self):
+        """That banner is redone too, not left in the old look."""
+        self.out(real(7600, 1600))
+        banner = self.posters / "a.banner.jpg"
+        banner.write_bytes(real(1900, 400))
+        run, looks = upscale.upscale_banner, []
+
+        def switching(path, tool):
+            got = run(path, tool)
+            looks.append(upscale.model_id())
+            if len(looks) == 1:
+                settings.set_setting("upscale_style", "digital")
+                upscale.style_changed()
+            return got
+        with patch.object(upscale, "upscale_banner", side_effect=switching):
+            upscale.queue_all()
+            self.wait()
+        self.assertEqual(len(looks), 2)
+        self.assertTrue(upscale.is_current(banner))
+
 
 class Served(unittest.TestCase):
     def test_an_upscaled_banner_reaches_the_browser(self):
@@ -533,6 +773,22 @@ console.log(JSON.stringify([S.data.shows, S.fr.page.banner, el.style.backgroundI
         self.assertEqual(page, "/img/a.banner.jpg?v=9")
         self.assertEqual(bg, 'url("/img/a.banner.jpg?v=9")')
         self.assertEqual(swapped, [["cv-blur", "/img/a.banner.jpg?v=9"]])
+        # The open show had only AniList's link: it moves to the sharpened
+        # copy, for its own banner and for the page's.
+        src = """
+const $$ = () => [], canvasNow = {}, swapLayer = () => {};
+const page = { banner: "https://x/7.jpg", entries: [{ id: 7, banner: "https://x/7.jpg" }, { id: 8, banner: null }, { id: 9, banner: "https://x/9.jpg" }] };
+const S = { view: "fr", data: {}, fr: { page } }, frMemo = new Map([[7, page]]);
+let painted = 0;
+const paintCanvas = () => painted++;
+%s
+swapArt({ "stream-7.banner.jpg": 5 });
+swapArt({ "stream-7.banner.jpg": 6 });
+console.log(JSON.stringify([page.banner, page.entries.map((e) => e.banner), painted]));
+""" % fn
+        out = subprocess.run(["node", "-e", src], capture_output=True, text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), ["/img/stream-7.banner.jpg?v=6", ["/img/stream-7.banner.jpg?v=6", None, "https://x/9.jpg"], 1])
 
 
 class Switch(unittest.TestCase):

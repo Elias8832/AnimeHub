@@ -1109,7 +1109,7 @@ def set_upscale(on):
     if on:
         upscale.turned_on()
     else:
-        threading.Thread(target=upscale.restore_originals, daemon=True).start()
+        upscale.turned_off()
 
 
 def set_background(key, on):
