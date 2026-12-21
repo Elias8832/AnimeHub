@@ -550,13 +550,18 @@ class WindowsCaBundleTests(unittest.TestCase):
                 after = ssl.create_default_context().cert_store_stats()["x509_ca"]
                 self.assertEqual(after, before + 1)
                 # Explicit cafile or SSL_CERT_FILE env override skips the bundled file.
+                # (On Windows, create_default_context also calls load_verify_locations(cadata=...)
+                # for the system ROOT/CA stores, so check specifically for our cafile.)
+                other = str(Path(d) / "other.pem")
                 with patch.object(ssl.SSLContext, "load_verify_locations") as load:
-                    ssl.create_default_context(cafile=str(ca))
-                    load.assert_called_once_with(str(ca), None, None)
-                with patch.dict(os.environ, {"SSL_CERT_FILE": str(ca)}), \
+                    ssl.create_default_context(cafile=other)
+                    self.assertFalse(any(c.kwargs.get("cafile") == str(ca) for c in load.call_args_list))
+                    self.assertTrue(any((c.args and c.args[0] == other) or c.kwargs.get("cafile") == other
+                                        for c in load.call_args_list))
+                with patch.dict(os.environ, {"SSL_CERT_FILE": other}), \
                         patch.object(ssl.SSLContext, "load_verify_locations") as load:
                     ssl.create_default_context()
-                    load.assert_not_called()
+                    self.assertFalse(any(c.kwargs.get("cafile") == str(ca) for c in load.call_args_list))
 
     def test_smoke_checks_for_bundled_ca_and_license(self):
         smoke = (support.ROOT / "desktop" / "windows" / "smoke.py").read_text(encoding="utf-8")
