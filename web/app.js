@@ -8240,6 +8240,13 @@ function tourTools(s) {
       : tourRow("opt", "Sharper banners", "Optional: install Upscayl for sharper show banners.", UPSCAYL_BTN),
   ].join("");
 }
+/* A tool the one-click setup is still on (page 4 says "you can keep going"): the summary says so, not "Not found". */
+function toolJobRow(s, id, k) {
+  const j = s.tools_install?.job || {}, st = s.tools?.[id] ? "" : (j.steps || []).find((x) => x.id === id)?.state;
+  if (j.state === "working" && (st === "wait" || st === "working")) return srow(k, `${id} · finishes in the background.`, pkdo(dotTxt("Installing…", "live")));
+  if (st === "failed") return srow(k, esc(j.error || `${id} didn't install.`), pkdo(dotTxt("Failed", "warn")), "bad");
+  return "";
+}
 /* Installed through Get mpv / Get Upscayl (in the browser, outside the hub): the tools page asks the hub
    again when the window is back in front, and every few seconds while it shows something missing, so
    "Optional" turns into "Found" without leaving the page. Repaints only when a tool appeared or went. */
@@ -8263,8 +8270,8 @@ function tourFound(s, a, n, ok) {
   const row = tourRow, T = S.tour || {};
   return [
     row(ok ? "ok" : "bad", "Library", ok ? `${s.library_root} · ${n} show${n === 1 ? "" : "s"}` : s.library_root ? `${s.library_root} · can't be read` : "no folder chosen yet", "", ok ? "" : "Not set"),
-    row(s.tools?.mpv ? "ok" : "bad", "Player", s.tools?.mpv ? `mpv${s.mpv_version ? " " + s.mpv_version : ""} found` : "mpv not found — install it to play files", "", s.tools?.mpv ? "" : "Not found"),
-    row(s.tools?.["ani-cli"] ? "ok" : "opt", "Online episodes", s.tools?.["ani-cli"] ? aniLine(s) : "not set up, optional"),
+    toolJobRow(s, "mpv", "Player") || row(s.tools?.mpv ? "ok" : "bad", "Player", s.tools?.mpv ? `mpv${s.mpv_version ? " " + s.mpv_version : ""} found` : "mpv not found — install it to play files", "", s.tools?.mpv ? "" : "Not found"),
+    toolJobRow(s, "ani-cli", "Online episodes") || row(s.tools?.["ani-cli"] ? "ok" : "opt", "Online episodes", s.tools?.["ani-cli"] ? aniLine(s) : "not set up, optional"),
     tourAcct(a, T),
   ].join("");
 }

@@ -1027,6 +1027,14 @@ console.log(JSON.stringify(out));
         self.assertIn('<div class="group"><h3>Found</h3>${tourFound(s, a, n, ok)}</div>', APP)
         self.assertIn('`mpv${s.mpv_version ? " " + s.mpv_version : ""} found`', APP)
 
+    def test_tour_summary_shows_a_running_tool_install(self):
+        """Page 4 says "you can keep going": the last page says Installing, not Not found."""
+        fn = APP[APP.index("function toolJobRow("):APP.index("function tourFound(")]
+        self.assertIn('j.state === "working" && (st === "wait" || st === "working")', fn)
+        self.assertIn('dotTxt("Installing…", "live")', fn)
+        self.assertIn('toolJobRow(s, "mpv", "Player") || row(', APP)
+        self.assertIn('toolJobRow(s, "ani-cli", "Online episodes") || row(', APP)
+
     def test_home_recommendations(self):
         self.assertIn('api("/api/recommendations")', APP)
         self.assertIn('<h2>Recommended for you</h2>', APP)
