@@ -19,7 +19,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 ZIP = REPO / "desktop" / "target" / "AnimeHub-windows-x64.zip"
 NEEDED = ("AnimeHub.exe", "README.txt", "Add to Start menu.cmd", "python/python.exe", "python/vcruntime140.dll",
-          "python/LICENSE-python.txt",
+          "python/LICENSE-python.txt", "python/cacert.pem", "python/LICENSE-certifi.txt",
           "app/hub.py", "app/animehub/server.py", "app/web/index.html", "app/LICENSE",
           "app/mpv/skip-credits.lua", "app/mpv/player-soft.lua", "app/mpv/player-deck.lua", "app/mpv/player-mouse.lua",
           "app/mpv/player-thumb.lua", "app/mpv/sub-easyread.lua", "app/mpv/LICENSE-thumbfast.txt",
@@ -161,6 +161,13 @@ def check_running(z, base):
     python = app / "python" / "python.exe"
     # The modules the hub can't work without; an embeddable Python leaves some out.
     subprocess.run([python, "-c", "import ctypes, sqlite3, ssl, zlib"], check=True)
+    # Clean Windows installs ship ~15 cached root CAs: verify the bundled Mozilla
+    # CA file loads on top of the Windows store inside the packaged Python (TODO 326).
+    subprocess.run([python, "-c",
+                    "import ssl; from animehub import system; "
+                    "assert system.install_ca_bundle(), 'CA bundle not loaded'; "
+                    "n = ssl.create_default_context().cert_store_stats()['x509_ca']; "
+                    "assert n >= 100, f'expected >=100 CAs, got {n}'"], check=True)
     show = base / "Anime 日本語" / "Show"
     show.mkdir(parents=True)
     (show / "Show - 01.mkv").touch()

@@ -419,7 +419,14 @@ def _command(step):
     try:
         with urlopen(Request(SCOOP_URL, headers={"User-Agent": "anime-hub/1.0"}), timeout=30) as r:
             raw = r.read(SCOOP_MAX + 1)
-    except (OSError, HTTPException):
+    except (OSError, HTTPException) as e:
+        detail = str(e) or type(e).__name__
+        util.log("tools install: scoop fetch failed: %s" % detail)
+        try:
+            with open(log_path(), "a", encoding="utf-8", errors="replace") as log:
+                log.write("\n> fetch %s\n%s\n" % (SCOOP_URL, detail))
+        except OSError:
+            pass
         raise ValueError("Could not reach scoop.sh. Check the internet connection.")
     if len(raw) > SCOOP_MAX or b"Scoop" not in raw or b"<html" in raw[:300].lower():
         raise ValueError("The download from scoop.sh didn't look like Scoop's installer.")

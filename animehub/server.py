@@ -2317,6 +2317,7 @@ def open_ui():
 def main():
     no_browser = "--no-browser" in sys.argv
     system.utf8_stdio()
+    system.install_ca_bundle()
     for w in CONFIG_WARNINGS:
         print(f"anime-hub: {w}", file=sys.stderr, flush=True)
     steps = [("loading", time.monotonic())]

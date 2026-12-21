@@ -315,11 +315,15 @@ class WindowsDesktopTests(unittest.TestCase):
         edge = self.d / "x86" / "Microsoft" / "Edge" / "Application"
         edge.mkdir(parents=True)
         (edge / "msedge.exe").write_text("")
+        helium = self.d / "local" / "imput" / "Helium" / "Application"
+        helium.mkdir(parents=True)
+        (helium / "chrome.exe").write_text("")
         with patch.dict(os.environ, {"PROGRAMFILES(X86)": str(self.d / "x86"), "PROGRAMFILES": str(self.d / "none"),
-                                     "LOCALAPPDATA": str(self.d / "none")}), \
+                                     "LOCALAPPDATA": str(self.d / "local")}), \
                 patch.object(system.shutil, "which", return_value=None):
             found = system.app_browsers(("chromium", "msedge"))
-        self.assertEqual([Path(p).name for p in found], ["msedge.exe"])
+        self.assertEqual([Path(p).name for p in found], ["chrome.exe", "msedge.exe"])
+        self.assertIn("Helium", found[0])
 
     def test_short_name_or_nothing_for_paths_with_spaces(self):
         self.assertEqual(system.space_free_path(r"C:\AnimeHub\mpv\skip-credits.lua"), r"C:\AnimeHub\mpv\skip-credits.lua")
@@ -497,6 +501,76 @@ class ReviewFixesL17(unittest.TestCase):
             self.assertFalse(any(ch.isspace() for ch in lc))
             self.assertTrue(lc.endswith(".lua"))
             self.assertEqual(Path(lc).read_text(), "plain")
+
+
+class WindowsCaBundleTests(unittest.TestCase):
+    """Clean Windows 11 installs ship ~15 cached root CAs; Python's OpenSSL
+    doesn't trigger Windows's lazy root fetch, so HTTPS failed until the zip
+    bundled Mozilla's CA roots beside python.exe (TODO 326)."""
+
+    TEST_CA_PEM = (
+        "-----BEGIN CERTIFICATE-----\n"
+        "MIIBbDCCARKgAwIBAgIUH0Fmflb9cGsmYxItPLvpipF4kb0wCgYIKoZIzj0EAwIw\n"
+        "GzEZMBcGA1UEAwwQQW5pbWVIdWIgVGVzdCBDQTAgFw0yNjEyMjEwMDE4MTVaGA8y\n"
+        "MTI2MTEyNzAwMTgxNVowGzEZMBcGA1UEAwwQQW5pbWVIdWIgVGVzdCBDQTBZMBMG\n"
+        "ByqGSM49AgEGCCqGSM49AwEHA0IABJPW2WEcAtcUdz2Ht/iyqNnKNVE9p/E4toTg\n"
+        "CKRVCgFsk5W6NSuP9pRHP/wAd7hA1UU1Sn4EgBRJHsTIcZotjbyjMjAwMB0GA1Ud\n"
+        "DgQWBBQgUk8MF2B6ZcQyRvDvl5jyKubVfTAPBgNVHRMBAf8EBTADAQH/MAoGCCqG\n"
+        "SM49BAMCA0gAMEUCIFEMtVQpnIZvwEDQsbNoHCzfXvey6siubxU7Wl24yijIAiEA\n"
+        "hf/LLB+cNwSftDRl3t9bsNhb1pS4DiiPycjOZR4NeaM=\n"
+        "-----END CERTIFICATE-----\n"
+    )
+
+    def test_ca_bundle_off_windows_is_none(self):
+        with patch.object(system, "WINDOWS", False):
+            self.assertIsNone(system.ca_bundle())
+            self.assertFalse(system.install_ca_bundle())
+
+    def test_ca_bundle_finds_sibling_cacert(self):
+        with tempfile.TemporaryDirectory() as d:
+            py = Path(d) / "python.exe"
+            ca = Path(d) / "cacert.pem"
+            py.write_bytes(b"")
+            ca.write_text(self.TEST_CA_PEM, encoding="ascii")
+            with patch.object(system, "WINDOWS", True), patch.object(sys, "executable", str(py)):
+                self.assertEqual(system.ca_bundle(), str(ca.resolve()))
+
+    def test_install_ca_bundle_adds_roots_even_in_unicode_path(self):
+        import ssl
+        orig_ctx = ssl.create_default_context
+        orig_https = ssl._create_default_https_context
+        self.addCleanup(setattr, ssl, "create_default_context", orig_ctx)
+        self.addCleanup(setattr, ssl, "_create_default_https_context", orig_https)
+        with tempfile.TemporaryDirectory(prefix="anime 日本語 ") as d:
+            ca = Path(d) / "cacert.pem"
+            ca.write_text(self.TEST_CA_PEM, encoding="ascii")
+            env_clean = {k: v for k, v in os.environ.items() if k not in ("SSL_CERT_FILE", "SSL_CERT_DIR")}
+            with patch.object(system, "WINDOWS", True), patch.dict(os.environ, env_clean, clear=True):
+                before = orig_ctx().cert_store_stats()["x509_ca"]
+                self.assertTrue(system.install_ca_bundle(ca))
+                self.assertTrue(system.install_ca_bundle(ca))  # idempotent
+                self.assertIs(ssl._create_default_https_context, ssl.create_default_context)
+                self.assertNotIn("SSL_CERT_FILE", os.environ)
+                after = ssl.create_default_context().cert_store_stats()["x509_ca"]
+                self.assertEqual(after, before + 1)
+                # Explicit cafile or SSL_CERT_FILE env override skips the bundled file.
+                # (On Windows, create_default_context also calls load_verify_locations(cadata=...)
+                # for the system ROOT/CA stores, so check specifically for our cafile.)
+                other = str(Path(d) / "other.pem")
+                with patch.object(ssl.SSLContext, "load_verify_locations") as load:
+                    ssl.create_default_context(cafile=other)
+                    self.assertFalse(any(c.kwargs.get("cafile") == str(ca) for c in load.call_args_list))
+                    self.assertTrue(any((c.args and c.args[0] == other) or c.kwargs.get("cafile") == other
+                                        for c in load.call_args_list))
+                with patch.dict(os.environ, {"SSL_CERT_FILE": other}), \
+                        patch.object(ssl.SSLContext, "load_verify_locations") as load:
+                    ssl.create_default_context()
+                    self.assertFalse(any(c.kwargs.get("cafile") == str(ca) for c in load.call_args_list))
+
+    def test_smoke_checks_for_bundled_ca_and_license(self):
+        smoke = (support.ROOT / "desktop" / "windows" / "smoke.py").read_text(encoding="utf-8")
+        self.assertIn('"python/cacert.pem"', smoke)
+        self.assertIn('"python/LICENSE-certifi.txt"', smoke)
 
 
 class WindowsPackageTests(unittest.TestCase):
