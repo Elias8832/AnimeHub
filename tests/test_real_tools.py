@@ -575,6 +575,35 @@ class RealArtCopies(unittest.TestCase):
         self.assertEqual(cover.read_bytes()[:2], b"\xff\xd8")
         self.assertEqual(upscale.image_dimensions(cover.read_bytes()), (460, 650))
 
+    def test_mpv_catches_half_black_upscaled_banner(self):
+        """Partial-black upscale guard via real mpv (Linux and Windows):
+        rejects a half-black output while passing a clean upscale and a banner
+        whose original art legitimately has wide black side borders."""
+        from animehub import upscale
+        mpv = system.find_program("mpv")
+        if not mpv:
+            raise AssertionError("ANIME_HUB_REAL_TOOLS is set but mpv is missing")
+        tmp = Path(tempfile.mkdtemp(dir=support.TMP))
+        src = tmp / "src.jpg"
+        good = tmp / "good.jpg"
+        half_black = tmp / "half_black.jpg"
+        bordered_src = tmp / "bordered_src.jpg"
+        bordered_out = tmp / "bordered_out.jpg"
+        base = [mpv, "--no-config", "--load-scripts=no", "--really-quiet", "--frames=1",
+                "--ovc=mjpeg", "--ovcopts=qmin=2,qmax=2", "--ofopts=update=1"]
+        for out, vf in (
+            (src, "format=yuvj420p"),
+            (good, "scale=1900:400,format=yuvj420p"),
+            (half_black, "scale=1900:400,drawbox=x=0:y=ih/2:w=iw:h=ih/2:color=black:t=fill,format=yuvj420p"),
+            (bordered_src, "drawbox=x=0:y=0:w=iw*0.4:h=ih:color=black:t=fill,drawbox=x=iw*0.6:y=0:w=iw*0.4:h=ih:color=black:t=fill,format=yuvj420p"),
+            (bordered_out, "scale=1900:400,drawbox=x=0:y=0:w=iw*0.4:h=ih:color=black:t=fill,drawbox=x=iw*0.6:y=0:w=iw*0.4:h=ih:color=black:t=fill,format=yuvj420p"),
+        ):
+            subprocess.run([*base, f"--vf=lavfi=[{vf}]", f"--o={out}", "av://lavfi:testsrc2=s=950x200:d=1"],
+                           capture_output=True, timeout=60, check=True)
+        self.assertTrue(upscale.picture_matches(src, good))
+        self.assertFalse(upscale.picture_matches(src, half_black))
+        self.assertTrue(upscale.picture_matches(bordered_src, bordered_out))
+
 
 @unittest.skipUnless(os.environ.get("ANIME_HUB_REAL_TOOLS"), "set ANIME_HUB_REAL_TOOLS=1 to play for real")
 class RealAniListCopies(unittest.TestCase):

@@ -4,7 +4,7 @@ import json
 import threading
 import time
 
-from . import anicli, anilist, database, franchise, library, mapping, progress, settings, streaming, subtitles, util
+from . import anicli, anilist, database, franchise, library, mapping, progress, settings, streaming, subtitles, upscale, util
 from .config import config
 
 
@@ -533,6 +533,23 @@ def prepare_next_slot(page, mid):
         streaming.prepare_page(x["online"]["id"])
 
 
+def _sharpen_first(page, mid):
+    """The opened page's banner is upscaled next (Settings → Sharper
+    banners). An entry without a banner of its own shows the page's."""
+    sel = next((e for e in page["entries"] if e["id"] == mid), None)
+    banner = (sel and sel.get("banner")) or page.get("banner")
+    if not banner:
+        return
+    if banner.startswith("/img/"):
+        upscale.prioritize(config.POSTERS / banner.partition("?")[0].rsplit("/", 1)[-1])
+        return
+    # Still AniList's own link: saved under the entry it belongs to, where
+    # _local_banners finds it from then on.
+    owner = sel if sel and sel.get("banner") else next((e for e in page["entries"] if e.get("banner") == banner), None)
+    if owner:
+        upscale.prioritize(config.POSTERS / f"stream-{owner['id']}.banner.jpg", banner)
+
+
 def franchise_view(mid, background=True, peek=False):
     """GET /api/franchise?id=<entry>: the page holding this entry, with it
     selected. Never waits on the network: a franchise not built yet comes
@@ -574,6 +591,8 @@ def franchise_view(mid, background=True, peek=False):
         prepare_next_slot(page, mid)
     if entries and mid not in arts and not peek:
         threading.Thread(target=mapping.refresh_entry_art, kwargs={"ids": {mid}}, daemon=True).start()
+    if not peek:
+        _sharpen_first(page, mid)
     failed = _build_failed.get(mid) if building and not entries and mid not in _building else None
     return dict(page, id=fid, selected=mid, building=building or mid in _building,
                 vpn_held=[mid] if sel and vpn_held(sel, links.get(mid)) else [],

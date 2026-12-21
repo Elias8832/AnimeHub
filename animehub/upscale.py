@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import threading
 import time
+import uuid
 import zlib
 from collections import deque
 from pathlib import Path
@@ -160,6 +161,90 @@ def _run_env():
     env = dict(os.environ)
     env.setdefault("OMP_WAIT_POLICY", "PASSIVE")
     return env
+
+
+# Vulkan / ncnn errors upscayl-bin prints when a tile fails mid-run while
+# still writing a partial-black output and exiting 0 (e.g. VRAM contention).
+_VULKAN_ERROR = re.compile(
+    rb"(?:vk(?:QueueSubmit|WaitForFences|AllocateMemory|AllocateCommandBuffers|"
+    rb"AllocateDescriptorSets|BeginCommandBuffer|EndCommandBuffer|"
+    rb"CreateBuffer|CreateImage|CreateImageView|CreateComputePipelines|"
+    rb"CreateShaderModule|CreateDevice|CreateInstance|FlushMappedMemoryRanges|"
+    rb"InvalidateMappedMemoryRanges|ResetCommandBuffer|ResetFences)\s+failed[^\r\n]*|"
+    rb"FATAL ERROR![^\r\n]*|"
+    rb"compile[_ ]spir-?v[_ ]module failed[^\r\n]*|"
+    rb"create_shader_module failed[^\r\n]*)",
+    re.IGNORECASE,
+)
+
+# Downsampled luma grid for catching partial-black / corrupted tiles that
+# slip past jpeg_looks_blank()'s whole-file ratio (half-black Bocchi banner:
+# 1.15x whole-file ratio, 50% blackened cells vs 0.00% across 196 healthy banners).
+GRID_W, GRID_H = 40, 10
+
+
+def vulkan_error(stderr, stdout=b""):
+    """First Vulkan/ncnn failure line in upscayl-bin's output, or None."""
+    for blob in (stderr or b"", stdout or b""):
+        if isinstance(blob, str):
+            blob = blob.encode("utf-8", "replace")
+        m = _VULKAN_ERROR.search(blob)
+        if m:
+            return m.group(0).decode("utf-8", "replace").strip()
+    return None
+
+
+def _luma_grid(path):
+    """40×10 grayscale average of `path` via mpv (same rawvideo seam as
+    alpics._opaque, works on Linux and Windows), or None if mpv isn't
+    available or can't decode the picture."""
+    exe = system.find_program("mpv")
+    if not exe:
+        return None
+    path = Path(path)
+    raw = path.with_name(f".{uuid.uuid4().hex[:12]}.luma")
+    cmd = [exe, "--no-config", "--load-scripts=no", "--really-quiet", "--msg-level=all=no", "--audio=no",
+           "--frames=1", "--of=rawvideo", "--ovc=rawvideo",
+           f"--vf=lavfi=[format=rgb24,scale={GRID_W}:{GRID_H}:flags=area,format=gray]",
+           f"--o={raw}", str(path)]
+    try:
+        subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, **system.quiet())
+        data = raw.read_bytes()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        raw.unlink(missing_ok=True)
+    return data if len(data) == GRID_W * GRID_H else None
+
+
+def grids_match(src_grid, out_grid):
+    """True when the upscaled banner's brightness map still matches its
+    source (catches failed/blacked-out tile rows without tripping on banners
+    whose original artwork already has black borders)."""
+    n = len(src_grid)
+    if not n or len(out_grid) != n:
+        return False
+    blackened = sum(1 for a, b in zip(src_grid, out_grid) if a >= 24 and b <= 4) / n
+    if blackened >= 0.02:
+        return False
+    corrupt = sum(1 for a, b in zip(src_grid, out_grid) if abs(a - b) >= 60) / n
+    if corrupt >= 0.03:
+        return False
+    mean_diff = sum(abs(a - b) for a, b in zip(src_grid, out_grid)) / n
+    return mean_diff <= 25
+
+
+def picture_matches(src_path, out_path):
+    """Verify the upscaled file visually matches its source via _luma_grid.
+    Skips gracefully when mpv is absent or the source itself isn't decodable;
+    rejects an unreadable output when the source decoded cleanly."""
+    src_grid = _luma_grid(src_path)
+    if src_grid is None:
+        return True
+    out_grid = _luma_grid(out_path)
+    if out_grid is None:
+        return False
+    return grids_match(src_grid, out_grid)
 
 
 def _registry_dirs():
@@ -444,7 +529,15 @@ def upscale_banner(path, tool=None):
         r = subprocess.run(cmd, capture_output=True, timeout=600, env=_run_env(), **system.quiet())
         if r.returncode == 0 and out.exists():
             res = out.read_bytes()
-            if upscale_looks_sane(system.read_bytes(src), res):
+            if jpeg_looks_blank(res):
+                util.log(f"upscale: {path.name} produced a blank picture")
+                return "blank"
+            err = vulkan_error(r.stderr, r.stdout)
+            if err:
+                util.log(f"upscale: rejected {path.name} ({err})")
+                fatal = fatal_error(r.returncode, r.stderr, r.stdout)
+                return ("fatal", fatal) if fatal else False
+            if upscale_looks_sane(system.read_bytes(src), res) and picture_matches(src, out):
                 if fresh:
                     shutil.copyfile(path, orig)
                 system.replace(out, path)
@@ -454,10 +547,7 @@ def upscale_banner(path, tool=None):
                     _save_records(rec)
                 _changed(path)
                 return True
-            if jpeg_looks_blank(res):
-                util.log(f"upscale: {path.name} produced a blank picture")
-                return "blank"
-            util.log(f"upscale: {path.name} failed output sanity check")
+            util.log(f"upscale: rejected damaged output for {path.name}")
         else:
             text = _output_text(r.stderr, r.stdout)
             detail = _error_detail(text)
@@ -476,15 +566,23 @@ def upscale_banner(path, tool=None):
     return False
 
 
-def restore_originals():
+def restore_originals(gen=None):
     """Switching off: every upscaled banner goes back to its AniList
     original. An original left behind by a banner that was downloaded
-    again since is stale and goes."""
+    again since is stale and goes. If upscaling is turned back on while
+    this waits or runs (`gen != _gen`), it stops cleanly and queues any
+    already-restored banners."""
     if not config.POSTERS.is_dir():
         return
+    aborted = False
     with _run_lock, _records_lock:
+        if gen is not None and _gen != gen:
+            return
         rec = _records()
         for orig in config.POSTERS.glob("*.banner.orig.jpg"):
+            if gen is not None and _gen != gen:
+                aborted = True
+                break
             banner = orig.with_name(orig.name[:-len(".banner.orig.jpg")] + ".banner.jpg")
             try:
                 dims = _dims(banner)
@@ -506,6 +604,8 @@ def restore_originals():
         _save_records(rec)
     from . import artsize  # artsize imports this module
     artsize.clear()
+    if aborted and config.UPSCALE_BANNERS:
+        queue_all()
 
 
 # The worker: one banner at a time (each run fills the GPU), paused while
@@ -515,7 +615,16 @@ _lock = threading.Lock()
 _queue = deque()
 _queued = set()
 _skipped = set()  # failed once this session: not retried until a restart
+_fetching = set()  # an opened show's banner on its way from AniList
+_current = None  # the banner the worker is on (no longer in _queue)
+_viewed = None  # (path, url) of the show opened last: a full pass starts with it
 status = {"state": "idle", "done": 0, "left": 0, "error": None}
+
+
+def _left():
+    return len(_queue) + (1 if _current is not None else 0)
+
+
 # Banners swapped since start (name -> its new ?v= stamp) and a counter the
 # open page watches through /api/now, so it shows the new picture in place.
 art = {"stamp": 0, "changed": {}}
@@ -546,6 +655,7 @@ def art_payload():
         return {"stamp": art["stamp"], "changed": dict(art["changed"]), "working": working}
 _worker = {"thread": None}
 _run_lock = threading.Lock()  # one Upscayl run; switching off waits for it
+_gen = 0  # bumped on off/on toggles so a superseded restore_originals() stops
 
 
 def replaced(path):
@@ -558,26 +668,80 @@ def replaced(path):
     _changed(path)
 
 
+def _start():
+    """Queue changed: say so and make sure a worker runs (holding _lock)."""
+    status.update(left=_left(), state="working")
+    if not (_worker["thread"] and _worker["thread"].is_alive()):
+        _worker["thread"] = threading.Thread(target=_work, daemon=True)
+        _worker["thread"].start()
+
+
 def queue_banner(path):
     """Upscale this banner later, if upscaling is on."""
     if not config.UPSCALE_BANNERS or status["state"] == "broken":
         return
     path = Path(path)
     with _lock:
-        if path in _queued or path in _skipped:
+        if path == _current or path in _queued or path in _skipped:
             return
         _queued.add(path)
         _queue.append(path)
-        status["left"] = len(_queue)
-        if not (_worker["thread"] and _worker["thread"].is_alive()):
-            _worker["thread"] = threading.Thread(target=_work, daemon=True)
-            _worker["thread"].start()
+        _start()
+
+
+def prioritize(path, url=None):
+    """A show was opened: its banner is next in line. A show with no folder
+    and no linked release has its banner only on AniList (`url`): that one
+    is saved first, in the background."""
+    global _viewed
+    path = Path(path)
+    _viewed = (path, url)
+    if not config.UPSCALE_BANNERS or status["state"] == "broken":
+        return
+    if not path.is_file():
+        if url:
+            _fetch(path, url)
+        return
+    if not needs_upscale(path):
+        return
+    with _lock:
+        if path == _current or path in _skipped:
+            return
+        if path in _queued:
+            _queue.remove(path)
+        _queued.add(path)
+        _queue.appendleft(path)
+        _start()
+
+
+def _fetch(path, url):
+    """Save an opened show's AniList banner, then put it next in line —
+    unless another show was opened meanwhile, which goes first then."""
+    with _lock:
+        if path in _fetching:
+            return
+        _fetching.add(path)
+
+    def run():
+        try:
+            from . import metadata  # metadata imports this module
+            # Asked here, not in prioritize: looking for Upscayl can take a
+            # moment, and the page is waiting on that call.
+            if find_upscayl() and metadata.save_art(url, path) and _viewed and _viewed[0] == path:
+                prioritize(path)
+        finally:
+            with _lock:
+                _fetching.discard(path)
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 def queue_all():
-    """Every saved banner that is not upscaled yet."""
+    """Every saved banner that is not upscaled yet, the show opened last first."""
     if not config.UPSCALE_BANNERS or not config.POSTERS.is_dir():
         return
+    if _viewed:
+        prioritize(*_viewed)
     for path in sorted(config.POSTERS.glob("*.banner.jpg")):
         if needs_upscale(path):
             queue_banner(path)
@@ -587,11 +751,23 @@ def turned_on():
     """Settings switched upscaling on: look for Upscayl again, clear an old
     stop, and work through the saved banners. Queued before it returns,
     so the switch's answer already says "working"."""
+    global _gen
     find_upscayl(fresh=True)
     with _lock:
+        _gen += 1
         _skipped.clear()
-        status.update(state="idle", error=None)
+        status.update(state="working" if (_queue or _current is not None) else "idle", error=None)
     queue_all()
+
+
+def turned_off():
+    """Settings switched upscaling off: restore originals in the background,
+    tagged with this toggle's generation so a quick toggle back on aborts it."""
+    global _gen
+    with _lock:
+        _gen += 1
+        gen = _gen
+    threading.Thread(target=restore_originals, args=(gen,), daemon=True).start()
 
 
 def style_changed():
@@ -609,19 +785,23 @@ def _playing():
 
 
 def _work():
+    global _current
     consecutive_fail = 0
     while True:
         with _lock:
             if not _queue or not config.UPSCALE_BANNERS:
                 _queue.clear()
                 _queued.clear()
+                _current = None
                 status.update(left=0, state="broken" if status["state"] == "broken" else "idle")
                 # Gone under the lock queue_banner takes, as lengths._work:
                 # a banner queued from here on starts a worker of its own.
                 if _worker["thread"] is threading.current_thread():
                     _worker["thread"] = None
                 return
-            path = _queue[0]
+            path = _queue.popleft()
+            _queued.discard(path)
+            _current = path
             status["state"] = "working"
         while _playing() and config.UPSCALE_BANNERS:
             time.sleep(5)
@@ -631,15 +811,18 @@ def _work():
         # then queues the banner again instead of finding it still queued.
         with _run_lock:
             run = tool and config.UPSCALE_BANNERS and needs_upscale(path)
+            look = model_id()
             result = upscale_banner(path, tool) if run else False
+            again = result is True and model_id() != look  # another look was picked meanwhile
             fatal = result[1] if isinstance(result, tuple) and result[0] == "fatal" else None
             with _lock:
-                _queue.popleft()
-                _queued.discard(path)
-                status["left"] = len(_queue)
+                _current = None
                 if result is True:
                     status["done"] += 1
                     consecutive_fail = 0
+                    if again and path not in _queued:
+                        _queued.add(path)
+                        _queue.appendleft(path)
                 else:
                     _skipped.add(path)
                     if run and not fatal and result != "blank":
@@ -653,20 +836,22 @@ def _work():
                         status.update(state="broken", error=fatal)
                     _queue.clear()
                     _queued.clear()
-                    status["left"] = 0
+                status["left"] = _left()
 
 
 def payload():
     """For Settings: whether it's on, where Upscayl is, and how far the
     worker got. state: off / missing / idle / working / broken."""
     tool = find_upscayl()
-    state = status["state"]
+    with _lock:
+        state = status["state"]
+        done, left, error = status["done"], status["left"], status["error"]
     if not config.UPSCALE_BANNERS:
         state = "off"
     elif not tool and state != "working":
         state = "missing"
     return {"on": config.UPSCALE_BANNERS, "found": tool["where"] if tool else None,
             "flatpak": bool(tool) and tool["cmd"][0] == "flatpak",
-            "state": state, "done": status["done"], "left": status["left"],
-            "error": status["error"] if state == "broken" else None,
+            "state": state, "done": done, "left": left,
+            "error": error if state == "broken" else None,
             "style": style(), "styles": list(STYLES)}
