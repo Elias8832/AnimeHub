@@ -74,6 +74,8 @@ chmod +x AnimeHub-x86_64.AppImage
 6. **Click** "Run anyway"
 7. Installed, open it like any other app
 
+> **Note (v0.6 and older):** If Windows says `VCRUNTIME140.dll was not found`, use the **Unstable** release instead, or install the [Microsoft Visual C++ Redistributable (X64)](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist).
+
 ## Android
 
 **Important**, following install will be different for everybody and on some phones specific security settings will need to be turned off, but something like this:
