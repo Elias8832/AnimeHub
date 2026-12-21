@@ -2447,7 +2447,7 @@ const A = {""" + act + """};
         # "This can only be changed on the PC" (TODO 305). They're left out there, as in the Android app.
         from animehub.server import REMOTE_BLOCKED_SETTINGS
         code = "".join(fn_src(n) for n in ("setSections", "playerGroup", "subsGroup", "skipGroup", "privacyGroup",
-                                           "updateRows", "toolsFold", "easyReadRows", "lengthRow", "upscaleRow"))
+                                           "updateRows", "toolsFold", "easyReadRows", "lengthRow", "upscaleRow", "discordRow"))
         code += re.search(r"const bgRows = [\s\S]*?\n(?=function )", APP).group(0)
         code += re.search(r"const wifiPhone = .*", APP).group(0) if "const wifiPhone" in APP else ""
         out = node_js(STUBS + """
@@ -2461,12 +2461,12 @@ const defs = { S: { settings: {}, ani: {}, data: {} },
 defs.mpick = (m, k, label, opts) => defs.pick(label, "spref", "mpv_" + k);
 defs.mpvSeg = (m, k) => defs.mpick(m, k);
 const run = (s) => { defs.S.settings = s; const r = runWith(%s, defs, "setSections(s)", []); return { keys: keys(Object.values(r).join("")), html: Object.values(r).join("") }; };
-const base = { mpv: { design: "on", looks: ["a"], keys: {} }, update: {}, stream: {}, tools: { mpv: "mpv" }, background_ok: true, library_root: "/x" };
+const base = { discord: { ok: true, on: false, state: "off" }, mpv: { design: "on", looks: ["a"], keys: {} }, update: {}, stream: {}, tools: { mpv: "mpv" }, background_ok: true, library_root: "/x" };
 const pc = run({ ...base }), wifi = run({ ...base, phone: true }), app = run({ ...base, phone: true, android: true });
 console.log(JSON.stringify({ pc: pc.keys, wifi: wifi.keys, app: app.keys, wifiBtns: (wifi.html.match(/data-a="(upcheck|toolsinstall)"/g) || []), pcBtns: (pc.html.match(/data-a="(upcheck|toolsinstall)"/g) || []) }));
 """.replace("runWith(%s", "runWith(" + json.dumps(code)).replace("const run = (s) => { defs.S.settings = s;", "const run = (s) => { defs.S.settings = s; defs.s = s;"))
         blocked = set(REMOTE_BLOCKED_SETTINGS)
-        self.assertTrue({"mpv_design", "measure_lengths", "upscale_banners", "keep_running", "vpn_warn", "update_check"} <= set(out["pc"]))  # the PC draws them
+        self.assertTrue({"mpv_design", "measure_lengths", "upscale_banners", "keep_running", "vpn_warn", "update_check", "discord_status"} <= set(out["pc"]))  # the PC draws them
         self.assertEqual(sorted(blocked & set(out["wifi"])), [])
         self.assertEqual(out["wifiBtns"], [])
         self.assertEqual(len(out["pcBtns"]), 2)
