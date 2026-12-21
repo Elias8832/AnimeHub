@@ -4575,6 +4575,42 @@ body.pp-open #modal{z-index:70}
 @media (pointer:coarse),(max-width:700px){.dl2 .pnh{grid-template-columns:64px minmax(0,1fr);gap:14px}.dl2 .pnt{width:64px;height:64px;border-radius:18px}.dl2 .pnt .ico{width:28px;height:28px}.dl2 #plname{font-size:21px}.dl2 .pnw .plcols{gap:9px}.dl2 .pnw .plcols .sw{width:30px;height:30px}}
 
 
+/* Journal → History on the PC (Decision 125): one sideways row of scenes, day by day. The card's own
+   padding is the strip's, so tiles run to its edges; the day at the left edge stays pinned while it passes. */
+.jr2 .jh{padding:20px 0 16px;overflow:hidden}
+.jh .sh{align-items:center;padding:0 24px;margin-bottom:8px}.jh .sh .fill{flex:1}.jh .sh .arr+.arr{margin-left:-2px}
+.jh>.empty{margin:0;padding:0 24px 8px;color:var(--mute)}
+.jhs{--l:0px;--r:0px;display:flex;gap:32px;margin:0;padding:4px 24px 8px;overflow-y:hidden;scroll-padding:0 24px}
+.jhs.strip:is(.ml,.mr){-webkit-mask-image:linear-gradient(90deg,transparent,#000 var(--l),#000 calc(100% - var(--r)),transparent);mask-image:linear-gradient(90deg,transparent,#000 var(--l),#000 calc(100% - var(--r)),transparent)}
+.jhs.ml{--l:22px}.jhs.mr{--r:70px}
+.jhd{flex:none}
+.jhl{display:flex;margin-bottom:14px;padding-bottom:9px;border-bottom:1px solid rgba(255,255,255,.13);white-space:nowrap}
+.jhl>div{position:sticky;left:0;display:flex;align-items:baseline;gap:9px}
+.jhl b{font:700 32px/1 var(--display);font-variant-numeric:tabular-nums}
+.jhl span{font:500 13px/1 var(--ui);color:var(--ink-2)}
+.jhl em{font-style:normal;opacity:0;transition:opacity .2s}.jhd:is(.first,.pin) em{opacity:1}
+.jhr{display:flex;gap:16px;padding-top:9px}
+.jhc{position:relative;flex:none;width:196px;text-align:left;scroll-snap-align:start}
+.jhp{position:relative;display:block;aspect-ratio:16/9;transition:transform .28s var(--ease)}
+.jha{position:absolute;inset:0;z-index:2;border-radius:12px;background:var(--s2) center/cover;box-shadow:0 10px 22px -10px rgba(0,0,0,.7);transition:filter .2s;display:grid;place-items:center;color:rgba(255,255,255,.2)}.jha .ico{width:32px;height:32px}
+.jhb{position:absolute;z-index:3;left:10px;right:10px;bottom:8px;height:4px;border-radius:2px;background:rgba(0,0,0,.55);overflow:hidden}.jhb i{display:block;height:100%;border-radius:2px;background:var(--accent)}
+/* several episodes: two sheets behind, which fan out under the pointer */
+.jhc.many .jhp:before,.jhc.many .jhp:after{content:"";position:absolute;z-index:1;left:12px;right:12px;top:-4px;height:24px;border-radius:10px 10px 0 0;background:#77787e;transition:transform .28s var(--ease)}
+.jhc.many .jhp:after{z-index:0;left:24px;right:24px;top:-8px;background:#4b4c52}
+.jhc>b{display:block;margin-top:9px;font:600 14px/1.35 var(--ui);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.jhc small{display:flex;align-items:center;gap:8px;height:20px;margin-top:1px;font:500 13px/20px var(--ui);color:var(--ink-2);white-space:nowrap}
+.jhc .w{min-width:0;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.jhc .f{display:inline-flex;align-items:center;gap:2px;color:var(--accent)}.jhc .f .ico{width:16px;height:16px}
+.jhc time{margin-left:auto;color:var(--mute);font-variant-numeric:tabular-nums}
+@media (hover:hover){.jhc:hover .jhp{transform:translateY(-2px)}.jhc:hover .jha{filter:brightness(1.1)}
+  .jhc.many:hover .jhp:before{transform:translateY(-3px)}.jhc.many:hover .jhp:after{transform:translateY(-6px)}}
+.jhc:active .jhp{transform:scale(.97);transition-duration:.08s}.jhc.many:active .jhp:is(:before,:after){transform:translateY(4px);transition-duration:.08s}
+.jhc:is(:focus-visible,.focused){outline:none;box-shadow:none;animation:none}.jhc:is(:focus-visible,.focused) .jha{outline:2px solid var(--accent-hi);outline-offset:2px}
+.jhmore{flex:none;align-self:flex-start;width:148px;height:110px;margin-top:64px;display:grid;place-content:center;justify-items:center;gap:2px;border-radius:12px;background:rgba(255,255,255,.07);transition:background .18s,transform .18s var(--ease)}
+.jhmore b{font:600 14px var(--ui)}.jhmore span{font:500 13px var(--ui);color:var(--ink-2)}.jhmore:hover{background:rgba(255,255,255,.12)}.jhmore:active{transform:scale(.97)}
+#app.nav-in .jr2 .jhl{animation:soft .3s var(--ease) backwards;animation-delay:calc(var(--d) + .04s)}
+#app.nav-in .jr2 .jhc{animation:rise .34s var(--ease) backwards;animation-delay:calc(var(--d) + .06s + var(--i,0) * 22ms)}
+
 /* ───────── The cleanup on the other pages (TODO 236, Elias 2026-11-14) ─────────
    Home's type ramp and rhythm (Decision 96) on the PC's other pages: page titles
    56 (they were 56, 64 and 72), big numbers and the day heading 38, section and
@@ -4588,7 +4624,7 @@ body.pp-open #modal{z-index:70}
   .lh{font-size:20px}
   .jcard .sh b,.sp2 .eps-head h2,.sp2 .about h2,.sp2 .hsec .sh h2{font-size:20px;font-weight:650;letter-spacing:-.015em}
   .lnav>button,.lib2 .lflt .fl,.lflt .fdb,.lib2 .card h3,.plcap h3,.lsubpl,
-  .jr2 .tabs button,.tl .ev b,.gen .r,.airx b,.airtabs button,.set2 .srow>div:first-child>b,
+  .jr2 .tabs button,.tl .ev b,.jhc>b,.gen .r,.airx b,.airtabs button,.set2 .srow>div:first-child>b,
   .sp2 .desc,.sp2 .backbtn,.sp2 .gb,.sp2 .et b,.sp2 .about dl,.sp2 .ot b{font-size:15px}
   .plintro span,.airside .sub,.airnav button,.set2 .group>.sub,.set2 .srow>div:first-child>p,.sp2 .meta{font-size:13px}
   .lnav .sum,.lib2 .resume-tag,.airtags u,.sp2 .et small,.sp2 .meta .fmt{font-size:12px}
