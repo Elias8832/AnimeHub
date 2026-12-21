@@ -420,9 +420,11 @@ def save_art(url, dest):
     except OSError:
         same = False
     if not same:
-        # A banner waits for an upscale in progress: else that run would put
-        # its upscale of the old picture over the new one when it ends.
-        with upscale._run_lock if banner else contextlib.nullcontext():
+        # An existing banner waits for an upscale in progress: else that run
+        # would put its upscale of the old picture over the new one when it
+        # ends. A brand-new file can't be on the GPU yet, so save it at once.
+        need_lock = banner and (dest.exists() or (orig and orig.exists()))
+        with upscale._run_lock if need_lock else contextlib.nullcontext():
             if not _write_image(dest, body):
                 return dest.is_file()
             if orig:

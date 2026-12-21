@@ -9764,10 +9764,21 @@ function swapArt(changed) {
   const seen = new Set();
   walk(S.data, seen); walk(S.fr, seen);
   for (const p of frMemo.values()) walk(p, seen);
+  /* An opened show's banner that was AniList's own link until now: the hub
+     saved and sharpened a copy (upscale.prioritize), so the page moves to it. */
+  let moved = false;
+  for (const p of new Set([S.fr?.page, ...frMemo.values()])) for (const e of p?.entries || []) {
+    const n = `stream-${e.id}.banner.jpg`;
+    if (!changed[n] || !e.banner || e.banner.startsWith("/img/")) continue;
+    const next = `/img/${n}?v=${changed[n]}`;
+    if (p.banner === e.banner) p.banner = next;
+    e.banner = next; moved = true;
+  }
   for (const el of $$('[style*=".banner.jpg"]')) { const b = fix(el.style.backgroundImage); if (b !== el.style.backgroundImage) el.style.backgroundImage = b; }
   for (const el of $$('[data-bg*=".banner.jpg"]')) el.dataset.bg = fix(el.dataset.bg);
   for (const el of $$('img[src*=".banner.jpg"]')) { const b = fix(el.getAttribute("src")); if (b !== el.getAttribute("src")) el.src = b; }
   for (const cls in canvasNow) if (canvasNow[cls] && fix(canvasNow[cls]) !== canvasNow[cls]) swapLayer(cls, fix(canvasNow[cls]));
+  if (moved && S.view === "fr") paintCanvas();
 }
 /* The open page's tiles follow loading / download / watch state. */
 function pagePatch() {
