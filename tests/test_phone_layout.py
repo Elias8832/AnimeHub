@@ -805,7 +805,9 @@ class TabPager(unittest.TestCase):
     def test_copies_do_not_count_as_the_page(self):
         self.assertIn("app.querySelector(sel)", self.body("pageMarks"))
         self.assertIn("#app .lib2 .filters,.tpeek .lib2 .filters{display:none}", CSS)
-        self.assertIn('if (still) { w.innerHTML = cards.slice(0, 24).join("") || empty; return; }', APP)
+        still = APP.split("  if (still) { // the pager's copy: what's in sight\n", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn('w.innerHTML = cards.slice(0, 24).join("") || empty;', still)
+        self.assertTrue(still.rstrip().endswith("return;"))
 
 
 class PhoneSettingsC(unittest.TestCase):

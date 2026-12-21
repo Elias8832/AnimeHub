@@ -315,7 +315,7 @@ class BrowseTab(unittest.TestCase):
         self.assertIn("(o?.err && !o.data)", APP)
 
     def test_back_lands_where_you_were(self):
-        self.assertIn('if (from === "browse") navKeep();', APP)
+        self.assertIn('if (from === "browse" || (from === "library" && view !== from)) navKeep();', APP)
         self.assertIn('history.scrollRestoration = "manual"', APP)
 
     def test_browse_gaps_search_entities_show_extras_and_phone(self):
@@ -2323,6 +2323,7 @@ const window = { IntersectionObserver: 1 }, $ = () => ({});
 class IntersectionObserver { constructor(f) { this.f = f; } observe() { setTimeout(() => this.f([{ isIntersecting: true }]), 1); } disconnect() { this.f = () => {}; } }
 const api = () => { calls++; return answer(); };
 let brIO = null;
+const brGrow = () => false; // nothing to add to: the page is drawn (test_light_load has the other way)
 const brPaint = () => { paints++; brWatch(); };
 (async () => {
   answer = () => new Promise(() => {}); // a slow page: one paint to say "Loading…", not one per frame
