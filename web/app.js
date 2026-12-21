@@ -8247,6 +8247,25 @@ function toolJobRow(s, id, k) {
   if (st === "failed") return srow(k, esc(j.error || `${id} didn't install.`), pkdo(dotTxt("Failed", "warn")), "bad");
   return "";
 }
+/* Installed through Get mpv / Get Upscayl (in the browser, outside the hub): the tools page asks the hub
+   again when the window is back in front, and every few seconds while it shows something missing, so
+   "Optional" turns into "Found" without leaving the page. Repaints only when a tool appeared or went. */
+const toolSig = (s) => `${!!s?.tools?.mpv}|${!!s?.tools?.upscayl}`;
+const toolsPage = () => !S.settings?.android && ((S.modal?.t === "tour" && S.tour?.step === 3) || (!S.modal && S.view === "settings"));
+let toolsAsking = false;
+async function toolsRecheck(pollOnly) {
+  const s = S.settings;
+  if (toolsAsking || document.hidden || !s || !toolsPage() || (s.tools?.mpv && s.tools?.upscayl)) return;
+  if (pollOnly && S.modal?.t !== "tour") return; // Settings asks again only on focus: it's a long page to redraw
+  toolsAsking = true;
+  const was = toolSig(s);
+  try { await loadSettings(); } finally { toolsAsking = false; }
+  if (toolSig(S.settings) === was || !toolsPage()) return;
+  if (S.modal?.t === "tour") paintModal(); else render(true);
+}
+addEventListener("focus", () => toolsRecheck(false));
+document.addEventListener("visibilitychange", () => toolsRecheck(false));
+setInterval(() => toolsRecheck(true), 5000);
 function tourFound(s, a, n, ok) {
   const row = tourRow, T = S.tour || {};
   return [
