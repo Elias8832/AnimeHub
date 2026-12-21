@@ -339,6 +339,124 @@ class Refresh(Base):
             mal.api("GET", "/users/@me")
         self.assertIn("MyAnimeList", anilist.friendly_error(cm.exception))
 
+    def _pause_refresh(self):
+        """Pause urlopen on the MAL token endpoint until the test releases it."""
+        entered, proceed = threading.Event(), threading.Event()
+        real = self.mal.__call__
+
+        def slow(req, timeout=None):
+            if req.full_url == mal.TOKEN_URL:
+                entered.set()
+                self.assertTrue(proceed.wait(5), "refresh gate timed out")
+            return real(req, timeout)
+
+        return entered, proceed, slow
+
+    def test_disconnecting_during_a_refresh_does_not_bring_the_login_back(self):
+        self.login(expires_at=time.time() - 10)
+        entered, proceed, slow = self._pause_refresh()
+        err = []
+        with mock.patch.object(mal, "urlopen", slow):
+            t = threading.Thread(target=lambda: self._capture_auth(err, lambda: mal.api("GET", "/users/@me")))
+            t.start()
+            self.assertTrue(entered.wait(5))
+            # Disconnect finishes immediately without waiting for the slow refresh.
+            anilist.auth_disconnect("mal")
+            self.assertIsNone(mal.load_token())
+            proceed.set()
+            t.join(5)
+        self.assertEqual(len(err), 1)
+        self.assertIsNone(mal.load_token())
+        self.assertFalse(config.MAL_TOKEN_FILE.exists())
+        self.assertFalse(anilist.anilist_connected())
+        self.assertIsNone(anilist.cleared_account_id())
+
+    def test_reconnecting_another_account_during_a_refresh_is_not_overwritten(self):
+        self.login(expires_at=time.time() - 10)
+        entered, proceed, slow = self._pause_refresh()
+        err = []
+        with mock.patch.object(mal, "urlopen", slow):
+            t = threading.Thread(target=lambda: self._capture_auth(err, lambda: mal.api("GET", "/users/@me")))
+            t.start()
+            self.assertTrue(entered.wait(5))
+            anilist.auth_disconnect("mal")
+            mal.store_token({"access_token": "other-tok", "refresh_token": "r-other",
+                             "expires_at": time.time() + 3600, "user_id": 88, "user_name": "other"})
+            proceed.set()
+            t.join(5)
+        self.assertEqual(len(err), 1)
+        tok = mal.load_token()
+        self.assertEqual((tok["access_token"], tok["refresh_token"], tok["user_id"]),
+                         ("other-tok", "r-other", 88))
+        # No API request was sent using the other account's token.
+        self.assertFalse(any(c[3] == "Bearer other-tok" for c in self.mal.calls))
+
+    def test_reconnecting_same_account_during_a_refresh_keeps_the_new_login(self):
+        self.login(expires_at=time.time() - 10)
+        self.mal.tokens["reconnected"] = True
+        entered, proceed, slow = self._pause_refresh()
+        out = []
+        with mock.patch.object(mal, "urlopen", slow):
+            t = threading.Thread(target=lambda: out.append(mal.api("GET", "/users/@me")))
+            t.start()
+            self.assertTrue(entered.wait(5))
+            mal.store_token({"access_token": "reconnected", "refresh_token": "r-new",
+                             "expires_at": time.time() + 3600, "user_id": 77, "user_name": "malfan"})
+            proceed.set()
+            t.join(5)
+        self.assertEqual(out[0]["name"], "malfan")
+        tok = mal.load_token()
+        self.assertEqual((tok["access_token"], tok["refresh_token"]), ("reconnected", "r-new"))
+
+    def test_a_failed_refresh_after_reconnecting_does_not_drop_the_new_login(self):
+        self.login(expires_at=time.time() - 10)
+        self.mal.refresh_ok = False
+        entered, proceed, slow = self._pause_refresh()
+        err = []
+        with mock.patch.object(mal, "urlopen", slow):
+            t = threading.Thread(target=lambda: self._capture_auth(err, lambda: mal.api("GET", "/users/@me")))
+            t.start()
+            self.assertTrue(entered.wait(5))
+            mal.store_token({"access_token": "reconnected", "refresh_token": "r-new",
+                             "expires_at": time.time() + 3600, "user_id": 77, "user_name": "malfan"})
+            proceed.set()
+            t.join(5)
+        self.assertEqual(len(err), 1)
+        tok = mal.load_token()
+        self.assertEqual((tok["access_token"], tok["refresh_token"]), ("reconnected", "r-new"))
+        self.assertIsNone(anilist.cleared_account_id())
+
+    def test_refresh_commit_racing_clear_token_never_resurrects(self):
+        for _ in range(25):
+            self.login(expires_at=time.time() - 10)
+            barrier = threading.Barrier(2)
+            real = self.mal.__call__
+
+            def raced(req, timeout=None):
+                res = real(req, timeout)
+                if req.full_url == mal.TOKEN_URL:
+                    barrier.wait(5)
+                return res
+
+            def clear():
+                barrier.wait(5)
+                mal.clear_token()
+
+            with mock.patch.object(mal, "urlopen", raced):
+                t1 = threading.Thread(target=lambda: self._capture_auth([], lambda: mal._refresh("good", user_id=77)))
+                t2 = threading.Thread(target=clear)
+                t1.start()
+                t2.start()
+                t1.join(5)
+                t2.join(5)
+            self.assertIsNone(mal.load_token())
+
+    def _capture_auth(self, out, fn):
+        try:
+            fn()
+        except anilist.AniListAuthError as e:
+            out.append(e)
+
 
 class Lists(Base):
     def setUp(self):
