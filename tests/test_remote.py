@@ -182,6 +182,7 @@ class Listener(unittest.TestCase):
             self.assertEqual(self.req("POST", "/api/settings", {key: True}, cookie=cookie)[0], 400)
         # Things that change the PC stay on the PC.
         self.assertEqual(self.req("GET", "/api/browse", cookie=cookie)[0], 403)
+        self.assertEqual(self.req("POST", "/api/browse/mkdir", {"parent": "/tmp", "name": "x"}, cookie=cookie)[0], 403)
         self.assertEqual(self.req("GET", "/api/remote", cookie=cookie)[0], 403)
         self.assertEqual(self.req("POST", "/api/remote", {"on": False}, cookie=cookie)[0], 403)
         self.assertEqual(self.req("POST", "/api/auth/logout", {}, cookie=cookie)[0], 403)
