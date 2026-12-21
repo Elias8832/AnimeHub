@@ -24,8 +24,8 @@ MEDIA = {"title": {"english": "Frieren: Beyond Journey's End", "romaji": "Sousou
 class FakeDiscord:
     """Answers like Discord's local server, one client after another."""
 
-    def __init__(self, test, refuse=False):
-        self.refuse, self.got, self.closed, self.conn = refuse, [], threading.Event(), None
+    def __init__(self, test, refuse=False, ping=None):
+        self.refuse, self.ping, self.got, self.closed, self.conn = refuse, ping, [], threading.Event(), None
         if system.WINDOWS:
             self.path = system.PIPE_PREFIX + "discord-ipc-test-" + uuid.uuid4().hex[:8]
             self.pipe = self._new_pipe()
@@ -37,8 +37,11 @@ class FakeDiscord:
             self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             self.srv.bind(self.path)
             self.srv.listen(1)
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+        test.addCleanup(lambda: self.conn and self.thread.join(5))
+        if not system.WINDOWS:
             test.addCleanup(self.srv.close)
-        threading.Thread(target=self.run, daemon=True).start()
 
     def _new_pipe(self):
         import _winapi
@@ -74,8 +77,8 @@ class FakeDiscord:
         return buf
 
     def run(self):
-        self.conn = self._accept()
         try:
+            self.conn = self._accept()
             while True:
                 op, n = struct.unpack("<II", self._read(8))
                 msg = json.loads(self._read(n))
@@ -86,10 +89,19 @@ class FakeDiscord:
                     self.send(discord.FRAME, {"cmd": "DISPATCH", "evt": "READY", "data": {}})
                 elif op == discord.FRAME:
                     self.send(discord.FRAME, {"cmd": msg["cmd"], "evt": None, "nonce": msg["nonce"], "data": {}})
+                    if self.ping is not None:
+                        self.send(discord.PING, self.ping)
+                        self.ping = None
                 elif op == discord.PONG:  # these tests ping it last: Discord quits
-                    self.conn.close()
-                    return self.closed.set()
+                    return
         except (EOFError, OSError):
+            pass
+        finally:
+            if self.conn:
+                try:
+                    self.conn.close()
+                except OSError:
+                    pass
             self.closed.set()
 
     def shown(self):
@@ -220,15 +232,16 @@ class TheTalk(Case):
         self.assertEqual(s.state, "adult")
 
     def test_ping_is_answered_and_a_restart_is_noticed(self):
-        fake, second = FakeDiscord(self), FakeDiscord(self)
+        # Sent from the server's own thread: a Windows synchronous named pipe
+        # blocks writes on the handle while another thread is reading it.
+        fake, second = FakeDiscord(self, ping={"x": 1}), FakeDiscord(self)
         s = self.status(fake)
         self.play()
         s.step(1000)
-        fake.send(discord.PING, {"x": 1})
         deadline = time.time() + 5
         while not s.client.t.waiting() and time.time() < deadline:
             time.sleep(0.01)
-        s.client.pump()
+        s.step(1001)
         self.assertTrue(fake.closed.wait(5))
         self.assertIn((discord.PONG, {"x": 1}), fake.got)
         s.step(1002)

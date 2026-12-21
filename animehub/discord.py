@@ -126,7 +126,9 @@ class _Pipe:
         self.dword = wintypes.DWORD
 
     def write(self, data):
-        self.f.write(data)
+        view = memoryview(data)
+        while view:
+            view = view[self.f.write(view):]
 
     def _there(self):
         n = self.dword(0)
