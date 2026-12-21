@@ -101,24 +101,37 @@ fn default_hub_py() -> PathBuf {
 /// Helium names its app window like Chromium (WAYLAND_CLASS; checked on
 /// Hyprland 2026-11-18, Helium 0.21).
 #[cfg(unix)]
-const CHROMIUM_FAMILY: [&str; 7] = [
+const CHROMIUM_FAMILY: [&str; 12] = [
     "chromium",
     "chromium-browser",
     "google-chrome-stable",
     "google-chrome",
     "brave",
+    "brave-browser",
     "helium-browser",
     "microsoft-edge",
+    "ungoogled-chromium",
+    "thorium-browser",
+    "vivaldi-stable",
+    "vivaldi",
 ];
 
 /// Windows: the same family by .exe name on PATH, then where each installs
 /// (they are rarely on PATH there) — animehub/system.py's _WINDOWS_BROWSERS,
 /// same order. Edge comes with Windows.
 #[cfg(windows)]
-const CHROMIUM_FAMILY: [&str; 4] = ["chromium.exe", "chrome.exe", "brave.exe", "msedge.exe"];
+const CHROMIUM_FAMILY: [&str; 6] = [
+    "chromium.exe",
+    "chrome.exe",
+    "brave.exe",
+    "msedge.exe",
+    "thorium.exe",
+    "vivaldi.exe",
+];
 #[cfg(windows)]
-const WINDOWS_BROWSERS: [(&str, &str); 10] = [
+const WINDOWS_BROWSERS: [(&str, &str); 16] = [
     ("LOCALAPPDATA", r"Chromium\Application\chrome.exe"),
+    ("PROGRAMFILES", r"Chromium\Application\chrome.exe"),
     ("PROGRAMFILES", r"Google\Chrome\Application\chrome.exe"),
     ("PROGRAMFILES(X86)", r"Google\Chrome\Application\chrome.exe"),
     ("LOCALAPPDATA", r"Google\Chrome\Application\chrome.exe"),
@@ -128,6 +141,11 @@ const WINDOWS_BROWSERS: [(&str, &str); 10] = [
     ("LOCALAPPDATA", r"imput\Helium\Application\chrome.exe"),
     ("PROGRAMFILES(X86)", r"Microsoft\Edge\Application\msedge.exe"),
     ("PROGRAMFILES", r"Microsoft\Edge\Application\msedge.exe"),
+    ("LOCALAPPDATA", r"Thorium\Application\thorium.exe"),
+    ("PROGRAMFILES", r"Thorium\Application\thorium.exe"),
+    ("PROGRAMFILES", r"Thorium\thorium.exe"),
+    ("LOCALAPPDATA", r"Vivaldi\Application\vivaldi.exe"),
+    ("PROGRAMFILES", r"Vivaldi\Application\vivaldi.exe"),
 ];
 
 fn exe_dir() -> Option<PathBuf> {

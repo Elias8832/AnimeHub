@@ -566,6 +566,7 @@ def _show_in_file_manager(folder):
 # comes with Windows, so an app window is almost always possible.
 _WINDOWS_BROWSERS = (
     ("LOCALAPPDATA", "Chromium", "Application", "chrome.exe"),
+    ("PROGRAMFILES", "Chromium", "Application", "chrome.exe"),
     ("PROGRAMFILES", "Google", "Chrome", "Application", "chrome.exe"),
     ("PROGRAMFILES(X86)", "Google", "Chrome", "Application", "chrome.exe"),
     ("LOCALAPPDATA", "Google", "Chrome", "Application", "chrome.exe"),
@@ -575,6 +576,11 @@ _WINDOWS_BROWSERS = (
     ("LOCALAPPDATA", "imput", "Helium", "Application", "chrome.exe"),
     ("PROGRAMFILES(X86)", "Microsoft", "Edge", "Application", "msedge.exe"),
     ("PROGRAMFILES", "Microsoft", "Edge", "Application", "msedge.exe"),
+    ("LOCALAPPDATA", "Thorium", "Application", "thorium.exe"),
+    ("PROGRAMFILES", "Thorium", "Application", "thorium.exe"),
+    ("PROGRAMFILES", "Thorium", "thorium.exe"),
+    ("LOCALAPPDATA", "Vivaldi", "Application", "vivaldi.exe"),
+    ("PROGRAMFILES", "Vivaldi", "Application", "vivaldi.exe"),
 )
 
 
