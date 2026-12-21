@@ -119,6 +119,8 @@ def refresh(name):
             if not uid:
                 raise RuntimeError("AniList doesn't know the user %s" % name)
             log = {"user": name, "uid": uid, "items": [], "media": {}, "complete": False, "ts": 0}
+        top = log["items"][0]["id"] if log["items"] else None
+        reached = False
         for page in range(1, NEW_PAGES + 1):
             acts, more = _page(log["uid"], page)
             valid = sum(1 for a in acts if a and "id" in a and a.get("media"))
@@ -126,7 +128,15 @@ def refresh(name):
             if not more:
                 log["complete"] = True
             if new < valid or not more:
+                reached = True
                 break  # reached what we had
+        if top is not None and not reached:
+            # More new ones than NEW_PAGES hold: remember the hole between the
+            # oldest new one and what we had, and fill it from the top down.
+            ats = [x["at"] for x in log["items"] if x["id"] > top and x.get("at")]
+            if ats:
+                log.setdefault("gaps", []).insert(0, {"at": min(ats), "below": top})
+        _fill_gaps(log)
         for _ in range(BACK_PAGES):
             if log["complete"] or not log["items"]:
                 break
@@ -152,6 +162,30 @@ def refresh(name):
             _running = False
 
 
+def _fill_gaps(log):
+    """Page back from the newest gap's cursor until an activity held from
+    before it shows up (BACK_PAGES a refresh, as the back-fill)."""
+    for _ in range(BACK_PAGES):
+        gaps = log.get("gaps")
+        if not gaps:
+            log.pop("gaps", None)
+            return
+        gap = gaps[0]
+        # As the back-fill: from the cursor's second on, then the seconds
+        # before it when a whole page was held already.
+        acts, more = _page(log["uid"], before=gap["at"] + 1)
+        reached = any(a["id"] <= gap["below"] for a in acts if a and "id" in a)
+        if acts and not merge_page(log, acts) and not reached:
+            acts, more = _page(log["uid"], before=gap["at"])
+            merge_page(log, acts)
+            reached = any(a["id"] <= gap["below"] for a in acts if a and "id" in a)
+        ats = [a["createdAt"] for a in acts if a and a.get("createdAt")]
+        if reached or not more or not ats:
+            gaps.pop(0)
+        else:
+            gap["at"] = min(ats)
+
+
 def _start(name):
     global _running
     with _lock:
@@ -171,14 +205,15 @@ def journal(since=0):
     if name is None:
         return {"state": "none", "items": [], "media": {}}
     log = _read()
-    stale = not log or log.get("user") != name or time.time() - log.get("ts", 0) > FRESH or not log.get("complete")
+    done = bool(log and log.get("complete") and not log.get("gaps"))
+    stale = not log or log.get("user") != name or time.time() - log.get("ts", 0) > FRESH or not done
     if stale:
         _start(name)
     if not log or log.get("user") != name:
         return {"state": "loading", "items": [], "media": {}, "complete": False, "syncing": True}
     items = [x for x in log["items"] if (x.get("at") or 0) >= since]
     mids = {str(x["mid"]) for x in items}
-    return {"state": "ready", "complete": bool(log.get("complete")), "syncing": _running,
+    return {"state": "ready", "complete": done, "syncing": _running,
             "items": items, "media": {k: v for k, v in log["media"].items() if k in mids}}
 
 
@@ -408,7 +443,7 @@ def year_review(year=None, today=None):
     if al_user:
         act_log = _read()
         stale = (not act_log or act_log.get("user") != al_user
-                 or time.time() - act_log.get("ts", 0) > FRESH or not act_log.get("complete"))
+                 or time.time() - act_log.get("ts", 0) > FRESH or not act_log.get("complete") or act_log.get("gaps"))
         if stale:
             _start(al_user)
         if not act_log or act_log.get("user") != al_user:
@@ -497,6 +532,19 @@ def year_review(year=None, today=None):
     act_watch_dates = []                     # dates from activity watch logs
     has_list_completions = False             # True when episodes include completed/list dates
 
+    # Episodes the log already shows in earlier years count there, not again
+    # when the show is finished this year (a binge across New Year).
+    for i in act_items:
+        mid = i.get("mid")
+        if not mid or not i.get("at") or dt.datetime.fromtimestamp(i["at"]).year >= year:
+            continue
+        if i.get("status") == "watched episode" and i.get("to") is not None:
+            last_ep[mid] = max(last_ep.get(mid, 0), int(i["to"]))
+        elif i.get("status") == "completed":
+            m = med.get(str(mid)) or {}
+            tot = int(m.get("episodes") or (entries_by_id.get(mid) or {}).get("progress") or 0)
+            last_ep[mid] = max(last_ep.get(mid, 0), tot)
+
     for i in items_y:
         mid = i.get("mid")
         if not mid:
@@ -569,7 +617,7 @@ def year_review(year=None, today=None):
                 all_dates.append(d)
                 dated_shows.append((d, mid))
                 tot = int(e.get("episodes") or e.get("progress") or 0)
-                rem = max(0, tot - first_watch_eps.get(mid, 0))
+                rem = max(0, tot - max(first_watch_eps.get(mid, 0), last_ep.get(mid, 0)))
                 if rem > 0:
                     has_list_completions = True
                     first_watch_eps[mid] += rem

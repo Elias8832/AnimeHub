@@ -16,11 +16,14 @@ VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".webm", ".m4v"}
 MOVIE_RE = re.compile(r"^(?:movies?|films?)$", re.I)
 SPECIAL_RE = re.compile(r"^(?:specials?|ova|oav)$", re.I)
 PART_RE = re.compile(r"^part\s*(\d+)$", re.I)
-EP_RE = re.compile(r"\bE(\d{1,4})\b", re.I)
-SE_EP_RE = re.compile(r"\bS(\d{1,3})\s*E(\d{1,4})\b", re.I)
+_NOT_DEC = r"(?!\.\d(?:v\d+)?(?![\da-zA-Z]))"
+EP_RE = re.compile(r"\bE(\d{1,4})(?:v\d+)?" + _NOT_DEC + r"\b", re.I)
+SE_EP_RE = re.compile(r"\bS(\d{1,3})\s*E(\d{1,4})(?:v\d+)?" + _NOT_DEC + r"\b", re.I)
 SEP_NUM_RE = re.compile(r"^(?:ep(?:isode)?)\.?\s*(\d{1,4})", re.I)
 # "<title> Episode 5.mp4" — the name ani-cli gives its downloads.
-EPISODE_WORD_RE = re.compile(r"\bEpisode\s*(\d{1,4})\b", re.I)
+# Guard fractional ".5" recaps ("Episode 12.5.mp4") while still allowing
+# dotted quality/year tags ("S01E05.1080p.mkv", "E05.2024.mkv").
+EPISODE_WORD_RE = re.compile(r"\bEpisode\s*(\d{1,4})(?:v\d+)?" + _NOT_DEC + r"\b", re.I)
 # "[Group] Title - 05v2 (1080p).mkv" — the usual release naming: the number
 # after a spaced dash, once [..] / (..) tags are gone (group, resolution,
 # checksum, year). The last one wins: "86 - 01", "Mob Psycho 100 - 03".
@@ -29,9 +32,15 @@ TAGS_RE = re.compile(r"\[[^\]]*\]|\([^)]*\)")
 DASH_NUM_RE = re.compile(r"(?:^|\s)-\s+(\d{1,4})(?:v\d+)?(?=$|[\s\-_]|\.(?!\d))", re.I)
 # More names that say the number outright: "Show EP05", "Show Ep.05",
 # "Show - 1x05", "Show 第05話". Read without the [..] / (..) tags.
-EP_WORD_RE = re.compile(r"\bEP\.?\s?(\d{1,4})(?:v\d+)?\b", re.I)
+EP_WORD_RE = re.compile(r"\bEP\.?\s?(\d{1,4})(?:v\d+)?" + _NOT_DEC + r"\b", re.I)
 X_EP_RE = re.compile(r"(?<![\w.])\d{1,2}x(\d{2,3})(?![\w.])", re.I)
 JP_EP_RE = re.compile(r"第\s*(\d{1,4})\s*[話话集]")
+# Season number carried in a filename before its episode number ("Show S2 - 01",
+# "Show Season 2 - 01", "Show 2nd Season - 01") or in a folder title.
+SEASON_HINT_RE = re.compile(
+    r"(?:\bSeason\s*0*([1-9]\d?)\b|\b0*([1-9]\d?)(?:st|nd|rd|th)\s+Season\b|\bS0*([1-9]\d?)\b)",
+    re.I,
+)
 # Names with a bare number ("[Group] Show 05 [1080p]", "Show.Name.05.1080p",
 # "05.mkv", "05 - Title.mkv") are read per folder, never for a lone file
 # ("Mob Psycho 100.mkv" is no episode 100): see folder_numbers.
@@ -112,29 +121,40 @@ def path_label(rel):
     return f"{root.name}/{m.group(2)}" if root else m.group(2)
 
 
+def _ep_match(bare):
+    """First episode-number match in a tag-stripped stem (for parse_ep_number
+    and to stop _file_season before the episode title)."""
+    m_ep = EP_RE.search(bare)
+    m_word = EPISODE_WORD_RE.search(bare)
+    # "_" read as a space ("Show_-_05_"); same length, so positions compare.
+    m_dash = DASH_NUM_RE.search(bare.replace("_", " "))
+    if m_dash and (not m_ep or m_dash.start() < m_ep.start()) and (not m_word or m_dash.start() < m_word.start()):
+        return m_dash
+    if m_ep and (not m_word or m_ep.start() < m_word.start()):
+        return m_ep
+    if m_word:
+        return m_word
+    for rx in (EP_WORD_RE, X_EP_RE, JP_EP_RE):
+        m = rx.search(bare)
+        if m:
+            return m
+    return None
+
+
 def parse_ep_number(name):
     """Episode number from a filename: S01E02-style first (more specific),
-    then a standalone E-token, else None. Fixes the S01E02 renumbering trap
-    (TODO 23): plain EP_RE never matched "S01E02" — no word boundary between
-    the season digits and E — so files fell back to lexical order numbering.
-    The E-token is read without the [..] / (..) tags ("(… DDP5.1 E2)")."""
+    then whichever of a dash-number ("Show - 02 - 1 Year Later"), standalone
+    E-token or "Episode N" comes first in the tag-stripped stem."""
     m = SE_EP_RE.search(name)
     if m:
         return int(m.group(2))
     bare = TAGS_RE.sub(" ", Path(name).stem)
-    m = EP_RE.search(bare)
+    m = _ep_match(bare)
     if m:
         return int(m.group(1))
     m = EPISODE_WORD_RE.search(name)
     if m:
         return int(m.group(1))
-    found = DASH_NUM_RE.findall(bare.replace("_", " "))
-    if found:
-        return int(found[-1])
-    for rx in (EP_WORD_RE, X_EP_RE, JP_EP_RE):
-        m = rx.search(bare)
-        if m:
-            return int(m.group(1))
     return None
 
 
@@ -151,15 +171,19 @@ def folder_numbers(names):
     from the whole folder at once ({name: number}; files left out stay
     unread). Either the files lead with their number ("05.mkv", "05 - Title")
     or their last number is it ("[G] Show 05 [1080p]", "Mob Psycho 100 05"),
-    whichever reads more of them. The numbers must all differ, so a number
-    in the title (the same in every file) is never read as the episode, and
-    at least two files must agree: a lone "Movie 2.mkv" stays unread."""
+    whichever reads more of them. At least two distinct numbers must appear,
+    so a fixed title number is never read as the episode (and a lone
+    "Movie 2.mkv" stays unread); two files may share a number only when
+    their tag/quality-stripped stems match (two versions of one episode)."""
     plain = {n: _plain(n) for n in names}
     best = {}
     for pick in (lambda p: (LEAD_NUM_RE.match(p) or [None, None])[1],
                  lambda p: (BARE_NUM_RE.findall(p) or [None])[-1]):
         got = {n: int(num) for n, num in ((n, pick(p)) for n, p in plain.items()) if num is not None}
-        if len(got) >= 2 and len(set(got.values())) == len(got) and len(got) > len(best):
+        by_num = {}
+        for n, num in got.items():
+            by_num.setdefault(num, set()).add(plain[n].lower())
+        if len(by_num) >= 2 and all(len(stems) == 1 for stems in by_num.values()) and len(got) > len(best):
             best = got
     return best
 
@@ -323,17 +347,48 @@ def _file_show(shows, key, ep_rel, v, kind, season, label, number, prefix):
          "files": [_version(v, ep_rel)], "season": season, "season_label": label})
 
 
-def _seasons_by_name(videos):
-    """A folder that names no season but holds S01Exx and S02Exx files: one
-    group per season the names give ((key, season, label, files); a file
-    with no SxxEyy is Season 1), else None — one season, as before."""
+def _file_season(v):
+    """Season number explicitly stated in a filename: S02E01, or S2 / Season 2 /
+    2nd Season before the episode number (never inside the episode title)."""
+    m = SE_EP_RE.search(v)
+    if m:
+        return int(m.group(1))
+    bare = TAGS_RE.sub(" ", Path(v).stem)
+    ep = _ep_match(bare)
+    head = (bare[:ep.start()] if ep else bare).replace("_", " ")
+    m = SEASON_HINT_RE.search(head)
+    if m:
+        return int(m.group(1) or m.group(2) or m.group(3))
+    return None
+
+
+def _title_has_season(title):
+    """True when the folder title itself already names a season ("Show S2",
+    "Show Season 2", "Show 2nd Season"), so a single-season folder stays at
+    season 1 and resolve_match doesn't hop an extra sequel past it."""
+    return bool(SEASON_HINT_RE.search(TAGS_RE.sub(" ", title or "").replace("_", " ")))
+
+
+def _seasons_by_name(videos, title=""):
+    """A folder that names no season: split by the season stated in the file
+    names (S01E01 / S02E01, or "Show S2 - 01" / "Show 2nd Season - 01").
+    When every file explicitly names the same later season N != 1 (and the
+    folder title doesn't already name a season), use season N instead of 1."""
     by = {}
+    named_all = True
     for v in videos:
-        m = SE_EP_RE.search(v)
-        by.setdefault(int(m.group(1)) if m else 1, []).append(v)
-    if len(by) < 2:
-        return None
-    return [(s, s, _season_label(s), vids) for s, vids in sorted(by.items())]
+        s = _file_season(v)
+        if s is None:
+            named_all = False
+            s = 1
+        by.setdefault(s, []).append(v)
+    if len(by) >= 2:
+        return [(s, s, _season_label(s), vids) for s, vids in sorted(by.items())]
+    if named_all and len(by) == 1:
+        only = next(iter(by))
+        if only != 1 and not _title_has_season(title):
+            return [(only, only, _season_label(only), videos)]
+    return None
 
 
 def _add_episodes(sea, videos, rel, prefix, overrides):
@@ -491,7 +546,7 @@ def _scan_library_with_state():
                 season_label = label if label else _season_label(season)
             groups = [(season_key, season, season_label, videos)]
             if kind == "show" and not named:
-                groups = _seasons_by_name(videos) or groups
+                groups = _seasons_by_name(videos, title) or groups
             show_id = hashlib.sha1(show_rel.encode()).hexdigest()[:12]
             entry = shows.setdefault(
                 show_id,
@@ -506,6 +561,18 @@ def _scan_library_with_state():
                     entry["seasons"].append(sea)
                 _add_episodes(sea, vids, rel, prefix, overrides)
     show_list = list(shows.values())
+    has_multi = any(len(ep["files"]) > 1 for s in show_list for sea in s["seasons"] for ep in sea["episodes"])
+    known_ids = set()
+    if has_multi:
+        # Keep an already-tracked file as the primary id when a second version
+        # joins the episode, so watched marks, resume points and subs never vanish.
+        try:
+            with database.db() as c:
+                known_ids = {r[0] for r in c.execute("SELECT id FROM episodes")}
+                known_ids.update(r[0][3:] for r in c.execute(
+                    "SELECT slot FROM custom_subtitles WHERE slot LIKE 'ep:%'"))
+        except Exception:
+            known_ids = set()
     for s in show_list:
         # Authoritative season order (TODO 24): the same rank the UI shows,
         # so autoplay's "next" is the section the user sees next.
@@ -515,7 +582,11 @@ def _scan_library_with_state():
             for ep in sea["episodes"]:
                 ep["files"] = sorted(
                     ep["files"],
-                    key=lambda f: (bool(re.search(r"\([^)]+\)", Path(f["path"]).name)), f["path"]),
+                    key=lambda f: (
+                        hashlib.sha1(f["path"].encode()).hexdigest()[:16] not in known_ids,
+                        bool(re.search(r"\([^)]+\)", Path(f["path"]).name)),
+                        f["path"],
+                    ),
                 )
                 ep["rel"] = ep["files"][0]["path"]
                 ep["id"] = hashlib.sha1(ep["rel"].encode()).hexdigest()[:16]

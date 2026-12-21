@@ -89,10 +89,15 @@ def next_aired(nxt, at):
 def release_aired(m):
     """How many episodes of a release are out, as far as AniList knows."""
     nxt = m.get("nextAiringEpisode") or {}
-    if m.get("status") == "RELEASING" and nxt.get("episode"):
+    status = m.get("status")
+    if status == "RELEASING" and nxt.get("episode"):
         return next_aired(nxt["episode"], nxt.get("airingAt"))
-    if m.get("status") == "NOT_YET_RELEASED":
+    if status == "NOT_YET_RELEASED":
         return 0
+    if status in ("RELEASING", "HIATUS"):
+        # No schedule from AniList: never claim the whole planned total is out.
+        seps = m.get("streamingEpisodes") or []
+        return len(seps) if seps else 0
     return m.get("episodes") or 0
 
 
@@ -223,13 +228,19 @@ def _count_fits(episodes, m):
     """ani-cli's episode list against AniList's count: a merged-seasons
     listing or a different show of the same name fails here."""
     n = sum(1 for e in episodes if re.fullmatch(r"\d+", e) and int(e) >= 1)
-    if m.get("status") == "NOT_YET_RELEASED":
+    status = m.get("status")
+    if status == "NOT_YET_RELEASED":
         # Nothing has aired: any listed episodes belong to another show
         # ("Chainsaw Man" for the announced "Chainsaw Man: Shikaku-hen").
         return False
-    if m.get("status") == "RELEASING" and (m.get("nextAiringEpisode") or {}).get("episode"):
+    if status == "RELEASING" and (m.get("nextAiringEpisode") or {}).get("episode"):
         aired = release_aired(m)
         return aired - max(4, aired * 0.1) <= n <= aired + 2
+    if status in ("RELEASING", "HIATUS"):
+        # Airing without an AniList schedule (or on hiatus): any count up to
+        # the planned total fits (still rejects merged multi-season listings).
+        total = m.get("episodes")
+        return 0 < n <= total + mapping.extra_episode_slack(total) if total else n > 0
     if m.get("episodes"):
         total = m["episodes"]
         return abs(n - total) <= mapping.extra_episode_slack(total)
@@ -265,15 +276,21 @@ def stream_match(m):
             return None
 
     def add(q, results):
+        # Keyed by title and which of that title's results it is: remakes
+        # share a title ("Berserk" 1997 and 2016), and the second one must
+        # be probed and linked by its own position, not folded into the first.
+        seen = {}
         for r in results or []:
             if r["title"] is None:
                 continue
+            nth = seen[r["title"]] = seen.get(r["title"], 0) + 1
             score = _match_score(r["title"], m)
             if score < 0.5:
                 continue
             bonus = 1 if (_title_sig(r["title"])[0] or 1) == hint else 0
-            if r["title"] not in cands or cands[r["title"]][:2] < (bonus, score):
-                cands[r["title"]] = (bonus, score, q, r["title"], r["index"])
+            key = (r["title"], nth)
+            if key not in cands or cands[key][:2] < (bonus, score):
+                cands[key] = (bonus, score, q, r["title"], r["index"])
 
     for title in queries:
         q = anicli_query(title)
@@ -284,10 +301,13 @@ def stream_match(m):
             # itself stays a fallback, kept only if its episode count fits.
             cands.setdefault(f"?{q}", (0, 0.9, q, None, 1))
             words = q.split()
-            for cut in range(1, min(3, len(words) - 1) + 1):
-                listed = search(" ".join(words[:-cut]))
+            shorter = [" ".join(words[:-cut]) for cut in range(1, min(3, len(words) - 1) + 1)]
+            if not shorter and len(q) >= 5:
+                shorter = [q[:-2]]
+            for sq in shorter:
+                listed = search(sq)
                 if listed and listed[0]["title"] is not None:
-                    add(" ".join(words[:-cut]), listed)
+                    add(sq, listed)
                     break
         else:
             add(q, results)
@@ -314,6 +334,11 @@ def stream_match(m):
         raise upgrade_err
     if not cands and failures and len(failures) == len(tried):
         # Every search failed (offline, site down): that is no verdict.
+        raise anicli.AniCliError(str(failures[-1]))
+    if top and failures and all(x is None for x in lists):
+        # The searches worked but no episode list could be read (a VPN
+        # hiccup, the site limiting the probes): no verdict either, never
+        # a day of "isn't available to watch online".
         raise anicli.AniCliError(str(failures[-1]))
     return None
 
@@ -353,6 +378,10 @@ def friendly_stream_error(msg, code="this episode"):
     reach = reach_error(msg)
     if reach:
         return reach
+    if "no sources found for dub" in m:
+        return f"{code} has no English dub yet."
+    if "no sources found for sub" in m:
+        return f"{code} has no subbed version online."
     if "no sources found" in m or "no valid sources" in m:
         return f"{code} can't be loaded right now — try again in a bit."
     if "invalid anime selection" in m or m == STREAM_UNAVAILABLE.lower():
@@ -495,8 +524,9 @@ def stream_set_mode(media_id, mode):
 
 def stream_switch_mode(media_id, mode):
     """The show page's Sub/Dub toggle: every online episode follows, so the
-    episode list is re-read in the new language. A language ani-cli has no
-    episodes in keeps the old one."""
+    episode list is re-read in the new language and one episode is probed for
+    a real source (S7-1: ani-cli 5.2+ lists the same episodes for sub and dub).
+    A language with no source keeps the old one."""
     link = stream_link_get(media_id)
     if not link:
         return {"error": STREAM_UNAVAILABLE}
@@ -506,9 +536,28 @@ def stream_switch_mode(media_id, mode):
     stream_set_mode(media_id, mode)
     try:
         r = stream_refresh(media_id)
-    except anicli.AniCliError:
-        r = None
+    except anicli.AniCliError as e:
+        stream_set_mode(media_id, old)
+        if e.needs_upgrade:
+            return anicli.error_dict(e, str(e))
+        reach = reach_error(str(e))
+        if reach:
+            return anicli.error_dict(e, reach)
+        return {"error": "No %s version found online." % ("dubbed" if mode == "dub" else "subbed")}
     if not r or r.get("error") or not r.get("episodes"):
+        stream_set_mode(media_id, old)
+        return {"error": (r or {}).get("error") or ("No %s version found online." % ("dubbed" if mode == "dub" else "subbed"))}
+    fresh = stream_link_get(media_id) or link
+    eps = fresh.get("episodes") or []
+    if not eps:
+        stream_set_mode(media_id, old)
+        return {"error": "No %s version found online." % ("dubbed" if mode == "dub" else "subbed")}
+    try:
+        ok = anicli.anicli_has_source(fresh, eps[0], mode)
+    except anicli.AniCliError as e:
+        stream_set_mode(media_id, old)
+        return anicli.error_dict(e, reach_error(str(e)) or "Couldn't check %s availability — try again." % ("dub" if mode == "dub" else "sub"))
+    if not ok:
         stream_set_mode(media_id, old)
         return {"error": "No %s version found online." % ("dubbed" if mode == "dub" else "subbed")}
     return {"ok": True, "mode": mode, "episodes": r["episodes"]}
@@ -962,6 +1011,7 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
             with player._active_lock:
                 old = next(iter(player._active.values()), None)
             if old:
+                player.finish_superseded(old, ep_id, handoff)
                 player.retire_session(old["proc"], handoff)
         if not prepare.go(prep, flags):
             prepare.end(prep)
@@ -994,6 +1044,7 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
             with player._active_lock:
                 old = next(iter(player._active.values()), None)
             if old:
+                player.finish_superseded(old, ep_id, handoff)
                 player.retire_session(old["proc"], handoff)
             try:
                 proc, offset = spawn_cold()

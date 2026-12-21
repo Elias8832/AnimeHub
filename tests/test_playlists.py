@@ -84,6 +84,16 @@ class Storage(unittest.TestCase):
         playlists.add(pid, show("aid:4"))
         self.assertEqual([x["ref"] for x in playlists.all_playlists()[0]["items"]], ["aid:1", "aid:2", "aid:4"])
 
+    def test_add_after_removing_the_first_goes_last(self):
+        # P8-features-1: the gap a remove leaves made the new show tie with
+        # the last one and sort before it by ref.
+        pid = playlists.create("a")
+        for ref in ("sid:x", "sid:y", "sid:z"):
+            playlists.add(pid, show(ref))
+        playlists.remove(pid, "sid:x")
+        playlists.add(pid, show("aid:9"))
+        self.assertEqual([x["ref"] for x in playlists.all_playlists()[0]["items"]], ["sid:y", "sid:z", "aid:9"])
+
     def test_delete_takes_its_items(self):
         pid = playlists.create("a", show())
         playlists.delete(pid)
@@ -135,6 +145,17 @@ class Storage(unittest.TestCase):
         self.assertEqual(names(), ["c", "a", "b"])
         playlists.create("d", at=1)
         self.assertEqual(names(), ["c", "d", "a", "b"])
+
+    def test_a_new_order_reaches_the_other_device_whole(self):
+        # Peer sync carries whole lists by their stamp: every list a move
+        # renumbers travels, so the phone ends up in the same order.
+        from animehub import peersync
+        x, y, z = (playlists.create(n) for n in "XYZ")
+        phone = peersync.playlist_facts()["lists"]
+        playlists.move_list(x, 1)
+        pc = peersync.playlist_facts()["lists"]
+        phone.update({u: p for u, p in pc.items() if p["changed"] != phone[u]["changed"]})
+        self.assertEqual([p["name"] for p in sorted(phone.values(), key=lambda p: p["pos"])], ["Y", "X", "Z"])
 
     def test_undo_puts_a_show_back_in_its_place(self):
         pid = playlists.create("a")

@@ -255,16 +255,22 @@ local orig_create = mp.create_osd_overlay
 mp.create_osd_overlay = function(fmt)
     local o = orig_create(fmt)
     local orig_upd = o.update
-    o.update = function(self)
-        if self.data and self.data ~= "" then
+    local function wrapped(self)
+        if self.data and self.data ~= "" and not self.hidden then
             local f = io.open({cap.as_posix()!r}, "w")
             f:write("RES=" .. tostring(self.res_x) .. "x" .. tostring(self.res_y) .. "\\n")
             f:write(self.data)
             f:close()
             mp.add_timeout(0.05, function() mp.command("quit") end)
         end
-        return orig_upd(self)
+        -- mpv sends every field of the overlay (compute_bounds runs it
+        -- synchronously), so the wrapper must not be one of them then.
+        self.update = nil
+        local res = orig_upd(self)
+        self.update = wrapped
+        return res
     end
+    o.update = wrapped
     return o
 end
 dofile({lua_src!r})
@@ -451,7 +457,7 @@ mp.create_osd_overlay = function(fmt)
         __index = function(_, k)
             if k == "update" then
                 return function()
-                    if o.data and o.data ~= "" then
+                    if o.data and o.data ~= "" and not o.hidden then
                         updates = updates + 1
                         last_data = o.data
                     end
@@ -530,6 +536,179 @@ Dialogue: 0,0:00:00.00,0:00:03.00,TopLeft,,0,0,0,,{\\alpha&HFF&}Hidden{\\alpha&H
         visible_part = dialogue_line.split("{\\alpha&H00&}", 1)[1]
         self.assertIn("\\1a&H00&", visible_part)
         self.assertIn("\\1a&H38&", visible_part)
+
+    ASS_HEAD = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,24,1
+Style: Italics,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,1,0,0,100,100,0,0,1,2,1,2,20,20,24,1
+Style: Top,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,8,20,20,24,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+
+    def test_animated_cue_left_to_libass_and_v_still_toggles(self):
+        """L2-2: the overlay is a still picture, so a cue with \\fad/\\move/\\t/\\k
+        is shown by libass itself; `v` during it still counts, plain cues return."""
+        ass = self.ASS_HEAD + (
+            "Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,{\\fad(300,300)}Fading line\n"
+            "Dialogue: 0,0:00:03.00,0:00:06.00,Default,,0,0,0,,Plain line\n"
+            "Dialogue: 0,0:00:06.00,0:00:09.00,Default,,0,0,0,,{\\k20}Ka{\\k30}ra{\\k40}oke line\n"
+            "Dialogue: 0,0:00:09.00,0:00:12.00,Default,,0,0,0,,Plain line again\n"
+        )
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            sub = p / "sample.ass"
+            sub.write_text(ass, encoding="utf-8")
+            log = p / "log.txt"
+            wrap = p / "wrap.lua"
+            wrap.write_text(f"""
+local mp = require("mp")
+local shown = ""
+local orig_create = mp.create_osd_overlay
+mp.create_osd_overlay = function(fmt)
+    local o = orig_create(fmt)
+    return setmetatable({{}}, {{
+        __index = function(_, k)
+            if k == "update" then
+                return function()
+                    if not o.hidden then shown = o.data or "" end
+                    return o:update()
+                end
+            elseif k == "remove" then
+                return function() shown = ""; return o:remove() end
+            end
+            return o[k]
+        end,
+        __newindex = function(_, k, v) o[k] = v end,
+    }})
+end
+dofile({(ROOT / 'mpv' / 'sub-easyread.lua').as_posix()!r})
+local f = io.open({log.as_posix()!r}, "w")
+local function note(name)
+    f:write(name .. "=" .. tostring(mp.get_property_bool("sub-visibility")) .. "|" .. tostring(shown:find("line", 1, true) ~= nil) .. "\\n")
+end
+-- lavfi can only seek forward.
+local steps = {{
+    {{ 0.3, function() mp.commandv("seek", "1.5", "absolute+exact") end }},
+    {{ 0.7, function() note("fade") end }},
+    {{ 0.8, function() mp.commandv("seek", "4.5", "absolute+exact") end }},
+    {{ 1.2, function() note("plain") end }},
+    {{ 1.3, function() mp.commandv("seek", "7.5", "absolute+exact") end }},
+    {{ 1.7, function() note("karaoke"); mp.commandv("cycle", "sub-visibility") end }},
+    {{ 2.0, function() note("karaoke_off"); mp.commandv("seek", "10.5", "absolute+exact") end }},
+    {{ 2.4, function() note("plain_off"); mp.commandv("cycle", "sub-visibility") end }},
+    {{ 2.7, function() note("plain_on"); f:close(); mp.command("quit") end }},
+}}
+for _, s in ipairs(steps) do mp.add_timeout(s[1], s[2]) end
+""", encoding="utf-8")
+            r = subprocess.run([
+                MPV, "--no-config", "--vo=null", "--ao=null", "--pause", "--keep-open=yes",
+                f"--sub-file={sub}", f"--script={wrap}",
+                "--script-opts-append=animehub_easyread-on=yes",
+                "--script-opts-append=animehub_easyread-anchors=off",
+                "av://lavfi:color=c=black:s=640x360:d=13",
+            ], capture_output=True, text=True, timeout=15)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            got = dict(ln.split("=", 1) for ln in log.read_text(encoding="utf-8").splitlines())
+            # native subs visible | overlay drawing the line
+            self.assertEqual(got["fade"], "true|false")
+            self.assertEqual(got["plain"], "false|true")
+            self.assertEqual(got["karaoke"], "true|false")
+            self.assertEqual(got["karaoke_off"], "false|false")  # `v` while libass shows it
+            self.assertEqual(got["plain_off"], "false|false")    # ...still off on the next cue
+            self.assertEqual(got["plain_on"], "false|true")
+
+    def test_restyle_keeps_style_italics_placement_and_resets(self):
+        """L2-3 + L2-4: with sub-ass-override=yes a line keeps its style's
+        italics and top placement; \\r returns to the line's own Easy-read tags."""
+        ass = self.ASS_HEAD + (
+            "Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,{\\i1}Wait{\\r} for me\n"
+            "Dialogue: 0,0:00:00.00,0:00:03.00,Italics,,0,0,0,,Inner thought\\Nsecond{\\i0} half\\Nthird\n"
+            "Dialogue: 0,0:00:00.00,0:00:03.00,Top,,0,0,0,,Speaker on top {\\rItalics}aside\n"
+        )
+        out = self._run_capture(ass, ".ass", {
+            "on": "yes", "anchors": "off", "dim": "no",
+            "font": "lexend", "tracking": "off", "contrast": "no",
+        })
+        lines = out.splitlines()
+        inner = [ln for ln in lines if "Inner thought" in ln][0]
+        self.assertTrue(inner.startswith("{\\an2\\pos("), inner)
+        self.assertRegex(inner, r"\\i0\\c[^}]*\\i1}Inner thought")
+        # {\i0} on line 2 carries onto line 3 instead of the style's italics.
+        third = [ln for ln in lines if ln.endswith("third")][0]
+        self.assertTrue(third.split("}", 2)[1].endswith("\\i0"), third)
+        top = [ln for ln in lines if "Speaker on top" in ln][0]
+        self.assertTrue(top.startswith("{\\an8\\pos(640,32)}"), top)
+        # \rItalics → that style's tags (Easy-read font, italic) right after the reset.
+        self.assertRegex(top, r"\{\\rItalics\\fnLexend[^}]*\\i1}aside")
+        wait = [ln for ln in lines if "Wait" in ln][0]
+        self.assertIn("{\\r\\fnLexend", wait)
+
+    def test_contrast_box_follows_measured_text(self):
+        """L2-6: the calm-contrast box is sized from what libass draws, not a
+        per-character guess, so wide CJK and narrow Latin both fit."""
+        for text in ("今日は本当にありがとうございました。また明日。",
+                     "We will meet again tomorrow at the old station."):
+            with self.subTest(text=text[:8]):
+                srt = f"1\n00:00:00,000 --> 00:00:03,000\n{text}\n"
+                with tempfile.TemporaryDirectory() as d:
+                    p = Path(d)
+                    sub = p / "sample.srt"
+                    sub.write_text(srt, encoding="utf-8")
+                    log = p / "bounds.txt"
+                    wrap = p / "wrap.lua"
+                    wrap.write_text(f"""
+local mp = require("mp")
+local utils = require("mp.utils")
+local orig_create = mp.create_osd_overlay
+mp.create_osd_overlay = function(fmt)
+    local o = orig_create(fmt)
+    local orig_upd = o.update
+    local function wrapped(self)
+        if self.data and self.data ~= "" and not self.hidden then
+            local f = io.open({log.as_posix()!r}, "w")
+            for line in self.data:gmatch("[^\\n]+") do
+                local b = mp.command_native({{name = "osd-overlay", id = 77, format = "ass-events",
+                    data = line, res_x = self.res_x, res_y = self.res_y, z = 0,
+                    compute_bounds = true, hidden = true}})
+                f:write((line:find("\\\\p1}}", 1, true) and "box " or "text ") .. utils.format_json(b) .. "\\n")
+            end
+            f:close()
+            mp.add_timeout(0.05, function() mp.command("quit") end)
+        end
+        self.update = nil
+        local res = orig_upd(self)
+        self.update = wrapped
+        return res
+    end
+    o.update = wrapped
+    return o
+end
+dofile({(ROOT / 'mpv' / 'sub-easyread.lua').as_posix()!r})
+mp.add_timeout(4.0, function() mp.command("quit") end)
+""", encoding="utf-8")
+                    r = subprocess.run([
+                        MPV, "--no-config", "--vo=null", "--ao=null",
+                        f"--sub-file={sub}", f"--script={wrap}",
+                        "--script-opts-append=animehub_easyread-on=yes",
+                        "--script-opts-append=animehub_easyread-font=keep",
+                        "--script-opts-append=animehub_easyread-anchors=off",
+                        "av://lavfi:color=c=black:s=1280x720:d=2",
+                    ], capture_output=True, text=True, timeout=15)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    rows = [ln.split(" ", 1) for ln in log.read_text(encoding="utf-8").splitlines()]
+                    box = [json.loads(b) for kind, b in rows if kind == "box"][0]
+                    txt = [json.loads(b) for kind, b in rows if kind == "text"][0]
+                    self.assertLessEqual(box["x0"], txt["x0"])
+                    self.assertGreaterEqual(box["x1"], txt["x1"])
+                    # Padding only: no ~50 % too-wide box around Latin text.
+                    self.assertLess((box["x1"] - box["x0"]) - (txt["x1"] - txt["x0"]), 70)
 
 
 class EasyReadFrontendTests(unittest.TestCase):

@@ -109,6 +109,32 @@ class Reads(unittest.TestCase):
         self.assertEqual(asked, [None, 501, 500])
         self.assertEqual([x["id"] for x in journal._read()["items"]], [9, 8, 5])
 
+    def test_more_new_ones_than_a_refresh_reads_leave_no_hole(self):
+        """P8-features-3: a complete copy up to #100, then more new ones than
+        NEW_PAGES hold. Later refreshes page back from the oldest new one
+        until #100 shows up; till then the copy isn't complete."""
+        log = {"user": "me", "uid": 1, "items": [], "media": {}, "complete": True, "ts": 0}
+        journal.merge_page(log, [act(100, 1000)])
+        journal._write(log)
+        remote = [act(i, 1000 + i) for i in range(400, 100, -1)] + [act(100, 1000)]
+
+        def page(uid, page=1, before=None):
+            rows = [a for a in remote if before is None or a["createdAt"] < before]
+            start = (page - 1) * 2
+            return rows[start:start + 2], start + 2 < len(rows)
+        with mock.patch.object(journal, "_page", side_effect=page), \
+                mock.patch.object(journal, "NEW_PAGES", 2), mock.patch.object(journal, "BACK_PAGES", 50):
+            journal.refresh("me")
+            self.assertTrue(journal._read().get("gaps"))
+            with mock.patch.object(journal.anilist, "load_anilist_username", return_value="me"), \
+                    mock.patch.object(journal, "_start"):
+                self.assertFalse(journal.journal()["complete"])
+            for _ in range(5):
+                journal.refresh("me")
+        log = journal._read()
+        self.assertEqual([x["id"] for x in log["items"]], list(range(400, 99, -1)))
+        self.assertFalse(log.get("gaps"))
+
     def test_fresh_copy_starts_nothing(self):
         journal._write({"user": "me", "uid": 1, "items": [], "media": {}, "complete": True, "ts": time.time()})
         with mock.patch.object(journal.anilist, "load_anilist_username", return_value="me"), \
@@ -210,6 +236,33 @@ class YearReviewTests(unittest.TestCase):
             {"id": "200", "count": 1, "episodes": 13, "items": ["200"]},
         ])
         self.assertEqual(out["first"], {"id": "200", "date": "2026-04-12"})
+
+    def test_a_show_finished_after_new_year_counts_its_old_episodes_once(self):
+        # D1-delta-2: E1-10 logged in Dec 2025, finished on 3 Jan 2026 in one
+        # update ("completed" only). 2026 gets E11-12, not all 12 again.
+        log = {
+            "user": "me", "uid": 1, "complete": True, "ts": time.time(),
+            "items": [
+                {"id": 31, "at": _ts("2025-12-20T20:00:00"), "status": "watched episode", "from": 1, "to": 10, "mid": 601},
+                {"id": 32, "at": _ts("2026-01-03T20:00:00"), "status": "completed", "from": None, "to": None, "mid": 601},
+                {"id": 33, "at": _ts("2025-12-21T20:00:00"), "status": "watched episode", "from": 1, "to": 7, "mid": 602},
+            ],
+            "media": {
+                "601": {"id": 601, "title": "Straddle", "format": "TV", "episodes": 12, "duration": 24, "genres": ["Drama"], "poster": "p", "banner": "b", "color": "#123"},
+                "602": {"id": 602, "title": "Listed", "format": "TV", "episodes": 12, "duration": 24, "genres": ["Drama"], "poster": "p", "banner": "b", "color": "#321"},
+            },
+        }
+        journal._write(log)
+        # 602: no 2026 activity, finished per the list on 5 Jan: 5 left, not 12
+        entries = [_entry(601, "Straddle", 12, completed_at="2026-01-03"),
+                   _entry(602, "Listed", 12, completed_at="2026-01-05")]
+        with mock.patch.object(journal.anilist, "service", return_value="anilist"), \
+             mock.patch.object(journal.anilist, "load_anilist_username", return_value="me"), \
+             mock.patch.object(journal.anilist, "anilist_cache_stale", return_value={"entries": entries}):
+            out = journal.year_review(2026, today=dt.date(2026, 12, 13))
+            old = journal.year_review(2025, today=dt.date(2026, 12, 13))
+        self.assertEqual(out["episodes"], 2 + 5)
+        self.assertEqual(old["episodes"], 10 + 7)
 
     def test_rewatches_count_separately_from_same_year_first_watch(self):
         # Show 401: finished in June via list completed_at (25 eps), then rewatched in full in August (25 eps)

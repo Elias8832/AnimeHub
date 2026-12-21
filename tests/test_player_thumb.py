@@ -552,6 +552,16 @@ elseif scenario == "background_snapshot_while_playing" then
             if a:sub(1, 4) == "--o=" and a:find("%.part%.jpg$") then part_out = a:sub(5) end
         end
     end
+    -- Everything after "--" is a file name: options must come before it.
+    local after_dashes, media_controls_before = -1, false
+    if enc_sp then
+        local seen = false
+        for _, a in ipairs(enc_sp.args) do
+            if seen then after_dashes = after_dashes + 1
+            elseif a == "--" then seen, after_dashes = true, 0
+            elseif a == "--media-controls=no" then media_controls_before = true end
+        end
+    end
     if enc_sp and part_out then
         local pf = io.open(part_out, "wb"); pf:write("REALJPG20"); pf:close()
         enc_sp.cb(true, { status = 0 })
@@ -562,6 +572,8 @@ elseif scenario == "background_snapshot_while_playing" then
         dumps_while_paused = dumps_while_paused,
         dumps_while_playing = dumps_while_playing,
         had_mjpeg_encode = enc_sp ~= nil,
+        files_after_dashes = after_dashes,
+        media_controls_before = media_controls_before,
         saved_t20 = io.open(tmp_dir .. "/t20.jpg", "rb") ~= nil,
     }))
 
@@ -868,6 +880,9 @@ class PlayerThumbLuaTests(unittest.TestCase):
         self.assertEqual(res["dumps_while_playing"], 1)
         self.assertTrue(res["had_mjpeg_encode"])
         self.assertTrue(res["saved_t20"])
+        # One file after "--", and --media-controls=no as an option before it.
+        self.assertEqual(res["files_after_dashes"], 1)
+        self.assertTrue(res["media_controls_before"])
 
     def test_looks_prefer_player_thumb_and_respect_settings(self):
         for script in ("player-soft.lua", "player-deck.lua"):

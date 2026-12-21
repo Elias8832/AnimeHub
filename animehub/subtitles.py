@@ -157,9 +157,41 @@ def guess_label_and_lang(filename):
     return _clean_label(label), lang
 
 
+def _prepare_subtitle_bytes(raw):
+    """Validate subtitle bytes for storage: normalize UTF-8/UTF-16 to UTF-8
+    with LF line endings, and keep non-UTF-8 encodings (Shift-JIS, GBK, Big5,
+    EUC-KR, CP1251, CP1252…) as original bytes so mpv's sub-codepage=auto
+    decodes them without mojibake."""
+    if not isinstance(raw, (bytes, bytearray)) or not raw:
+        raise SubtitleError("Subtitle file is empty.")
+    if len(raw) > MAX_SUB_BYTES:
+        raise SubtitleError("Subtitle file is too large (max 8 MB).")
+    data = bytes(raw)
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            text = data.decode("utf-16")
+        except UnicodeDecodeError as e:
+            raise SubtitleError("Could not read this UTF-16 subtitle file.") from e
+        if not text.strip():
+            raise SubtitleError("Subtitle file has no readable text.")
+        return text.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
+    if b"\x00" in data[:4096]:
+        raise SubtitleError("That doesn't look like a text subtitle file.")
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        if not data.strip():
+            raise SubtitleError("Subtitle file has no readable text.")
+        return data
+    if not text.strip():
+        raise SubtitleError("Subtitle file has no readable text.")
+    return text.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
+
+
 def decode_subtitle_bytes(raw):
-    """Decode subtitle bytes (UTF-8/BOM, UTF-16, or CP1252 fallback) and
-    return normalized UTF-8 text. Rejects empty or binary files."""
+    """Decode subtitle bytes (UTF-8/BOM, UTF-16, or common single/multi-byte
+    encodings) into normalized text for HTML5 WebVTT conversion. Rejects
+    empty or binary files."""
     if not isinstance(raw, (bytes, bytearray)) or not raw:
         raise SubtitleError("Subtitle file is empty.")
     if len(raw) > MAX_SUB_BYTES:
@@ -174,7 +206,7 @@ def decode_subtitle_bytes(raw):
     else:
         if b"\x00" in data[:4096]:
             raise SubtitleError("That doesn't look like a text subtitle file.")
-        for enc in ("utf-8-sig", "cp1252", "latin-1"):
+        for enc in ("utf-8-sig", "cp1252", "cp932", "gb18030", "big5", "euc_kr", "latin-1"):
             try:
                 text = data.decode(enc)
                 break
@@ -313,7 +345,11 @@ def vtt_text(sub_id):
     p = sub_dir() / row["file"]
     if not p.is_file():
         return None
-    text = p.read_bytes()[:MAX_SUB_BYTES].decode("utf-8-sig", "replace")
+    raw = p.read_bytes()[:MAX_SUB_BYTES]
+    try:
+        text = decode_subtitle_bytes(raw)
+    except SubtitleError:
+        text = raw.decode("utf-8-sig", "replace")
     return to_vtt(text, row["ext"])
 
 
@@ -428,14 +464,14 @@ def _clamp_delay(val):
 
 
 def add_subtitle(slot, filename, raw_bytes, label=None, lang=None, source="upload", delay=0.0):
-    """Validate, normalize to UTF-8, store in <data>/subtitles/, and record in
-    the database. Deduplicates identical content on the same slot."""
+    """Validate, normalize UTF-8/UTF-16 (preserving other encodings' raw bytes
+    for mpv), store in <data>/subtitles/, and record in the database.
+    Deduplicates identical content on the same slot."""
     if not valid_slot(slot):
         raise SubtitleError("Invalid episode slot.")
     ext = _validate_ext(filename)
-    text = decode_subtitle_bytes(raw_bytes)
-    utf8 = text.encode("utf-8")
-    digest = hashlib.sha256(utf8).hexdigest()
+    stored_bytes = _prepare_subtitle_bytes(raw_bytes)
+    digest = hashlib.sha256(stored_bytes).hexdigest()
     g_label, g_lang = guess_label_and_lang(filename)
     final_label = _clean_label(label, g_label) if label else g_label
     final_lang = _clean_lang(lang) if lang is not None else g_lang
@@ -463,7 +499,7 @@ def add_subtitle(slot, filename, raw_bytes, label=None, lang=None, source="uploa
         folder.mkdir(parents=True, exist_ok=True)
         dest = folder / fname
         tmp = folder / f".{fname}.tmp"
-        tmp.write_bytes(utf8)
+        tmp.write_bytes(stored_bytes)
         system.replace(tmp, dest)
         now = util.utc_stamp()
         c.execute(
@@ -790,11 +826,14 @@ def capture_mpv_external(ep_id, external_path, title=None, lang=None, video_path
     if video_path is not None:
         try:
             vp = Path(video_path).resolve()
-            if resolved.parent == vp.parent:
+            in_video_dir = resolved.parent == vp.parent
+            in_subs_subdir = (resolved.parent.parent == vp.parent
+                              and resolved.parent.name.lower() in ("subs", "subtitles", "sub", "subtitle"))
+            if in_video_dir or in_subs_subdir:
                 stem = vp.stem.lower()
                 sub_stem = resolved.stem.lower()
-                if sub_stem == stem or sub_stem.startswith(stem + "."):
-                    return None  # sidecar beside the video: already auto-loaded by mpv
+                if sub_stem == stem or (sub_stem.startswith(stem) and sub_stem[len(stem):len(stem) + 1] in (".", " ", "_", "-", "[", "(")):
+                    return None  # sidecar beside/under the video: auto-loaded by mpv
         except OSError:
             pass
     if not resolved.is_file():

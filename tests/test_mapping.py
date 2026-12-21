@@ -142,7 +142,7 @@ class Sync(unittest.TestCase):
             p = mock.patch.object(mod, name, return_value=value)
             p.start()
             self.addCleanup(p.stop)
-        p = mock.patch.object(sync, "outbox_enqueue", side_effect=lambda mid, patch=None: self.sent.append((mid, patch)))
+        p = mock.patch.object(sync, "outbox_enqueue", side_effect=lambda mid, patch=None, **kw: self.sent.append((mid, patch)))
         p.start()
         self.addCleanup(p.stop)
 

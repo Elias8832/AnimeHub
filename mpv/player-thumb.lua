@@ -1129,9 +1129,12 @@ local function snap_tick()
             "--video-rotate=" .. tostring(rot),
             "--vf=lavfi=[scale=320:-2:out_range=pc:out_color_matrix=bt601,format=yuvj420p]",
             "--ovc=mjpeg", "--ovcopts=qmin=4,qmax=6", "--ofopts=update=1",
-            "--o=" .. part_jpg, "--", slice_path,
+            "--o=" .. part_jpg,
         }
+        -- Options before "--": everything after it is a file name.
         if SUPPORT_MEDIA_CONTROL then args[#args + 1] = "--media-controls=no" end
+        args[#args + 1] = "--"
+        args[#args + 1] = slice_path
         snap_handle = mp.command_native_async({
             name = "subprocess",
             playback_only = true,

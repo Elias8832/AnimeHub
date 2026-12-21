@@ -19,7 +19,16 @@ class ParseTests(unittest.TestCase):
                         # a recap between 12 and 13 is no episode 12
                         ("Show - 12.5.mkv", None), ("Show - 12.mkv", 12), ("Show - 12. Title.mkv", 12),
                         # an E-token inside a tag is no episode number
-                        ("Show - 05 (BD 1080p DDP5.1 E2).mkv", 5), ("Show - 07 [E3].mkv", 7), ("Show E04 [1080p].mkv", 4)):
+                        ("Show - 05 (BD 1080p DDP5.1 E2).mkv", 5), ("Show - 07 [E3].mkv", 7), ("Show E04 [1080p].mkv", 4),
+                        # S6-1: version suffix after SxxEyy / Exx
+                        ("Show S01E05v2.mkv", 5), ("[G] Show S02E03v2 [1080p].mkv", 3), ("Show E04v2.mkv", 4),
+                        ("Show.S01E05v2.1080p.mkv", 5), ("Show.S01E05.1080p.mkv", 5), ("Show.E05.720p.mkv", 5),
+                        # S6-2: decimal ".5" recaps stay unread in Episode N / E / SxxEyy / EP forms
+                        ("Show Episode 12.5.mp4", None), ("Show Episode 12.5 (Dub).mp4", None),
+                        ("Show E12.5.mkv", None), ("Show S01E12.5.mkv", None), ("Show EP12.5.mkv", None),
+                        ("Show Episode 12.mp4", 12), ("Show Episode 12v2.mp4", 12),
+                        # S6-7: whichever of Episode N and E-token comes first wins
+                        ("Show Episode 12 - E3 Expo.mkv", 12), ("Show - E05 - Episode 6 recap.mkv", 5)):
             with self.subTest(name=name):
                 self.assertEqual(library.parse_ep_number(name), n)
 
@@ -59,6 +68,16 @@ class FolderNumberTests(unittest.TestCase):
     def test_files_without_a_number_are_left_out(self):
         self.assertEqual(library.folder_numbers(["Show 05.mkv", "Show 06.mkv", "Show NCOP.mkv"]),
                          {"Show 05.mkv": 5, "Show 06.mkv": 6})
+
+    def test_two_versions_of_one_episode_in_a_bare_folder_still_read(self):
+        """S6-5: adding a second quality copy of one episode must not un-read the whole folder."""
+        names = [f"[G] Show {i:02d} [1080p].mkv" for i in range(1, 5)] + ["[G] Show 03 [720p].mkv"]
+        got = library.folder_numbers(names)
+        self.assertEqual(got["[G] Show 03 [1080p].mkv"], 3)
+        self.assertEqual(got["[G] Show 03 [720p].mkv"], 3)
+        self.assertEqual(got["[G] Show 04 [1080p].mkv"], 4)
+        # Two versions of a lone file (only one distinct number) still stay unread.
+        self.assertEqual(library.folder_numbers(["Movie 2 [1080p].mkv", "Movie 2 [720p].mkv"]), {})
 
 
 class GuessTests(unittest.TestCase):
@@ -127,12 +146,54 @@ class GuessTests(unittest.TestCase):
         self.assertEqual({e["season"] for e in scan[0]["seasons"][1]["episodes"]}, {2})
 
     def test_one_season_in_a_folder_stays_as_it_was(self):
-        """Only S02 files, or a Season folder: the folder decides, as before."""
+        """S6-8: an unseasoned folder holding only S02 files reads as Season 2;
+        a Season subfolder or a folder whose own title already names a season
+        still lets the folder decide."""
         scan = self.library(["Show S02E01.mkv", "Show S02E02.mkv"], folder="Show")
-        self.assertEqual([sea["label"] for sea in scan[0]["seasons"]], ["Season 1"])
+        self.assertEqual([sea["label"] for sea in scan[0]["seasons"]], ["Season 2"])
+        self.assertEqual({e["season"] for e in scan[0]["seasons"][0]["episodes"]}, {2})
+        # Folder title already says Season 2: stay Season 1 so resolve_match doesn't hop to S3.
+        scan = self.library(["Show S02E01.mkv", "Show S02E02.mkv"], folder="Show Season 2")
+        s2_folder = next(s for s in scan if s["title"] == "Show Season 2")
+        self.assertEqual([sea["label"] for sea in s2_folder["seasons"]], ["Season 1"])
         scan = self.library(["Other S01E01.mkv", "Other S02E01.mkv"], folder="Other/Season 3")
         other = next(s for s in scan if s["title"] == "Other")
         self.assertEqual([sea["label"] for sea in other["seasons"]], ["Season 3"])
+
+    def test_subsplease_sequels_in_one_folder_split_into_seasons(self):
+        """S6-4: 'Show S2 - 01' and 'Show 2nd Season - 01' split out of Season 1."""
+        scan = self.library([
+            "[SubsPlease] Show - 01 (1080p).mkv", "[SubsPlease] Show - 02 (1080p).mkv",
+            "[SubsPlease] Show S2 - 01 (1080p).mkv", "[SubsPlease] Show S2 - 02 (1080p).mkv",
+        ], folder="Show")
+        self.assertEqual(
+            [(sea["label"], [e["number"] for e in sea["episodes"]], [len(e["files"]) for e in sea["episodes"]])
+             for sea in scan[0]["seasons"]],
+            [("Season 1", [1, 2], [1, 1]), ("Season 2", [1, 2], [1, 1])],
+        )
+        scan2 = self.library([
+            "[G] Re Zero - 01 [1080p].mkv", "[G] Re Zero 2nd Season - 01 [1080p].mkv",
+        ], folder="Re Zero")
+        rz = next(s for s in scan2 if s["title"] == "Re Zero")
+        self.assertEqual([sea["label"] for sea in rz["seasons"]], ["Season 1", "Season 2"])
+        # 'Season 2' inside an episode title (after the episode number) never splits seasons.
+        scan3 = self.library(["Show - 01.mkv", "Show - 02 - Season 2 Preview.mkv"], folder="Show3")
+        s3 = next(s for s in scan3 if s["title"] == "Show3")
+        self.assertEqual([sea["label"] for sea in s3["seasons"]], ["Season 1"])
+
+    def test_downloaded_half_episode_does_not_merge_into_whole_episode(self):
+        """S6-2: ani-cli's 'Show Episode 12.5.mp4' stays guessed instead of taking over E12."""
+        scan = self.library(["Show Episode 12.mp4", "Show Episode 12.5.mp4", "Show Episode 13.mp4"])
+        self.assertEqual(self.eps(scan), [(1, "Show Episode 12.5.mp4", True), (12, "Show Episode 12.mp4", False),
+                                          (13, "Show Episode 13.mp4", False)])
+
+    def test_bare_number_folder_with_two_versions_merges_only_that_episode(self):
+        """S6-5: one duplicate quality copy merges into E2 instead of guessing the folder."""
+        scan = self.library(["[G] Show 01 [1080p].mkv", "[G] Show 02 [1080p].mkv",
+                             "[G] Show 02 [720p].mkv", "[G] Show 03 [1080p].mkv"])
+        sea = scan[0]["seasons"][0]
+        self.assertEqual([(e["number"], len(e["files"]), bool(e.get("guessed"))) for e in sea["episodes"]],
+                         [(1, 1, False), (2, 2, False), (3, 1, False)])
 
     def test_films_loose_in_a_movies_folder_are_one_movie_each(self):
         """Not one "Movies Movie" holding every film as an episode."""

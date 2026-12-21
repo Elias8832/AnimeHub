@@ -385,7 +385,7 @@ def _track(s, manual=False, only=None):
                     if total and highest >= total:
                         continue
                     patches[aid] = {"status": "REPEATING", "progress": highest}
-                    sync.outbox_enqueue(aid, patch=patches[aid])
+                    sync.outbox_enqueue(aid, patch=patches[aid], verify={"add": False, "rewatch": True})
                     continue
                 if highest <= rprog:
                     continue
@@ -397,6 +397,9 @@ def _track(s, manual=False, only=None):
                     highest = max(only_nums) if only_nums else 0
                 if highest <= rprog:
                     continue
+            # Always verify against a fresh list before sending so a stale cache
+            # (up to 15 min old) never lowers progress raised elsewhere (S2-sync-5).
+            verify = {"add": False, **({"rewatch": True} if rw is not None else {})}
             # Starting a show that sits on Planning moves it to Watching,
             # the way AniList's own site does (the API keeps the status).
             start = rstatus == "PLANNING"
@@ -404,15 +407,16 @@ def _track(s, manual=False, only=None):
                 # Offline E5 then E6: fold the newer count into the queued
                 # progress-only row; behind the user's own edit it queues
                 # as its own row instead of being dropped.
-                if sync.outbox_queue_progress(aid, highest):
+                if sync.outbox_queue_progress(aid, highest, verify=verify):
                     patches[aid] = {"progress": highest}
                 continue
             patches[aid] = {"status": "CURRENT", "progress": highest} if start else {"progress": highest}
-            sync.outbox_enqueue(aid, patch=patches[aid])
+            sync.outbox_enqueue(aid, patch=patches[aid], verify=verify)
             continue
         # Unlisted: consent-gated auto-add, and only an entry the user
         # actually watched part of — never the whole franchise at once.
-        if not add or not highest or sync.outbox_pending_for(aid) or not mapping.unit_fits(u, u.get("total")):
+        # Never auto-add from a public_only fallback read (private entries look unlisted, S2-sync-3).
+        if not add or cached.get("public_only") or not highest or sync.outbox_pending_for(aid) or not mapping.unit_fits(u, u.get("total")):
             continue
         patches[aid] = {"status": "CURRENT", "progress": highest}
         sync.outbox_enqueue(aid, patch=patches[aid])
@@ -489,12 +493,13 @@ def bulk_watched(show_id, season=None, watched=True, ids=None):
     rw_ref = f"sid:{show_id}"
     rw = rewatch_get(rw_ref)
     count = len(eps)
+    rw_synced = None
     if not rw:
-        rest = _bulk_aid_rewatches(s, eps, pick, watched)
+        rest, rw_synced = _bulk_aid_rewatches(s, eps, pick, watched)
         if rest is not None:
             eps = rest
             if not eps:
-                return {"ok": True, "episodes": count, "watched": bool(watched), "synced": None}
+                return {"ok": True, "episodes": count, "watched": bool(watched), "synced": rw_synced}
     if rw and (pick is not None or watched):
         with database.db() as c:
             for ep in eps:
@@ -524,6 +529,11 @@ def bulk_watched(show_id, season=None, watched=True, ids=None):
             synced = anilist_track_show(streaming.trackable(s), manual=True, only={ep["id"] for ep in eps})
         except Exception as exc:
             util.log("bulk sync failed: %s" % exc)
+    if rw_synced is not None:
+        if synced is None:
+            synced = rw_synced
+        elif isinstance(synced, dict) and isinstance(rw_synced, dict):
+            synced = {**rw_synced, **synced}
     return {"ok": True, "episodes": count, "watched": bool(watched),
             "synced": synced}
 
@@ -531,9 +541,10 @@ def bulk_watched(show_id, season=None, watched=True, ids=None):
 def _bulk_aid_rewatches(s, eps, pick, watched):
     """bulk_watched for a matched show: its rewatches run per entry
     ("aid:<id>", as playback records them), not per folder. Episodes of an
-    entry with an active run are marked in the run (watched facts stay);
-    an unwatch of a whole season ends the run, as for a folder. Returns the
-    episodes left for the ordinary mark, or None when no run is active."""
+    entry with an active run are marked in the run (watched facts stay) and
+    synced to AniList/MAL when watched=True (P8-features-5, matching the
+    franchise page); an unwatch of a whole season ends the run. Returns
+    (episodes left for the ordinary mark or None, synced)."""
     track = streaming.trackable(s)
     runs = {}
     for ep in eps:
@@ -542,11 +553,11 @@ def _bulk_aid_rewatches(s, eps, pick, watched):
             runs.setdefault(f"aid:{unit['media_id']}", []).append((ep, n))
     active = {ref: items for ref, items in runs.items() if rewatch_get(ref)}
     if not active:
-        return None
+        return None, None
     if pick is None and not watched:
         for ref in active:
             rewatch_end(ref)
-        return eps
+        return eps, None
     in_run = set()
     for ref, items in active.items():
         with database.db() as c:
@@ -554,13 +565,21 @@ def _bulk_aid_rewatches(s, eps, pick, watched):
                 c.execute("UPDATE episodes SET position=0 WHERE id=?", (ep["id"],))
         rewatch_mark(ref, [n for _, n in items], watched)
         in_run.update(ep["id"] for ep, _ in items)
-        if watched:
+    synced = None
+    if watched and in_run:
+        # Sync BEFORE rewatch_maybe_complete ends the run, so _track sees the
+        # active rewatch and flips COMPLETED -> REPEATING / advances progress.
+        try:
+            synced = anilist_track_show(track, manual=True, only=in_run)
+        except Exception as exc:
+            util.log("bulk rewatch sync failed: %s" % exc)
+        for ref, items in active.items():
             last = max(items, key=lambda x: x[1])[0]["id"]
             try:
                 rewatch_maybe_complete(last)
             except Exception as exc:
                 util.log("rewatch completion failed: %s" % exc)
-    return [ep for ep in eps if ep["id"] not in in_run]
+    return [ep for ep in eps if ep["id"] not in in_run], synced
 
 
 def completion_for_episode(ep_id):
@@ -597,6 +616,15 @@ def set_watched(eid, watched):
             c.execute("UPDATE episodes SET position=0 WHERE id=?", (eid,))
         rewatch_mark(info[0], [info[1]], bool(watched))
         if watched:
+            # P8-features-5: manual rewatch marks sync from both show pages
+            # before rewatch_maybe_complete closes the run.
+            if info[0].startswith("aid:"):
+                try:
+                    s, _ = library.episode_by_id(eid)
+                    if s:
+                        anilist_track_show(streaming.trackable(s), manual=True, only={eid})
+                except Exception as exc:
+                    util.log("rewatch sync failed: %s" % exc)
             # A mark that finishes the run ends it, as finishing playback does.
             try:
                 rewatch_maybe_complete(eid)

@@ -69,9 +69,30 @@ def run(hub_dir, files_dir, key):
     return config.PORT
 
 
+def _java_unmetered_home():
+    """Lan.unmeteredHome(): an unmetered Wi-Fi or Ethernet network under any
+    VPN. Outside the app (no Chaquopy) there is no Android network to judge."""
+    try:
+        from java import jclass
+    except ImportError:
+        return True
+    try:
+        return bool(jclass("io.github.elias8832.animehub.Lan").unmeteredHome())
+    except Exception:  # noqa: BLE001  (can't tell: wait for the next run)
+        return False
+
+
+# The job runs on any network (a VPN counts as metered); unmetered home
+# Wi-Fi is checked here, on the real network. Tests swap it.
+unmetered_home = _java_unmetered_home
+
+
 def sync_once(hub_dir, files_dir):
     """Headless background Wi-Fi sync for Android's SyncJobService (Decision 121).
-    Runs peersync.sync_once(background=True) without starting the HTTP server."""
+    Runs peersync.sync_once(background=True) without starting the HTTP server,
+    only on unmetered Wi-Fi or Ethernet, even with a VPN on top."""
+    if not unmetered_home():
+        return False
     _setup_env(hub_dir, files_dir)
     from animehub import database, peersync, settings
     database.init_db()
