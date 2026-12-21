@@ -347,7 +347,7 @@ button.kn{cursor:pointer}button.kn:hover{color:var(--ink)}
 .lghost u{margin-left:auto;width:16px;height:8px;border-radius:4px;background:rgba(255,255,255,.05)}
 @keyframes llShim{to{background-position:-150% 0}}
 .lsub{display:none}
-@media (prefers-reduced-motion:reduce){:root:not([data-motion=always]) .lload .lbar.ind b,:root:not([data-motion=always]) .lload .dot,:root:not([data-motion=always]) .lghost b,:root:not([data-motion=always]) .rec.ghost .gp,:root:not([data-motion=always]) .rec.ghost b i,:root:not([data-motion=always]) .rec.ghost small i{animation:none}}
+@media (prefers-reduced-motion:reduce){:root:not([data-motion=always]) .lload .lbar.ind b,:root:not([data-motion=always]) .tibar.ind::after,:root:not([data-motion=always]) .lload .dot,:root:not([data-motion=always]) .lghost b,:root:not([data-motion=always]) .rec.ghost .gp,:root:not([data-motion=always]) .rec.ghost b i,:root:not([data-motion=always]) .rec.ghost small i{animation:none}}
 
 /* ───────── posters + cards ───────── */
 .poster{--h:220;aspect-ratio:2/3;position:relative;overflow:hidden;border-radius:10px;display:flex;align-items:flex-end;padding:14px;font-weight:650;font-size:15px;line-height:1.2;letter-spacing:-.01em;color:hsl(var(--h) 28% 92%);background:linear-gradient(160deg,hsl(var(--h) 24% 31%),hsl(var(--h) 22% 17%));outline:1px solid rgba(255,255,255,.08);outline-offset:-1px;isolation:isolate}
@@ -4168,9 +4168,28 @@ body.pp-open #modal{z-index:70}
 /* Android: Termux setup steps (Decision 88) */
 .tsteps{margin:4px 0 0;padding-left:20px;display:grid;gap:12px;color:var(--mute);font-size:14px}.tsteps b{color:var(--ink)}.tsteps a{color:var(--accent)}
 .tcmd{display:flex;gap:8px;align-items:center;margin-top:6px}.tcmd code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;font:400 12px var(--mono);color:var(--ink);background:rgba(255,255,255,.06);border-radius:10px;padding:9px 11px}
-/* Windows sets itself up (Decision 87): one list, one footer */
+/* Windows sets itself up (Decision 87): progress header, step rows, optional live output, one footer */
 .tinst{margin-top:4px}
+.tprog{margin:0 0 12px}
+.thead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:8px;font:500 13px var(--ui);color:var(--ink-2)}
+.telap{font:400 12px var(--mono);color:var(--mute);font-variant-numeric:tabular-nums}
+.tibar{position:relative;display:block;width:100%;height:3px;border-radius:99px;background:var(--line);overflow:hidden}
+.tibar b{display:block;height:100%;border-radius:inherit;background:var(--accent);box-shadow:0 0 10px color-mix(in srgb,var(--accent) 60%,transparent);transition:width .5s var(--ease)}
+.tibar.tbad b{background:var(--warn);box-shadow:0 0 10px color-mix(in srgb,var(--warn) 50%,transparent)}
+.tibar.ind::after{content:"";position:absolute;inset:0;width:34%;border-radius:inherit;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--accent) 75%,transparent),transparent);animation:lbarInd 1.6s ease-in-out infinite}
+.tinst .srow{padding:8px 0}
+.tinst .srow.tstep-wait>div:first-child>b{color:var(--mute)}
+.tinst .srow.tstep-live>.sline{background:color-mix(in srgb,var(--accent) 55%,transparent)}
+.tinst .srow.tstep-live>div:first-child>p{color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tinst .srow.tstep-bad>div:first-child>b{color:var(--ink)}
+.tinst .srow.tstep-bad>.sline{background:color-mix(in srgb,var(--warn) 45%,transparent)}
+.tinst .srow.tstep-bad>div:first-child>p{color:var(--warn)}
+.tinst .chip.twait{color:var(--mute);font-weight:400}
+.tinst .tver{font:400 12px var(--mono);color:var(--mute);margin-right:4px}
+.tlog{margin:10px 0 0;padding:9px 11px;max-height:118px;overflow:auto;border-radius:12px;background:rgba(0,0,0,.32);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07);font:400 11.5px/1.5 var(--mono);color:var(--ink-2);white-space:pre-wrap;word-break:break-word}
 .tfoot{display:flex;align-items:center;gap:14px;margin-top:12px}.tfoot p{flex:1;color:var(--mute);font-size:13px}.tfoot p.swarn{color:var(--warn)}.tfoot .btn{flex:none}
+.tfoot .tlog-btn{height:32px;padding:0 10px;border-radius:8px;background:none;box-shadow:none;backdrop-filter:none;font:500 13px var(--ui);color:var(--ink-2)}
+.tfoot .tlog-btn:hover{background:rgba(255,255,255,.06);color:var(--ink)}
 .set2 .tinst{padding:0}
 @media (max-width:700px){.tpick .v{white-space:normal}}
 @keyframes fsFwd{from{opacity:0;transform:translate3d(48px,0,0)}}
