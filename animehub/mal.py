@@ -67,39 +67,51 @@ def _transient(reason, status=None):
 
 # --- the token -------------------------------------------------------------
 
+_token_lock = threading.RLock()
+
+
 def load_token():
     """The stored MAL token dict, or None (a corrupt file counts as absent)."""
-    try:
-        tok = json.loads(system.read_bytes(config.MAL_TOKEN_FILE))
-        if isinstance(tok, dict) and isinstance(tok.get("access_token"), str) and tok["access_token"]:
-            return tok
-    except Exception:
-        pass
-    return None
+    with _token_lock:
+        try:
+            tok = json.loads(system.read_bytes(config.MAL_TOKEN_FILE))
+            if isinstance(tok, dict) and isinstance(tok.get("access_token"), str) and tok["access_token"]:
+                return tok
+        except Exception:
+            pass
+        return None
 
 
 def store_token(rec):
     """Owner-only and atomic, like the AniList token (Decision 20)."""
-    tmp = config.MAL_TOKEN_FILE.with_suffix(".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(json.dumps(rec))
-    os.chmod(tmp, 0o600)
-    system.replace(tmp, config.MAL_TOKEN_FILE)
-    os.chmod(config.MAL_TOKEN_FILE, 0o600)
-    return rec
+    with _token_lock:
+        tmp = config.MAL_TOKEN_FILE.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(rec))
+        os.chmod(tmp, 0o600)
+        system.replace(tmp, config.MAL_TOKEN_FILE)
+        os.chmod(config.MAL_TOKEN_FILE, 0o600)
+        return rec
 
 
 def clear_token():
-    config.MAL_TOKEN_FILE.unlink(missing_ok=True)
+    with _token_lock:
+        config.MAL_TOKEN_FILE.unlink(missing_ok=True)
 
 
-def _drop_login():
+def _drop_login(expected_access=None):
     """MAL refused the login: it ends, and the write that failed keeps its
-    account (Decision 24)."""
+    account (Decision 24). When `expected_access` is given, only drop if
+    that token is still the saved one."""
     from . import anilist  # anilist imports this module
-    anilist.note_cleared(account_id())
-    clear_token()
+    with _token_lock:
+        cur = load_token()
+        if not cur or (expected_access is not None and cur.get("access_token") != expected_access):
+            return
+        acc = "mal:%s" % cur["user_id"] if cur.get("user_id") is not None else None
+        config.MAL_TOKEN_FILE.unlink(missing_ok=True)
+    anilist.note_cleared(acc)
 
 
 def connected():
@@ -162,27 +174,40 @@ def _token_call(fields):
 _refresh_lock = threading.Lock()
 
 
-def _refresh(used):
+def _refresh(used, user_id=None):
     """Swap the refresh token for a new access token. `used` is the access
     token that ran out: when another thread already replaced it, that one
-    is used. A refused refresh ends the login."""
+    is used. A refused refresh ends the login. If the login was removed or
+    replaced while the refresh was in flight, never resurrect or overwrite it."""
     with _refresh_lock:
         cur = load_token()
         if not cur:
             raise _auth_error("not connected")
         if cur["access_token"] != used:
+            if user_id is not None and cur.get("user_id") != user_id:
+                raise _auth_error("not connected")
             return cur
         if not cur.get("refresh_token"):
-            _drop_login()
+            _drop_login(cur["access_token"])
             raise _auth_error("MyAnimeList login expired — reconnect")
         try:
             data = _token_call({"grant_type": "refresh_token", "refresh_token": cur["refresh_token"]})
             fresh = _token_fields(data)
         except _errors()[0]:
-            _drop_login()
+            _drop_login(cur["access_token"])
             raise _auth_error("MyAnimeList login expired — reconnect")
-        rec = {**cur, **{k: v for k, v in fresh.items() if v is not None or k == "expires_at"}}
-        return store_token(rec)
+        with _token_lock:
+            now = load_token()
+            if not now:
+                raise _auth_error("not connected")
+            if (now.get("access_token") != cur["access_token"]
+                    or now.get("refresh_token") != cur.get("refresh_token")
+                    or now.get("user_id") != cur.get("user_id")):
+                if cur.get("user_id") is not None and now.get("user_id") == cur.get("user_id"):
+                    return now
+                raise _auth_error("not connected")
+            rec = {**now, **{k: v for k, v in fresh.items() if v is not None or k == "expires_at"}}
+            return store_token(rec)
 
 
 def _pace():
@@ -214,7 +239,7 @@ def api(method, path, params=None, form=None, token=None):
         if not tok:
             raise _auth_error("not connected")
         if tok.get("expires_at") is not None and tok["expires_at"] - 300 < time.time():
-            tok = _refresh(tok["access_token"])
+            tok = _refresh(tok["access_token"], user_id=tok.get("user_id"))
     for attempt in range(2):
         access = token or tok["access_token"]
         url = API_URL + path + ("?" + urlencode(params) if params else "")
@@ -234,9 +259,9 @@ def api(method, path, params=None, form=None, token=None):
                 if token is not None:
                     raise _auth_error("MyAnimeList refused the login")
                 if attempt == 0:
-                    tok = _refresh(access)
+                    tok = _refresh(access, user_id=tok.get("user_id"))
                     continue
-                _drop_login()
+                _drop_login(access)
                 raise _auth_error("MyAnimeList rejected the saved login — reconnect")
             if e.code >= 500 or e.code in (403, 429):
                 raise _transient("MyAnimeList unavailable (HTTP %d)" % e.code, status=e.code)
@@ -321,8 +346,9 @@ def _connected(rec):
     stays, paused, with its queued changes. Decision 24 within MAL: a
     different MAL account's queued changes are dropped, with a count."""
     from . import anilist, sync
-    old = load_token()
-    store_token(rec)
+    with _token_lock:
+        old = load_token()
+        store_token(rec)
     cached = anilist._cache_raw("mal")
     if cached and (cached.get("user") or {}).get("name") != rec["user_name"]:
         anilist.cache_path("mal").unlink(missing_ok=True)
