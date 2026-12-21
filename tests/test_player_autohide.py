@@ -615,6 +615,72 @@ elseif scenario == "custom_hud_lifecycle" then
         msg_has_easyread = msg_data:find("Easy-read", 1, true) ~= nil and msg_data:find("On", 1, true) ~= nil,
         hidden_at_end = not hud_ov.visible,
     })
+elseif scenario == "playhead_beside_skip_pill" then
+    -- player-soft.lua: the skip pill cuts the seek bar where its taper starts.
+    -- The playhead's glow must not be cut with it (a hard vertical seam), and
+    -- once the playhead runs under the pill, no knob is left half-drawn.
+    emit_event("start-file")
+    emit_event("file-loaded")
+    set_prop("osd-dimensions", { w = 1280, h = 720 })
+    json_values["seg"] = { segments = { { kind = "ed", start = 1100, ["end"] = 1440, finish = true } } }
+    emit_msg("anime-hub-segments", "seg")
+    emit_msg("anime-hub-skip-state", "Finish episode", "1", "0")
+    local function glow_at(pos)
+        set_prop("time-pos", pos)
+        set_prop("mouse-pos", { x = 600, y = 625, hover = true })
+        advance(0.6)
+        set_prop("mouse-pos", { x = 601, y = 625, hover = true })
+        advance(0.6)
+        for _, ov in ipairs(overlays) do
+            for line in (ov.data or ""):gmatch("[^\n]+") do
+                if ov.visible and line:find("\\blur%d\\p1") then return line end
+            end
+        end
+        return nil
+    end
+    local before = glow_at(1300)
+    local under = glow_at(1420)
+    emit_result({
+        glow = before ~= nil,
+        glow_cut = before ~= nil and before:find("\\clip", 1, true) ~= nil,
+        glow_under_pill = under ~= nil,
+    })
+elseif scenario == "bar_meets_skip_pill" then
+    -- player-soft.lua: wherever an ending stops, no piece of the seek bar
+    -- may end in a round cap just short of the skip pill's taper (a dark notch).
+    emit_event("start-file")
+    emit_event("file-loaded")
+    set_prop("osd-dimensions", { w = 1280, h = 720 })
+    set_prop("time-pos", 1200)
+    emit_msg("anime-hub-skip-state", "Skip ending", "1", "0")
+    local notches, checked = {}, 0
+    for stop = 1330, 1390 do
+        local raw = "seg" .. stop
+        json_values[raw] = { marks = true, segments = { { kind = "ed", start = 1100, ["end"] = stop } } }
+        emit_msg("anime-hub-segments", raw)
+        set_prop("mouse-pos", { x = 600, y = 640 + stop % 2, hover = true })
+        advance(1.0)
+        local X, front = nil, nil
+        for _, ov in ipairs(overlays) do
+            if ov.visible and ov.z == 5 then X = tonumber((ov.data or ""):match("\\clip%(m ([%d.]+)")) end
+            if ov.visible and ov.z == 0 and not ov.hidden then front = ov.data end
+        end
+        if X and front then
+            checked = checked + 1
+            for line in front:gmatch("[^\n]+") do
+                local path = line:match("\\p1}(m [^{]*)")
+                if path and line:find("\\clip(0,0,", 1, true) and not line:find("\\blur", 1, true) then
+                    local right, n = -1, 0
+                    for v in path:gmatch("-?[%d.]+") do
+                        n = n + 1
+                        if n % 2 == 1 then right = math.max(right, tonumber(v)) end
+                    end
+                    if right > X - 6 and right < X - 0.5 then notches[#notches + 1] = stop end
+                end
+            end
+        end
+    end
+    emit_result({ checked = checked, notches = table.concat(notches, " ") })
 elseif scenario == "hud_easyread_from_settings" then
     -- Easy-read on from Settings (in anime-hub-info, never toggled live):
     -- sub-easyread hides/restores native subs after each track change, and
@@ -1254,6 +1320,21 @@ class PlayerAutoHideTests(unittest.TestCase):
         res = self.run_scenario("player-mouse.lua", "close_button_before_1440p_scale")
         self.assertFalse(res["visible_after"])
         self.assertFalse(res["close_bound"])
+
+    def test_playhead_glow_not_cut_by_skip_pill(self):
+        """The skip pill's taper cut the seek bar with a straight clip, and
+        the playhead's glow with it: a hard vertical seam beside Finish episode."""
+        res = self.run_scenario("player-soft.lua", "playhead_beside_skip_pill")
+        self.assertTrue(res["glow"])
+        self.assertFalse(res["glow_cut"])
+        self.assertFalse(res["glow_under_pill"])
+
+    def test_seek_bar_runs_into_skip_pill_without_notch(self):
+        """A bar piece ending just short of the skip pill's taper left a dark
+        notch beside it (round cap, gap, taper)."""
+        res = self.run_scenario("player-soft.lua", "bar_meets_skip_pill")
+        self.assertGreater(res["checked"], 50)
+        self.assertEqual(res["notches"], "")
 
     def test_skip_keys_jump_by_skip_length(self):
         res = self.run_scenario("player-mouse.lua", "skip_keys_follow_skip_length")
