@@ -6209,6 +6209,7 @@ async function loadSettings() {
     if (nowSig !== wasSig && (S.view === "home" || S.view === "fr" || S.view === "settings")) render(true);
     if (S.settings?.android && S.pcPaired === undefined) pcPoll();
   }
+  if (S.settings?.tools_install?.job?.state === "working" && !S.toolsPolling) ensureToolsPoll();
   return S.settings;
 }
 
@@ -8212,21 +8213,103 @@ const IMP_BTN = '<button class="btn sm" data-a="ext" data-v="https://github.com/
 /* Each group is a choice (Elias: ani-cli and yt-dlp must be optional); Downloads needs Online episodes. */
 const toolsPicked = (ti) => (ti.groups || []).filter((g) => S.toolSkip?.[g.id] !== true).map((g) => g.id);
 const TOOL_HINT = { play: "mpv · the video player, required", online: "ani-cli · streams episodes you don't own", download: "yt-dlp · saves streamed episodes as files" };
+const STEP_DESC = {
+  scoop: "User-folder package manager — no admin rights needed.",
+  git: "Bash runtime and Git for Windows.",
+  extras: "Scoop bucket containing mpv.",
+  mpv: "Video player.",
+  "ani-cli": "Online episode streaming.",
+  "yt-dlp": "Episode downloads.",
+};
+const toolsDur = (sec) => (sec == null ? "" : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`);
 const toolsBtn = (ti, cls) => { const failed = ti.job?.state === "failed";
   return `<button class="${cls}" data-a="toolsinstall"${toolsPicked(ti).length || failed ? "" : " disabled"}>${failed ? "Try again" : "Install"}</button>`; };
 const toolsShown = (ti) => ti.can && (ti.groups?.length || ["working", "failed"].includes(ti.job?.state));
+function toolsScrollLog() {
+  const el = $(".tlog");
+  if (!el) return;
+  const nearEnd = !el.dataset.stick || el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  el.dataset.stick = "1";
+  if (nearEnd) el.scrollTop = el.scrollHeight;
+}
+async function ensureToolsPoll(announce = false) {
+  if (S.toolsPolling) return;
+  S.toolsPolling = true;
+  const paint = () => {
+    if (S.modal?.t === "tour") paintModal();
+    else if (S.view === "settings") render(true);
+    else { paintNav(); paintWork(); }
+    if (S.toolsLogOpen) toolsScrollLog();
+  };
+  try {
+    do {
+      await loadSettings();
+      paint();
+      if (S.settings?.tools_install?.job?.state !== "working") break;
+      await sleep(700);
+    } while (S.settings?.tools_install?.job?.state === "working");
+    await loadSettings();
+    if (typeof refreshData === "function") await refreshData().catch(() => {});
+    paint();
+    const j = S.settings?.tools_install?.job;
+    if (j?.state === "failed") toast(j.error || "Something didn't install.", "err");
+    else if (j?.state === "done" || (announce && j)) toast("Tools installed");
+  } finally {
+    S.toolsPolling = false;
+  }
+}
 /* In the tour, Install takes Continue's place in the dialog's own buttons (inTour). */
 function toolsBox(s, inTour) {
   const ti = s.tools_install || {}, j = ti.job || {}, busy = j.state === "working", failed = j.state === "failed";
   if (!toolsShown(ti)) return "";
-  const word = { ok: ["Done", "ok"], working: ["installing…", "live"], failed: ["Failed", "warn"] };
   const picked = toolsPicked(ti);
+  const steps = j.steps || [], total = steps.length;
+  const doneN = steps.filter((x) => x.state === "ok").length;
+  const curIdx = steps.findIndex((x) => x.state === "working");
+  const failIdx = steps.findIndex((x) => x.state === "failed");
+  const cur = curIdx >= 0 ? steps[curIdx] : null;
+  let prog = "";
+  if ((busy || failed) && total) {
+    const stepNo = failed ? (failIdx >= 0 ? failIdx + 1 : Math.min(doneN + 1, total)) : Math.min(doneN + 1, total);
+    const pct = Math.min(100, Math.round(((doneN + (cur?.percent != null ? cur.percent / 100 : 0)) / total) * 100));
+    const head = failed ? `Stopped at step ${stepNo} of ${total}` : `Step ${stepNo} of ${total}`;
+    const elap = toolsDur(j.elapsed);
+    prog = `<div class="tprog"><div class="thead"><span>${esc(head)}</span>${elap ? `<span class="telap">${esc(elap)}</span>` : ""}</div>`
+      + `<span class="tibar${busy && cur?.percent == null ? " ind" : ""}${failed ? " tbad" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${doneN}"><b style="width:${pct}%"></b></span></div>`;
+  }
+  const stepRow = (x) => {
+    const st = x.state;
+    const cls = st === "working" ? "on tstep-live" : st === "ok" ? "tstep-ok" : st === "failed" ? "tstep-bad" : "tstep-wait";
+    const desc = st === "working" ? esc(x.detail || STEP_DESC[x.id] || "")
+      : st === "failed" && x.detail ? esc(x.detail) : "";
+    let ctl;
+    if (st === "ok") {
+      const ver = x.version ? `<span class="tver">${esc(x.version)}</span>` : "";
+      ctl = ver + dotTxt(x.phase === "Already installed" ? "Already installed" : "Done", "ok");
+    } else if (st === "working") {
+      const ph = x.phase || "Installing";
+      ctl = dotTxt(x.percent != null ? `${esc(ph)} · ${x.percent}%` : `${esc(ph)}…`, "live");
+    } else if (st === "failed") {
+      ctl = dotTxt("Failed", "warn");
+    } else {
+      ctl = `<span class="chip twait">${failed ? "Not run" : "Waiting"}</span>`;
+    }
+    return srow(esc(x.name), desc, pkdo(ctl), cls);
+  };
   const rows = busy || failed
-    ? (j.steps || []).map((x) => srow(esc(x.name), "", pkdo(word[x.state] ? dotTxt(...word[x.state]) : ""))).join("")
+    ? steps.map(stepRow).join("")
     : ti.groups.map((g) => srow(esc(g.name), esc(TOOL_HINT[g.id] || ""), pick(`Install ${g.name}`, "toolpick", g.id, [["on", "Install"], ["off", "Skip"]], picked.includes(g.id) ? "on" : "off"))).join("");
-  const foot = busy ? "Installing… you can keep going." : failed ? j.error || "Something didn't install." : "No admin rights needed. The rest can come later.";
+  const logLines = (busy || failed) && Array.isArray(j.log) ? j.log : [];
+  const logToggle = logLines.length
+    ? `<button class="btn tlog-btn" data-a="toolslog" aria-expanded="${S.toolsLogOpen ? "true" : "false"}">${S.toolsLogOpen ? "Hide output" : "Show output"}</button>` : "";
+  const logView = logLines.length && S.toolsLogOpen
+    ? `<pre class="tlog" aria-live="off">${esc(logLines.join("\n"))}</pre>` : "";
+  const failStep = failIdx >= 0 ? steps[failIdx] : null;
+  const foot = busy ? "You can keep going — setup continues in the background."
+    : failed ? (failStep?.detail ? `${failStep.name} didn't install.` : j.error || "Something didn't install.")
+    : "No admin rights needed. The rest can come later.";
   const btn = busy || inTour ? "" : toolsBtn(ti, "btn pri sm");
-  return `<div class="tinst">${rows}<div class="tfoot"><p class="${failed ? "swarn" : ""}">${esc(foot)}</p>${btn}</div></div>`;
+  return `<div class="tinst">${prog}${rows}${logView}<div class="tfoot"><p class="${failed ? "swarn" : ""}">${esc(foot)}</p>${logToggle}${btn}</div></div>`;
 }
 function tourTools(s) {
   const st = s.stream || {}, ani = s.tools?.["ani-cli"], up = s.tools?.upscayl, need = st.needs?.length ? `${ani && !st.outdated ? "." : ""} It also needs ${st.needs.join(", ")}.` : "";
@@ -9352,6 +9435,15 @@ function loadLine(t, label, row) {
    The Library shows the full line itself, so there it says nothing. A tap
    opens the Library. */
 function workNow() {
+  const ti = S.settings?.tools_install?.job;
+  if (ti?.state === "working") {
+    const steps = ti.steps || [], cur = steps.find((x) => x.state === "working"), done = steps.filter((x) => x.state === "ok").length;
+    const what = cur ? `Installing ${cur.name}` : "Installing tools";
+    const count = steps.length ? `${Math.min(done + 1, steps.length)} / ${steps.length}` : "";
+    const pct = steps.length ? Math.round(((done + (cur?.percent != null ? cur.percent / 100 : 0)) / steps.length) * 100) : null;
+    const tip = cur ? `${cur.name}: ${cur.phase || "Installing"}${cur.detail ? ` — ${cur.detail}` : ""}` : "Installing tools";
+    return { k: "tools", what, count, pct, tip };
+  }
   const l = S.lists?.loading;
   if (l || (S.listsAsked && Date.now() - S.listsAsked < 20e3)) {
     const t = listLoadState();
@@ -9364,10 +9456,17 @@ function workNow() {
   }
   return null;
 }
-const workShown = () => (S.view === "library" ? null : workNow());
+const workShown = () => {
+  const w = workNow();
+  if (!w) return null;
+  if (w.k === "tools") return S.modal?.t === "tour" || S.view === "settings" ? null : w;
+  return S.view === "library" ? null : w;
+};
 function workChip() {
   const w = workShown();
-  return w ? `<button class="st work" data-a="go" data-v="library" title="${esc(w.tip)}"><i class="spin"></i><span>${esc(w.what.toLowerCase())}</span>${w.count ? `<b>${esc(w.count)}</b>` : ""}</button>` : "";
+  if (!w) return "";
+  const act = w.k === "tools" ? 'data-a="setgo" data-t="data" data-v="Tools"' : 'data-a="go" data-v="library"';
+  return `<button class="st work" ${act} title="${esc(w.tip)}"><i class="spin"></i><span>${esc(w.what.toLowerCase())}</span>${w.count ? `<b>${esc(w.count)}</b>` : ""}</button>`;
 }
 function paintWork() {
   const el = $("#work");
@@ -11419,17 +11518,15 @@ const A = {
     if (v === "download" && !off) skip.online = false;
     if (S.modal?.t === "tour") paintModal(); else if (S.view === "settings") render(true);
   },
+  toolslog: () => {
+    S.toolsLogOpen = !S.toolsLogOpen;
+    if (S.modal?.t === "tour") paintModal(); else if (S.view === "settings") render(true);
+    if (S.toolsLogOpen) toolsScrollLog();
+  },
   toolsinstall: async () => {
     const r = await api("/api/tools-install", { groups: toolsPicked(S.settings?.tools_install || {}) }).catch(() => ({ error: "Could not reach the hub." }));
     if (r.error) return toast(r.error, "err");
-    const paint = () => { if (S.modal?.t === "tour") paintModal(); else if (S.view === "settings") render(true); };
-    do {
-      await loadSettings(); paint();
-      await sleep(1500);
-    } while (S.settings?.tools_install?.job?.state === "working");
-    await loadSettings(); paint();
-    const j = S.settings?.tools_install?.job;
-    toast(j?.state === "failed" ? j.error || "Something didn't install." : "Tools installed", j?.state === "failed" ? "err" : undefined);
+    await ensureToolsPoll(true);
   },
   aniget: async () => {
     S.aniGet = true; if (S.modal?.t === "tour" || S.modal?.t === "aniup") paintModal(); if (S.view === "settings" || S.view === "home" || S.view === "fr") render(true);

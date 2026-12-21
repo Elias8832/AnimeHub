@@ -7,10 +7,14 @@ holds no installer of its own: Scoop's official script does the work.
 
 Also here: the Start menu shortcut a zip copy gives itself once."""
 
+import codecs
+import re
 import subprocess
 import threading
+import time
 from http.client import HTTPException
 from pathlib import Path
+from urllib.parse import unquote
 from urllib.request import Request, urlopen
 
 from . import anicli, settings, system, util
@@ -20,6 +24,26 @@ SCOOP_URL = "https://get.scoop.sh"
 SCOOP_MAX = 1_000_000
 STEP_LIMIT = 30 * 60  # one step: Git is the big download
 TAIL = 12
+LOG_LINES = 80
+LINE_MAX = 240
+
+_ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
+_PCT_RE = re.compile(r"(?<!\d)(100|[1-9]?\d)(?:\.\d+)?%")
+_RULE_RE = re.compile(r"^[-=_.*•\s]+$")
+_DL_RE = re.compile(r"^Downloading\s+(\S+?)(?:\s*\(([^)]+)\))?(?:\.{2,}|…)?$", re.I)
+_CACHE_RE = re.compile(r"^Loading\s+(.+?)\s+from\s+cache", re.I)
+_HASH_RE = re.compile(r"^Checking\s+hash\s+of\s+(.+?)(?:\s*\.{2,}.*)?$", re.I)
+_EXTRACT_RE = re.compile(r"^Extracting\s+(.+?)(?:\s*\.{2,}.*)?$", re.I)
+_INST_RE = re.compile(r"^Installing\s+'([^']+)'\s*\(([^)]+)\)", re.I)
+_DONE_RE = re.compile(r"^'([^']+)'\s*\(([^)]+)\)\s+was\s+installed\s+successfully", re.I)
+_LINK_RE = re.compile(r"^Linking\s+.+?[/\\]apps[/\\]([^/\\]+)[/\\]current\s*=>\s*.+?[/\\]([^/\\]+)$", re.I)
+_SHIM_RE = re.compile(r"^Creating\s+shim\s+for\s+'([^']+)'", re.I)
+_SHORTCUT_RE = re.compile(r"^Creating\s+shortcut\s+for\s+(.+?)\.?\s*$", re.I)
+_UPD_BUCKET_RE = re.compile(r"^Updating\s+'([^']+)'\s+bucket", re.I)
+_ADD_BUCKET_RE = re.compile(r"^Adding\s+'([^']+)'\s+bucket", re.I)
+_GIT_DL_RE = re.compile(r"^(?:Receiving|Counting|Compressing)\s+objects:", re.I)
+_GIT_UNPACK_RE = re.compile(r"^(?:Resolving\s+deltas|Updating\s+files|Checking\s+out\s+files):", re.I)
+_NOISE_RE = re.compile(r"^(?:ok|done)\.?$", re.I)
 
 # id, the name the page shows, what Scoop is asked for.
 STEPS = (
@@ -42,11 +66,109 @@ GROUPS = (
 )
 
 _lock = threading.Lock()
-_job = {"state": "idle", "steps": [], "error": None}
+_job = {"state": "idle", "steps": [], "error": None, "log": [], "_partial": "", "_t0": None, "_t1": None}
 
 
 def log_path():
     return config.DATA / "tools-install.log"
+
+
+def _clean(text):
+    text = _ANSI_RE.sub("", text or "")
+    text = "".join(" " if ch in "\r\n\t" else ch for ch in text if ch in "\r\n\t" or ord(ch) >= 32)
+    return " ".join(text.split())[:LINE_MAX]
+
+
+def _url_file(raw_url):
+    base = raw_url.split("#", 1)[0].split("?", 1)[0].rstrip("/")
+    name = unquote(base.rsplit("/", 1)[-1]) if "/" in base else ""
+    return name if name and not name.startswith("http") else ""
+
+
+def _parse_progress(line, step_id=""):
+    """Turn a cleaned Scoop / installer / git output line into a step status
+    update: {phase?, detail?, percent?, version?}. Only real numbers from the
+    output ever set percent."""
+    if not line or _RULE_RE.match(line) or _NOISE_RE.match(line):
+        return {}
+    m_pct = _PCT_RE.search(line)
+    pct = int(m_pct.group(1)) if m_pct else None
+    low = line.lower()
+
+    if low.startswith("initializing"):
+        return {"phase": "Initializing", "detail": "", "percent": None}
+    m = _DL_RE.match(line)
+    if m:
+        fname = _url_file(m.group(1))
+        size = (m.group(2) or "").strip()
+        detail = f"{fname} ({size})" if fname and size else fname or size
+        return {"phase": "Downloading", "detail": detail, "percent": pct}
+    if low.startswith("downloading"):
+        return {"phase": "Downloading", "detail": "", "percent": pct}
+    m = _CACHE_RE.match(line)
+    if m:
+        return {"phase": "Loading cache", "detail": m.group(1).strip(), "percent": None}
+    m = _HASH_RE.match(line)
+    if m:
+        return {"phase": "Checking hash", "detail": m.group(1).strip(), "percent": None}
+    m = _EXTRACT_RE.match(line)
+    if m:
+        return {"phase": "Extracting", "detail": m.group(1).strip(), "percent": None}
+    m = _INST_RE.match(line)
+    if m:
+        pkg, ver = m.group(1).strip(), m.group(2).strip()
+        upd = {"phase": "Installing", "detail": f"{pkg} ({ver})", "percent": None}
+        if pkg.lower() == step_id.lower():
+            upd["version"] = ver
+        return upd
+    m = _DONE_RE.match(line)
+    if m:
+        pkg, ver = m.group(1).strip(), m.group(2).strip()
+        upd = {"phase": "Installed", "detail": f"{pkg} ({ver})", "percent": None}
+        if pkg.lower() == step_id.lower():
+            upd["version"] = ver
+        return upd
+    if low.startswith("updating scoop"):
+        return {"phase": "Updating Scoop", "detail": "", "percent": None}
+    m = _UPD_BUCKET_RE.match(line)
+    if m:
+        return {"phase": "Updating", "detail": f"{m.group(1).strip()} bucket", "percent": None}
+    if low.startswith("updating buckets"):
+        return {"phase": "Updating", "detail": "Buckets", "percent": None}
+    m = _ADD_BUCKET_RE.match(line)
+    if m:
+        return {"phase": "Adding bucket", "detail": m.group(1).strip(), "percent": None}
+    if low.startswith("checking repo"):
+        return {"phase": "Checking repo", "detail": "", "percent": None}
+    if low.startswith("cloning into"):
+        return {"phase": "Cloning", "detail": "", "percent": pct}
+    if _GIT_DL_RE.match(line):
+        return {"phase": "Downloading", "detail": line, "percent": pct}
+    if _GIT_UNPACK_RE.match(line):
+        return {"phase": "Unpacking", "detail": line, "percent": pct}
+    m = _LINK_RE.match(line)
+    if m:
+        return {"phase": "Linking", "detail": f"{m.group(1).strip()} ({m.group(2).strip()})", "percent": None}
+    if low.startswith("linking "):
+        return {"phase": "Linking", "detail": "", "percent": None}
+    m = _SHIM_RE.match(line)
+    if m:
+        return {"phase": "Creating shims", "detail": m.group(1).strip(), "percent": None}
+    if low.startswith("creating shim"):
+        return {"phase": "Creating shims", "detail": "", "percent": None}
+    m = _SHORTCUT_RE.match(line)
+    if m:
+        return {"phase": "Creating shortcuts", "detail": m.group(1).strip(), "percent": None}
+    if low.startswith("adding ") and "path" in low:
+        return {"phase": "Updating PATH", "detail": "", "percent": None}
+    if low.startswith(("running ", "persisting ")):
+        return {"phase": "Finishing", "detail": line, "percent": None}
+    if "was installed successfully" in low or "bucket was added successfully" in low:
+        return {"phase": "Finishing", "detail": "", "percent": None}
+    upd = {"detail": line}
+    if pct is not None:
+        upd["percent"] = pct
+    return upd
 
 
 def have(step):
@@ -91,14 +213,45 @@ def can():
 
 
 def payload():
-    """Additive in /api/settings: tools_install {can, missing, job}."""
+    """Additive in /api/settings: tools_install {can, missing, groups, job}."""
     ok = can()
+    now = time.monotonic()
     with _lock:
-        job = {**_job, "steps": [dict(s) for s in _job["steps"]]}
+        steps = []
+        for s in _job["steps"]:
+            st = {k: v for k, v in s.items() if not k.startswith("_")}
+            t0 = s.get("_t0")
+            if t0 is not None:
+                st["elapsed"] = max(0, int((s.get("_t1") or now) - t0))
+            steps.append(st)
+        job = {k: v for k, v in _job.items() if not k.startswith("_")}
+        job["steps"] = steps
+        log = list(_job.get("log") or [])
+        partial = _job.get("_partial") or ""
+        if partial:
+            log.append(partial)
+        job["log"] = log[-LOG_LINES:]
+        t0 = _job.get("_t0")
+        if t0 is not None:
+            job["elapsed"] = max(0, int((_job.get("_t1") or now) - t0))
     lacking = {t for t in TOOLS if not have(t)} if ok else set()
     groups = [{"id": g, "name": name, "what": what, "missing": True}
               for g, name, what, need in GROUPS if lacking & set(need)]
     return {"can": ok, "missing": [NAMES[t] for t in TOOLS if t in lacking], "groups": groups, "job": job}
+
+
+def _new_step(step_id):
+    return {
+        "id": step_id,
+        "name": NAMES[step_id],
+        "state": "wait",
+        "phase": None,
+        "detail": None,
+        "percent": None,
+        "version": None,
+        "_t0": None,
+        "_t1": None,
+    }
 
 
 def install(groups=None):
@@ -111,22 +264,85 @@ def install(groups=None):
         if not groups:
             return {"error": "Pick at least one thing to install."}
     steps = plan(groups)
+    now = time.monotonic()
     with _lock:
         if _job["state"] == "working":
             return {"ok": True}
         if not steps:
-            _job.update(state="done", steps=[], error=None)
+            _job.update(state="done", steps=[], error=None, log=[], _partial="", _t0=now, _t1=now)
             return {"ok": True}
-        _job.update(state="working", error=None, steps=[{"id": s, "name": NAMES[s], "state": "wait"} for s in steps])
+        _job.update(
+            state="working",
+            error=None,
+            steps=[_new_step(s) for s in steps],
+            log=[],
+            _partial="",
+            _t0=now,
+            _t1=None,
+        )
     threading.Thread(target=_work, args=(steps,), daemon=True).start()
     return {"ok": True}
 
 
-def _mark(step, state):
+def _mark(step, state, phase=None, detail=None):
+    now = time.monotonic()
     with _lock:
         for s in _job["steps"]:
             if s["id"] == step:
                 s["state"] = state
+                if state == "working":
+                    if s.get("_t0") is None:
+                        s["_t0"] = now
+                    s["_t1"] = None
+                    if phase is not None:
+                        s["phase"] = phase
+                    if detail is not None:
+                        s["detail"] = detail
+                elif state in ("ok", "failed"):
+                    s["_t1"] = now
+                    s["percent"] = None
+                    if phase is not None:
+                        s["phase"] = phase
+                    elif state == "ok":
+                        s["phase"] = None
+                    if detail is not None:
+                        s["detail"] = detail
+                    elif state == "ok":
+                        s["detail"] = None
+
+
+def _step_status(step, **fields):
+    with _lock:
+        for s in _job["steps"]:
+            if s["id"] == step:
+                for k, v in fields.items():
+                    s[k] = v
+
+
+def _log_append(line):
+    if not line:
+        return
+    with _lock:
+        log = _job.setdefault("log", [])
+        log.append(line)
+        if len(log) > LOG_LINES:
+            del log[:-LOG_LINES]
+        _job["_partial"] = ""
+
+
+def _log_partial(line):
+    with _lock:
+        _job["_partial"] = line or ""
+
+
+def _update_active(line):
+    with _lock:
+        active = next((s for s in _job["steps"] if s["state"] == "working"), None)
+        if not active:
+            return
+        upd = _parse_progress(line, active["id"])
+        for k, v in upd.items():
+            active[k] = v
 
 
 def _work(steps):
@@ -137,15 +353,18 @@ def _work(steps):
         error = _steps(steps)
     except Exception as e:
         util.log("tools install: %s" % (str(e) or type(e).__name__))
+        now = time.monotonic()
         with _lock:
             for s in _job["steps"]:
                 if s["state"] in ("working", "wait"):
                     s["state"] = "failed"
+                    s["_t1"] = now
+                    s["percent"] = None
                     error = "%s didn't install. %s" % (s["name"], str(e) or type(e).__name__)
                     break
     finally:
         with _lock:
-            _job.update(state="failed" if error else "done", error=error)
+            _job.update(state="failed" if error else "done", error=error, _partial="", _t1=time.monotonic())
 
 
 def _steps(steps):
@@ -156,17 +375,32 @@ def _steps(steps):
     except OSError:
         pass
     for step in steps:
-        _mark(step, "working")
+        _mark(step, "working", phase="Starting", detail="")
+        already = have(step)
         try:
-            # An earlier step can bring this one along (ani-cli brings mpv).
-            tail = "" if have(step) else _run(_command(step))
+            if already:
+                tail = ""
+            else:
+                if step == "scoop":
+                    _step_status(step, phase="Fetching installer", detail="get.scoop.sh")
+                argv = _command(step)
+                if step == "scoop":
+                    _step_status(step, phase="Installing", detail="scoop-install.ps1")
+                elif step == "extras":
+                    _step_status(step, phase="Adding bucket", detail="extras")
+                else:
+                    _step_status(step, phase="Installing", detail="")
+                tail = _run(argv)
         except (OSError, subprocess.SubprocessError, ValueError) as e:
             tail = str(e) or type(e).__name__
+            _log_append("ERROR: " + _clean(tail))
+        if not already:
+            _step_status(step, phase="Verifying", detail="", percent=None)
         system.refresh_path()
         if have(step):
-            _mark(step, "ok")
+            _mark(step, "ok", phase="Already installed" if already else None, detail="")
             continue
-        _mark(step, "failed")
+        _mark(step, "failed", phase="Failed", detail=_clean(tail) if tail else None)
         error = "%s didn't install.%s" % (NAMES[step], " " + tail if tail else "")
         util.log("tools install: %s" % error)
         return error
@@ -197,26 +431,80 @@ def _command(step):
 
 
 def _run(argv):
-    """Run one step to its end, its output into the log. Returns the last
-    lines it printed, as one line (what the page shows when it failed)."""
+    """Run one step to its end, streaming its output into the log file and live
+    job state (including partial Write-Host -NoNewline lines and \\r progress).
+    Returns the last lines it printed, as one line (shown on failure)."""
     lines = []
+    cmd_label = " ".join(argv[6:] or argv)
+    _log_append("> " + _clean(cmd_label))
     with open(log_path(), "a", encoding="utf-8", errors="replace") as log:
-        log.write("\n> %s\n" % " ".join(argv[6:] or argv))
+        log.write("\n> %s\n" % cmd_label)
         log.flush()
-        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                encoding="utf-8", errors="replace", **system.quiet())
-        stop = threading.Timer(STEP_LIMIT, proc.kill)
-        stop.start()
-        try:
-            for line in proc.stdout:
-                log.write(line)
-                log.flush()
-                line = line.strip()
-                if line:
-                    lines = (lines + [line])[-TAIL:]
-            proc.wait()
-        finally:
-            stop.cancel()
+        with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              bufsize=0, **system.quiet()) as proc:
+            stop = threading.Timer(STEP_LIMIT, proc.kill)
+            stop.start()
+            dec = codecs.getincrementaldecoder("utf-8")("replace")
+            buf = ""
+            try:
+                while True:
+                    chunk = proc.stdout.read(4096)
+                    if not chunk:
+                        break
+                    text = dec.decode(chunk, False)
+                    if not text:
+                        continue
+                    log.write(text.replace("\r\n", "\n"))
+                    log.flush()
+                    buf += text
+                    while True:
+                        idx_n = buf.find("\n")
+                        idx_r = buf.find("\r")
+                        if idx_r != -1 and (idx_n == -1 or idx_r < idx_n):
+                            end_r = idx_r
+                            while end_r < len(buf) and buf[end_r] == "\r":
+                                end_r += 1
+                            if end_r == len(buf):
+                                break  # wait for the next byte to distinguish \r+\n vs \r
+                            if buf[end_r] == "\n":
+                                raw_line, buf = buf[:idx_r], buf[end_r + 1:]
+                                is_cr = False
+                            else:
+                                raw_line, buf = buf[:idx_r], buf[end_r:]
+                                is_cr = True
+                        elif idx_n != -1:
+                            raw_line, buf = buf[:idx_n], buf[idx_n + 1:]
+                            is_cr = False
+                        else:
+                            break
+                        cleaned = _clean(raw_line)
+                        if cleaned:
+                            if is_cr:
+                                _log_partial(cleaned)
+                            else:
+                                lines = (lines + [cleaned])[-TAIL:]
+                                _log_append(cleaned)
+                            _update_active(cleaned)
+                    partial = _clean(buf.rstrip("\r"))
+                    if partial:
+                        _log_partial(partial)
+                        _update_active(partial)
+                    elif not buf:
+                        _log_partial("")
+                tail_text = dec.decode(b"", True)
+                if tail_text:
+                    log.write(tail_text.replace("\r\n", "\n"))
+                    log.flush()
+                    buf += tail_text
+                rem = _clean(buf)
+                if rem:
+                    lines = (lines + [rem])[-TAIL:]
+                    _log_append(rem)
+                    _update_active(rem)
+                _log_partial("")
+                proc.wait()
+            finally:
+                stop.cancel()
     return ("Last output: " + " ".join(lines[-3:])[:400]) if lines else ""
 
 

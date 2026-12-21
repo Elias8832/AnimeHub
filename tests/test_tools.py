@@ -3,7 +3,9 @@ tools through Scoop, and a zip copy puts itself in the Start menu once.
 Scoop and PowerShell are stand-ins here; nothing is installed."""
 
 import os
+import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -143,6 +145,114 @@ class Install(unittest.TestCase):
 
     def test_settings_carry_it(self):
         self.assertEqual(set(settings.settings_payload()["tools_install"]), {"can", "missing", "groups", "job"})
+
+    def test_parse_progress_reads_scoop_installer_and_git_lines(self):
+        self.assertEqual(tools._parse_progress("Initializing...", "scoop")["phase"], "Initializing")
+        dl = tools._parse_progress(
+            "Downloading https://github.com/git-for-windows/git/releases/download/v2.47.1.windows.1/PortableGit-2.47.1-64-bit.7z.exe (66.5 MB)...",
+            "git",
+        )
+        self.assertEqual(dl["phase"], "Downloading")
+        self.assertEqual(dl["detail"], "PortableGit-2.47.1-64-bit.7z.exe (66.5 MB)")
+        frag = tools._parse_progress("Downloading https://example.com/mpv-x86_64.7z#/dl.7z (48.2 MB)...", "mpv")
+        self.assertEqual(frag["detail"], "mpv-x86_64.7z (48.2 MB)")
+        self.assertEqual(
+            tools._parse_progress(tools._clean("\x1b[32mExtracting PortableGit.7z.exe ... \x1b[0m"), "git"),
+            {"phase": "Extracting", "detail": "PortableGit.7z.exe", "percent": None},
+        )
+        self.assertEqual(
+            tools._parse_progress("Checking hash of PortableGit.7z.exe ...", "git"),
+            {"phase": "Checking hash", "detail": "PortableGit.7z.exe", "percent": None},
+        )
+        dep = tools._parse_progress("Installing '7zip' (24.08) [64bit] from 'main' bucket", "git")
+        self.assertEqual(dep["detail"], "7zip (24.08)")
+        self.assertNotIn("version", dep)
+        main = tools._parse_progress("Installing 'git' (2.47.1.windows.1) [64bit] from 'main' bucket", "git")
+        self.assertEqual(main["version"], "2.47.1.windows.1")
+        git_pct = tools._parse_progress("Receiving objects:  45% (123/274), 4.20 MiB | 2.10 MiB/s", "extras")
+        self.assertEqual((git_pct["phase"], git_pct["percent"]), ("Downloading", 45))
+        self.assertEqual(
+            tools._parse_progress(r"Linking C:\Users\u\scoop\apps\git\current => C:\Users\u\scoop\apps\git\2.47.1.windows.1", "git")["detail"],
+            "git (2.47.1.windows.1)",
+        )
+        self.assertEqual(tools._parse_progress("Creating shim for 'git'.", "git")["phase"], "Creating shims")
+        self.assertEqual(tools._parse_progress(r"Adding ~\scoop\shims to your path.", "scoop")["phase"], "Updating PATH")
+        self.assertEqual(tools._parse_progress("done.", "git"), {})
+        self.assertEqual(tools._parse_progress("ok.", "git"), {})
+
+    def test_run_streams_partial_lines_and_carriage_returns_live(self):
+        gate = Path(tempfile.mkdtemp(dir=support.TMP)) / "go"
+        script = (
+            "import sys, time, pathlib\n"
+            f"gate = pathlib.Path({str(gate)!r})\n"
+            "sys.stdout.write('\\x1b[36mExtracting PortableGit.7z.exe ... \\x1b[0m'); sys.stdout.flush()\n"
+            "for _ in range(200):\n"
+            "    if gate.exists(): break\n"
+            "    time.sleep(0.02)\n"
+            "sys.stdout.write('done.\\r\\r\\n'); sys.stdout.flush()\n"
+            "sys.stdout.write('Receiving objects:  62% (62/100)\\r'); sys.stdout.flush()\n"
+            "sys.stdout.write('Receiving objects: 100% (100/100), done.\\r\\n'); sys.stdout.flush()\n"
+        )
+        tools._job.update(
+            state="working",
+            error=None,
+            steps=[tools._new_step("git")],
+            log=[],
+            _partial="",
+            _t0=time.monotonic(),
+            _t1=None,
+        )
+        tools._mark("git", "working", phase="Installing", detail="")
+        done = threading.Event()
+
+        def worker():
+            tools._run([sys.executable, "-u", "-c", script])
+            done.set()
+
+        t = threading.Thread(target=worker, daemon=True)
+        t.start()
+        seen_extract = False
+        end = time.time() + 5
+        while time.time() < end:
+            st = tools.payload()["job"]["steps"][0]
+            if st.get("phase") == "Extracting" and st.get("detail") == "PortableGit.7z.exe":
+                seen_extract = True
+                self.assertTrue(any("Extracting PortableGit.7z.exe" in l for l in tools.payload()["job"]["log"]))
+                break
+            time.sleep(0.02)
+        gate.write_text("1", encoding="utf-8")
+        self.assertTrue(done.wait(5))
+        t.join(1)
+        self.assertTrue(seen_extract)
+        job = tools.payload()["job"]
+        self.assertIn("Extracting PortableGit.7z.exe ... done.", job["log"])
+        self.assertFalse(any("62%" in l for l in job["log"]))  # \r update replaced, not spammed
+        self.assertIn("Receiving objects: 100% (100/100), done.", job["log"])
+        self.assertEqual(job["steps"][0]["percent"], 100)
+        self.assertGreaterEqual(job["elapsed"], 0)
+
+    def test_already_installed_step_marks_already_installed(self):
+        there = {"scoop", "extras"}
+
+        def run(argv):
+            # Installing git also satisfies mpv in this test.
+            there.update({"git", "mpv"})
+            return ""
+
+        with mock.patch.object(tools, "can", return_value=True), \
+             mock.patch.object(tools, "have", side_effect=lambda s: s in there), \
+             mock.patch.object(system, "scoop_script", return_value="scoop.ps1"), \
+             mock.patch.object(system, "powershell", return_value="powershell.exe"), \
+             mock.patch.object(system, "refresh_path"), \
+             mock.patch.object(tools, "_run", side_effect=run) as mocked:
+            tools.install(["play", "online"])
+            wait_done()
+        # Only git and ani-cli needed _run; mpv was already present when reached.
+        self.assertEqual([s["id"] for s in tools._job["steps"]], ["git", "mpv", "ani-cli"])
+        mpv_step = next(s for s in tools.payload()["job"]["steps"] if s["id"] == "mpv")
+        self.assertEqual(mpv_step["state"], "ok")
+        self.assertEqual(mpv_step["phase"], "Already installed")
+        self.assertEqual(mocked.call_count, 2)
 
 
 class Path_(unittest.TestCase):

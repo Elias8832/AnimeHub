@@ -440,6 +440,54 @@ console.log(JSON.stringify((() => {{ {body} }})()));
         # The Library shows the full line itself: no second word there.
         self.assertEqual(self.work('S.lists = { loading: { step: "list" } }; S.view = "library"; return [workShown(), workChip()];'), [None, ""])
         self.assertIn('data-a="go" data-v="library"', self.work('S.lists = { loading: { step: "list" } }; return workChip();'))
+        # Tools installation shows in the status line once you move past the tour (and hides on Settings/tour).
+        ti_js = 'S.settings = { tools_install: { job: { state: "working", steps: [{ id: "scoop", name: "Scoop", state: "ok" }, { id: "git", name: "Git for Windows", state: "working", phase: "Downloading", detail: "PortableGit.7z.exe (66.5 MB)", percent: 50 }] } } };'
+        w = self.work(ti_js + " return workNow();")
+        self.assertEqual((w["k"], w["what"], w["count"], w["pct"]), ("tools", "Installing Git for Windows", "2 / 2", 75))
+        self.assertIn("PortableGit.7z.exe (66.5 MB)", w["tip"])
+        self.assertIn('data-a="setgo" data-t="data" data-v="Tools"', self.work(ti_js + " return workChip();"))
+        self.assertIsNone(self.work(ti_js + ' S.view = "settings"; return workShown();'))
+        self.assertIsNone(self.work(ti_js + ' S.modal = { t: "tour" }; return workShown();'))
+
+    def test_tools_box_shows_step_progress_phase_detail_and_log(self):
+        start, end = APP.index("const toolsPicked = "), APP.index("function tourTools(")
+        src = f"""
+const S = {{ toolSkip: {{}}, toolsLogOpen: false }};
+const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const dotTxt = (t, c = "ok") => `<span class="chip"><i class="dot ${{c}}"></i>${{t}}</span>`;
+const pkdo = (x) => `<div class="pk pkdo">${{x}}</div>`;
+const srow = (a, b, c, cls = "") => `<div class="srow ${{cls}}"><div><b>${{a}}</b><p>${{b}}</p></div><span class="sline"></span><div class="ctl">${{c}}</div></div>`;
+const pick = () => "";
+const $ = () => null;
+{APP[start:end]}
+const s = {{ tools_install: {{ can: true, groups: [], job: {{
+  state: "working", elapsed: 24,
+  log: ["> scoop install git", "Downloading PortableGit.7z.exe (66.5 MB)..."],
+  steps: [
+    {{ id: "scoop", name: "Scoop", state: "ok", version: "0.5.2" }},
+    {{ id: "git", name: "Git for Windows", state: "working", phase: "Downloading", detail: "PortableGit.7z.exe (66.5 MB)", percent: null }},
+    {{ id: "mpv", name: "mpv", state: "wait" }}
+  ]
+}} }} }};
+const closed = toolsBox(s, true);
+S.toolsLogOpen = true;
+const opened = toolsBox(s, true);
+console.log(JSON.stringify({{ closed, opened }}));
+"""
+        out = subprocess.run(["node", "-"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        res = json.loads(out.stdout)
+        self.assertIn("Step 2 of 3", res["closed"])
+        self.assertIn("0:24", res["closed"])
+        self.assertIn("Downloading…", res["closed"])
+        self.assertIn("PortableGit.7z.exe (66.5 MB)", res["closed"])
+        self.assertIn("0.5.2", res["closed"])
+        self.assertIn("Waiting", res["closed"])
+        self.assertIn("Show output", res["closed"])
+        self.assertNotIn('<pre class="tlog"', res["closed"])
+        self.assertIn("Hide output", res["opened"])
+        self.assertIn('<pre class="tlog"', res["opened"])
+        self.assertIn("Downloading PortableGit.7z.exe (66.5 MB)...", res["opened"])
 
     def test_it_shows_on_every_page(self):
         self.assertIn('<button id="work" data-a="go" data-v="library"', HTML)
