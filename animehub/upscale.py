@@ -4,6 +4,7 @@ install, or Windows): one banner at a time on a background worker."""
 import json
 import ntpath
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -12,7 +13,7 @@ import zlib
 from collections import deque
 from pathlib import Path
 
-from . import system
+from . import system, util
 from .config import config
 
 
@@ -102,6 +103,63 @@ def upscale_looks_sane(src_bytes, out_bytes):
     return (src[0] // 2 <= out[0] <= src[0] * 4.5 + 8 and
             src[1] // 2 <= out[1] <= src[1] * 4.5 + 8 and
             not jpeg_looks_blank(out_bytes))
+
+
+# Fatal environment failures from upscayl-bin: every banner in the queue will
+# hit the same wall, so stop the worker and surface the real cause in Settings.
+_VULKAN_INIT_RE = re.compile(
+    r"vkCreateInstance\s+failed|vkEnumeratePhysicalDevices\s+failed|"
+    r"vkCreateDevice\s+failed|invalid\s+gpu\s+device|no\s+vulkan\s+device|"
+    r"vulkan[^.\r\n]*not\s+supported",
+    re.IGNORECASE,
+)
+_MODEL_MISSING_RE = re.compile(
+    r"(?:load_param|load_model)[^\r\n]*failed|fopen[^\r\n]*\.(?:param|bin)[^\r\n]*failed",
+    re.IGNORECASE,
+)
+# Windows loader NTSTATUS exit codes (missing DLL / bad DLL / init failed).
+_WINDOWS_DLL_CODES = frozenset((0xC0000135, 0xC000007B, 0xC0000142))
+
+
+def _output_text(stderr, stdout=b""):
+    parts = []
+    for blob in (stderr or b"", stdout or b""):
+        text = blob.decode("utf-8", "replace") if isinstance(blob, (bytes, bytearray)) else str(blob)
+        if text.strip():
+            parts.append(text)
+    return "\n".join(parts)
+
+
+def _error_detail(text):
+    """One short line from upscayl-bin's output for hub.log."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    for ln in reversed(lines):
+        if "error" in ln.lower() or "failed" in ln.lower():
+            return ln[:160]
+    return lines[-1][:160] if lines else ""
+
+
+def fatal_error(returncode, stderr=b"", stdout=b""):
+    """Human-readable error when upscayl-bin cannot run on this machine
+    (no Vulkan GPU, missing Windows DLL, missing models), or None."""
+    if returncode not in (0, None) and (returncode & 0xFFFFFFFF) in _WINDOWS_DLL_CODES:
+        return ("Upscayl couldn't start (a required Windows DLL is missing). "
+                "Reinstall Upscayl or install the Microsoft Visual C++ Redistributable, then switch this off and on.")
+    text = _output_text(stderr, stdout)
+    if _VULKAN_INIT_RE.search(text):
+        return ("Upscayl couldn't use a Vulkan graphics card on this PC. "
+                "Update the graphics driver, then switch this off and on.")
+    if _MODEL_MISSING_RE.search(text):
+        return "Upscayl couldn't open its model files. Reinstall Upscayl, then switch this off and on."
+    return None
+
+
+def _run_env():
+    """Environment for upscayl-bin: passive OpenMP wait keeps its thread
+    pool from spin-waiting at ~1000% CPU while the GPU does the work."""
+    env = dict(os.environ)
+    env.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+    return env
 
 
 def _registry_dirs():
@@ -365,7 +423,8 @@ def needs_upscale(path):
 def upscale_banner(path, tool=None):
     """Upscale one banner in place, keeping the original beside it. True
     when replaced, False when left alone; "blank" when Upscayl wrote a flat
-    picture (a broken GPU run)."""
+    picture (a broken GPU run); ("fatal", message) when Upscayl cannot run
+    on this machine (no Vulkan GPU, missing DLL, missing models)."""
     tool = tool or find_upscayl()
     if not tool:
         return False
@@ -382,10 +441,10 @@ def upscale_banner(path, tool=None):
                "-n", model, "-f", "jpg", "-c", JPEG_QUALITY]
         if tta:
             cmd.append("-x")
-        r = subprocess.run(cmd, capture_output=True, timeout=600, **system.quiet())
+        r = subprocess.run(cmd, capture_output=True, timeout=600, env=_run_env(), **system.quiet())
         if r.returncode == 0 and out.exists():
             res = out.read_bytes()
-            if upscale_looks_sane(src.read_bytes(), res):
+            if upscale_looks_sane(system.read_bytes(src), res):
                 if fresh:
                     shutil.copyfile(path, orig)
                 system.replace(out, path)
@@ -396,9 +455,22 @@ def upscale_banner(path, tool=None):
                 _changed(path)
                 return True
             if jpeg_looks_blank(res):
+                util.log(f"upscale: {path.name} produced a blank picture")
                 return "blank"
-    except Exception:
-        pass
+            util.log(f"upscale: {path.name} failed output sanity check")
+        else:
+            text = _output_text(r.stderr, r.stdout)
+            detail = _error_detail(text)
+            why = f"exit {r.returncode}" + (f": {detail}" if detail else "") if r.returncode != 0 else "no output file"
+            util.log(f"upscale: {path.name} failed ({why})")
+            err = fatal_error(r.returncode, r.stderr, r.stdout)
+            if err:
+                return ("fatal", err)
+    except OSError as e:
+        util.log(f"upscale: {path.name} failed to start ({e})")
+        return ("fatal", "Upscayl couldn't be started. Reinstall Upscayl, then switch this off and on.")
+    except Exception as e:
+        util.log(f"upscale: {path.name} failed ({e})")
     finally:
         out.unlink(missing_ok=True)
     return False
@@ -443,7 +515,7 @@ _lock = threading.Lock()
 _queue = deque()
 _queued = set()
 _skipped = set()  # failed once this session: not retried until a restart
-status = {"state": "idle", "done": 0, "left": 0}
+status = {"state": "idle", "done": 0, "left": 0, "error": None}
 # Banners swapped since start (name -> its new ?v= stamp) and a counter the
 # open page watches through /api/now, so it shows the new picture in place.
 art = {"stamp": 0, "changed": {}}
@@ -518,7 +590,7 @@ def turned_on():
     find_upscayl(fresh=True)
     with _lock:
         _skipped.clear()
-        status["state"] = "idle"
+        status.update(state="idle", error=None)
     queue_all()
 
 
@@ -537,6 +609,7 @@ def _playing():
 
 
 def _work():
+    consecutive_fail = 0
     while True:
         with _lock:
             if not _queue or not config.UPSCALE_BANNERS:
@@ -559,19 +632,28 @@ def _work():
         with _run_lock:
             run = tool and config.UPSCALE_BANNERS and needs_upscale(path)
             result = upscale_banner(path, tool) if run else False
+            fatal = result[1] if isinstance(result, tuple) and result[0] == "fatal" else None
             with _lock:
                 _queue.popleft()
                 _queued.discard(path)
                 status["left"] = len(_queue)
                 if result is True:
                     status["done"] += 1
+                    consecutive_fail = 0
                 else:
                     _skipped.add(path)
-                if not tool or result == "blank":
+                    if run and not fatal and result != "blank":
+                        consecutive_fail += 1
+                        if consecutive_fail >= 3:
+                            fatal = "Upscayl failed repeatedly. Check hub.log, then switch this off and on."
+                if not tool or result == "blank" or fatal:
                     if result == "blank":
-                        status["state"] = "broken"
+                        status.update(state="broken", error=None)
+                    elif fatal:
+                        status.update(state="broken", error=fatal)
                     _queue.clear()
                     _queued.clear()
+                    status["left"] = 0
 
 
 def payload():
@@ -586,4 +668,5 @@ def payload():
     return {"on": config.UPSCALE_BANNERS, "found": tool["where"] if tool else None,
             "flatpak": bool(tool) and tool["cmd"][0] == "flatpak",
             "state": state, "done": status["done"], "left": status["left"],
+            "error": status["error"] if state == "broken" else None,
             "style": style(), "styles": list(STYLES)}

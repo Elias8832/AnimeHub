@@ -5057,7 +5057,8 @@ function upscaleRow(s) {
     missing: "Install Upscayl to use this. It redraws show banners 4× bigger on your graphics card.",
     idle: `On. New banners are redrawn as they arrive.${u.done ? ` ${u.done} done.` : ""}`,
     working: `Working: ${u.done || 0} done, ${u.left || 0} left. Pauses while an episode plays.`,
-    broken: `Upscayl gave blank pictures, so your banners stay as they are. Update the graphics driver${u.flatpak ? " (for the Flatpak: run <code>flatpak update</code>)" : ""}, then switch this off and on.`,
+    broken: u.error ? esc(u.error)
+      : `Upscayl gave blank pictures, so your banners stay as they are. Update the graphics driver${u.flatpak ? " (for the Flatpak: run <code>flatpak update</code>)" : ""}, then switch this off and on.`,
   }[u.state] || "";
   if (u.state === "working" && !upscaleRow.t) upscaleRow.t = setTimeout(() => {
     upscaleRow.t = 0;

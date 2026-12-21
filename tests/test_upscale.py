@@ -84,6 +84,22 @@ class Guard(unittest.TestCase):
         self.assertTrue(upscale.upscale_looks_sane(real(1900, 400), real(7600, 1600)))
         self.assertFalse(upscale.upscale_looks_sane(real(1900, 400), real(27440, 5776)))
 
+    def test_fatal_error_classifies_vulkan_dll_and_model_failures(self):
+        """Windows VM / missing Vulkan driver, missing DLL, and missing models
+        all surface a clear reason instead of failing silently."""
+        vk = upscale.fatal_error(-1, b"vkCreateInstance failed -9\nError: Invalid GPU Device\n")
+        self.assertIsNotNone(vk)
+        self.assertIn("Vulkan", vk)
+        dll_unsigned = upscale.fatal_error(0xC0000135, b"")
+        dll_signed = upscale.fatal_error(-1073741515, b"")
+        self.assertIsNotNone(dll_unsigned)
+        self.assertEqual(dll_unsigned, dll_signed)
+        self.assertIn("DLL", dll_unsigned)
+        model = upscale.fatal_error(1, b"fopen models/high-fidelity-4x.param failed\n")
+        self.assertIsNotNone(model)
+        self.assertIn("model", model.lower())
+        self.assertIsNone(upscale.fatal_error(1, b"decode image failed\n"))
+
 
 class Tool(unittest.TestCase):
     def setUp(self):
@@ -205,7 +221,7 @@ class Worker(unittest.TestCase):
         for name, value in (("POSTERS", self.posters), ("DATA", self.tmp), ("UPSCALE_BANNERS", True)):
             self.addCleanup(setattr, config, name, getattr(config, name))
             setattr(config, name, value)
-        self.addCleanup(upscale.status.update, state="idle", done=0, left=0)
+        self.addCleanup(upscale.status.update, state="idle", done=0, left=0, error=None)
         self.addCleanup(upscale._skipped.clear)
         self.addCleanup(upscale.art.update, stamp=0, changed={})  # /api/now would report it to later tests
         self.found = patch.object(upscale, "find_upscayl", return_value=self.tool)
@@ -385,6 +401,74 @@ class Worker(unittest.TestCase):
         upscale.queue_all()
         self.assertEqual(upscale.status["left"], 0)
         self.assertEqual(upscale.payload()["state"], "off")
+
+    def test_vulkan_failure_stops_worker_and_reports_error(self):
+        """No Vulkan GPU (e.g. Windows 11 VM): stops after the first banner,
+        reports the reason in payload().error, and clears on turned_on()."""
+        script = self.tmp / "fail_vk.py"
+        script.write_text("import sys\nsys.stderr.write('vkCreateInstance failed -9\\nError: Invalid GPU Device\\n')\nsys.exit(1)\n")
+        self.tool["cmd"] = [sys.executable, str(script)]
+        originals = {}
+        for n in "abc":
+            originals[n] = real(1900, 400)
+            (self.posters / f"{n}.banner.jpg").write_bytes(originals[n])
+        with patch.object(upscale, "upscale_banner", wraps=upscale.upscale_banner) as run:
+            upscale.queue_all()
+            self.wait()
+        self.assertEqual(run.call_count, 1)
+        for n in "abc":
+            self.assertEqual((self.posters / f"{n}.banner.jpg").read_bytes(), originals[n])
+        got = upscale.payload()
+        self.assertEqual(got["state"], "broken")
+        self.assertEqual(got["left"], 0)
+        self.assertIn("Vulkan", got["error"])
+        # Switching back on clears the old error.
+        with patch.object(upscale, "queue_all"):
+            upscale.turned_on()
+        self.assertEqual(upscale.payload()["state"], "idle")
+        self.assertIsNone(upscale.payload()["error"])
+
+    def test_repeated_unknown_failures_stop_worker(self):
+        """Three consecutive unrecognized failures stop the worker instead of
+        burning through the entire library silently."""
+        script = self.tmp / "fail_generic.py"
+        script.write_text("import sys\nsys.stderr.write('something went wrong\\n')\nsys.exit(1)\n")
+        self.tool["cmd"] = [sys.executable, str(script)]
+        for n in "abcd":
+            (self.posters / f"{n}.banner.jpg").write_bytes(real(1900, 400))
+        with patch.object(upscale, "upscale_banner", wraps=upscale.upscale_banner) as run:
+            upscale.queue_all()
+            self.wait()
+        self.assertEqual(run.call_count, 3)
+        got = upscale.payload()
+        self.assertEqual(got["state"], "broken")
+        self.assertIn("hub.log", got["error"])
+
+    def test_upscayl_runs_with_passive_openmp_wait_policy(self):
+        """upscayl-bin gets OMP_WAIT_POLICY=PASSIVE so OpenMP threads don't
+        spin-wait at ~1000% CPU while the GPU runs."""
+        recorded = self.tmp / "omp.txt"
+        script = self.tmp / "rec_omp.py"
+        script.write_text(
+            "import os, sys\n"
+            f"open({str(recorded)!r}, 'w').write(os.environ.get('OMP_WAIT_POLICY', ''))\n"
+            "out = sys.argv[sys.argv.index('-o') + 1]\n"
+            "open(out, 'wb').write(open(os.environ['FAKE_OUT'], 'rb').read())\n"
+        )
+        self.tool["cmd"] = [sys.executable, str(script)]
+        self.out(real(7600, 1600))
+        banner = self.posters / "a.banner.jpg"
+        banner.write_bytes(real(1900, 400))
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("OMP_WAIT_POLICY", None)
+            self.assertIs(upscale.upscale_banner(banner, self.tool), True)
+        self.assertEqual(recorded.read_text(), "PASSIVE")
+        # Explicit user override in the environment is respected.
+        banner2 = self.posters / "b.banner.jpg"
+        banner2.write_bytes(real(1900, 400))
+        with patch.dict(os.environ, {"OMP_WAIT_POLICY": "ACTIVE"}):
+            self.assertIs(upscale.upscale_banner(banner2, self.tool), True)
+        self.assertEqual(recorded.read_text(), "ACTIVE")
 
 
 class Served(unittest.TestCase):
