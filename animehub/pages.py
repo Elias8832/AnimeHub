@@ -116,15 +116,16 @@ def _watch(src):
     return {k: src.get(k) for k in ("watched", "position", "duration", "last_played")}
 
 
-def entry_slots(m, local, link, rows, art, online_ok, custom_subs=None, custom_ep_subs=None):
+def entry_slots(m, local, link, rows, art, online_ok, custom_subs=None, custom_ep_subs=None, prefer_online=False):
     """One entry's episodes, in order: a slot per episode number that is on
     disk (`local`: number → scanned episode), in the online episode list
     (`link`, once ani-cli linked the entry), or aired by AniList (until
     then: "stream:<id>:<n>" plays it and links on the way). A slot is
     {"number", "title", "thumb", "id" (what Play plays: the file if there
-    is one), "source" ("local"/"online"/None), "local", "online", watch
-    facts}. It is watched when any of its sources is; position and
-    duration come from the source played last."""
+    is one, or the online id when prefer_online is set), "source"
+    ("local"/"online"/None), "local", "online", watch facts}. It is watched
+    when any of its sources is; position and duration come from the source
+    played last."""
     mid = m["id"]
     online = {}
     if link:
@@ -146,8 +147,10 @@ def entry_slots(m, local, link, rows, art, online_ok, custom_subs=None, custom_e
         if ep and custom_ep_subs and ep["id"] in custom_ep_subs:
             seen_ids = {c["id"] for c in csubs}
             csubs += [c for c in custom_ep_subs[ep["id"]] if c["id"] not in seen_ids]
+        use_online = prefer_online and sid is not None
         slots.append({"number": n, "title": titles.get(str(n)), "thumb": thumbs.get(str(n)),
-                      "id": ep["id"] if ep else sid, "source": "local" if ep else "online" if sid else None,
+                      "id": sid if use_online else (ep["id"] if ep else sid),
+                      "source": "online" if use_online else ("local" if ep else "online" if sid else None),
                       "local": {"id": ep["id"], "files": ep["files"], "show_id": ep.get("show_id"),
                                 "season": ep.get("sea_key"), "folder": ep.get("folder"),
                                 "season_label": ep.get("season_label")} if ep else None,
@@ -261,7 +264,7 @@ def watch_order(entries):
     return [row(m) for m in sorted([*entries, *linked.values()], key=key)]
 
 
-def franchise_page(entries, scan, links, rows, arts, online_ok=True, missed=frozenset(), rewatches=None, custom_subs=None):
+def franchise_page(entries, scan, links, rows, arts, online_ok=True, missed=frozenset(), rewatches=None, custom_subs=None, source_prefs=None):
     """The page model (pure): `entries` in page order (franchise_of), `scan`
     after merge_db (season ranges, watch facts), `links` media id → ani-cli
     link, `rows` "stream:" id → (watched, position, duration,
@@ -301,14 +304,18 @@ def franchise_page(entries, scan, links, rows, arts, online_ok=True, missed=froz
         no = line.index(m["id"]) + 1 if m["id"] in line else None
         mid = m["id"]
         reachable = online_ok and mid not in missed
+        avail = bool(links.get(mid)) or reachable
+        prefer_online = (source_prefs or {}).get(mid) == "online" and avail
         rw = (rewatches or {}).get(f"aid:{mid}")
         out.append(dict(_entry_facts(m, banners), group="main" if no else "extra", season=no,
                         label=entry_label(m, roots, no),
-                        online={"linked": mid in links, "available": bool(links.get(mid)) or reachable,
-                                "mode": (links.get(mid) or {}).get("mode")},
+                        online={"linked": mid in links, "available": avail,
+                                "mode": (links.get(mid) or {}).get("mode"),
+                                # additive (TODO 324): per-entry playback source preference
+                                "source": "online" if prefer_online else "local"},
                         rewatch={"started_at": rw["started_at"], "done": rw["done"]} if rw else None,
                         slots=entry_slots(m, local.get(mid, {}), links.get(mid), rows, arts.get(mid), reachable,
-                                          (custom_subs or {}).get(mid), ep_csubs)))
+                                          (custom_subs or {}).get(mid), ep_csubs, prefer_online=prefer_online)))
     # Seasons named on their own (Monogatari: Nisemonogatari, Owarimonogatari)
     # leave the first one its own name too, not "Season 1".
     main = [(e, m) for e, m in zip(out, entries) if e["group"] == "main"]
@@ -522,7 +529,7 @@ def prepare_next_slot(page, mid):
         x = next((x for x in e["slots"] if x["number"] not in done), None)
     else:
         x = next((x for x in e["slots"] if not x["watched"]), None)
-    if x and x["online"] and not x["local"]:
+    if x and x["online"] and (not x["local"] or x.get("source") == "online"):
         streaming.prepare_page(x["online"]["id"])
 
 
@@ -553,7 +560,7 @@ def franchise_view(mid, background=True, peek=False):
     online_ok = bool(anicli.anicli_path())
     page = franchise_page(entries, scan, links, streaming._stream_rows(), arts, online_ok,
                           streaming.stream_missed_ids(), progress.rewatches_all(),
-                          subtitles.summary_for_entries(ids))
+                          subtitles.summary_for_entries(ids), streaming.source_pref_map())
     if not background:
         return dict(page, id=fid, selected=mid)
     sel = next((m for m in entries if m["id"] == mid), None)

@@ -551,13 +551,18 @@ def control(action, value=None):
 
 def slot_play(entry, x, ep_id):
     """What a franchise page slot plays when the chain comes from ep_id:
-    (id, online?), or (None, False). The file when there is one, except
-    after an online episode: then the chain stays online, in the show's
-    Sub/Dub (Elias, TODO 262) — a show page click still picks the file."""
+    (id, online?), or (None, False). After an online episode the chain stays
+    online (Decision 103); crossing into an entry set to Online (TODO 324)
+    also plays online; otherwise a local file wins."""
     on = (x.get("online") or {}).get("id") if entry["online"]["available"] else None
-    if on and (ep_id.startswith("stream:") or not x["local"]):
+    loc = (x["local"].get("id") if isinstance(x.get("local"), dict) else x.get("id")) if x.get("local") else None
+    prefer_on = entry["online"].get("source") == "online"
+    same_entry_local = (not ep_id.startswith("stream:")
+                        and any((s["local"].get("id") if isinstance(s.get("local"), dict) else s.get("id")) == ep_id
+                                for s in entry.get("slots") or () if s.get("local")))
+    if on and (ep_id.startswith("stream:") or not loc or (prefer_on and not same_entry_local)):
         return on, True
-    return (x["id"], False) if x["local"] and x["id"] else (None, False)
+    return (loc, False) if loc else (None, False)
 
 
 def next_up(ep_id):

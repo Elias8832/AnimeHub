@@ -867,8 +867,9 @@ span.tline{flex:1;height:6px;padding:0;margin:0;border-radius:3px;background:rgb
 @media (min-width:701px){
   .sp2 .eps-head .ctl{gap:2px}
   .sp2 .eps-head .ctl .seg{padding:3px;gap:2px;border-radius:999px;background:var(--glass);box-shadow:var(--edge);backdrop-filter:blur(14px)}
+  .sp2 .eps-head .ctl .seg+.seg{margin-left:8px}
   .sp2 .eps-head .ctl .seg:has(+.arr:not([hidden])){margin-right:10px}
-  .sp2 .eps-head .ctl .seg button{height:28px;min-width:54px;padding:0 14px;font:600 13px var(--ui);color:var(--ink-2);transition:background .18s,color .18s}
+  .sp2 .eps-head .ctl .seg button{height:28px;min-width:54px;padding:0 14px;white-space:nowrap;font:600 13px var(--ui);color:var(--ink-2);transition:background .18s,color .18s}
   .sp2 .eps-head .ctl .seg button:hover:not(:disabled):not(.on){background:rgba(255,255,255,.1);color:var(--ink)}
   .sp2 .eps-head .ctl .seg button.on{background:var(--ink);color:#111}
   .sp2 .eps-head .ctl .seg .spin{border-color:rgba(255,255,255,.25);border-top-color:var(--ink)}
@@ -3881,11 +3882,13 @@ body.pp-open #modal{z-index:70}
   .sp2.frpage .castrow{align-items:flex-start;gap:12px}
   .sp2.frpage .castrow .ot .pw{width:84px;margin-top:0;border-radius:50%;box-shadow:var(--edge)}
   .sp2.frpage .castrow .ot b{display:block;margin-top:8px;line-height:1.25}
-  /* the episode row's heading: one line, the Sub/Dub switch always in view */
+  /* the episode row's heading: one line, the Sub/Dub (and Disk/Online) switch always in view */
   .sp2.frpage .eps-head{overflow:visible;-webkit-mask:none;mask:none}
+  .sp2.frpage .eps-head:has(.seg+.seg){flex-wrap:wrap;row-gap:8px}
   .sp2.frpage .eps-head .tabs2{flex:1;min-width:0}
   .sp2.frpage .eps-head .tabs2 h2{overflow:hidden;text-overflow:ellipsis}
-  .sp2.frpage .eps-head .ctl{margin-left:auto}
+  .sp2.frpage .eps-head .ctl{margin-left:auto;gap:6px}
+  .sp2.frpage .eps-head .ctl .seg button{white-space:nowrap}
   /* tags: the first few, the rest behind "more" */
   .sp2.frpage .about:not(.tagsopen) dd.tags .tg:nth-child(n+7){display:none}
   .sp2.frpage .about .tgmore{padding:6px 0;background:none;border:0;font:600 14px var(--ui);color:var(--ink)}

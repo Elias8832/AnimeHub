@@ -1006,6 +1006,8 @@ def full_library():
             # continue/history above; their shows are `streams`.
             "continue_online": [], "history_online": [],
             "streams": streams, "stream_ready": bool(anicli.anicli_path()),
+            # Additive (TODO 324): per-entry playback source choice (local/online).
+            "source_prefs": {str(k): v for k, v in streaming.source_prefs_all().items()},
             # Scan health (TODO 23): state = ok/partial/missing/unconfigured;
             # root = ok/changed (configured root differs from the indexed one).
             "scan": dict(scan_state),

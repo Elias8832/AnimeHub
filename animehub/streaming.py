@@ -19,6 +19,65 @@ STREAM_COLS = "media_id, query, title, idx, mode, episodes, episodes_ts, meta, u
 # every visit; a manual pick (or this long) lifts it.
 STREAM_MISS_TTL = 24 * 3600
 STREAM_UNAVAILABLE = "This show isn't available to watch online."
+SOURCE_PREFS = ("local", "online")
+
+
+def source_pref_get(media_id):
+    with database.db() as c:
+        row = c.execute("SELECT source FROM source_prefs WHERE media_id=?", (media_id,)).fetchone()
+    return row[0] if row and row[0] in SOURCE_PREFS else "local"
+
+
+def source_prefs_all():
+    """{media_id: {"source": "local"|"online", "at": utc_stamp}} for entries
+    whose playback source was explicitly chosen (TODO 324)."""
+    with database.db() as c:
+        rows = c.execute("SELECT media_id, source, updated_at FROM source_prefs").fetchall()
+    return {r[0]: {"source": r[1], "at": r[2]} for r in rows if r[1] in SOURCE_PREFS}
+
+
+def source_pref_map():
+    """{media_id: "local"|"online"} shorthand for franchise_page."""
+    return {mid: info["source"] for mid, info in source_prefs_all().items()}
+
+
+def source_pref_set(media_id, source):
+    if source not in SOURCE_PREFS:
+        raise ValueError("source must be 'local' or 'online'")
+    now = util.utc_stamp()
+    with database.db() as c:
+        c.execute("""INSERT INTO source_prefs(media_id, source, updated_at) VALUES(?,?,?)
+                     ON CONFLICT(media_id) DO UPDATE SET source=excluded.source, updated_at=excluded.updated_at""",
+                  (media_id, source, now))
+    return {"ok": True, "media_id": media_id, "source": source}
+
+
+def entry_local_modes(media_id, scan=None):
+    """Set of audio modes ("sub", "dub") present among disk files for media_id."""
+    if scan is None:
+        scan = library.scan_library()
+        library.merge_db(scan)
+    eps, _ = entry_files(scan, media_id)
+    if not eps:
+        return set()
+    return {player.file_mode(f) for ep in eps.values() for f in (ep.get("files") or [{"label": ""}])}
+
+
+def _apply_mode_source(media_id, mode):
+    """After switching Sub/Dub on a downloaded show, align Disk vs Online
+    according to Settings (TODO 324): switch to Online when local files don't
+    match the picked language, and back to Disk when they do."""
+    local_modes = entry_local_modes(media_id)
+    if not local_modes:
+        return {}
+    cur = source_pref_get(media_id)
+    if settings.stream_mode_switch() != "online":
+        return {"source": cur, "source_changed": False}
+    target = "online" if mode not in local_modes else ("local" if cur == "online" else cur)
+    if target != cur:
+        source_pref_set(media_id, target)
+        return {"source": target, "source_changed": True}
+    return {"source": cur, "source_changed": False}
 
 
 def _stream_link(row):
@@ -526,12 +585,18 @@ def stream_switch_mode(media_id, mode):
     """The show page's Sub/Dub toggle: every online episode follows, so the
     episode list is re-read in the new language and one episode is probed for
     a real source (S7-1: ani-cli 5.2+ lists the same episodes for sub and dub).
-    A language with no source keeps the old one."""
+    Auto-links on demand so the toggle works on first open (TODO 324). A
+    language with no source keeps the old one."""
     link = stream_link_get(media_id)
     if not link:
-        return {"error": STREAM_UNAVAILABLE}
+        try:
+            link = stream_autolink(media_id)
+        except anicli.AniCliError as e:
+            if e.needs_upgrade or reach_error(str(e)):
+                raise
+            return {"error": str(e)}
     if link["mode"] == mode:
-        return {"ok": True, "mode": mode}
+        return {"ok": True, "mode": mode, **_apply_mode_source(media_id, mode)}
     old = link["mode"]
     stream_set_mode(media_id, mode)
     try:
@@ -560,7 +625,7 @@ def stream_switch_mode(media_id, mode):
     if not ok:
         stream_set_mode(media_id, old)
         return {"error": "No %s version found online." % ("dubbed" if mode == "dub" else "subbed")}
-    return {"ok": True, "mode": mode, "episodes": r["episodes"]}
+    return {"ok": True, "mode": mode, "episodes": r["episodes"], **_apply_mode_source(media_id, mode)}
 
 
 def ready_language(ep_id, mode, wanted):

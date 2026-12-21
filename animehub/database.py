@@ -439,12 +439,20 @@ def migration_34(c):
     _add_columns(c, "shows_meta", {"popularity": "INTEGER"})
 
 
+def migration_35(c):
+    """Per-entry playback source preference (TODO 324): lets a downloaded show
+    play online (e.g. Dub) instead of disk files, or explicitly back on disk,
+    without changing watch history or syncing across devices."""
+    c.execute("""CREATE TABLE IF NOT EXISTS source_prefs(
+        media_id INTEGER PRIMARY KEY, source TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+
+
 MIGRATIONS = [migration_1, migration_2, migration_3, migration_4, migration_5, migration_6, migration_7,
               migration_8, migration_9, migration_10, migration_reserved, migration_reserved,
               migration_reserved, migration_reserved, migration_15, migration_16, migration_17,
               migration_18, migration_19, migration_20, migration_21, migration_22, migration_23, migration_24, migration_25,
               migration_26, migration_27, migration_28, migration_29, migration_30, migration_31, migration_32,
-              migration_33, migration_34]
+              migration_33, migration_34, migration_35]
 
 
 def snapshot_before(target_version):
