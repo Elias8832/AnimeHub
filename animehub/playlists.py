@@ -203,8 +203,11 @@ def add(pid, item, at=None):
         refs = _refs(c, pid)
         if ref in refs:
             return
-        c.execute("INSERT INTO playlist_items(playlist_id, ref, pos, title, poster) VALUES(?,?,?,?,?)",
-                  (pid, ref, len(refs), title, poster))
+        # After the last pos, not at len(refs): a remove leaves a gap, so
+        # len(refs) can tie with the last show and sort before it.
+        c.execute("INSERT INTO playlist_items(playlist_id, ref, pos, title, poster) "
+                  "SELECT ?, ?, COALESCE(MAX(pos), -1) + 1, ?, ? FROM playlist_items WHERE playlist_id=?",
+                  (pid, ref, title, poster, pid))
         if at is not None:
             _set_order(c, pid, _place(refs + [ref], ref, at))
         touch(c, pid)
@@ -227,7 +230,14 @@ def _list_ids(c):
 
 
 def _set_list_order(c, ids):
-    c.executemany("UPDATE playlists SET pos=? WHERE id=?", [(i, pid) for i, pid in enumerate(ids)])
+    """Renumbers the lists 0..n-1. Every list whose place changed gets a new
+    stamp too: peer sync carries whole lists by their stamp, so a list
+    renumbered without one would keep its old place on the other device."""
+    old = dict(c.execute("SELECT id, pos FROM playlists"))
+    moved = [(i, pid) for i, pid in enumerate(ids) if old.get(pid) != i]
+    c.executemany("UPDATE playlists SET pos=? WHERE id=?", moved)
+    now = stamp()
+    c.executemany("UPDATE playlists SET changed=? WHERE id=?", [(now, pid) for _, pid in moved])
 
 
 def move(pid, ref, by):

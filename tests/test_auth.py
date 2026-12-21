@@ -314,6 +314,23 @@ class AuthFlowTests(AuthHTTPBase):
                 self.assertEqual(anilist.load_anilist_username(), "Other")
         self.assertEqual(json.loads(self.get("/api/auth/status")[1])["user"], "Other")
 
+    def test_switching_account_reports_discarded_outbox_once_on_auth_status(self):
+        """X4-1: connecting a different account reports the discarded outbox
+        count once via /api/auth/status so the UI toasts it after OAuth or paste."""
+        from animehub import sync
+        sync.outbox_enqueue(11061, patch={"progress": 3}, account=10, wake=False)
+        sync.outbox_enqueue(11062, patch={"progress": 1}, account=10, wake=False)
+        with patch.object(anilist, "anilist_request",
+                          return_value={"data": {"Viewer": {"id": 99, "name": "NewUser"}}}):
+            code, body = self.post("/api/auth/token", {"token": "tok"})
+        self.assertEqual(code, 200)
+        self.assertEqual(body.get("discarded"), 2)
+        # First /api/auth/status consumes and reports discarded=2; second omits it.
+        st1 = json.loads(self.get("/api/auth/status")[1])
+        st2 = json.loads(self.get("/api/auth/status")[1])
+        self.assertEqual(st1.get("discarded"), 2)
+        self.assertNotIn("discarded", st2)
+
 
 if __name__ == "__main__":
     unittest.main()

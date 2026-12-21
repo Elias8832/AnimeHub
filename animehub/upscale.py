@@ -2,6 +2,7 @@
 install, or Windows): one banner at a time on a background worker."""
 
 import json
+import ntpath
 import os
 import shutil
 import subprocess
@@ -16,6 +17,7 @@ from .config import config
 
 
 UPSCAYL_FLATPAK = "org.upscayl.Upscayl"
+UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
 # Two looks, picked in Settings (setting 'upscale_style'): Natural =
 # high-fidelity-4x, keeps soft shading as it is (~2 s a banner); Digital art
 # = digital-art-4x with TTA (8 passes, ~6 s), crisper lines — Upscayl's own
@@ -102,6 +104,60 @@ def upscale_looks_sane(src_bytes, out_bytes):
             not jpeg_looks_blank(out_bytes))
 
 
+def _registry_dirs():
+    """Windows: the folder Upscayl's installer wrote into its uninstall
+    entry, so an install into a folder of one's own is found too. Its
+    entry is named by an app id, so every entry's DisplayName is read."""
+    try:
+        import winreg
+    except ImportError:  # not Windows (or tests pretending to be)
+        return []
+    out = []
+    keys = [(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY), (winreg.HKEY_LOCAL_MACHINE, UNINSTALL_KEY),
+            (winreg.HKEY_LOCAL_MACHINE, UNINSTALL_KEY.replace("Software\\", "Software\\WOW6432Node\\", 1))]
+    for hive, key in keys:
+        try:
+            with winreg.OpenKey(hive, key) as root:
+                names = [winreg.EnumKey(root, i) for i in range(winreg.QueryInfoKey(root)[0])]
+                for name in names:
+                    try:
+                        with winreg.OpenKey(root, name) as k:
+                            if not str(winreg.QueryValueEx(k, "DisplayName")[0]).lower().startswith("upscayl"):
+                                continue
+                            vals = {}
+                            for v in ("InstallLocation", "DisplayIcon", "UninstallString"):
+                                try:
+                                    vals[v] = str(winreg.QueryValueEx(k, v)[0])
+                                except OSError:
+                                    pass
+                    except OSError:
+                        continue
+                    folder = _entry_folder(vals)
+                    if folder and folder / "resources" not in out:
+                        out.append(folder / "resources")
+        except OSError:
+            continue
+    return out
+
+
+def _entry_folder(vals):
+    """The install folder from an uninstall entry: InstallLocation, else
+    the folder of the icon ("C:\\…\\Upscayl.exe,0") or of the uninstaller
+    ('"C:\\…\\Uninstall Upscayl.exe" /currentuser')."""
+    if vals.get("InstallLocation", "").strip():
+        return Path(vals["InstallLocation"].strip().strip('"'))
+    for v in ("DisplayIcon", "UninstallString"):
+        s = vals.get(v, "").strip()
+        if s.startswith('"'):
+            s = s[1:].partition('"')[0]
+        else:
+            s = s.partition(",")[0]
+            s = s[:s.lower().find(".exe") + 4] if ".exe" in s.lower() else s
+        if s:
+            return Path(ntpath.dirname(s))  # Windows paths, also when tests run elsewhere
+    return None
+
+
 def _install_dirs():
     """Where Upscayl's own installers put their `resources` folder."""
     if system.WINDOWS:
@@ -109,7 +165,7 @@ def _install_dirs():
                 for v in ("PROGRAMFILES", "PROGRAMW6432") if os.environ.get(v)]
         if os.environ.get("LOCALAPPDATA"):
             dirs.insert(0, Path(os.environ["LOCALAPPDATA"]) / "Programs" / "Upscayl" / "resources")
-        return dirs
+        return dirs + [d for d in _registry_dirs() if d not in dirs]
     # Linux packages (AUR, .deb, .rpm) keep Electron's layout under /opt or /usr/lib.
     return [Path(p) / "resources" for p in ("/opt/Upscayl", "/opt/upscayl", "/usr/lib/upscayl", "/usr/share/upscayl")]
 
@@ -243,8 +299,11 @@ _found = {"at": 0.0, "value": None}
 def find_upscayl(fresh=False):
     """{cmd, models, where} for the installed Upscayl, or None. A normal
     install first (no sandbox to start), then an AppImage, then the Flatpak. Asked at most
-    once a minute — Settings reads it on every open."""
-    if fresh or time.time() - _found["at"] > 60:
+    once a minute — Settings reads it on every open. While it's missing,
+    every few seconds: the tour's tools page asks again while someone
+    installs it, and should say Found soon after."""
+    wait = 60 if _found["value"] else 5
+    if fresh or time.time() - _found["at"] > wait:
         _found["value"] = _find_native() or _find_appimage() or _find_flatpak()
         _found["at"] = time.time()
     return _found["value"]
@@ -484,6 +543,10 @@ def _work():
                 _queue.clear()
                 _queued.clear()
                 status.update(left=0, state="broken" if status["state"] == "broken" else "idle")
+                # Gone under the lock queue_banner takes, as lengths._work:
+                # a banner queued from here on starts a worker of its own.
+                if _worker["thread"] is threading.current_thread():
+                    _worker["thread"] = None
                 return
             path = _queue[0]
             status["state"] = "working"

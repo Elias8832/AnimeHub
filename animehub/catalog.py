@@ -96,7 +96,9 @@ def variables(spec, page=1, per=PER_PAGE):
         v["season"] = spec["fseason"]
     if spec.get("fyear") and lst not in ("season", "next"):  # a season list's year is the season's
         lo, hi = spec["fyear"]
-        v["from"], v["to"] = lo * 10000, (hi + 1) * 10000  # whole years, movies with no season too
+        # Whole years, movies with no season too. "greater" is strict, and a
+        # start known only by its year is YYYY0000: one below, so it's in.
+        v["from"], v["to"] = lo * 10000 - 1, (hi + 1) * 10000
     if spec.get("genres"):
         v["genres"] = list(spec["genres"])
     if spec.get("format"):

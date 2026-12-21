@@ -3,6 +3,7 @@ like mpv's, and the PC and the phone not playing at once by default."""
 
 import http.client
 import json
+import subprocess
 import threading
 import unittest
 from unittest.mock import patch
@@ -160,6 +161,25 @@ class Serving(unittest.TestCase):
         self.assertEqual(fin.call_count, 1)
 
 
+class Chapters(unittest.TestCase):
+    def test_without_ffprobe_mpv_reads_them(self):
+        """X4-4: a PC with mpv and no ffprobe (the app's own tool setup)
+        still gives the phone the file's chapters, as lengths.py does."""
+        out = 'stuff\nCH=[{"title":"Opening","time":0.000000},{"title":"Part A","time":90.5}]\n'
+        seen = []
+
+        def run(argv, **kw):
+            seen.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout=out)
+        with patch.object(system, "find_program", side_effect=lambda n: "/usr/bin/mpv" if n == "mpv" else None), \
+                patch.object(phoneplay.subprocess, "run", side_effect=run):
+            got = phoneplay._chapters("/x/ep.mkv")
+        self.assertEqual(got, [{"title": "Opening", "time": 0.0}, {"title": "Part A", "time": 90.5}])
+        self.assertEqual(seen[0][0], "/usr/bin/mpv")
+        with patch.object(system, "find_program", return_value=None):
+            self.assertEqual(phoneplay._chapters("/x/ep.mkv"), [])
+
+
 class OneAtATime(unittest.TestCase):
     def setUp(self):
         self.show, self.eps = episodes()
@@ -169,7 +189,7 @@ class OneAtATime(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.pc = FakeProc()
         player._active.clear()
-        player._active["x"] = {"proc": self.pc}
+        player._active["x"] = {"proc": self.pc, "sock": "/run/mpv-x"}  # playing, so it answers
         self.addCleanup(player._active.clear)
         self.addCleanup(phoneplay._session.clear)
         self.addCleanup(settings.set_automation, "phone_play_both", False)
@@ -182,6 +202,16 @@ class OneAtATime(unittest.TestCase):
         settings.set_automation("phone_play_both", True)
         phoneplay.start(self.eps[0]["id"])
         self.assertEqual(self.calls, [])
+
+    def test_a_pc_episode_still_loading_is_superseded_not_left_to_open_later(self):
+        # No player socket yet (ani-cli still searching): nothing can answer a
+        # stop, so the run is retired, and it isn't kept as the PC's session.
+        player._active["x"] = {"proc": self.pc, "loading": True}
+        with patch.object(player, "retire_session") as retire:
+            phoneplay.start(self.eps[0]["id"])
+        retire.assert_called_once_with(self.pc)
+        self.assertEqual(self.calls, [])
+        self.assertIsNone(phoneplay._session.get("pc"))
 
     def test_the_pc_starting_later_stops_the_phone(self):
         ep = self.eps[0]["id"]
@@ -345,7 +375,8 @@ class Relay(unittest.TestCase):
         # network or local files through the relay.
         site = "https://cdn.example/a/master.m3u8"
         for bad in ("http://127.0.0.1:8787/api/browse?path=/", "http://localhost/x", "http://192.168.1.1/",
-                    "http://[::1]/x", "http://169.254.169.254/", "file:///etc/hostname", "data:,x", "ftp://cdn.example/x"):
+                    "http://[::1]/x", "http://169.254.169.254/", "file:///etc/hostname", "data:,x", "ftp://cdn.example/x",
+                    "http://100.101.102.103:8080/admin", "http://100.100.100.100/"):  # Tailscale's too (X4-3)
             self.assertFalse(phoneplay.relay_may_fetch(site, bad), bad)
         self.assertTrue(phoneplay.relay_may_fetch(site, "https://other-cdn.example/seg.ts"))
         self.assertTrue(phoneplay.relay_may_fetch(self.base + "/m.m3u8", self.base + "/seg.ts"))  # the playlist's own host
@@ -766,3 +797,50 @@ class OnlineSwitchRelists(unittest.TestCase):
             self.assertTrue(r.get("ok"), r)
             self.assertTrue(done.wait(5))
         relist.assert_called_once_with(900)
+
+    def test_abandoned_online_pick_finishing_late_does_not_take_over(self):
+        """S4-5: a newer phone play or closing while waiting prevents a late
+        online capture from stealing _session or stopping mpv on the PC."""
+        started = threading.Event()
+        release = threading.Event()
+        real_capture = phoneplay._run_capture
+
+        def slow_capture(*a, **kw):
+            started.set()
+            release.wait(5)
+            return real_capture(*a, **kw)
+
+        res = {}
+        def run_old():
+            res["old"] = phoneplay.start_online("stream:900:1")
+
+        with patch.object(phoneplay, "_run_capture", side_effect=slow_capture), \
+                patch.object(player, "control") as ctrl:
+            t = threading.Thread(target=run_old)
+            t.start()
+            self.assertTrue(started.wait(5))
+            # User closes waiting player and starts local ep instead.
+            phoneplay.report("stream:900:1", 0, 0, stop=True)
+            gen2 = phoneplay._bump_gen()
+            phoneplay._begin("local:ep6", 0, "Show", "E06", expected_gen=gen2)
+            ctrl.reset_mock()
+            release.set()
+            t.join(5)
+        self.assertTrue(res["old"].get("replaced"), res["old"])
+        self.assertEqual(phoneplay.now()["ep_id"], "local:ep6")
+        ctrl.assert_not_called()
+
+    def test_phone_stop_inside_long_ending_marks_watched_like_pc(self):
+        """PC <-> phone parity: stopping in a known ending or >=85% marks watched
+        and saves full duration so it leaves Continue watching."""
+        from animehub import progress
+        phoneplay._begin("local:ep9", 0, "Blue Box", "E09")
+        phoneplay._session["segments"] = [{"kind": "ed", "start": 1140.0, "end": 1440.0}]
+        with patch.object(progress, "auto_track_after_play"), \
+                patch.object(progress, "completion_for_episode"):
+            phoneplay.report("local:ep9", 1160.0, 1440.0, stop=True)
+        with database.db() as c:
+            r = c.execute("SELECT watched, position FROM episodes WHERE id='local:ep9'").fetchone()
+        self.assertEqual(r[0], 1)
+        self.assertAlmostEqual(r[1], 1440.0)
+        self.assertEqual(player.resume_seconds("local:ep9"), 0)

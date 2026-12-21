@@ -1113,5 +1113,51 @@ class PrematureCutoffTests(LifecycleBase):
             srv.server_close()
 
 
+class WatchedRuleAndSupersedeTests(LifecycleBase):
+    """Decision (Blue Box S2 long outro) + S3-3 (switching to a different episode)."""
+
+    def test_quitting_at_85_percent_or_inside_ending_marks_watched_and_clears_continue(self):
+        from animehub import progress
+        # 86% (1240/1440s) with no ending segment -> watched, saved at full duration
+        # so resume_seconds() won't keep it in Continue watching (<92% rule).
+        with patch.object(progress, "auto_track_after_play"), \
+                patch.object(progress, "completion_for_episode"):
+            self.assertTrue(player.finish_episode("ep86", 1240.0, 1440.0, False))
+        w, pos, dur, _ = row("ep86", self.db)
+        self.assertEqual(w, 1)
+        self.assertAlmostEqual(pos, 1440.0)
+        self.assertEqual(player.resume_seconds("ep86"), 0)
+
+        # 80% (1152/1440s) outside an ending -> NOT watched.
+        with patch.object(progress, "auto_track_after_play"), \
+                patch.object(progress, "completion_for_episode"):
+            self.assertFalse(player.finish_episode("ep80", 1152.0, 1440.0, False,
+                                                   segments=[{"kind": "ed", "start": 1260.0, "end": 1440.0}]))
+        self.assertIsNone(row("ep80", self.db))
+
+        # 80% (1152/1440s) INSIDE a long ending starting at 1140s -> watched & clears Continue watching.
+        with patch.object(progress, "auto_track_after_play"), \
+                patch.object(progress, "completion_for_episode"):
+            self.assertTrue(player.finish_episode("ep_ed", 1152.0, 1440.0, False,
+                                                  segments=[{"kind": "ed", "start": 1140.0, "end": 1440.0}]))
+        w, pos, _, _ = row("ep_ed", self.db)
+        self.assertEqual(w, 1)
+        self.assertAlmostEqual(pos, 1440.0)
+        self.assertEqual(player.resume_seconds("ep_ed"), 0)
+
+    def test_switching_to_different_episode_finishes_old_but_same_episode_stays_no_effects(self):
+        """S3-3: replacing an episode at >=85% with a DIFFERENT episode marks
+        the old one watched; replaying the SAME episode still skips effects."""
+        old = {"ep_id": "ep1", "position": 1300.0, "duration": 1440.0, "segments": []}
+        with patch.object(player, "finish_episode", return_value=True) as fin, \
+                patch.object(player, "clear_thumb_cache"):
+            player.finish_superseded(old, "ep1", handoff=False)
+            fin.assert_not_called()
+            player.finish_superseded(old, "ep2", handoff=True)
+            fin.assert_not_called()
+            player.finish_superseded(old, "ep2", handoff=False)
+            fin.assert_called_once_with("ep1", 1300.0, 1440.0, False, segments=[])
+
+
 if __name__ == "__main__":
     unittest.main()

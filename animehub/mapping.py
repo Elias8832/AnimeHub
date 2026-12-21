@@ -80,13 +80,28 @@ def names_season(m, label):
     return any(re.search(p, hay) for p in pats)
 
 
+# The scanner's own season labels: only these walk the line. A free-text
+# folder inside a Season folder ("Season 1/Extras", "Season 1/NCOP",
+# "Season 1/720p") is no next season; it is found by name or stays local.
+NUMBERED_LABEL_RE = re.compile(r"^(?:season|part)\s*\d+\b|final", re.I)
+
+
 def numbered_seasons(show):
     """The seasons that walk the line, in watch order: Season N / Part N /
     Final … (season ≥ 1; scan order is season_rank). Specials, named arcs
     and movies are found by name instead (named_entry)."""
     if show.get("kind") != "show":
         return []
-    return [sea for sea in show["seasons"] if sea["episodes"] and (sea.get("season") or 0) >= 1]
+    return [sea for sea in show["seasons"] if sea["episodes"] and (sea.get("season") or 0) >= 1
+            and NUMBERED_LABEL_RE.search(sea.get("label") or "")]
+
+
+def _counted(ep):
+    """An episode whose number the file name states: a guessed one (no
+    number in the name, e.g. a "06.5" recap, numbered after the rest for
+    Needs a look) never decides which AniList entry a file is."""
+    n = ep.get("number")
+    return isinstance(n, int) and not isinstance(n, bool) and n >= 1 and not ep.get("guessed")
 
 
 def _range(first, last, m, offset):
@@ -103,8 +118,7 @@ def map_numbered_seasons(show, line):
     than the line has is left unmapped from there on: never guess."""
     out, pos = {}, 0
     for sea in numbered_seasons(show):
-        nums = sorted(e["number"] for e in sea["episodes"]
-                      if isinstance(e.get("number"), int) and e["number"] >= 1)
+        nums = sorted(e["number"] for e in sea["episodes"] if _counted(e))
         if not nums or pos >= len(line):
             break
         # A folder that starts past Season 1 (the rest on another drive,
@@ -117,9 +131,7 @@ def map_numbered_seasons(show, line):
             hit = next((j for j, m in enumerate(line) if names_season(m, sea["label"])), None)
             if hit is not None:
                 pos = hit
-            elif len(line) > 1 and not any(
-                e.get("relationType") == "PREQUEL" for e in _edges(line[0])
-            ):
+            elif not any(e.get("relationType") == "PREQUEL" for e in _edges(line[0])):
                 break
         # AniList's air order can interleave a side arc (Owarimonogatari S1
         # → Tsukimonogatari → Owarimonogatari Second Season): when an entry
@@ -222,9 +234,9 @@ def release_units(s):
         matched = []
         by_range = {}
         for ep in sea["episodes"]:
-            n = ep.get("number")
-            if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+            if not _counted(ep):
                 continue
+            n = ep["number"]
             r = next((r for r in reversed(ranges)
                       if r["first_ep"] <= n and (r["last_ep"] is None or n <= r["last_ep"])), None)
             if not r or n + r["offset"] < 1:

@@ -111,6 +111,34 @@ class Tool(unittest.TestCase):
         with patch.object(upscale.system, "WINDOWS", True):
             self.assertIsNone(upscale._find_flatpak())
 
+    def test_windows_finds_an_install_in_a_folder_of_ones_own(self):
+        """The installer lets you pick the folder; its uninstall entry says which."""
+        entry = upscale._entry_folder
+        self.assertEqual(entry({"InstallLocation": "D:\\Tools\\Upscayl"}), Path("D:\\Tools\\Upscayl"))
+        self.assertEqual(entry({"DisplayIcon": "D:\\Tools\\Upscayl\\Upscayl.exe,0"}), Path("D:\\Tools\\Upscayl"))
+        self.assertEqual(entry({"UninstallString": '"D:\\Tools\\Upscayl\\Uninstall Upscayl.exe" /currentuser'}),
+                         Path("D:\\Tools\\Upscayl"))
+        self.assertIsNone(entry({}))
+        with patch.object(upscale.system, "WINDOWS", True), \
+             patch.object(upscale, "_registry_dirs", return_value=[Path("D:/Tools/Upscayl/resources")]), \
+             patch.dict(os.environ, {"LOCALAPPDATA": "C:/Users/e/AppData/Local"}):
+            self.assertEqual(upscale._install_dirs()[-1], Path("D:/Tools/Upscayl/resources"))
+
+    def test_a_missing_upscayl_is_looked_for_again_soon(self):
+        """Installed while the tour's tools page is open: found within seconds, not a minute."""
+        found = {"cmd": ["upscayl-bin"], "models": "m", "where": "w"}
+        with patch.object(upscale, "_find_native", return_value=None) as native, \
+             patch.object(upscale, "_find_appimage", return_value=None), \
+             patch.object(upscale, "_find_flatpak", return_value=None):
+            self.assertIsNone(upscale.find_upscayl(fresh=True))
+            native.return_value = found
+            self.assertIsNone(upscale.find_upscayl())  # asked a moment ago
+            upscale._found["at"] -= 6
+            self.assertIs(upscale.find_upscayl(), found)
+            native.return_value = None
+            upscale._found["at"] -= 30
+            self.assertIs(upscale.find_upscayl(), found)  # a found one is kept for a minute
+
     @unittest.skipIf(sys.platform == "win32", "AppImages are Linux only")
     def test_unpacks_an_appimage_once(self):
         """Elias, 2026-11-18: Upscayl installed as an AppImage wasn't found."""
@@ -338,6 +366,18 @@ class Worker(unittest.TestCase):
         self.assertTrue(banner.read_bytes().endswith(new), "the old picture's upscale won")
         self.assertEqual(upscale.original_of(banner).read_bytes(), new)
         self.assertNotIn(banner, upscale._skipped)
+
+    def test_a_banner_queued_as_the_worker_ends_gets_a_worker(self):
+        # P8-features-4: the worker still looks alive just after it gave up.
+        self.addCleanup(upscale._worker.update, thread=None)
+        upscale._worker["thread"] = threading.current_thread()
+        upscale._work()  # nothing queued: it ends
+        banner = self.posters / "late.banner.jpg"
+        self.addCleanup(upscale._queued.discard, banner)
+        self.addCleanup(upscale._queue.clear)
+        with patch.object(upscale.threading, "Thread") as thread:
+            upscale.queue_banner(banner)
+        thread.return_value.start.assert_called_once()
 
     def test_off_queues_nothing(self):
         config.UPSCALE_BANNERS = False

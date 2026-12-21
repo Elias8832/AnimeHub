@@ -20,22 +20,47 @@ import java.io.OutputStream;
  */
 public class Updater {
     static Context ctx;
+    /** Android's prompt, held while the app was away: shown when it comes back (MainActivity.onResume). */
+    static Intent waiting;
+
+    static synchronized Intent takeWaiting() {
+        Intent ask = waiting;
+        waiting = null;
+        return ask;
+    }
+
+    static synchronized void hold(Intent ask) {
+        waiting = ask;
+    }
+
+    /** Android lets this app install updates ("Install unknown apps"); always on before Android 8. */
+    public static boolean canInstall() {
+        if (android.os.Build.VERSION.SDK_INT < 26) return true;
+        return ctx.getPackageManager().canRequestPackageInstalls();
+    }
+
+    /** Open Android's "Install unknown apps" screen for this app. */
+    public static void askInstall() {
+        Intent allow = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:" + ctx.getPackageName()));
+        MainActivity act = MainActivity.active;
+        try {
+            if (act != null && !act.isFinishing() && !act.isDestroyed()) {
+                act.startActivity(allow);
+            } else {
+                allow.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(allow);
+            }
+        } catch (Exception e) {
+            Log.e("AnimeHub", "could not open unknown-app-sources settings", e);
+        }
+    }
 
     public static void install(String path) throws Exception {
-        if (!ctx.getPackageManager().canRequestPackageInstalls()) {
-            Intent allow = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + ctx.getPackageName()));
-            MainActivity act = MainActivity.active;
-            try {
-                if (act != null && !act.isFinishing() && !act.isDestroyed()) {
-                    act.startActivity(allow);
-                } else {
-                    allow.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    ctx.startActivity(allow);
-                }
-            } catch (Exception e) {
-                Log.e("AnimeHub", "could not open unknown-app-sources settings", e);
-            }
+        // update.install() asks canInstall() before the download; this is the
+        // last check, for a permission taken back while it downloaded.
+        if (!canInstall()) {
+            askInstall();
             throw new SecurityException("Allow \"Install unknown apps\" for AnimeHub in Android's settings, then tap Update again.");
         }
         File apk = new File(path);
@@ -53,8 +78,12 @@ public class Updater {
                     s.fsync(out);
                 }
                 Intent back = new Intent(ctx, Result.class);
+                // Not ONE_SHOT: Android sends this twice, first "asks the user",
+                // then the outcome after the tap (a conflict, too little storage,
+                // Cancel). A one-shot intent is spent by the first, so the
+                // outcome never reached Result. The session id keeps it unique.
                 PendingIntent p = PendingIntent.getBroadcast(ctx, id, back,
-                        PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_MUTABLE);
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
                 s.commit(p.getIntentSender());
                 committed = true;
             }
@@ -82,6 +111,13 @@ public class Updater {
                             Log.w("AnimeHub", "activity start for update failed, falling back", e);
                         }
                     }
+                    // Android 10+ silently blocks this start from the background
+                    // (the user switched apps during the download): keep the
+                    // prompt for when the app is open again.
+                    if (android.os.Build.VERSION.SDK_INT >= 29) {
+                        hold(ask);
+                        return;
+                    }
                     try {
                         ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         context.startActivity(ask);
@@ -90,8 +126,23 @@ public class Updater {
                     }
                 }
             } else if (status != PackageInstaller.STATUS_SUCCESS) {
-                Log.e("AnimeHub", "update not installed: " + (intent == null ? "" : intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)));
+                String msg = intent == null ? "" : intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                Log.e("AnimeHub", "update not installed: " + msg);
+                report(status, msg == null ? "" : msg);
             }
+        }
+
+        /** Tell the hub (update.android_install_result), so its update job shows Android's refusal. */
+        static void report(int status, String msg) {
+            if (!com.chaquo.python.Python.isStarted()) return;  // a new process: no hub to tell
+            new Thread(() -> {
+                try {
+                    com.chaquo.python.Python.getInstance().getModule("animehub.update")
+                            .callAttr("android_install_result", status, msg);
+                } catch (Exception e) {
+                    Log.e("AnimeHub", "could not tell the hub the update failed", e);
+                }
+            }, "update-result").start();
         }
     }
 }

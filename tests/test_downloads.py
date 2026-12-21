@@ -279,6 +279,23 @@ class CutOff(Downloads):
             downloader.recover()
         self.assertEqual(downloader.downloads_payload(), [])
 
+    def test_remake_does_not_download_into_another_shows_same_named_folder(self):
+        """S6-3: a same-titled remake (e.g. Berserk 2016 vs 1997) gets its own folder."""
+        old = self.folder("Berserk", "Berserk Episode 1.mp4")
+        scan = library.scan_library()
+        with mock.patch.object(streaming, "entry_files",
+                               lambda sc, mid: ({1: {}}, old) if mid == 33 else ({}, None)):
+            link_2016 = {"media_id": 21560, "meta": {"title": "Berserk", "year": 2016},
+                         "title": "Berserk", "query": "berserk"}
+            dest = downloader.stream_download_dir(link_2016, scan)
+            self.assertNotEqual(dest, old)
+            self.assertEqual(dest.name, "Berserk (2016)")
+            # Without a year, falls back to [anilist-<id>].
+            link_noyear = {"media_id": 21560, "meta": {"title": "Berserk"},
+                           "title": "Berserk", "query": "berserk"}
+            dest2 = downloader.stream_download_dir(link_noyear, scan)
+            self.assertEqual(dest2.name, "Berserk [anilist-21560]")
+
 
 class DeleteEpisodeFiles(unittest.TestCase):
     """Deleting downloaded / local episode files frees space cleanly while

@@ -101,9 +101,12 @@ class Pairing(unittest.TestCase):
         self.assertFalse(remote.allowed("/", None))
         self.assertTrue(remote.allowed("/api/now", 1))
         self.assertTrue(remote.allowed("/api/control", 1))
+        # X3-1: viewing waiting changes and "Sync now" work on a paired Wi-Fi phone; cancelling stays on PC.
+        self.assertTrue(remote.allowed("/api/outbox", 1))
+        self.assertTrue(remote.allowed("/api/outbox/flush", 1))
         for r in ("/api/browse", "/api/library-root", "/api/auth/logout", "/api/remote", "/api/open-folder",
                   "/api/subtitles/profile", "/api/player/profile", "/api/reconcile", "/api/reconcile/apply",
-                  "/api/outbox", "/api/outbox/flush"):
+                  "/api/outbox/cancel"):
             self.assertFalse(remote.allowed(r, 1), r)
 
     def test_home_address_beats_vpn_and_tailscale(self):
@@ -182,8 +185,9 @@ class Listener(unittest.TestCase):
         self.assertEqual(self.req("GET", "/api/remote", cookie=cookie)[0], 403)
         self.assertEqual(self.req("POST", "/api/remote", {"on": False}, cookie=cookie)[0], 403)
         self.assertEqual(self.req("POST", "/api/auth/logout", {}, cookie=cookie)[0], 403)
+        self.assertEqual(self.req("GET", "/api/outbox", cookie=cookie)[0], 200)
         for route in ("/api/subtitles/profile", "/api/player/profile", "/api/reconcile", "/api/reconcile/apply",
-                      "/api/outbox", "/api/outbox/flush"):
+                      "/api/outbox/cancel"):
             self.assertEqual(self.req("POST", route, {}, cookie=cookie)[0], 403, route)
 
     def test_remote_settings_block_pc_keys_and_redact_paths(self):
@@ -455,6 +459,26 @@ class ReviewFixes(unittest.TestCase):
                 self.assertLess(time.time(), deadline, "the finished request gave its slot back")
                 time.sleep(0.01)
 
+    def test_a_trickling_client_cannot_hold_the_listener(self):
+        """D1-delta-3: the busy answer's drain runs on the accept loop; a
+        client sending a byte now and then must not keep it there."""
+        class Trickle:
+            def sendall(self, data): pass
+            def shutdown(self, how): pass
+            def settimeout(self, t): pass
+            def close(self): pass
+            def recv(self, n):
+                time.sleep(0.05)
+                return b"x"
+        sem = threading.BoundedSemaphore(1)
+        sem.acquire()
+        with patch.object(remote._listener["server"], "slots", sem):
+            t = threading.Thread(target=remote._listener["server"].process_request,
+                                 args=(Trickle(), ("192.168.2.50", 5000)), daemon=True)
+            t.start()
+            t.join(3)
+        self.assertFalse(t.is_alive())
+
     def test_removing_a_phone_forgets_when_it_was_seen(self):
         token = remote.pair(remote.new_code(), "Android")
         dev = remote.device_of(f"{remote.COOKIE}={token}")
@@ -471,3 +495,85 @@ class ReviewFixes(unittest.TestCase):
                 t.start()
                 t.join(5)
                 self.assertFalse(t.is_alive())
+
+    def test_removing_phone_or_stopping_remote_cuts_open_sockets(self):
+        """S5-1: revoking a device or turning the remote off shuts down live sockets."""
+        class FakeSock:
+            def __init__(self):
+                self.shut = []
+            def shutdown(self, how):
+                self.shut.append(how)
+        s1, s2 = FakeSock(), FakeSock()
+        remote.register_conn(s1)
+        remote.register_conn(s2)
+        try:
+            remote.bind_conn(s1, 101)
+            remote.bind_conn(s2, 202)
+            self.assertTrue(remote.conn_ok(s1))
+            remote.remove(101)
+            self.assertFalse(remote.conn_ok(s1))
+            self.assertTrue(remote.conn_ok(s2))
+            self.assertEqual(len(s1.shut), 1)
+            self.assertEqual(s2.shut, [])
+            remote.stop()
+            self.assertFalse(remote.conn_ok(s2))
+            self.assertEqual(len(s2.shut), 1)
+        finally:
+            remote.unregister_conn(s1)
+            remote.unregister_conn(s2)
+
+    def test_file_name_refuses_windows_reserved_device_names(self):
+        """S5-3: DOS device names like CON / CON.woff2 / NUL must be rejected."""
+        for bad in ("CON", "con", "CON.woff2", "nul.jpg", "PRN.png", "AUX", "COM1.woff2",
+                    "lpt3.jpg", "CONIN$", "CONOUT$.txt", "poster.jpg.", "poster.jpg "):
+            self.assertIsNone(server.file_name(f"/img/{bad}"), bad)
+        for good in ("stream-21.jpg", "console.woff2", "nullify.png", "icon-192.png"):
+            self.assertEqual(server.file_name(f"/img/{good}"), good)
+
+    def test_main_listener_blocks_cross_site_get_and_sets_corp_on_art(self):
+        """S5-2: non-navigation cross-site GETs return 403 on the local listener;
+        navigations stay allowed, and art routes carry CORP: same-origin."""
+        from http.server import ThreadingHTTPServer
+        from animehub import alpics
+        config.POSTERS.mkdir(parents=True, exist_ok=True)
+        config.EPIMGS.mkdir(parents=True, exist_ok=True)
+        (config.POSTERS / "s52.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+        (config.EPIMGS / "e52.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        srv.daemon_threads = True
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        def raw_get(path, extra=None):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            h = {"Host": f"127.0.0.1:{config.PORT}", **(extra or {})}
+            c.request("GET", path, headers=h)
+            r = c.getresponse()
+            body = r.read()
+            hdrs = dict(r.getheaders())
+            c.close()
+            return r.status, hdrs, body
+        # Cross-site image / API probe is blocked with 403.
+        self.assertEqual(raw_get("/img/s52.jpg", {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors"})[0], 403)
+        self.assertEqual(raw_get("/api/now", {"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "cors"})[0], 403)
+        # Top-level navigation (e.g. clicking a bookmark or OAuth return) stays 200.
+        self.assertEqual(raw_get("/", {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"})[0], 200)
+        # Same-origin art routes carry Cross-Origin-Resource-Policy: same-origin (200, 304, 302).
+        st, h, _ = raw_get("/img/s52.jpg", {"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "no-cors"})
+        self.assertEqual(st, 200)
+        self.assertEqual(h.get("Cross-Origin-Resource-Policy"), "same-origin")
+        st304, h304, _ = raw_get("/img/s52.jpg", {"Sec-Fetch-Site": "same-origin", "If-None-Match": h["ETag"]})
+        self.assertEqual(st304, 304)
+        self.assertEqual(h304.get("Cross-Origin-Resource-Policy"), "same-origin")
+        st_ep, h_ep, _ = raw_get("/epimg/e52.jpg", {"Sec-Fetch-Site": "same-origin"})
+        self.assertEqual(st_ep, 200)
+        self.assertEqual(h_ep.get("Cross-Origin-Resource-Policy"), "same-origin")
+        st_ep304, h_ep304, _ = raw_get("/epimg/e52.jpg", {"Sec-Fetch-Site": "same-origin", "If-None-Match": h_ep["ETag"]})
+        self.assertEqual(st_ep304, 304)
+        self.assertEqual(h_ep304.get("Cross-Origin-Resource-Policy"), "same-origin")
+        with patch.object(alpics, "source", return_value="https://s4.anilist.co/file/anilistcdn/media/x.png"), \
+                patch.object(alpics, "copy", return_value=None):
+            st_al, h_al, _ = raw_get("/alpic/x.png", {"Sec-Fetch-Site": "same-origin"})
+        self.assertEqual(st_al, 302)
+        self.assertEqual(h_al.get("Cross-Origin-Resource-Policy"), "same-origin")
