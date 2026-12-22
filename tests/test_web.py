@@ -1441,6 +1441,7 @@ class ShowPageRedo(unittest.TestCase):
 
     def stats(self, f, fe, tablet=True):
         pre = ("const frEntry = () => (" + json.dumps(fe) + "); const showById = () => null; const epTotal = () => 0; const epWatched = () => 0;"
+               "const shortDay = (v) => v;"
                f"function aheadLine() {{ return ''; }} const isPhone = () => false; const isTabletP = () => {str(tablet).lower()};")
         return self.run_fn("entryStats", "entryStats(" + json.dumps(f) + ", false)", pre)
 
@@ -1496,6 +1497,8 @@ class Node {
     });
   }
   get id() { return this._attrs.get("id") || ""; }
+  get textContent() { return this.nodeType === 3 ? this.nodeValue : this.childNodes.map((c) => c.textContent).join(""); }
+  querySelector(sel) { return this.find((n) => n.nodeType === 1 && n.classList.contains(sel.slice(1))); } // one class is all entryPaint asks for
   get firstChild() { return this.childNodes[0] || null; }
   get nextSibling() {
     if (!this.parentNode) return null;
@@ -1571,6 +1574,7 @@ const isPhone = () => false, isTabletP = () => tablet;
 let fe = { id: 161645, episodes: 24, rewatch: { done: [1,2,3,4,5,6,7,8] }, slots: Array.from({ length: 24 }, (_, i) => ({ number: i + 1, watched: true, local: { id: "ep" + i } })) };
 const S = { view: "fr", data: { rewatches: {} }, entry: { mid: 161645, svc: null } };
 const frEntry = () => fe, showById = () => null, epTotal = () => 0, epWatched = () => 0;
+const btnFx = (root, paint) => paint(), shortDay = (v) => v, rolls = [], cntRoll = (el, was) => rolls.push(was + " > " + el.textContent);
 const st = new Node(1, "DIV"), acts = new Node(1, "SPAN");
 st.setAttribute("id", "entrystats"); acts.setAttribute("id", "entryacts");
 const $ = (sel) => sel === "#entrystats" ? st : sel === "#app #entryacts" ? acts : null;
@@ -1592,6 +1596,7 @@ entryPaint({ ...f, score: 10 }, true);
 const bar3 = st.find((n) => n.nodeType === 1 && n.nodeName === "I" && n.parentNode?.classList.contains("tline"));
 assert.strictEqual(bar3, bar1, "progress and score update reuses the same bar element instead of restarting growx");
 assert.equal(bar3.getAttribute("style"), "width:37.5%");
+assert.deepEqual(rolls, ["8/24 > 9/24"], "only a changed count rolls");
 
 // 3. Portrait tablet ticks: updating progress reuses all tick nodes
 tablet = true;
@@ -1608,6 +1613,41 @@ assert.equal(ticks2[9].getAttribute("class"), "s");
 """
         proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+
+    def test_page_answers_every_click(self):
+        """TODO 338: the summary, dates and buttons of the PC show page; phones keep theirs."""
+        js = lambda phone, call: json.loads(subprocess.run(["node", "-e",
+            f"const isPhone = () => {phone}, reduceMotion = () => false, esc = (x) => String(x), document = {{ addEventListener() {{}} }};"
+            + APP[APP.index("const knob = "):APP.index("function frDescFit(")]
+            + APP[APP.index("function shortDay("):APP.index('/* "5/12"')]
+            + f"console.log(JSON.stringify({call}));"], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout)
+        txt = '"A mage walks. (Source: Crunchyroll)"'
+        pc = js("false", f"descBox({txt})")
+        self.assertIn(">A mage walks.</p>", pc)  # who wrote it isn't part of the story
+        self.assertIn('class="dmore"', pc)
+        self.assertEqual(js("true", f"descBox({txt})"), '<p class="desc" data-a="descx">A mage walks. (Source: Crunchyroll)</p>')
+        self.assertEqual(js("true", 'shortDay("2026-10-17")'), "2026-10-17")
+        self.assertNotIn("2020-", js("false", 'shortDay("2020-10-17")'))
+        self.assertIn("2020", js("false", 'shortDay("2020-10-17")'))  # another year says so
+        self.assertEqual(js("false", 'shortDay("soon")'), "soon")
+        self.assertEqual(js("true", 'knob("ssrc")'), "")
+        # every button that does something on the page has its icon's movement
+        acts = APP[APP.index("const ICON_ACT ="):APP.index("const drawIn =")]
+        for a in ("play", "dlmany", "eadd", "edit", "frmore", "back"):
+            self.assertIn(a + ":", acts)
+
+    def test_button_change_animates_and_cleans_up(self):
+        """btnFx: only what changed moves, nothing moves on phones, and a repaint keeps what is leaving."""
+        fx = APP[APP.index("const fxOut ="):APP.index("/* The summary at the top")]
+        self.assertIn('if (!root || !fxOn() || !root.closest(".sp2")) return paint();', fx)
+        self.assertIn("if (!icNew && !txNew)", fx)
+        self.assertIn('b.querySelectorAll(":scope>.fxo").forEach((n) => n.remove());', fx)
+        self.assertIn('n.classList.contains("fxo")', APP[APP.index("const liveOnly"):APP.index("function morphAttrs")])
+        for c in ("tickin", "tickout", "pickin", "selin", "selout"):
+            self.assertIn(f'"{c}"', APP.split("const LIVE_CLASSES", 1)[1].split("\n", 1)[0])
+        self.assertIn("const fxOn = () => !isPhone() && !reduceMotion();", APP.replace('const EZ = "cubic-bezier(.32,.72,0,1)", fxOn', "const fxOn"))
+        self.assertNotIn("showlab", APP + CSS)  # the tuning panel is gone
+        self.assertNotIn("data-sp-", CSS)
 
     def test_about_and_top_line(self):
         a = APP.index("function Fran()")
