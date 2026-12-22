@@ -69,6 +69,7 @@ const ICONS = {
   grid: ['<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>'],
   filter: ['<path d="M4 6.5h16M7 12h10M10 17.5h4"/>'],
   sort: ['<path d="M7.5 4.5v15m-3.5-3.5 3.5 3.5 3.5-3.5M16.5 19.5v-15m-3.5 3.5 3.5-3.5 3.5 3.5"/>'],
+  keyb: ['<rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M10.3 10h.01M13.7 10h.01M17 10h.01M8.5 14h7"/>'],
   sliders: ['<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>'],
   cal: ['<rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10h16M8.5 3.5v4m7-4v4"/>'],
   cc: ['<rect x="3.5" y="5.5" width="17" height="13" rx="3"/><path d="M7.5 13h3M13.5 13h3M7.5 10h9"/>'],
@@ -6652,11 +6653,11 @@ function aniBanner(s = S.settings) {
 /* Ten plain sections (Decision 73, like GNOME's Settings): one or two words you'd look for. */
 const SET_TABS = [["player", "Player", "Watching"], ["subs", "Subtitles", "Watching"], ["skipping", "Skipping", "Watching"], ["online", "Online", "Watching"], ["appearance", "Appearance", "Your hub"], ["performance", "Performance", "Your hub"], ["library", "Library", "Your hub"], ["notify", "Notifications", "Your hub"], ["privacy", "Privacy & VPN", "Accounts"], ["anilist", "Account", "Accounts"], ["phone", "Phone", "Accounts"], ["data", "System", "PC"]];
 const COMMANDS = [
-  ["Go to Home", "home start", () => nav("home"), "1"], ["Go to Library", "library shows", () => nav("library"), "2"], ["Go to Journal", "journal history stats", () => nav("history"), "3"], ["Go to Calendar", "calendar airing schedule week", () => nav("week"), "4"],
-  ["Year in review", "year in review wrapped recap", () => { nav("year"); loadYearReview(); }],
-  ["Open settings", "settings preferences options", () => nav("settings"), ","], ["Rescan library", "rescan scan refresh", () => { api("/api/refresh", {}).catch(() => {}); toast("Rescanning + fetching metadata…"); setTimeout(reload, 2500); }, ""],
-  ["Refresh account lists", "refresh sync anilist mal lists catch up", () => A.alrefresh(), ""],
-  ["Show downloads", "downloads queue", () => { S.menu = "dl"; paintNav(); }, ""], ["Show keys", "keys keyboard shortcuts", () => { S.menu = "keys"; paintNav(); }, "?"],
+  ["Go to Home", "home start", () => nav("home"), "1", "home"], ["Go to Library", "library shows", () => nav("library"), "2", "grid"], ["Go to Journal", "journal history stats", () => nav("history"), "3", "clock"], ["Go to Calendar", "calendar airing schedule week", () => nav("week"), "4", "cal"],
+  ["Year in review", "year in review wrapped recap", () => { nav("year"); loadYearReview(); }, "", "star"],
+  ["Open settings", "settings preferences options", () => nav("settings"), ",", "sliders"], ["Rescan library", "rescan scan refresh", () => { api("/api/refresh", {}).catch(() => {}); toast("Rescanning + fetching metadata…"); setTimeout(reload, 2500); }, "", "refresh"],
+  ["Refresh account lists", "refresh sync anilist mal lists catch up", () => A.alrefresh(), "", "refresh"],
+  ["Show downloads", "downloads queue", () => { S.menu = "dl"; paintNav(); }, "", "download"], ["Show keys", "keys keyboard shortcuts", () => { S.menu = "keys"; paintNav(); }, "?", "keyb"],
 ];
 /* One typo still finds it (TODO 175). typoEdits: fewest letter changes (a
    swap of two neighbours counts as one) that put w somewhere in t. srFuzzy:
@@ -6685,7 +6686,6 @@ const srFuzzy = (hay, ql) => {
   }
   return n;
 };
-const srMatch = (hay, ql) => srFuzzy(hay, ql) !== null;
 /* The Android app's Phone section is PC sync (Decision 91): the remote's rows aren't there, the sync row only is. */
 const SYNC_ROW = "Sync with your PC", setsHere = () => SETTINGS_INDEX.filter(([t, tab, , key]) => (tab !== "phone" || (t === SYNC_ROW) === !!S.settings?.android)
   && (tab !== "notify" || !wifiPhone(S.settings))
@@ -6697,51 +6697,321 @@ const srLocal = (ql, n) => (S.data?.shows || []).map((s) => {
   const hay = `${s.collection || ""} ${s.title}`, f = hay.toLowerCase().includes(ql) ? -1 : srFuzzy(hay, ql);
   return f === null ? null : { r: f < 0 ? Math.min(srRank(s.title, ql), srRank(s.collection, ql)) : 4 + f, s };
 }).filter(Boolean).sort((a, b) => a.r - b.r).slice(0, n);
-let srPv = [];
-function srHTML() {
-  const q = S.q.trim(), ql = q.toLowerCase();
-  srPv = [];
-  let i = 0, h = "";
-  const row = (attrs, inner, pv) => { srPv.push(pv); return `<div class="mi" style="--i:${i}" data-i="${i++}" ${attrs}>${inner}</div>`; };
-  if (!q) {
-    const recent = srShows();
-    if (recent.length) h += `<div class="psec">recent<button class="link-btn" data-a="srclr">clear</button></div>` + recent.map((x) => { const sub = srSub(x);
-      return row(`data-a="srshow" data-v="${esc(x.k)}"`, `${poster(x.t, x.p, { c: "t" })}<span class="tx"><b>${esc(x.t)}</b><small>${esc(sub)}</small></span><span class="r"><button class="srx" data-a="srforget" data-v="${esc(x.k)}" aria-label="Remove ${esc(x.t)} from recent">${ico("close")}</button></span>`,
-        { art: x.b || x.p, t: x.t, m: sub, k: [["Open", "↵"]] }); }).join("");
-  }
-  if (q) {
-    const local = srLocal(ql, 5);
-    const have = new Set(local.map((x) => x.s.meta?.anilist_id).filter(Boolean));
-    const remote = (alSearchable() && S.alres || []).map((x, k) => ({ r: srRank(candLabel(x), ql), x, i: k })).filter((y) => !have.has(y.x.id));
-    const L = local, R = remote.sort((a, b) => a.r - b.r).slice(0, 5);
-    if (L.length) h += `<div class="psec">your library</div>` + L.map(({ s }) => { const sp = spineOf(s), t = pickTarget(s);
-      return row(`data-a="open" data-v="${esc(s.id)}"`, `${poster(s.title, s.poster, { c: "t" })}<span class="tx"><b>${hl(s.title, q)}</b><small>${esc(sp ? statusLabel(sp.status) : `${epTotal(s)} episodes`)}${t ? " · " + esc(KIND_WORD[t.kind].toLowerCase() + " " + epCode(t.sea, t.ep)) : ""}</small></span><span class="r"><kbd class="kb">↵</kbd></span>`,
-        { art: s.banner || s.poster, t: s.title, m: [sp ? statusLabel(sp.status) : "", `${epWatched(s)} / ${epTotal(s)} watched`, t ? `up next ${epCode(t.sea, t.ep)}` : ""].filter(Boolean).join(" · "), k: [["Open", "↵"]] }); }).join("");
-    if (R.length) h += `<div class="psec">on anilist</div>` + R.map(({ x, i: k }) => { const e = aniMode() ? S.data.spine.entries.find((z) => z.id === x.id) : null;
-      const sub = e ? "on your list · " + statusLabel(e.status) : [x.seasonYear || x.startDate?.year, fmtName(x.format)].filter(Boolean).join(" · ") + " · not on your list";
-      return row(`data-a="catpick" data-v="${k}"`, `${poster(candLabel(x), x.coverImage?.extraLarge, { c: "t" })}<span class="tx"><b>${hl(candLabel(x), q)}</b><small>${esc(sub)}</small></span>${e ? "" : '<span class="r"><span class="tag">+ planning</span></span>'}`,
-        { art: x.bannerImage || x.coverImage?.extraLarge, t: candLabel(x), m: sub, k: [["Open", "↵"]] }); }).join("");
-  }
-  const sets = q ? srSets(ql, 5) : [];
-  if (sets.length) h += `<div class="psec">settings</div>` + sets.map(([t, tab, , key]) => { const on = key && !!S.settings?.[key], tl = setTabName(tab);
-    return row(`data-a="setgo" data-v="${esc(t)}" data-t="${tab}"`, `<span class="ic">⚙</span><span class="tx"><b>${esc(t)}</b><small>${esc(tl)}</small></span>${key && S.settings ? `<span class="r"><button class="switch" role="switch" aria-checked="${on}" aria-label="${esc(t)}" data-a="srsw" data-v="${key}"></button></span>` : ""}`,
-      { t, m: `Settings → ${tl}`, k: key ? [["Switch", "click"], ["Open in Settings", "↵"]] : [["Open in Settings", "↵"]] }); }).join("");
-  const cmds = COMMANDS.map((c, k) => [c, k]).filter(([[t, w]]) => !q || srMatch(`${t} ${w}`.toLowerCase(), ql)).slice(0, q ? 4 : 7);
-  if (cmds.length) h += `<div class="psec">commands</div>` + cmds.map(([[t, , , key], k]) => row(`data-a="cmd" data-v="${k}"`, `<span class="ic">›</span><span class="tx"><b>${esc(t)}</b></span>${key ? `<span class="r"><kbd class="kb">${key}</kbd></span>` : ""}`, { t, m: "command", k: [["Run", "↵"]] })).join("");
-  const busy = q && alSearchable() && (S.alBusy || (S.alq !== q && q.length >= 2));
-  if (busy) h += '<div class="psec"><i class="spin"></i> searching AniList…</div>';
-  if (q) h += `<div class="psec">browse</div>` + row(`data-a="brsearch" data-v="${esc(q)}"`, `<span class="ic">${ico("search")}</span><span class="tx"><b>Browse “${esc(q)}”</b><small>all matching anime with filters</small></span><span class="r"><kbd class="kb">⇧↵</kbd></span>`,
-    { t: `Browse “${q}”`, m: "Open in Browse with genres, year, season, format and score filters", k: [["Browse all", "⇧↵"]] });
-  if (!h) h = `<p class="cap">No matches${alSearchable() ? " in your library, on AniList or in settings" : " in your library or settings"}</p>`;
-  return `<div class="pal2"><div class="plist">${h}</div><div class="pview" id="srpv"></div>
-    <div class="pfoot"><span>open <kbd class="kb">↵</kbd></span><span>browse <kbd class="kb">⇧↵</kbd></span><span>move <kbd class="kb">↑</kbd><kbd class="kb">↓</kbd></span><span class="fill"></span><span>library · anilist · settings · commands</span><span>close <kbd class="kb">esc</kbd></span></div></div>`;
+/* The PC's search (TODO 342, Elias picked it from three mockups): a window
+   in the middle of the page. The field is its title and finishes the picked
+   show's name in grey; the show's art fills the window and lights the page
+   around it; everything found is one shelf of posters. It starts small
+   (recent shows, commands) and grows when you type. srModel ranks, the same
+   as on the phone. */
+/* @srpc:start */
+const srW = { items: [], sel: -1, key: null, kept: false, on: false, art: "", artT: 0, info: null, foldT: 0, q: null, grow: null, h: 0, hold: 0, ghost: null, keyT: 0, from: 0, shown: 0, local: true };
+const SR_EASE = "cubic-bezier(.2,.8,.2,1)";
+/* AniList's descriptions are HTML: read as text in an inert template, nothing in it loads or runs. */
+const srText = (h) => { const t = document.createElement("template"); t.innerHTML = String(h || "").replace(/<br\s*\/?>/g, " "); return t.content.textContent.replace(/\(Source:.*$/s, "").replace(/\s+/g, " ").trim(); };
+const srBusy = () => { const qq = S.q.trim(); return !!qq && alSearchable() && (S.alBusy || (S.alq !== qq && qq.length >= 2)); };
+/* One item per thing you can pick. */
+function srOfLib(s, attrs) {
+  const sp = spineOf(s), p = pickTarget(s), m = s.meta || {};
+  return { key: "s:" + s.id, k: "lib", t: s.title, attrs: attrs || `data-a="open" data-v="${esc(s.id)}"`, poster: s.poster, banner: s.banner, fmt: m.format, year: m.year, score: m.score, desc: m.overview,
+    st: sp ? statusLabel(sp.status) : "", eps: `${epWatched(s)} / ${epTotal(s)} watched`, play: p && { id: p.ep.id, label: `${KIND_WORD[p.kind]} ${epCode(p.sea, p.ep)}` } };
 }
-/* The preview pane follows the picked row (arrows or pointer). */
-function srPreview(i) {
-  const pv = $("#srpv"), x = srPv[+i];
-  $$("#sr .mi").forEach((m) => m.classList.toggle("sel", m.dataset.i === String(i)));
-  if (!pv) return;
-  pv.innerHTML = !x ? "" : `${x.art ? `<span class="pa" style="background-image:${esc(cssUrl(x.art))}"></span>` : ""}<h3>${esc(x.t)}</h3><p>${esc(x.m || "")}</p><div class="pk">${(x.k || []).map(([l, k]) => `<span>${esc(l)} <kbd class="kb">${esc(k)}</kbd></span>`).join("")}</div>`;
+function srOfAl(x, i, attrs) {
+  const e = srEntry(x), year = x.seasonYear || x.startDate?.year;
+  return { key: "a:" + x.id, k: "al", id: x.id, t: candLabel(x), attrs: attrs || `data-a="catpick" data-v="${i}"`, poster: x.coverImage?.extraLarge, banner: x.bannerImage, fmt: x.format, year, score: x.averageScore, desc: x.description,
+    st: e ? statusLabel(e.status) : "", eps: x.format === "MOVIE" && x.episodes === 1 ? "" : x.episodes ? `${x.episodes} episode${x.episodes === 1 ? "" : "s"}` : year || x.stub ? "" : "no date yet", plan: aniMode() && (!e || !!S.srAdded?.has(x.id)) };
+}
+const srOfSet = ([t, tab, , key]) => ({ key: "set:" + tab + ":" + t, k: "set", t, attrs: `data-a="setgo" data-v="${esc(t)}" data-t="${tab}"`, ic: tab === "player" ? "sliders" : SET_ICONS[tab] || "sliders", sub: setTabName(tab), sw: S.settings && key });
+const srOfCmd = (c, i) => ({ key: "cmd:" + i, k: "cmd", t: c[0], attrs: `data-a="cmd" data-v="${i}"`, ic: c[4] || "arrowr", kb: c[3] });
+/* What the shelf shows: [{ k, items }], best group first. */
+function srGroups() {
+  const qq = S.q.trim();
+  if (!qq) {
+    const rec = srShows().slice(0, 5).map((x) => { const a = `data-a="srshow" data-v="${esc(x.k)}"`;
+      return { ...(x.s ? srOfLib(x.s, a) : srOfAl({ id: +x.k.slice(2), title: { english: x.t }, coverImage: { extraLarge: x.p }, bannerImage: x.b, stub: true }, 0, a)), rec: x.k }; });
+    const cmds = COMMANDS.map((c, i) => [c, i]).filter(([c]) => !/^Go to |^Open settings/.test(c[0])).map(([c, i]) => srOfCmd(c, i)); // the bar above already goes there
+    return [{ k: "rec", items: rec }, { k: "cmd", items: cmds }].filter((g) => g.items.length);
+  }
+  const m = srModel(qq.toLowerCase()), gs = m.groups.filter((g) => !g.more).map((g) => ({ k: g.k, items: g.items.slice() })); // only guesses: "All results" has them
+  if (m.top) { // the best hit leads its own kind, and its kind leads the shelf
+    const i = gs.findIndex((g) => g.k === m.top.k), g = i < 0 ? { k: m.top.k, items: [] } : gs.splice(i, 1)[0];
+    g.items.unshift(m.top); gs.unshift(g);
+  }
+  /* Three titles hold the words: what only fits by another name stays out. */
+  const says = (y) => srRank(candLabel(y.x), qq.toLowerCase()) < 3;
+  for (const g of gs) if (g.k === "al" && g.items.filter(says).length >= 3) g.items = g.items.filter(says);
+  /* Up to three letters, a setting or command has a word that starts with them: "one" isn't in "Phone". */
+  const starts = (y) => ` ${y.k === "set" ? y.x[0] + " " + y.x[2] : y.c[0] + " " + y.c[1]}`.toLowerCase().includes(" " + qq.toLowerCase());
+  if (qq.length < 4) for (const g of gs) if (g.k === "set" || g.k === "cmd") g.items = g.items.filter(starts);
+  /* A show of yours AniList hasn't filled in yet takes the picture of the hit with its very name, which goes. */
+  const mine = gs.find((g) => g.k === "lib"), al = gs.find((g) => g.k === "al");
+  if (mine && al) mine.items = mine.items.map((y) => {
+    const twin = !y.s.poster && !y.s.meta?.anilist_id && al.items.find((a) => candLabel(a.x).toLowerCase() === y.s.title.toLowerCase());
+    if (!twin) return y;
+    al.items = al.items.filter((a) => a !== twin);
+    const x = twin.x;
+    return { ...y, s: { ...y.s, poster: x.coverImage?.extraLarge, banner: y.s.banner || x.bannerImage, meta: { ...y.s.meta, format: x.format, year: x.seasonYear || x.startDate?.year, score: x.averageScore, overview: x.description } } };
+  });
+  /* AniList's details are on the way (alMore): cards without a picture wait for them, unless there's nothing else. */
+  if (S.alMore) for (const g of gs) if (g.k === "al" && g.items.some((y) => !y.x.stub)) g.items = g.items.filter((y) => !y.x.stub || y === m.top);
+  return gs.filter((g) => g.items.length).map((g) => ({ k: g.k, items: g.items.map((y) => y.k === "lib" ? srOfLib(y.s) : y.k === "al" ? srOfAl(y.x, y.i) : y.k === "set" ? srOfSet(y.x) : srOfCmd(y.c, y.i)) }));
+}
+/* A long name that starts like the one before it ("Demon Slayer: Kimetsu no
+   Yaiba Swordsmith Village Arc") shows what's different. */
+function srShort(items) {
+  const words = items.map((x) => x.t.split(/\s+/)), low = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  return items.map((x, i) => {
+    if (x.t.length <= 26) return x.t;
+    let n = 0; // the shortest start it shares: the series' own name
+    for (let j = 0; j < i; j++) {
+      let c = 0;
+      while (c < words[i].length && c < words[j].length && low(words[i][c]) === low(words[j][c])) c++;
+      if (c >= 2 && c < words[i].length && (!n || c < n)) n = c;
+    }
+    return n ? "… " + words[i].slice(n).join(" ").replace(/^[^\p{L}\p{N}]+/u, "") : x.t;
+  });
+}
+const srLine = (x) => x.st || [x.year, x.fmt && fmtName(x.fmt)].filter(Boolean).join(" · ");
+const srSwitch = (x) => `<button class="switch" role="switch" aria-checked="${!!S.settings?.[x.sw]}" aria-label="${esc(x.t)}" data-a="srsw" data-v="${x.sw}"></button>`;
+function srCard(x, i) {
+  if (x.ic) return `<div class="mi ln" style="--i:${i}" data-i="${i}" ${x.attrs}><i class="sic">${ico(x.ic)}</i><span class="tx"><b>${hl(x.t, S.q.trim())}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ""}</span>${x.sw ? srSwitch(x) : x.kb ? `<kbd class="kb">${esc(x.kb)}</kbd>` : ""}</div>`;
+  return `<div class="mi pc" style="--i:${i}" data-i="${i}" ${x.attrs}>${poster(x.t, x.poster)}<b>${esc(x.cap || x.t)}</b><small>${esc(srLine(x))}</small>${x.rec ? `<button class="srx" data-a="srforget" data-v="${esc(x.rec)}" aria-label="Remove ${esc(x.t)} from recent">${ico("close")}</button>` : ""}</div>`;
+}
+/* Cards keep their element while you type: a picture never loads twice, and
+   one that moves glides to its new place. */
+function srKeyed(par, list, glideTo) {
+  const was = new Map([...par.children].filter((n) => n.dataset.k).map((n) => [n.dataset.k, n])), at = new Map(glideTo ? [...was].map(([k, n]) => [k, n.getBoundingClientRect()]) : []);
+  const keep = new Set(list.map(([k, html]) => {
+    const same = html.replace(/ aria-checked="\w+"/, ""); // a switch flips in place
+    let n = was.get(k);
+    if (!n || n._h !== same) { const t = document.createElement("template"); t.innerHTML = html; const m = t.content.firstElementChild; m._h = same; m.dataset.k = k; n = m; }
+    else { const s = n.querySelector(".switch"); if (s) s.setAttribute("aria-checked", String(!!S.settings?.[s.dataset.v])); }
+    par.append(n);
+    return n;
+  }));
+  const box = glideTo && par.getBoundingClientRect();
+  for (const n of [...par.children]) if (!keep.has(n)) {
+    const a = glideTo && !n.matches(".ln") && at.get(n.dataset.k);
+    if (!a) { n.remove(); continue; }
+    delete n.dataset.k; delete n.dataset.i; n.classList.remove("mi", "sel"); // it fades where it stood, under the ones that come
+    Object.assign(n.style, { position: "absolute", left: a.left - box.left + "px", top: a.top - box.top + "px", zIndex: -1, pointerEvents: "none" });
+    n.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, fill: "forwards" }).onfinish = () => n.remove();
+  }
+  if (!glideTo) return;
+  let come = 0;
+  for (const n of keep) {
+    const a = at.get(n.dataset.k);
+    if (!a) { n.animate([{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "none" }], { duration: 260, delay: Math.min(come++, 7) * 22, easing: SR_EASE, fill: "backwards" }); continue; }
+    const b = n.getBoundingClientRect(), dx = a.left - b.left, dy = a.top - b.top;
+    if (dx || dy) n.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: "none" }], { duration: 280, easing: SR_EASE });
+  }
+}
+/* The window's height follows what's in it. A repaint that changes nothing
+   (the hub reports in every few seconds) lets a move under way finish. */
+function srGrow(from) {
+  const box = $("#pal .pbox"), left = srW.grow?.playState === "running" ? 280 - srW.grow.currentTime : 0;
+  srW.grow?.cancel(); srW.grow = null;
+  const to = box.offsetHeight, same = to === srW.h;
+  srW.h = to;
+  if (from && to !== from && !reduceMotion()) srW.grow = box.animate([{ height: from + "px" }, { height: to + "px" }], { duration: same && left ? left : 280, easing: SR_EASE });
+}
+/* Typing moves in steps (Elias: "a lot of flickering", then "a bit more calm,
+   not completely calm"): each letter moves the grey rest of the name, and
+   the shelf, the text and the art follow together, at most every 400 ms and
+   only with the answer to the words that stand there. */
+const srRelease = () => { srW.hold = 0; paintSr(); };
+function srTyped() {
+  const now = Date.now();
+  if (!srW.hold) srW.from = now;
+  clearTimeout(srW.hold); srW.hold = 0; srW.keyT = now;
+  const n = S.q.trim().length;
+  if (!n) return paintSr();
+  srW.hold = setTimeout(srRelease, n < 2 || alSearchable() ? 450 : Math.max(60, srW.shown + 400 - now)); // no answer by then: what's here
+  const low = S.q.toLowerCase(), fits = (x) => !!x && !x.ic && x.k !== "all" && x.t.toLowerCase().startsWith(low);
+  const cur = srW.items[srW.sel], x = fits(cur) ? cur : srGroups()[0]?.items[0];
+  srW.ghost = fits(x) ? x.key : null;
+  srGhost(srW.ghost ? x : $("#srgh span") ? cur : { k: "all" }, true); // a name standing beside the field stays there
+  paintSr(); // the words are answered already (a letter typed and taken back)
+}
+/* Enter and the arrows never act on the last words' results; Enter opens the name that stood there in grey. */
+function srFlush() {
+  if (!srW.hold) return;
+  clearTimeout(srW.hold); srW.hold = 0; paintSrPc();
+  const i = srW.ghost ? srW.items.findIndex((x) => x.key === srW.ghost) : -1;
+  if (i > 0) { srW.kept = true; srPick(i); }
+}
+function paintSrPc() {
+  const pal = $("#pal"), sr = $("#sr"), box = $("#pal .pbox");
+  if (S.menu !== "sr") { if (srW.on) srLeave(); return; }
+  const first = !srW.on, qq = S.q.trim(), calm = reduceMotion();
+  if (srW.hold && !first) {
+    if (!alSearchable() || S.alq !== qq || S.alBusy) return;
+    clearTimeout(srW.hold); srW.hold = 0;
+    const left = srW.shown + 400 - Date.now();
+    if (left > 0) { srW.hold = setTimeout(srRelease, left); return; }
+  }
+  if (first) {
+    Object.assign(srW, { on: true, kept: false, key: null, sel: -1, info: null, q: null, grow: null, keyT: 0 });
+    box.getAnimations().forEach((a) => a.cancel());
+    pal.classList.remove("bye"); sr.innerHTML = "";
+    document.body.classList.add("srch"); // laid out before it's measured
+    if (qq) setTimeout(() => q.select()); // closed by a click beside it: the old words are there, and typing replaces them
+  }
+  const from = first ? 0 : box.offsetHeight, gs = srGroups(), typed = srW.q !== qq;
+  if (typed) srW.kept = false; // new words: the best hit leads again
+  srW.q = qq; if (typed) srW.shown = Date.now();
+  let r = sr.firstElementChild;
+  if (!r) { sr.innerHTML = '<div class="srwin"><div class="srinf"></div><div class="shelf"></div></div>'; r = sr.firstElementChild; r.lastChild.addEventListener("scroll", srEdge, { passive: true }); r.classList.add("in"); setTimeout(() => r.classList.remove("in"), 700); }
+  else if (typed) r.classList.remove("in");
+  r.classList.toggle("mini", !qq);
+  srW.items = gs.flatMap((g) => g.items);
+  const shows = srW.items.filter((x) => !x.ic);
+  if (qq) srShort(shows).forEach((t, j) => { shows[j].cap = t; });
+  if (qq) { srW.items.push({ key: "all", k: "all", t: qq }); gs.push({ k: "all", items: [] }); }
+  const shelf = r.lastChild, was = new Map([...shelf.children].map((n) => [n.dataset.k, n])), stay = new Set();
+  let i = 0;
+  for (const g of gs) {
+    let n = was.get(g.k);
+    if (!n) { n = document.createElement("section"); n.dataset.k = g.k; n.innerHTML = `<h2>${g.k === "all" ? "&nbsp;" : g.k === "rec" ? 'Recent<button class="link-btn" data-a="srclr">Clear</button>' : SR_HEAD[g.k]}</h2><div class="shr"></div>`; }
+    n.className = "sg" + (g.k === "set" || g.k === "cmd" ? " list" : ""); shelf.append(n); stay.add(n);
+    if (g.k === "all") srKeyed(n.lastChild, [["all", `<div class="mi pc all" style="--i:${i}" data-i="${i}" data-a="brsearch" data-v="${esc(qq)}"><div class="poster">${ico("search")}</div><b>All results</b><small>in Browse <kbd class="kb">⇧↵</kbd></small></div>`]]);
+    else srKeyed(n.lastChild, g.items.map((x, j) => [x.key, srCard(x, i + j)]), !first && !calm);
+    i += g.items.length;
+  }
+  for (const n of [...shelf.children]) if (!stay.has(n)) n.remove();
+  if (typed) shelf.scrollLeft = 0;
+  const at = srW.kept ? srW.items.findIndex((x) => x.key === srW.key) : -1;
+  srPick(at < 0 && qq ? 0 : at);
+  srEdge.call(shelf);
+  /* It grows at once and folds only when you've stopped: to the field when
+     nothing is found, and without the room for a description when only
+     settings and commands are. */
+  clearTimeout(srW.foldT);
+  const none = !!qq && srW.items.length === 1, short = !!qq && !shows.length;
+  const fold = () => { r.classList.toggle("none", none); r.classList.toggle("short", short); };
+  if (first) fold();
+  else {
+    if (!none) r.classList.remove("none");
+    if (!short) r.classList.remove("short");
+    if (short && !srBusy()) srW.foldT = setTimeout(() => { if (!srW.on || srW.hold) return; const h = box.offsetHeight; fold(); srGrow(h); }, Math.max(0, srW.keyT + 600 - Date.now()));
+  }
+  srGrow(from);
+  if (first && !calm) { // unfolds from its field
+    const shut = `inset(0 0 ${Math.max(0, box.offsetHeight - $("#pal .pin").offsetHeight - 44)}px 0 round 26px)`;
+    box.animate([{ opacity: 0, transform: "scale(.97)", clipPath: shut }, { opacity: 1, offset: .3 }, { opacity: 1, transform: "none", clipPath: "inset(0 0 0 0 round 26px)" }], { duration: 360, easing: "cubic-bezier(.3,.75,.15,1)" });
+  }
+}
+/* The closed window keeps its last look while it fades. */
+function srLeave() {
+  const pal = $("#pal"), box = $("#pal .pbox");
+  srW.on = false; clearTimeout(srW.artT); clearTimeout(srW.foldT); clearTimeout(srW.hold); srW.hold = 0;
+  const end = () => { if (srW.on) return; pal.classList.remove("bye"); $("#sr").innerHTML = ""; $("#srgh").innerHTML = $("#srgh")._h = ""; srArt(null, true); };
+  if (reduceMotion()) return end();
+  pal.classList.add("bye");
+  const an = box.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.975)" }], { duration: 170, easing: "cubic-bezier(.4,0,.8,.5)", fill: "forwards" });
+  an.onfinish = () => { end(); an.cancel(); };
+}
+/* Picks one: the arrows, a resting mouse, or the best hit while you type. */
+function srPick(i) {
+  srW.sel = i; srW.key = srW.items[i]?.key ?? null;
+  $$("#sr .mi").forEach((m) => m.classList.toggle("sel", +m.dataset.i === i));
+  srInfo();
+}
+/* The grey rest of the name behind what you typed. A name that starts
+   differently (a typo, a word from its middle) stands beside it, smaller. */
+function srGhost(x, still) {
+  const el = $("#srgh"), typed = S.q, long = q.scrollWidth > q.clientWidth + 1;
+  const named = x && x.k !== "all", starts = named && x.t.toLowerCase().startsWith(typed.toLowerCase());
+  const rest = !typed && !named ? "Search" : starts ? x.t.slice(typed.length) : "";
+  const html = long ? "" : `<i>${esc(typed)}</i>${rest ? `<b>${esc(rest)}</b>` : named && !starts ? `<span>${esc(x.t)}</span>` : ""}`;
+  if (el._h === html) return;
+  const fresh = !still && el._k !== x?.key; el._k = x?.key; el._h = html;
+  el.innerHTML = html;
+  if (fresh) el.lastElementChild?.classList.add("new");
+}
+function srInfo() {
+  const inf = $("#sr .srinf"), x = srW.items[srW.sel];
+  if (!inf) return;
+  srGhost(x);
+  const added = !!x?.plan && !!S.srAdded?.has(x.id), busy = srBusy();
+  const k = !x ? "" : [x.key, x.desc ? 1 : 0, x.eps, x.st, added, x.k === "all" ? srW.items.length + " " + busy : ""].join("|");
+  if (k !== srW.info) {
+    const same = srW.info?.split("|")[0] === k.split("|")[0]; srW.info = k;
+    const open = (label) => `<button class="btn pri" data-a="sropenpick"><span>${label}</span><kbd class="kb">↵</kbd></button>`;
+    let h = "";
+    if (x?.k === "lib" || x?.k === "al") h = `<div class="mt">${x.fmt ? `<em>${esc(fmtName(x.fmt))}</em>` : ""}<span>${[x.year, x.eps, x.st].filter(Boolean).map((v) => esc(String(v))).join(" · ")}</span>${x.score ? `<strong>AniList ${Math.round(x.score)}</strong>` : ""}</div><p class="ds">${esc(srText(x.desc))}</p>
+      <div class="ac">${x.play ? `<button class="btn pri" data-a="srplay" data-v="${esc(x.play.id)}" title="Ctrl + Enter">${ico("play")}<span>${esc(x.play.label)}</span></button><button class="btn" data-a="sropenpick"><span>Open</span><kbd class="kb">↵</kbd></button>` : open("Open")}${x.plan ? `<button class="btn plan" data-a="srplan" data-v="${x.id}"${added ? " disabled" : ""}>${ico(added ? "check" : "plus")}<span>${added ? "On Planning" : "Planning"}</span></button>` : ""}</div>`;
+    else if (x?.k === "set") h = `<div class="mt"><span>Settings · ${esc(x.sub)}</span></div><div class="ac">${x.sw ? srSwitch(x) : ""}${open("Open in Settings")}</div>`;
+    else if (x?.k === "cmd") h = `<div class="mt"><span>Command</span></div><div class="ac">${open("Run")}</div>`;
+    else if (x) h = `<div class="mt"><span>${srW.items.length > 1 ? "Every match, with filters" : busy ? "Searching AniList…" : "Nothing here by that name"}</span></div><div class="ac">${open("Open Browse")}</div>`;
+    inf.innerHTML = h;
+    inf.classList.remove("new"); if (!same) { void inf.offsetWidth; inf.classList.add("new"); }
+  }
+  const sw = inf.querySelector(".switch");
+  if (sw) sw.setAttribute("aria-checked", String(!!S.settings?.[sw.dataset.v])); // flips in place
+  clearTimeout(srW.artT);
+  if (!x) return srArt(null); // the field was emptied: the art goes while the window folds
+  srW.artT = setTimeout(() => { if (srW.on) srArt(srW.items[srW.sel]); }, Math.max(110, srW.keyT + 200 - Date.now())); // fast arrows and fast typing don't load every picture
+}
+/* The picked show's art in the window, and its light on the page around it.
+   No banner: its poster stands on the right, over a blur of itself. */
+function srArt(x, now) {
+  const src = x && (x.banner || (/\/default\.jpg/.test(x.poster) ? "" : x.poster)) || ""; // AniList's "no image" is no art
+  if (src === srW.art) return;
+  srW.art = src;
+  const put = () => {
+    if (srW.art !== src) return; // another one was picked meanwhile
+    for (const h of [$("#srart"), $("#srlit")]) {
+      const old = [...h.children], n = document.createElement("i"), gone = () => old.forEach((o) => o.remove());
+      if (src) { const bg = cssUrl(src); if (h.id === "srart" && !x.banner) { n.className = "cov"; n.innerHTML = "<i></i><i></i>"; for (const c of n.children) c.style.backgroundImage = bg; } else n.style.backgroundImage = bg; }
+      h.append(n);
+      if (now || reduceMotion()) { gone(); continue; }
+      if (!src) old.forEach((o) => o.animate([{ opacity: 0 }], { duration: 260, fill: "forwards" }));
+      n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: "ease" }).onfinish = gone;
+    }
+  };
+  if (!src) return put();
+  const im = new Image(); im.onload = im.onerror = put; im.src = pic(src);
+}
+/* The shelf fades out where it goes on. */
+function srEdge() {
+  this.classList.toggle("ml", this.scrollLeft > 4);
+  this.classList.toggle("mr", this.scrollLeft + this.clientWidth < this.scrollWidth - 4);
+}
+/* @srpc:end */
+/* The wheel moves the shelf sideways; quick turns add up. */
+$("#sr").addEventListener("wheel", (e) => {
+  const sh = !e.ctrlKey && srW.on && $("#sr .shelf");
+  if (!sh || sh.scrollWidth <= sh.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  e.preventDefault();
+  const step = e.deltaMode ? e.deltaY * 40 : e.deltaY, now = Date.now(), base = now - (sh._at || 0) < 250 ? sh._to : sh.scrollLeft;
+  sh._at = now; sh._to = Math.max(0, Math.min(sh.scrollWidth - sh.clientWidth, base + step));
+  sh.scrollTo({ left: sh._to, behavior: Math.abs(step) >= 40 && !reduceMotion() ? "smooth" : "instant" }); // a touchpad is smooth by itself
+}, { passive: false });
+/* Resting on a poster picks it; passing over it, or a shelf that slides under
+   a still mouse, doesn't. */
+let srRest = 0, srOver = null;
+document.addEventListener("pointermove", (e) => {
+  if (!srW.on) return;
+  const m = e.target.closest?.("#sr .mi");
+  if (m === srOver) return;
+  clearTimeout(srRest); srOver = m;
+  if (m && !m.classList.contains("sel")) srRest = setTimeout(() => { if (m.isConnected && srOver === m) { srW.kept = true; srPick(+m.dataset.i); } }, m.matches(".ln") ? 0 : 90);
+}, { passive: true });
+/* A click in the window leaves the typing where it is. */
+$("#sr").addEventListener("mousedown", (e) => { if (srW.on) e.preventDefault(); });
+/* The arrows walk the shelf; ← and → do too once the caret is at the end of
+   what you typed. Ctrl+Enter plays. True when the key is dealt with. */
+function srKey(e) {
+  if (e.key === "Enter" || /^Arrow/.test(e.key)) { srFlush(); srW.keyT = 0; }
+  const n = srW.items.length, end = q.selectionStart === q.value.length && q.selectionEnd === q.value.length;
+  clearTimeout(srRest); srOver = undefined;
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { const x = srW.items[srW.sel]; if (x?.play) { q.blur(); srAdd({ k: x.key }); A.srplay(x.play.id); } return true; }
+  if (e.key === "Enter" && !e.shiftKey && srW.sel < 0) return true; // nothing typed, nothing picked
+  const d = e.key === "ArrowDown" || (e.key === "ArrowRight" && end) ? 1 : e.key === "ArrowUp" || (e.key === "ArrowLeft" && end && srW.sel > 0) ? -1 : 0;
+  if (!d || !n || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return false;
+  srW.kept = true; srPick(srW.sel < 0 && d < 0 ? n - 1 : (srW.sel + d + n) % n);
+  $("#sr .mi.sel")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduceMotion() ? "instant" : "smooth" });
+  return true;
 }
 /* AniList's catalog search needs no account: offered in AniList mode, and to
    anyone with ani-cli (finding something to stream). */
@@ -7460,7 +7730,7 @@ const TABS = [["home", "Home"], ["library", "Library"], ["browse", "Browse"], ["
 /* The keys sheet (? anywhere, Decision 84): a full-screen cheat sheet in
    three columns: this page's keys first (read from the buttons that are
    really there), then everywhere, then your own player keys. */
-const KEYS_ALL = [["Search or run a command", ["/"]], ["Home, Library, Browse, Journal, Calendar", ["1", "2", "3", "4", "5"]], ["Settings", [","]], ["Move around", ["←", "↑", "↓", "→"]], ["Open", ["↵"]], ["Back", ["Esc"]], ["These keys", ["?"]]];
+const KEYS_ALL = [["Search or run a command", ["/"]], ["Home, Library, Browse, Journal, Calendar", ["1", "2", "3", "4", "5"]], ["Settings", [","]], ["Move around", ["←", "↑", "↓", "→"]], ["Open", ["↵"]], ["Back", ["Esc"]], ["Play from search", ["Ctrl", "↵"]], ["These keys", ["?"]]];
 const KEYS_MENU = [["Move", ["↑", "↓"]], ["Pick", ["↵"]], ["Close", ["Esc"]]];
 const KEYS_HOME = [["Resume", ["↵"]], ["Open the show", ["O"]]];
 const KEYS_SHOW = [["Play", ["↵"]], ["Edit your entry", ["E"]], ["Download", ["D"]], ["Mark all watched", ["⇧", "W"]], ["Pick episodes", ["Ctrl", "click"]], ["Pick a run of episodes", ["⇧", "click"]]];
@@ -7530,18 +7800,24 @@ function paintKeys() {
     if (!box.contains(document.activeElement)) { keysFrom = document.activeElement; try { box.focus({ preventScroll: true }); } catch {} } // a modal sheet: focus moves in
   }
 }
+/* Touch: the ring the arrows of a real keyboard move. */
+const srRing = (i) => $$("#sr .mi").forEach((m) => m.classList.toggle("sel", m.dataset.i === String(i)));
 /* The search results alone. Typing and AniList's answers redraw only
    these: the whole bar (paintNav) measured the page twice per letter,
    ~40 ms each time on a phone, against ~3 ms for the results themselves. */
 function paintSr() {
+  const pc = !touchSearch();
+  $("#pal").classList.toggle("pc", pc);
+  if (pc) return paintSrPc();
+  if (srW.on) { srW.on = false; $("#sr").innerHTML = ""; } // the window became phone-sized with search open
   const sr = $("#sr"), srHad = !!sr.firstElementChild;
   const keep = $("#sr .mi.sel")?.dataset.i;
-  sr.innerHTML = S.menu === "sr" ? (touchSearch() ? srHTMLTouch() : srHTML()) : "";
+  sr.innerHTML = S.menu === "sr" ? srHTMLTouch() : "";
   const wasUp = srHad && sr._up;
   if (!srHad && sr.firstElementChild) sr.firstElementChild.classList.add("in"); // entrance only on open, not on every keystroke
   sr._up = !!sr.querySelector(".pal2.up");
   if (sr._up && !wasUp && srHad) sr.firstElementChild.classList.add("rise"); // the first letter: the results rise from the field
-  if (S.menu === "sr" && (keep != null || !touchSearch())) srPreview(keep != null && srPv[keep] ? keep : 0);
+  if (S.menu === "sr" && keep != null) srRing(keep); // no ring until the arrows are used (TODO 238)
 }
 function paintNav() {
   paintTabbar(); paintSide(); paintTop();
@@ -8129,7 +8405,6 @@ function srShows() {
     return s ? [{ k: x.k, t: s.title, p: s.poster, b: s.banner, s }] : [];
   });
 }
-const srSub = (x) => { if (!x.s) return "on anilist"; const sp = spineOf(x.s); return sp ? statusLabel(sp.status) : `${epTotal(x.s)} episodes`; };
 /* @srhist:end */
 /* Typing on a touch screen (TODO 238, Elias picked A's look with B's list):
    the result you most likely meant is a big card right above the field, with
@@ -8141,18 +8416,32 @@ const srSub = (x) => { if (!x.s) return "on anilist"; const sp = spineOf(x.s); r
 /* @srtouch:start */
 const SR_KIND = ["lib", "cmd", "set", "al"]; // a tie goes to the earlier kind
 const srPop = (x) => [x.popularity || 0, x.averageScore || 0];
+/* How well an AniList hit fits: the name it shows, then its other names and
+   typos, which the hub counted ("slips": "aot" is Attack on Titan's very name,
+   "bocci" one letter off). Same scale as srLocal; 3 is AniList's own guess. */
+function srAlRank(x, ql) {
+  const r = srRank(candLabel(x), ql), n = S.alresq === ql ? x.slips : null; // the last search's hits stay up while the next one runs
+  return r < 3 || n == null ? r : n < 0 ? 0 : n < 1 ? 2.9 : 4 + n;
+}
 function srModel(ql, scope = "all") {
-  const local = srLocal(ql, 6).map(({ r, s }) => ({ k: "lib", r, s }));
+  let local = srLocal(ql, 6).map(({ r, s }) => ({ k: "lib", r, s }));
   const have = new Set(local.map((x) => x.s.meta?.anilist_id).filter(Boolean));
+  /* Found by a name the library doesn't know ("kimetsu"): still your own show. */
+  for (const x of alSearchable() && S.alres || []) {
+    const r = srAlRank(x, ql), s = r !== 3 && !have.has(x.id) && S.data?.shows?.find((y) => y.meta?.anilist_id === x.id);
+    if (s) { have.add(x.id); local.push({ k: "lib", r, s }); }
+  }
+  local.sort((a, b) => a.r - b.r);
   /* Same match, better known first: AniList's own order put "001" above ONE PIECE for "one". */
-  const al = (alSearchable() && S.alres || []).map((x, i) => ({ k: "al", r: srRank(candLabel(x), ql), x, i })).filter((y) => !have.has(y.x.id))
-    .sort((a, b) => { const p = srPop(a.x), o = srPop(b.x); return a.r - b.r || o[0] - p[0] || o[1] - p[1]; }).slice(0, 8);
+  const al = (alSearchable() && S.alres || []).map((x, i) => ({ k: "al", r: srAlRank(x, ql), x, i })).filter((y) => !have.has(y.x.id))
+    .sort((a, b) => { const p = srPop(a.x), o = srPop(b.x), at = (y) => y.r <= 1 ? 0 : y.r; return at(a) - at(b) || o[0] - p[0] || o[1] - p[1]; }).slice(0, 8); // a whole word is a whole word, first or not
   /* A setting or command found only through a typo ranks below every real match (r 4+). */
   const near = (f, t) => f === 0 ? srRank(t, ql) : 4 + f;
   const set = srSets(ql, 4).map((x) => ({ k: "set", r: near(srFuzzy(`${x[0]} ${x[2]} ${x[1]}`, ql), x[0]), x })).sort((a, b) => a.r - b.r);
   const cmd = COMMANDS.map((c, i) => ({ k: "cmd", f: srFuzzy(`${c[0]} ${c[1]}`, ql), c, i })).filter((y) => y.f !== null).map((y) => ({ ...y, r: near(y.f, y.c[0]) })).sort((a, b) => a.r - b.r).slice(0, 3);
-  /* "frieren" is not a typo of "preferences": once anything really matched, the typo-only settings and commands go. */
+  /* "frieren" is not a typo of "preferences", nor "kimetsu" of "Tekketsu": once anything really matched, what only fits through a typo goes. */
   const exact = [local, al, set, cmd].some((xs) => xs.some((y) => y.r < 3));
+  if (exact) local = local.filter((y) => y.r < 4);
   const set2 = exact ? set.filter((y) => y.r < 4) : set, cmd2 = exact ? cmd.filter((y) => y.r < 4) : cmd;
   const n = { lib: local.length, al: al.length, set: set2.length + cmd2.length };
   const want = (k) => scope === "all" || scope === k || (scope === "set" && k === "cmd");
@@ -8161,13 +8450,12 @@ function srModel(ql, scope = "all") {
   groups.sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1]; });
   const top = groups.length ? groups[0].items.shift() : null;
   /* AniList only guessed (no title holds what you typed) while something else matched: one row, not nine posters. */
-  for (const g of groups) if (g.k === "al" && scope === "all" && top && top.k !== "al" && g.items.every((y) => y.r === 3)) g.more = g.items.length;
+  for (const g of groups) if (g.k === "al" && scope === "all" && top && top.k !== "al" && top.r < 3 && g.items.every((y) => y.r >= 3)) g.more = g.items.length;
   return { top, groups: groups.filter((g) => g.items.length), n };
 }
 /* @srtouch:end */
 const SR_SCOPES = [["all", "All"], ["lib", "Library"], ["al", "AniList"], ["set", "Settings"]];
 const SR_HEAD = { lib: "Your library", al: "On AniList", set: "Settings", cmd: "Commands" };
-const CMD_ICO = ["home", "grid", "clock", "cal", "sliders", "refresh", "download", "arrowr"];
 const srEntry = (x) => aniMode() ? S.data.spine.entries.find((z) => z.id === x.id) : null;
 /* + Planning on an AniList hit: only with an AniList account, only when it isn't on a list yet. */
 function srPlanBtn(x, big) {
@@ -8180,9 +8468,8 @@ const srYear = (x) => [x.seasonYear || x.startDate?.year, fmtName(x.format)].fil
 let srTopKey = "";
 function srHTMLTouch() {
   const qq = S.q.trim(), ql = qq.toLowerCase();
-  srPv = [];
   let i = 0;
-  const mi = (attrs, cls, inner) => { srPv.push(null); return `<div class="mi ${cls}" tabindex="-1" data-i="${i++}" ${attrs}>${inner}</div>`; };
+  const mi = (attrs, cls, inner) => `<div class="mi ${cls}" tabindex="-1" data-i="${i++}" ${attrs}>${inner}</div>`;
   if (!qq) { srTopKey = ""; return srHTMLTouchEmpty(mi); }
   const scope = S.srScope || "all", m = srModel(ql, scope), parts = [];
   const sic = (name) => `<i class="sic">${ico(name)}</i>`;
@@ -8201,7 +8488,7 @@ function srHTMLTouch() {
       <span class="tk">on anilist · ${esc(srYear(x))}</span><b class="tt">${hl(candLabel(x), qq)}</b><small>${esc(e ? "on your list · " + statusLabel(e.status) : eps)}</small>
       ${plan ? `<span class="acts">${plan}</span>` : ""}`));
   } else if (t?.k === "cmd") {
-    parts.push(mi(`data-a="cmd" data-v="${t.i}"`, "srtop row" + fresh, `${sic(CMD_ICO[t.i] || "arrowr")}<span class="tx"><b>${hl(t.c[0], qq)}</b><small>command</small></span><button class="btn pri" data-a="cmd" data-v="${t.i}">Run</button>`));
+    parts.push(mi(`data-a="cmd" data-v="${t.i}"`, "srtop row" + fresh, `${sic(t.c[4] || "arrowr")}<span class="tx"><b>${hl(t.c[0], qq)}</b><small>command</small></span><button class="btn pri" data-a="cmd" data-v="${t.i}">Run</button>`));
   } else if (t?.k === "set") {
     const [st, tab, , key] = t.x;
     parts.push(mi(`data-a="setgo" data-v="${esc(st)}" data-t="${tab}"`, "srtop row" + fresh, `${sic(SET_ICONS[tab] || "sliders")}<span class="tx"><b>${hl(st, qq)}</b><small>Settings · ${esc(setTabName(tab))}</small></span>${sw(st, key) || `<button class="btn pri" data-a="setgo" data-v="${esc(st)}" data-t="${tab}">Open</button>`}`));
@@ -8216,7 +8503,7 @@ function srHTMLTouch() {
         return mi(`data-a="catpick" data-v="${y.i}"`, "srrow", `${poster(candLabel(x), x.coverImage?.extraLarge, { c: "t" })}<span class="tx"><b>${hl(candLabel(x), qq)}</b><small>${esc(srYear(x))}${e ? ` · <em>${esc(statusLabel(e.status))}</em>` : ""}</small></span>${srPlanBtn(x)}`); }
       if (g.k === "set") { const [st, tab, , key] = y.x;
         return mi(`data-a="setgo" data-v="${esc(st)}" data-t="${tab}"`, "srrow set", `${sic(SET_ICONS[tab] || "sliders")}<span class="tx"><b>${hl(st, qq)}</b><small>${esc(setTabName(tab))}</small></span>${sw(st, key) || ico("chevr")}`); }
-      return mi(`data-a="cmd" data-v="${y.i}"`, "srrow", `${sic(CMD_ICO[y.i] || "arrowr")}<span class="tx"><b>${hl(y.c[0], qq)}</b></span>`);
+      return mi(`data-a="cmd" data-v="${y.i}"`, "srrow", `${sic(y.c[4] || "arrowr")}<span class="tx"><b>${hl(y.c[0], qq)}</b></span>`);
     });
     parts.push(...rows); // stacked from the bottom: the heading lands above its rows
     if (!g.more) parts.push(`<h2 class="srlab">${SR_HEAD[g.k]}</h2>`);
@@ -8267,6 +8554,7 @@ vv?.addEventListener("scroll", fitPal);
 /* Opening a show from the results puts it in Recent; settings and commands don't count. */
 document.addEventListener("click", (e) => {
   const m = e.target.closest?.("#sr .mi"), b = e.target.closest?.("[data-a]");
+  if (srW.on && !m && b?.dataset.a === "srplay" && S.q.trim()) srAdd({ k: srW.key }); // Play beside the picked show's name
   if (!m || S.menu !== "sr" || !S.q.trim() || (b !== m && b?.dataset.a !== "srplay")) return;
   const v = m.dataset.v, x = m.dataset.a === "catpick" ? S.alres?.[+v] : null, s = m.dataset.a === "open" ? showById(v) : null;
   if (s) srAdd({ k: "s:" + s.id });
@@ -9780,7 +10068,7 @@ function dip(f) {
   if (reduceMotion()) return;
   a.classList.remove("enter"); void a.offsetWidth; a.classList.add("enter");
 }
-function clearSearch() { if (S.menu === "sr") ovDrop("sr"); S.srScope = null; S.q = ""; S.alres = null; S.alq = null; S.alBusy = false; S.menu = null; $("#q").value = ""; }
+function clearSearch() { if (S.menu === "sr") ovDrop("sr"); S.srScope = null; S.q = ""; S.alres = null; S.alq = null; S.alBusy = S.alMore = false; S.menu = null; $("#q").value = ""; }
 /* Switching Home · Library · Journal · Calendar on a touch screen slides the page in
    from the side of the tab you went to (one transform on #app, no fill,
    so nothing stays transformed afterwards). */
@@ -11566,11 +11854,16 @@ const A = {
   alsearch: async () => {
     const mine = S.alq = S.q.trim(); S.alBusy = true; paintSr();
     let local = false;
+    const late = () => { // the PC's window: the words changed meanwhile, so the cards on screen keep their hits; the typing's own search follows
+      if (!srW.on || S.q.trim() === mine) return false;
+      S.alq = null; S.alBusy = false; return true;
+    };
     try {
       const r = await api("/api/title-search", { query: mine });
-      if (S.alq !== mine) return; // a newer search took over
+      srW.local = !!r?.ready;
+      if (S.alq !== mine || late()) return; // a newer search took over
       if (r?.ready && r.hits?.length) {
-        local = true; S.alres = r.hits; S.alBusy = false; paintSr();
+        local = true; S.alres = r.hits; S.alresq = mine.toLowerCase(); S.alBusy = false; S.alMore = r.hits.some((x) => x.stub); paintSr();
         if (!r.hits.some((x) => x.stub)) return;
         await new Promise((ok) => setTimeout(ok, 300)); // still typing? spare AniList the request
         if (S.alq !== mine || S.q.trim() !== mine) return;
@@ -11579,10 +11872,10 @@ const A = {
     let res;
     try { const r = await api("/api/match-candidates", { query: mine, fuzzy: true }); res = r && r.error ? [] : r || []; }
     catch { res = []; }
-    if (S.alq !== mine) return;
-    S.alBusy = false;
-    if (local && !res.length) return; // AniList busy or offline: the list's rows stay
-    S.alres = res;
+    if (S.alq !== mine || late()) return;
+    S.alBusy = S.alMore = false;
+    if (local && !res.length) return void (srW.on && paintSr()); // AniList busy or offline: the list's rows stay
+    S.alres = res; S.alresq = mine.toLowerCase();
     if (S.q.trim() === mine) paintSr();
   },
   catpick: (v) => {
@@ -11953,6 +12246,7 @@ const A = {
   srgo: (v) => { clearSearch(); q.blur(); nav(v); },
   /* The phone's search (TODO 238): play from the top hit, add an AniList hit to Planning, narrow to one kind. */
   srplay: (v) => { A.srclose(); play(v); },
+  sropenpick: () => $("#sr .mi.sel")?.click(),
   srplan: (v, t) => {
     t.disabled = true;
     entrySave(+v, { status: "PLANNING" }).then((r) => {
@@ -13262,28 +13556,29 @@ document.addEventListener("pointerout", (e) => {
   if (t && !t.contains(e.relatedTarget)) { t.classList.remove("tilting"); t.style.setProperty("--rx", "0deg"); t.style.setProperty("--ry", "0deg"); }
 });
 addEventListener("resize", () => $$("[data-glide]").forEach(glide));
-document.addEventListener("pointerover", (e) => { const m = e.target.closest?.("#sr .mi[data-i]"); if (m && !m.classList.contains("sel")) srPreview(m.dataset.i); }, { passive: true });
+document.addEventListener("pointerover", (e) => { const m = e.target.closest?.("#sr .mi[data-i]"); if (m && !srW.on && !m.classList.contains("sel")) srRing(m.dataset.i); }, { passive: true });
 const q = $("#q");
 let alTimer = 0;
 q.addEventListener("input", () => {
   const open = S.menu === "sr";
   S.q = q.value; S.menu = "sr";
-  if (!S.q.trim()) { S.alres = null; S.alq = null; S.alBusy = false; } // a search still out is dropped: its spinner goes too
-  if (open) paintSr(); else paintNav();
+  if (!S.q.trim()) { S.alres = null; S.alq = null; S.alBusy = false; } S.alMore = false; // a search still out is dropped: its spinner goes too
+  if (!open) paintNav(); else if (srW.on) srTyped(); else paintSr();
   clearTimeout(alTimer);
-  if (alSearchable() && S.q.trim().length >= 2) alTimer = setTimeout(() => { if (S.q.trim() !== S.alq) A.alsearch(); }, 150);
+  if (alSearchable() && S.q.trim().length >= 2) alTimer = setTimeout(() => { if (S.q.trim() !== S.alq) A.alsearch(); }, srW.on && srW.local ? Math.max(0, Math.min(150, srW.from + 300 - Date.now())) : 150); // the local list answers in milliseconds: no need to wait for a pause
 });
 q.addEventListener("focus", () => { if (S.menu !== "sr") { S.menu = "sr"; paintNav(); } });
 /* The palette opens centred over the page with its own line; the top bar only holds the button. */
 function openSearch() { if (S.menu !== "sr") { S.menu = "sr"; ovOpen("sr", () => A.srclose()); paintNav(); } q.focus(); }
 q.addEventListener("keydown", (e) => {
+  if (srW.on && srKey(e)) { e.preventDefault(); return; }
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     const items = $$("#sr .mi");
     if (!items.length) return;
     e.preventDefault();
     let i = items.findIndex((x) => x.classList.contains("sel"));
     i = e.key === "ArrowDown" ? (i + 1) % items.length : (i - 1 + items.length) % items.length;
-    srPreview(items[i].dataset.i); items[i].scrollIntoView({ block: "nearest" });
+    srRing(items[i].dataset.i); items[i].scrollIntoView({ block: "nearest" });
     return;
   }
   if (e.key !== "Enter") return;

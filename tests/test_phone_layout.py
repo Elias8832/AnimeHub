@@ -142,7 +142,9 @@ class TabSlideAndSearch(unittest.TestCase):
         self.assertNotIn("#app.tab-l{animation:tabL .34s cubic-bezier(.2,.8,.2,1) both", CSS)  # no fill: no transform left on #app
 
     def test_touch_search(self):
-        self.assertIn('sr.innerHTML = S.menu === "sr" ? (touchSearch() ? srHTMLTouch() : srHTML()) : "";', APP)
+        self.assertIn('sr.innerHTML = S.menu === "sr" ? srHTMLTouch() : "";', APP)
+        self.assertIn("  if (pc) return paintSrPc();", APP)  # the PC's window is its own (TODO 342)
+        self.assertIn("#pal:not(.pc) :is(#srart,#srlit,#srgh){display:none}", CSS)
         for a in ("srshow:", "srclr:", "srlist:", "srgo:"):
             self.assertIn(a, APP)
         self.assertIn('#pal .pclose:after{content:"";display:block;width:18px', CSS)  # a round close button (round 4, Search B)

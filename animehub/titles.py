@@ -121,9 +121,10 @@ class _Index:
         return hits
 
     def search(self, query, limit):
-        """[(row, slips)], closest first. A show may miss a typed word when
-        the rest is close enough (1 + MISSING per letter, at most 40 % of
-        what was typed), so a badly mangled word still finds something."""
+        """[(row, slips)], closest first. When no show has every typed word,
+        one may miss a word if the rest is close enough (1 + MISSING per
+        letter, at most 40 % of what was typed), so a badly mangled word
+        still finds something."""
         whole = fold(query)
         words = whole.split()
         if not words:
@@ -136,12 +137,20 @@ class _Index:
                     if d < mine.get(r, 99):
                         mine[r] = d
             per_word.append(mine)
+        if len(words) > 1 and len(words[-1]) == 1:
+            # Still typing ("attack on t"): of the shows with the other words, those with a word that starts so.
+            others = set.intersection(*(set(m) for m in per_word[:-1]))
+            # The words standing together ("one p" in One Piece) come before scattered ones.
+            starts = {r: 0.2 if any(" " + whole in " " + name for name in self.rows[r][2]) else 0.3 for r in others
+                      if any(v.startswith(words[-1]) for name in self.rows[r][2] for v in name.split())}
+            per_word[-1] = starts or per_word[-1]
         letters = sum(map(len, words))
         cap = max(0.99, 0.4 * letters)
         score = {}
-        for r in set().union(*per_word):
+        whole_hits = set.intersection(*(set(m) for m in per_word))
+        for r in whole_hits or set().union(*per_word):
             total = sum(mine.get(r, 1 + MISSING * len(w)) for w, mine in zip(words, per_word))
-            if total <= cap or all(r in mine for mine in per_word):
+            if total <= cap or r in whole_hits:
                 score[r] = total - (1 if whole in self.rows[r][2] else 0)  # the very title typed
         best = sorted(score, key=lambda r: (score[r], TYPES.get(self.rows[r][3], 2), -self.rows[r][1], r))[:limit]
         return [(self.rows[r], score[r]) for r in best]
