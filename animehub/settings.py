@@ -64,12 +64,32 @@ AUTOMATION_DEFAULTS = {"auto_progress_sync": True, "auto_add_watch": False,
                        "phone_play_both": False,
                        # Play on a new season asks first when the season
                        # before was a while ago (TODO 133, Decision 85).
-                       "recap_ask": True}
+                       "recap_ask": True,
+                       # Device-local notifications: opt-in master switch,
+                       # plus per-category toggles once turned on.
+                       "notify_enabled": False,
+                       "notify_airing": True,
+                       "notify_downloads": True,
+                       "notify_updates": True}
 
 
 # Opening/ending skipping in mpv (Decision 39): off, a prompt (Enter skips)
 # or automatic, one choice for openings and one for endings.
 SKIP_MODES = ("off", "prompt", "auto")
+
+# Airing notification list scope and delay (in minutes after AniList air time).
+NOTIFY_AIRING_LISTS = ("watching", "watching_planning", "all")
+NOTIFY_AIRING_DELAYS = ("0", "15", "30", "60", "120")
+
+
+def notify_airing_lists():
+    v = get_setting("notify_airing_lists")
+    return v if v in NOTIFY_AIRING_LISTS else "watching"
+
+
+def notify_airing_delay():
+    v = get_setting("notify_airing_delay")
+    return v if v in NOTIFY_AIRING_DELAYS else "0"
 
 # What switching Sub/Dub on a downloaded show does (TODO 324): switch that
 # show to online playback (and back to disk when picking the disk language),
@@ -881,6 +901,7 @@ def settings_payload():
     promises. The library root is chosen in the UI's folder picker
     (Decision 32: /api/browse + /api/library-root, written back to the
     config file); adopting a changed root stays explicit (Decision 23.7)."""
+    from . import notify
     up = upscale.payload()
     return {
         "auto_progress_sync": automation_enabled("auto_progress_sync"),
@@ -898,6 +919,12 @@ def settings_payload():
         "measure_lengths": automation_enabled("measure_lengths"),
         "remember_tracks": automation_enabled("remember_tracks"),
         "phone_play_both": automation_enabled("phone_play_both"),
+        "notify_enabled": automation_enabled("notify_enabled"),
+        "notify_airing": automation_enabled("notify_airing"),
+        "notify_downloads": automation_enabled("notify_downloads"),
+        "notify_updates": automation_enabled("notify_updates"),
+        # additive: device-local notifications status & options
+        "notify": notify.status_payload(),
         # additive (Decision 85): the "Remember Season 1?" popup and its wait in months
         "recap_ask": automation_enabled("recap_ask"),
         "recap_after": _recap_after(),

@@ -216,6 +216,24 @@ def download_clear():
     return {"ok": True}
 
 
+def _remaining_for_show(media_id, exclude_job=None):
+    """Caller must hold _dl_cv."""
+    return sum(
+        1 for j in _downloads
+        if j is not exclude_job
+        and j.get("media_id") == media_id
+        and j.get("status") in ("queued", "running")
+    )
+
+
+def _notify_download(job, ok, remaining):
+    try:
+        from . import notify
+        notify.on_download_event(job, ok, remaining_for_show=remaining)
+    except Exception as e:
+        util.log("download notify failed: %s" % e)
+
+
 def _dl_loop():
     while True:
         with _dl_cv:
@@ -232,6 +250,9 @@ def _dl_loop():
             with _dl_cv:
                 job.pop("proc", None)
                 job.update(status="failed", error=str(e))
+                rem = _remaining_for_show(job.get("media_id"), exclude_job=job)
+                snap = dict(job)
+            _notify_download(snap, False, rem)
 
 
 def _dl_video(n, token):
@@ -451,7 +472,10 @@ def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None,
         with _dl_cv:
             job.pop("indeterminate", None)
             job.update(status="done", percent=100)
+            rem = _remaining_for_show(job.get("media_id"), exclude_job=job)
+            snap = dict(job)
         _dl_adopt(job["media_id"], dest)
+        _notify_download(snap, True, rem)
         return
     msg = "" if cancelled else anicli.anicli_message("\n".join(tail + [buf.decode(errors="replace")]))
     if not cancelled and not rematched and "invalid anime selection" in msg.lower():
@@ -488,9 +512,14 @@ def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None,
     with _dl_cv:
         if cancelled:
             job["status"] = "cancelled"
+            rem, snap = 0, None
         else:
             util.log("download %s E%s failed: %s" % (job["media_id"], job["token"], msg or rc))
             job.update(status="failed", error=friendly_download_error(msg, f"E{job['token']}"))
+            rem = _remaining_for_show(job.get("media_id"), exclude_job=job)
+            snap = dict(job)
+    if snap is not None:
+        _notify_download(snap, False, rem)
 
 
 def _dl_adopt(media_id, dest):

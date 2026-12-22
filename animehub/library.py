@@ -919,6 +919,14 @@ def spine_build_local(scan, curations, streams=()):
     return {"entries": out, "untracked": [], "mode": "local"}
 
 
+def _notify_prefs():
+    try:
+        from . import notify
+        return notify.all_prefs()
+    except Exception:
+        return {}
+
+
 def full_library():
     scan = scan_library()
     merge_db(scan)
@@ -1008,6 +1016,8 @@ def full_library():
             "streams": streams, "stream_ready": bool(anicli.anicli_path()),
             # Additive (TODO 324): per-entry playback source choice (local/online).
             "source_prefs": {str(k): v for k, v in streaming.source_prefs_all().items()},
+            # Additive: per-entry notification override ('on' / 'mute').
+            "notify_prefs": _notify_prefs(),
             # Scan health (TODO 23): state = ok/partial/missing/unconfigured;
             # root = ok/changed (configured root differs from the indexed one).
             "scan": dict(scan_state),

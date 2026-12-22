@@ -214,6 +214,12 @@ def check():
         found = pick(releases, VERSION, how)
     settings.set_setting("update_checked", str(int(time.time())))
     settings.set_setting("update_found", json.dumps(found))
+    if found and found.get("label"):
+        try:
+            from . import notify
+            notify.on_update_found("app", found["label"])
+        except Exception:
+            pass
     return {"ok": True, "found": found}
 
 

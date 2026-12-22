@@ -38,7 +38,7 @@ BLOCKED = ("/api/browse", "/api/library-root", "/api/library-extra", "/api/adopt
            "/api/subtitles/upload", "/api/subtitles/batch-stage", "/api/subtitles/batch-commit",
            "/api/subtitles/remove", "/api/subtitles/undo", "/api/subtitles/profile",
            "/api/player/profile", "/api/reconcile", "/api/outbox/cancel",
-           "/api/peer")
+           "/api/peer", "/api/notify", "/notify-action")
 # What the pairing page itself needs before a phone is paired.
 OPEN = ("/pair", "/api/remote/pair", "/style.css", "/manifest.webmanifest", "/icon.svg", "/icon-180.png", "/icon-192.png", "/icon-512.png")
 

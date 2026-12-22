@@ -647,16 +647,16 @@ class SearchPalette(unittest.TestCase):
         self.assertIn('if (e.key === "/" && !inInput) { e.preventDefault(); openSearch(); return; }', APP)
         self.assertIn('<div id="pal" role="dialog" aria-label="Search">', HTML)
         self.assertIn('<button class="search" id="srb" data-a="sropen"', HTML)
-        self.assertIn('const tabs = SET_TABS.filter(([k]) => k !== "phone" || !s.phone || s.android)', APP)
+        self.assertIn('const tabs = SET_TABS.filter(([k]) => (k !== "phone" || !s.phone || s.android) && (k !== "notify" || !wifiPhone(s)))', APP)
         self.assertIn('<nav class="snav" aria-label="Settings sections">${isPhone() ? "" : setSearch()}${tabs.map(', APP)
         self.assertIn("r.classList.add(\"flash\")", APP)
 
 
 class SettingsLayout(unittest.TestCase):
-    """Decision 61, re-sorted in 73: ten plain sections, a find box on top."""
+    """Decision 61, re-sorted in 73: eleven plain sections, a find box on top."""
     def test_every_setting_points_at_a_section_that_exists(self):
         tabs = set(re.findall(r'\["(\w+)", "[^"]+", "(?:Watching|Your hub|Accounts|PC)"\]', APP))
-        self.assertEqual(tabs, {"player", "subs", "skipping", "online", "appearance", "library", "privacy", "anilist", "phone", "data"})
+        self.assertEqual(tabs, {"player", "subs", "skipping", "online", "appearance", "library", "notify", "privacy", "anilist", "phone", "data"})
         index = APP[APP.index("const SETTINGS_INDEX = ["):APP.index("const SET_TABS")]
         used = set(re.findall(r'\["[^"]+", "(\w+)", "', index))
         self.assertTrue(used)

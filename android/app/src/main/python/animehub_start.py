@@ -102,6 +102,11 @@ def sync_once(hub_dir, files_dir):
         return False
     try:
         peersync.sync_once(background=True)
+        try:
+            from animehub import notify
+            notify.refresh_android_schedule()
+        except Exception:
+            pass
         return True
     except peersync.SyncError:
         return False

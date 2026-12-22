@@ -355,6 +355,12 @@ def check_update():
         found = {"version": latest, "url": str(data.get("html_url") or ""), "published": str(data.get("published_at") or "")}
     _set_setting("anicli_update_checked", str(int(time.time())))
     _set_setting("anicli_update_found", json.dumps(found))
+    if found and found.get("version"):
+        try:
+            from . import notify
+            notify.on_update_found("anicli", found["version"])
+        except Exception:
+            pass
     return {"ok": True, "found": found, "current": current, "latest": latest}
 
 
