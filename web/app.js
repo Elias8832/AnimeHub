@@ -36,7 +36,7 @@ const ICONS = {
   edit: ['<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>'],
   chevr: ['<path d="m9 6 6 6-6 6"/>'],
   ext: ['<path d="M7 17 17 7m0 0H9m8 0v8"/>'],
-  download: ['<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/>'],
+  download: ['<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5"/><path d="M5 19.5h14"/>'],
   close: ['<path d="M6 6l12 12M18 6 6 18"/>'],
   list: ['<path d="M4 6h16M4 12h16M4 18h9"/>'],
   pin: ['<path d="M9.5 3.5h5l-.9 5.2 3.4 3.3v1.8H7v-1.8l3.4-3.3zM12 13.8V20.5"/>'],
@@ -3056,22 +3056,27 @@ function selEps() {
   return s && S.sel?.show === s.id ? s.seasons.flatMap((x) => x.episodes).filter((e) => S.sel.ids.has(e.id)) : [];
 }
 function paintSel() {
-  let bar = $("#selbar");
+  let bar = $("#selbar:not(.out)");
   const on = (S.view === "show" || S.view === "fr") && S.sel && S.sel.show === selKey();
   document.body.classList.toggle("sel-on", !!on); // phones: the bar takes the Play row's place on the dock
-  if (!on) { bar?.remove(); return; }
-  const eps = selEps(), n = eps.length;
+  if (!on) {
+    if (bar && fxOn()) { bar.classList.add("out"); bar.inert = true; fxOut(bar, [{ opacity: 1, transform: "translate(-50%,0)" }, { opacity: 0, transform: "translate(-50%,14px)" }], 170); } else bar?.remove();
+    return;
+  }
+  const eps = selEps(), n = eps.length, had = bar?._n;
   const fe = S.view === "fr" ? frEntry() : null, pcDl = dlWhere() === "pc";
   const ok = !!(fe && (pcDl ? (fe.aired > 0 || fe.slots.some((x) => x.online)) : (S.data.stream_ready && fe.online.available)));
   const dl = ok ? eps.filter((x) => pcDl ? !dlJob(x.online?.id || `stream:${fe.id}:${x.number}`) : (x.online && !x.local && !dlJob(x.online.id))) : [];
   const loc = (!S.settings?.phone || S.settings?.android) ? eps.filter((x) => (S.view === "fr" ? !!x.local : true)) : [];
   if (!bar) { bar = document.createElement("div"); bar.id = "selbar"; bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", "Selected episodes"); document.body.append(bar); }
-  bar.innerHTML = `<b>${n} selected</b><button class="link-btn" data-a="selall">Select season</button><span class="fill"></span><i class="selbr"></i>
+  bar._n = n;
+  bar.innerHTML = `<b><span class="tcnt">${n}</span> selected</b><button class="link-btn" data-a="selall">Select season</button><span class="fill"></span><i class="selbr"></i>
     <button class="btn" data-a="selmark" data-w="true" ${n ? "" : "disabled"}>${ico("check")}Mark watched</button>
     <button class="btn" data-a="selmark" data-w="false" ${n ? "" : "disabled"}>${ico("undo")}Mark unwatched</button>
     ${ok ? `<button class="btn" data-a="seldl" ${dl.length ? "" : "disabled"}>${ico("download")}${pcDl ? "Download on PC" : "Download"}${dl.length ? " " + dl.length : ""}</button>` : ""}
-    ${loc.length ? `<button class="btn danger" data-a="seldel">${ico("trash")}Delete ${loc.length}</button>` : ""}
+    ${loc.length || (fe && !isPhone() && fe.slots.some((x) => x.local)) ? `<button class="btn danger" data-a="seldel" ${loc.length ? "" : "disabled"}>${ico("trash")}Delete${loc.length ? " " + loc.length : ""}</button>` : ""}
     <button class="btn" data-a="selmode" aria-label="Stop selecting">${ico("close")}</button>`;
+  if (had != null && had !== n) cntRoll(bar.querySelector(".tcnt"), String(had));
 }
 /* @detail:end */
 /* ---------- online episodes (ani-cli, v0.2) ----------
@@ -3365,6 +3370,136 @@ function frWhen(at) { const s = at - Date.now() / 1000; return s > 0 ? `in ${fmt
    title, your entry as a row of numbers, actions with their keys, then the
    season tabs and the episode strip. Rare actions sit behind ⋯. */
 const kb = (k) => `<kbd class="kb">${k}</kbd>`;
+/* The page's switches: on the PC their knob glides (glide()); phones keep theirs. */
+const knob = (k) => isPhone() ? "" : ` data-glide="${k}"`;
+/* ---- The show page's buttons answer (PC, TODO 338). Two halves:
+   iconAct  the icon does its own small thing on the click (the arrow drops
+            into its tray, the pencil writes, the tick draws itself);
+   btnFx    when the click changed the button, the old icon and word leave,
+            the new ones come and the width follows, so nothing beside it jumps.
+   Everything on its way out carries .fxo: a repaint leaves it alone. */
+const EZ = "cubic-bezier(.32,.72,0,1)", fxOn = () => !isPhone() && !reduceMotion();
+const ICON_ACT = { play: "play", dlmany: "drop", seldl: "drop", eadd: "turn", edit: "write", frmore: "wave", cm: "wave", rwend: "back", back: "left" };
+const drawIn = (svg, delay = 0, duration = 260) => svg?.querySelectorAll("path").forEach((p) => {
+  const n = Math.ceil(p.getTotalLength?.() || 24);
+  p.animate([{ strokeDasharray: n, strokeDashoffset: n }, { strokeDasharray: n, strokeDashoffset: 0 }], { duration, delay, easing: "ease-out", fill: "backwards" });
+});
+function iconAct(b) {
+  const svg = b.querySelector(":scope>.ico:not(.fxo)"), k = b.dataset.w ? (b.dataset.w === "true" ? "tick" : "back") : ICON_ACT[b.dataset.a];
+  if (!svg || !k) return;
+  if (!svg.getAnimations().some((n) => !(n instanceof CSSTransition))) svg._pose = getComputedStyle(svg).transform;
+  /* added on top of the hover pose, so it starts and ends where the pointer already put the icon */
+  const go = (el, frames, duration = 340, delay = 0, composite = "add") => el?.animate(frames, { duration, delay, easing: EZ, composite });
+  if (k === "tick") { drawIn(svg); go(svg, [{ transform: "scale(.8)" }, { transform: "none" }]); }
+  else if (k === "back") go(svg, [{ transform: "none" }, { transform: "rotate(-360deg)" }], 380);
+  else if (k === "turn") go(svg, [{ transform: "none" }, { transform: "rotate(180deg)" }], 420);
+  else if (k === "play") go(svg, [{ transform: "none" }, { transform: "translateX(4px)", offset: .35 }, { transform: "none" }], 380);
+  else if (k === "left") go(svg, [{ transform: "none" }, { transform: "translateX(-4px)", offset: .4 }, { transform: "none" }], 300);
+  else if (k === "write") go(svg, [{ transform: "none" }, { transform: "translate(-2px,2px)", offset: .25 }, { transform: "translate(1px,1px)", offset: .55 }, { transform: "none" }], 440);
+  else if (k === "wave") svg.querySelectorAll("circle").forEach((c, i) => go(c, [{ transform: "none" }, { transform: "translateX(-3.5px)", offset: .4 }, { transform: "none" }], 340, i * 55));
+  else if (k === "drop") {
+    const [arrow, tray] = svg.querySelectorAll("path");
+    go(arrow, [{ transform: "none" }, { transform: "translateY(5px)", offset: .45 }, { transform: "translateY(-6px)", offset: .46 }, { transform: "none" }], 520);
+    go(arrow, [{ opacity: 1 }, { opacity: 0, offset: .45 }, { opacity: 0, offset: .46 }, { opacity: 1 }], 520, 0, "replace");
+    go(tray, [{ transform: "none" }, { transform: "translateY(1.5px)", offset: .4 }, { transform: "none" }], 420, 80);
+  }
+}
+document.addEventListener("click", (e) => { const b = e.target.closest?.(".sp2 button,#selbar button"); if (b && !b.disabled && fxOn()) iconAct(b); }, true);
+const fxOut = (n, frames, duration, delay = 0) => n.animate(frames, { duration, delay, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" }).finished.then(() => n.remove(), () => n.remove());
+function btnFx(root, paint) {
+  if (!root || !fxOn() || !root.closest(".sp2")) return paint();
+  const bits = (b) => [b.querySelector(":scope>:is(.ico,.spin):not(.fxo)"), b.querySelector(":scope>span:not(.fxo,.rpl)")];
+  const all = () => [...root.querySelectorAll(".btn,.gb")].filter((b) => !b.classList.contains("fxo"));
+  const was = all().map((b) => { const [ic, tx] = bits(b), q = ic?.getBoundingClientRect(), z = b.getBoundingClientRect();
+    const run = (ic?.getAnimations?.({ subtree: true }) || []).filter((n) => !(n instanceof CSSTransition) && Number.isFinite(n.effect.getComputedTiming().endTime));
+    return { run: run.map((n) => [n, [ic, ...ic.querySelectorAll("*")].indexOf(n.effect.target)]), pose: ic && (run.length ? ic._pose : getComputedStyle(ic).transform), sm: b.querySelector(":scope>small"), at: q && `left:${q.left - z.left}px;top:${q.top - z.top}px;width:${q.width}px;height:${q.height}px`, b, w: b.offsetWidth, next: b.nextElementSibling, up: b.parentNode, ic, icH: ic?.outerHTML, tx: tx?.textContent, a: b.dataset.a, x: tx?.offsetLeft,
+      busy: Math.max(0, ...run.map((n) => n.effect.getComputedTiming().endTime - (n.currentTime || 0))) }; });
+  paint();
+  const now = all(), kept = new Set(now);
+  for (const o of was) {
+    const { b } = o;
+    if (!kept.has(b)) { // gone (all of it downloads now): it closes instead of vanishing
+      if (!o.up?.isConnected || !o.w) continue;
+      b.classList.add("fxo"); b.inert = true; b.removeAttribute("data-a");
+      o.up.insertBefore(b, o.next?.parentNode === o.up ? o.next : null);
+      fxOut(b, [{ width: o.w + "px", opacity: 1 }, { width: 0, minWidth: 0, padding: 0, opacity: 0 }], 260, Math.min(o.busy, 360));
+      continue;
+    }
+    const [ic, tx] = bits(b), w = b.offsetWidth, icNew = ic?.outerHTML !== o.icH, txNew = tx?.textContent !== o.tx;
+    if (!icNew && !txNew) { if (w !== o.w) b.animate([{ width: o.w + "px" }, { width: w + "px" }], { duration: 300, easing: EZ }); continue; }
+    /* the click's own movement finishes first; a new list entry shows a tick on the way */
+    const added = o.a === "eadd" && b.dataset.a === "edit", wait = added ? 620 : Math.min(o.busy + (o.busy ? 60 : 0), 360);
+    b.querySelectorAll(":scope>.fxo").forEach((n) => n.remove()); // a second click while the first still changes it
+    if (icNew && ic && o.icH) {
+      const g = document.createElement("span"); g.className = "fxo fxi"; g.setAttribute("aria-hidden", "true");
+      g.innerHTML = added ? ico("check") : o.icH;
+      g.style.cssText = o.at; // where the old one stood, not the new one
+      b.append(g);
+      if (added) drawIn(g.firstElementChild, 0, 240);
+      else { // the click's movement goes on in the icon that made it
+        const old = g.firstElementChild, all = [old, ...old.querySelectorAll("*")];
+        if (o.pose && o.pose !== "none") old.style.transform = o.pose;
+        for (const [n, i] of o.run) { const c = all[i]?.animate(n.effect.getKeyframes(), n.effect.getTiming()); if (c) c.currentTime = n.currentTime; }
+      }
+      for (const [n] of o.run) n.cancel();
+      fxOut(g, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.5)" }], 140, wait);
+      ic.animate([{ opacity: 0, transform: "scale(.5) rotate(40deg)" }, { opacity: 1 }], { duration: 280, delay: wait + 90, easing: EZ, fill: "backwards" });
+    }
+    if (txNew && tx) {
+      const g = document.createElement("span"); g.className = "fxo fxt"; g.setAttribute("aria-hidden", "true"); g.textContent = o.tx || "";
+      g.style.left = o.x + "px"; b.append(g);
+      fxOut(g, [{ opacity: 1, transform: "none", filter: "none" }, { opacity: 0, transform: "translateY(-7px)", filter: "blur(2px)" }], 140, wait);
+      tx.animate([{ opacity: 0, transform: "translateY(7px)", filter: "blur(2px)" }, { opacity: 1, transform: "none", filter: "none" }], { duration: 280, delay: wait + 80, easing: EZ, fill: "backwards" });
+    }
+    const sm = b.querySelector(":scope>small");
+    if (sm && !o.sm) sm.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, delay: wait + 200, fill: "backwards" }); // "11 min left" once there is room
+    if (w !== o.w) b.animate([{ width: o.w + "px" }, { width: w + "px" }], { duration: 320, delay: wait + (w < o.w ? 100 : 0), easing: EZ, fill: "backwards" });
+  }
+}
+/* The summary at the top: without AniList's "(Source: …)" line, and on the PC a
+   "more" at the end of its third line when it's longer (frDescFit). */
+const descTxt = (t) => String(t || "").replace(/\s*\((?:Source|Written by)[^()]*(?:\([^()]*\)[^()]*)*\)\s*$/i, "").trim();
+function descBox(t) {
+  const d = isPhone() ? String(t || "") : descTxt(t);
+  if (!d) return "";
+  const p = `<p class="desc" data-a="descx">${esc(d)}</p>`;
+  return isPhone() ? p : `<div class="descw">${p}<button class="dmore" data-a="descx" aria-expanded="false" hidden>more</button></div>`;
+}
+function frDescFit() {
+  const w = $("#app .descw"), p = w?.querySelector(".desc"), b = w?.querySelector(".dmore");
+  if (!p || w._own || w.classList.contains("open")) return;
+  const cut = p.scrollHeight > p.clientHeight + 4;
+  w.classList.toggle("cut", cut); b.hidden = !cut; w._own = true;
+}
+/* The dark corner behind the words is as wide as they are: a short title leaves
+   the art alone, a long one stays readable to its last letter. */
+function frScrim() {
+  const box = $("#app .sp2 .hl2"), sc = $("#canvas .cv-scrim");
+  if (!box || !sc || isPhone()) return;
+  const r = document.createRange(); let x = 0;
+  for (const el of box.querySelectorAll("h1,.desc")) { r.selectNodeContents(el); for (const b of r.getClientRects()) if (b.right > x) x = b.right; }
+  if (!x) return;
+  const b = box.getBoundingClientRect(), top = b.top + scrollY; // as at the top of the page: the art doesn't scroll
+  sc.style.setProperty("--sw", Math.round(x) + "px");
+  sc.style.setProperty("--sy", Math.round(top + b.height * .5) + "px");
+  sc.style.setProperty("--sh", Math.round(b.height * .5) + "px");
+}
+addEventListener("resize", () => { if (S.view === "fr" || S.view === "show") frScrim(); }, { passive: true });
+/* The words grow upward: the page's first screen is anchored at its bottom, so
+   the buttons under them stay where the pointer is. */
+function descToggle(w) {
+  const p = w.querySelector(".desc"), b = w.querySelector(".dmore"), open = b.getAttribute("aria-expanded") !== "true", h0 = p.offsetHeight;
+  if (b.hidden) return;
+  p.getAnimations().forEach((a) => a.cancel()); // a second click while it still moves
+  if (open) { w.classList.add("open"); w.classList.remove("cut"); }
+  else { w.classList.remove("open"); w.classList.add("cut"); }
+  const h1 = p.offsetHeight;
+  b.textContent = open ? "less" : "more"; b.setAttribute("aria-expanded", String(open));
+  if (reduceMotion() || h0 === h1) return;
+  if (!open) w.classList.add("open"); // the words stay whole while the box closes over them
+  p.animate([{ height: h0 + "px" }, { height: h1 + "px" }], { duration: 320, easing: "cubic-bezier(.32,.72,0,1)" }).finished
+    .then(() => { if (!open) w.classList.remove("open"); }, () => {});
+}
 const backBtn = () => `<button class="backbtn" data-a="back">${ico("chevl")}${backLabel()}</button>`; // desktop: the action bar's glass pill (Elias picked H); phones: a bare chevron (TODO 177, Elias picked B)
 function Fran() {
   const fr = S.fr, p = fr.page;
@@ -3375,6 +3510,7 @@ function Fran() {
   const tg = frTarget(e), movie = e.format === "MOVIE" && e.slots.length <= 1;
   const goBusy = tg && slotIds(tg.x).some(epLoading);
   const goLabel = tg ? `${KIND_WORD[tg.kind]}${movie || tg.kind === "rewatch" ? "" : " E" + String(tg.x.number).padStart(2, "0")}` : "";
+  const goPct = tg && tg.kind === "resume" && !goBusy && !isPhone() && tg.x.duration ? Math.min(100, (100 * tg.x.position) / tg.x.duration) : 0;
   /* The top line (Decision 67): format as a small badge, then plain facts.
      A movie states its length, not "1 episodes" (one count reads "1 episode"). */
   const count = movie ? (e.duration ? `${e.duration} min` : "") : e.episodes ? `${e.episodes} episode${e.episodes === 1 ? "" : "s"}` : e.aired ? `${e.aired} so far` : "";
@@ -3411,8 +3547,8 @@ function Fran() {
   const hasLocal = e.slots.some((x) => x.local);
   const hasOnline = canOnline && (e.slots.some((x) => x.online) || resolving);
   const curSrc = e.online.source === "online" ? "online" : "local";
-  const srcSeg = hasLocal && hasOnline ? `<span class="seg" role="group" aria-label="Playback source" title="Where episodes play from">${SLSRCS.map(([k, l]) => `<button class="${curSrc === k ? "on" : ""}" aria-pressed="${curSrc === k}" data-a="ssrc" data-v="${k}">${l}</button>`).join("")}</span>` : "";
-  const modeSeg = canOnline ? `<span class="seg${mBusy ? " busy" : ""}" role="group" aria-label="Audio for online episodes" title="Audio for online episodes">${SLMODES.map(([m, l]) => `<button class="${curMode === m ? "on" : ""}" aria-pressed="${curMode === m}" data-a="smode" data-v="${m}" ${mBusy ? "disabled" : ""}>${mBusy && mTarget === m ? '<i class="spin"></i> Checking…' : l}</button>`).join("")}</span>` : "";
+  const srcSeg = hasLocal && hasOnline ? `<span class="seg" role="group" aria-label="Playback source" title="Where episodes play from"${knob("ssrc")}>${SLSRCS.map(([k, l]) => `<button class="${curSrc === k ? "on" : ""}" aria-pressed="${curSrc === k}" data-a="ssrc" data-v="${k}">${l}</button>`).join("")}</span>` : "";
+  const modeSeg = canOnline ? `<span class="seg${mBusy ? " busy" : ""}" role="group" aria-label="Audio for online episodes" title="Audio for online episodes"${knob("smode")}>${SLMODES.map(([m, l]) => `<button class="${curMode === m ? "on" : ""}" aria-pressed="${curMode === m}" data-a="smode" data-v="${m}" ${mBusy ? "disabled" : ""}>${mBusy && mTarget === m ? '<i class="spin"></i> Checking…' : l}</button>`).join("")}</span>` : "";
   const local = e.slots.filter((x) => x.local).map((x) => x.number), online = e.slots.filter((x) => !x.local && x.online).map((x) => x.number);
   const span = (ns) => !ns.length ? "" : ns.length === 1 ? String(ns[0]) : `${ns[0]}–${ns[ns.length - 1]}`;
   const allDisk = local.length > 0 && local.length === e.slots.length;
@@ -3450,9 +3586,9 @@ function Fran() {
   <div class="hero${framed ? " framed" : ""}"><div class="hl2">
     <div class="meta">${e.format_label ? `<span class="fmt">${esc(e.format_label)}</span>` : ""}${factLine(facts, e, count)}${e.id ? `<span class="sep">·</span><a class="alk" href="${alUrl(e.id)}" data-a="ext" data-v="${alUrl(e.id)}" title="Open on AniList">AniList${e.score ? " " + e.score : ""}</a>` : ""}<span class="live-t" id="airline">${esc(airing)}</span>${playing}</div>
     <h1 class="${title.length > 26 ? "long" : title.length > 14 ? "mid" : ""}">${esc(title)}</h1>
-    ${e.overview ? `<p class="desc" data-a="descx">${esc(e.overview)}</p>` : ""}
+    ${descBox(e.overview)}
     <div class="stats2" id="entrystats"></div>
-    <div class="cta">${tg ? `<button class="btn pri big${goBusy ? " loading" : ""}" data-a="play" data-v="${esc(tg.x.id)}"${tg.kind === "rewatch" ? ' data-rw="1"' : ""}>${goBusy ? '<i class="spin"></i>' : ico("play")}<span>${goBusy ? "Loading…" : esc(goLabel)}</span></button><button class="btn ic ctamore" aria-label="More" data-a="frmore">${ico("dots")}</button>` : ""}<span class="grp">${dlBtn}${bulkBtn}<span id="entryacts">${entryActs(S.entry?.mid === e.id ? S.entry.f : null, false)}</span><i class="gsep"></i><button class="gb ic" aria-label="More" title="More" data-a="frmore">${ico("dots")}</button></span></div>
+    <div class="cta">${tg ? `<button class="btn pri big${goBusy ? " loading" : ""}${goPct ? " part" : ""}" data-a="play" data-v="${esc(tg.x.id)}"${tg.kind === "rewatch" ? ' data-rw="1"' : ""}${goPct ? ` style="--p:${goPct.toFixed(1)}%"` : ""}>${goBusy ? '<i class="spin"></i>' : ico("play")}<span>${goBusy ? "Loading…" : esc(goLabel)}</span>${goPct ? `<small>${fmtLeft(tg.x.duration, tg.x.position)} left</small>` : ""}</button><button class="btn ic ctamore" aria-label="More" data-a="frmore">${ico("dots")}</button>` : ""}<span class="grp">${dlBtn}${bulkBtn}<span id="entryacts">${entryActs(S.entry?.mid === e.id ? S.entry.f : null, false)}</span><i class="gsep"></i><button class="gb ic" aria-label="More" title="More" data-a="frmore">${ico("dots")}</button></span></div>
   </div>${framed ? `<div class="hp">${poster(title, e.poster || p.poster)}</div>` : ""}</div>
   ${p.building ? '<p class="sub frbuild"><i class="spin"></i> Finding the other seasons and movies…</p>' : ""}
   <div class="eps-head"><div class="tabs2">${tabs || (byOrder ? frPick(p, e) : `<h2>${esc(movie ? "Movie" : "Episodes")}</h2>`)}</div><span class="srcl">${esc(srcLine)}</span><div class="ctl">${srcSeg}${modeSeg}${e.slots.length > 4 ? `<button class="arr" data-a="strip" data-d="-1" aria-label="Scroll left">${ico("chevl")}</button><button class="arr" data-a="strip" data-d="1" aria-label="Scroll right">${ico("chevr")}</button>` : ""}</div></div>
@@ -3486,8 +3622,8 @@ function frAbout(e) {
   if (nx) rows.splice(3, 0, ["next episode", `E${nx.episode} · ${new Date(nx.at * 1000).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`]);
   const x = aboutMemo[e.id];
   if (!e.overview && !rows.length && !x) return "";
-  return `<section class="about"><div><div class="sh"><h2>About</h2></div>${e.overview ? `<p>${esc(e.overview)}</p>` : ""}<div id="abouttr">${aboutTrailer(e.id)}</div></div>
-    <dl>${rows.map(([k, v]) => { const c = k === "format" || k === "year" || k === "score" ? ' class="top"' : ""; return `<dt${c}>${k}</dt><dd${c}>${esc(v)}</dd>`; }).join("")}<span id="aboutx">${aboutRows(e.id)}</span><span id="aboutlive"></span></dl></section>
+  return `<section class="about${x ? x.trailer?.url ? "" : " notr" : " wait"}"><div><div class="sh"><h2>About</h2></div>${e.overview ? `<p>${esc(e.overview)}</p>` : ""}<div id="abouttr">${aboutTrailer(e.id)}</div></div>
+    <dl>${rows.map(([k, v]) => { const c = k === "format" || k === "year" || k === "score" ? ' class="top"' : k === "status" ? ' class="st"' : ""; return `<dt${c}>${k}</dt><dd${c}>${esc(v)}</dd>`; }).join("")}<span id="aboutx">${aboutRows(e.id)}</span><span id="aboutlive"></span></dl></section>
   <section class="hsec cast" id="cast">${castHTML(e)}</section>
   <section class="hsec related" id="related">${relatedHTML(S.fr?.page, e)}</section>`;
 }
@@ -3539,7 +3675,7 @@ function castHTML(e) {
     const ch = `<a class="ot-main"${url ? ` href="${url}" data-a="ext" data-v="${url}"` : ""} title="${esc(c.name)}"><span class="pw">${poster(c.name, c.image, { c: "op" })}</span><b>${esc(c.name)}</b></a>`;
     const voice = va && vaId ? `<button class="ot-va" data-a="brperson" data-v="${vaId}" data-n="${esc(va)}" title="View ${esc(va)}'s roles">${esc(va)}</button>` : `<small>${esc(va || "no voice listed")}</small>`;
     return `<div class="ot${main ? " big" : ""}${first ? " apart" : ""}">${ch}${voice}</div>`; };
-  const seg = hasEn && hasJa ? `<span class="seg" role="group" aria-label="Voice language">${[["ja", "Japanese"], ["en", "English"]].map(([k, l]) => `<button class="${lang === k ? "on" : ""}" aria-pressed="${lang === k}" data-a="castlang" data-v="${k}">${l}</button>`).join("")}</span>` : "";
+  const seg = hasEn && hasJa ? `<span class="seg" role="group" aria-label="Voice language"${knob("castlang")}>${[["ja", "Japanese"], ["en", "English"]].map(([k, l]) => `<button class="${lang === k ? "on" : ""}" aria-pressed="${lang === k}" data-a="castlang" data-v="${k}">${l}</button>`).join("")}</span>` : "";
   return `<div class="sh"><h2>Characters</h2><span class="fill"></span>${seg}<button class="arr" data-a="strip" data-d="-1" aria-label="Scroll left" disabled>${ico("chevl")}</button><button class="arr" data-a="strip" data-d="1" aria-label="Scroll right">${ico("chevr")}</button></div><div class="strip hstrip frorder castrow">${x.characters.map(tile).join("")}</div>`;
 }
 /* Related anime outside this show's Watch order (spin-offs, alternatives, etc., TODO 260). */
@@ -3557,8 +3693,8 @@ function aboutPaint(mid) {
   if (S.view !== "fr" || !e || e.id !== mid) return;
   const rows = $("#aboutx"), tr = $("#abouttr"), cast = $("#cast"), rels = $("#related");
   if (rows) rows.innerHTML = aboutRows(mid);
-  if (tr) tr.innerHTML = aboutTrailer(mid);
-  if (cast) { cast.innerHTML = castHTML(e); strips(); }
+  if (tr) { tr.innerHTML = aboutTrailer(mid); const ab = tr.closest(".about"); ab.classList.remove("wait"); ab.classList.toggle("notr", !aboutMemo[mid]?.trailer?.url); }
+  if (cast) { cast.innerHTML = castHTML(e); cast.querySelectorAll("[data-glide]").forEach(glide); strips(); }
   if (rels) { rels.innerHTML = relatedHTML(S.fr?.page, e); strips(); }
   if (S.entry?.res && S.entry.mid === mid) entryDraw(S.entry.res); // drop duplicate plain studio once clickable ones arrive
 }
@@ -3598,6 +3734,44 @@ function frOrder(p, e) {
     const name = o?.label && (/^Season \d+$/.test(o.label) || x.title?.includes(o.label)) ? o.label : x.title || ""; // a label cut from the romaji title reads as a different name
     return `<button class="ot${x.main ? " big" : ""}${x.id === e.id ? " on" : ""}${first ? " apart" : ""}" data-a="frgo" data-v="${x.id}" title="${esc(x.title || "")}"><span class="pw">${poster(x.title || "", x.poster, { c: "op" })}${seen ? `<span class="tick" title="Watched">${ico("check")}</span>` : ""}</span><b>${n ? `<i>${n}</i>` : ""}${esc(name)}</b><small>${esc([n ? "" : x.note, x.year, x.format_label, x.status === "NOT_YET_RELEASED" ? "upcoming" : ""].filter(Boolean).join(" · "))}</small></button>`; };
   return `<section class="hsec ford"><div class="sh"><h2>Watch order</h2><span class="mut" title="Follows AniList's links">pick a part to see its episodes</span><span class="fill"></span><button class="arr" data-a="strip" data-d="-1" aria-label="Scroll left" disabled>${ico("chevl")}</button><button class="arr" data-a="strip" data-d="1" aria-label="Scroll right">${ico("chevr")}</button></div><div class="strip hstrip frorder">${rows.map(tile).join("")}</div></section>`;
+}
+/* Another entry of the page (the heading's list, a tile of the watch order):
+   the words and the episodes leave toward the side they came from while the
+   next ones follow, later parts from the right. The art fades by itself. */
+function frLeave(mid) {
+  const app = $("#app"), page = app.querySelector(".frpage");
+  if (!page || reduceMotion() || isPhone()) return () => {};
+  const ids = (S.fr.page.order?.length ? S.fr.page.order : S.fr.page.entries).map((x) => x.id);
+  const dir = ids.indexOf(mid) > ids.indexOf(S.fr.eid) ? 1 : -1;
+  const parts = () => [page.querySelector(".hl2"), page.querySelector(".eps.strip")];
+  const old = parts().map((n) => n && { n, b: n.getBoundingClientRect(), x: n.scrollLeft });
+  return () => {
+    const next = app.querySelector(".frpage");
+    if (!next) return;
+    const box = next.getBoundingClientRect(), ez = "cubic-bezier(.32,.72,0,1)";
+    const ghosts = document.createElement("div");
+    ghosts.className = "frghost"; ghosts.setAttribute("aria-hidden", "true"); ghosts.inert = true;
+    for (const [i, o] of old.entries()) if (o) {
+      o.n.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id")); // the page's own boxes are the new ones
+      o.n.style.cssText = `position:absolute;margin:0;left:${o.b.left - box.left}px;top:${o.b.top - box.top}px;width:${o.b.width}px;height:${o.b.height}px`;
+      ghosts.append(o.n);
+      if (i) o.n.scrollLeft = o.x;
+      o.n.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-dir * (i ? 90 : 28)}px)` }], { duration: 150, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" });
+    }
+    next.append(ghosts);
+    setTimeout(() => ghosts.remove(), 180);
+    const words = next.querySelectorAll(".fold .hl2 > *"), st = next.querySelector(".eps.strip"), sb = st?.getBoundingClientRect();
+    words.forEach((w, i) => w.animate([{ opacity: 0, transform: `translateX(${dir * 36}px)` }, { opacity: 1, transform: "none" }], { duration: 420, delay: 110 + i * 22, easing: ez, fill: "backwards" }));
+    let k = 0;
+    for (const t of st?.children || []) {
+      const b = t.getBoundingClientRect();
+      if (b.right < sb.left || b.left > sb.right) continue;
+      const q = k++;
+      t.animate([{ opacity: 0, transform: `translateX(${dir * 120}px)` }, { opacity: 1, transform: "none" }], { duration: 460, delay: 125 + (dir < 0 ? Math.max(0, 5 - q) : q) * 26, easing: ez, fill: "backwards" });
+    }
+    const hd = next.querySelector(".frpick > span");
+    hd?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 90, fill: "backwards" });
+  };
 }
 /* ⋯ on the show page: the rare actions, in the episode-menu box. */
 function frMore(x0, y0, targetEl = null) {
@@ -4001,6 +4175,22 @@ function entryHTML(f, pending) {
   <div class="ef two"><div><span class="cap">progress</span>${prog}</div><div><span class="cap">rewatches</span>${stp("repeat", f.repeat ?? 0, "rewatches")}</div></div>
   <div class="ef two"><div><span class="cap">started</span>${dateField("started_at", "Start date", f.started_at)}</div><div><span class="cap">finished</span>${dateField("completed_at", "Finish date", f.completed_at)}</div></div>`;
 }
+/* "2026-10-17" → "17 Oct", with the year once it isn't this one; a partial date stays as exact as it is. */
+function shortDay(v) {
+  if (isPhone()) return String(v);
+  const [y, m, d] = String(v).split("-").map(Number);
+  if (!y || !m) return String(v);
+  return new Date(y, m - 1, d || 1).toLocaleDateString(undefined, { ...(d ? { day: "numeric" } : {}), month: "short", ...(y !== new Date().getFullYear() || !d ? { year: "numeric" } : {}) });
+}
+/* "5/12" → "6/12": the old count rolls out the way the number went. */
+function cntRoll(el, was) {
+  if (reduceMotion() || isPhone()) return;
+  const up = parseInt(el.textContent, 10) > parseInt(was, 10) ? 1 : -1, t = { duration: 300, easing: "cubic-bezier(.32,.72,0,1)" };
+  const old = document.createElement("i"), now = document.createElement("i"), txt = el.textContent;
+  old.textContent = was; old.className = "o"; now.textContent = txt; el.replaceChildren(old, now);
+  old.animate([{ transform: "none", opacity: 1 }, { transform: `translateY(${-90 * up}%)`, opacity: 0 }], { ...t, fill: "forwards" });
+  now.animate([{ transform: `translateY(${90 * up}%)`, opacity: 0 }, { transform: "none", opacity: 1 }], t).finished.then(() => { if (now.parentNode === el) el.textContent = txt; }, () => {});
+}
 /* Your list on the page (Decision 67): one quiet line — status · score ·
    since — that opens the editor, and the progress bar Home uses there: on
    phones and the PC one plain bar like the banner's (TODO 236), on portrait
@@ -4011,13 +4201,13 @@ function entryStats(f, pending) {
   const rw = fe ? (fe.rewatch || S.data?.rewatches?.["aid:" + fe.id] || null) : null;
   const total = f.media?.episodes || fe?.episodes || fe?.slots.length || (show ? epTotal(show) : 0);
   const got = Math.min(total || Infinity, rw ? rw.done.length : f.local || f.progress == null ? (fe ? fe.slots.filter((x) => x.watched).length : show ? epWatched(show) : 0) : f.progress);
-  const since = f.completed_at ? "until " + f.completed_at : f.started_at ? "since " + f.started_at : "";
+  const since = f.completed_at ? "until " + shortDay(f.completed_at) : f.started_at ? "since " + shortDay(f.started_at) : "";
   const where = pending ? '<span class="warn">waiting to sync</span>' : f.local ? `<span>on ${here()}</span>` : "";
   const stWord = rw ? "rewatching" : statusLabel(f.status).toLowerCase();
   const bar = !total ? "" : total <= 40 && isTabletP() ? `<span class="ticks">${Array.from({ length: total }, (_, i) => `<i class="${i < got ? "s" : ""}" style="--i:${i}"></i>`).join("")}</span>`
     : `<span class="tline"><i style="width:${(100 * got / total).toFixed(1)}%"></i></span>`;
   return `<button class="mline" data-a="edit" title="Edit entry"><b>${esc(stWord)}</b><i class="sep"></i><span>your score ${f.score ? esc(f.score) : "–"}${max !== 10 ? " / " + max : ""}</span>${since ? `<i class="sep"></i><span>${esc(since)}</span>` : ""}${where ? `<i class="sep"></i>${where}` : ""}</button>
-    ${total > 1 ? `<div class="tbar">${bar}<span>${got}/${total}</span></div>` : ""}${aheadLine(f, pending, fe)}`;
+    ${total > 1 ? `<div class="tbar">${bar}<span class="tcnt">${got}/${total}</span></div>` : ""}${aheadLine(f, pending, fe)}`;
 }
 /* The actions that depend on your entry, inside the page's action pill:
    off the list → Add to Planning; on it → Edit (♥ lives in the editor). */
@@ -4045,13 +4235,18 @@ function entryPaint(f, pending, prev) {
   const page = !S.entry?.svc, st = page && $("#entrystats");
   if (st) {
     const html = entryStats(f, pending);
-    if (st._html !== html) { st._html = html; morphHTML(st, html); }
+    if (st._html !== html) {
+      st._html = html; morphHTML(st, html);
+      const c1 = st.querySelector(".tcnt"), c0 = st._cnt; // kept apart: mid-roll the box holds both counts
+      st._cnt = c1?.textContent;
+      if (c0 && c1 && c0 !== st._cnt) cntRoll(c1, c0);
+    }
     st._own = true;
   }
   const acts = page && $("#app #entryacts"); // not a back swipe's copy of another page
   if (acts) {
     const html = entryActs(f, pending);
-    if (acts._html !== html) { acts._html = html; morphHTML(acts, html); }
+    if (acts._html !== html) { acts._html = html; btnFx(acts, () => morphHTML(acts, html)); }
     acts._own = true;
   }
   const box = $("#entrybox");
@@ -7833,7 +8028,7 @@ function paintSide() {
 /* What the page shows, as classes on <body> for the CSS (pg-*). They were
    body:has(...) rules: every change anywhere on the page then re-checked
    the whole page's styles, ~300 ms of a phone's Library switch (TODO 213). */
-const PAGE_MARKS = [["pg-fr", ".frpage"], ["pg-sfr", ".sp2.frpage"], ["pg-uph", ".home2.has-uph"], ["pg-home", ".home2.wide"],
+const PAGE_MARKS = [["pg-fr", ".frpage"], ["pg-show", ".sp2"], ["pg-sfr", ".sp2.frpage"], ["pg-uph", ".home2.has-uph"], ["pg-home", ".home2.wide"],
   ["pg-back", ".sp2 .backbtn:not([data-a=rmtclose]), .set2 .sback"]];
 function pageMarks(app = $("#app")) {
   for (const [cls, sel] of PAGE_MARKS) document.body.classList.toggle(cls, !!app.querySelector(sel));
@@ -9223,9 +9418,9 @@ const VIEW_TITLE = { home: "", library: "Library", browse: "Browse", history: "J
    their scroll. Runtime state the HTML doesn't carry survives: the image
    "ready" classes, applied tile art, sheen/tilt styles, glide indicators,
    and the boxes the page fills itself (#entrybox, #infobox, #airline, #wall). */
-const LIVE_CLASSES = ["ready", "focused", "tilting", "ml", "mr", "shoff", "ddon", "dd-picked", "dd-back", "setin"];
+const LIVE_CLASSES = ["ready", "focused", "tilting", "ml", "mr", "shoff", "ddon", "dd-picked", "dd-back", "tickin", "tickout", "pickin", "pickout", "selin", "selout", "setin"];
 const morphKey = (n) => (n.nodeType !== 1 ? null : n.id ? "#" + n.id : n.classList?.contains("pka") ? "pka|" + n.dataset.d : n.dataset?.a && n.dataset.v != null ? n.dataset.a + "|" + n.dataset.v : null);
-const liveOnly = (n) => n.nodeType === 1 && (n.classList.contains("glide") || n.classList.contains("rpl"));
+const liveOnly = (n) => n.nodeType === 1 && (n.classList.contains("glide") || n.classList.contains("rpl") || n.classList.contains("fxo"));
 function morphAttrs(a, b) {
   for (const { name } of [...a.attributes]) if (name !== "style" && !b.hasAttribute(name)) a.removeAttribute(name);
   for (const { name, value } of [...b.attributes]) {
@@ -9329,7 +9524,7 @@ function render(inPlace = false) {
   if (S.view === "browse") brWatch();
   lazyBg();
   $$("#app [data-glide]").forEach(glide);
-  strips(); artDim();
+  strips(); artDim(); frDescFit(); frScrim();
   setEnter();
   if (fresh && app.classList.contains("nav-in") && (S.view === "history" || S.view === "stats")) jCount();
   if (S.view === "year") yirMount(fresh); else { yirIO?.disconnect(); yirIO = null; }
@@ -9346,7 +9541,7 @@ function render(inPlace = false) {
     if (r) { r.scrollIntoView({ block: "center" }); r.classList.add("flash"); }
   }
   /* The strip opens on the next episode, with the one before it in view — whole tiles, never a cut one. */
-  if (fresh && (S.view === "fr" || S.view === "show")) { const st = $("#app .eps.strip"), t = st && (st.querySelector(".ep.resume") || (!st.querySelector(".ep:not(.watched):not(.held)") && st.querySelector(".ep.held"))), b = t?.previousElementSibling; /* all seen: the "More episodes are out" tile (TODO 323) */ if (st && t) st.scrollLeft = b ? b.offsetLeft - st.firstElementChild.offsetLeft : 0; }
+  if ((fresh || (S.frSwap && !isPhone())) && (S.view === "fr" || S.view === "show")) { const st = $("#app .eps.strip"), t = st && (st.querySelector(".ep.resume") || (!st.querySelector(".ep:not(.watched):not(.held)") && st.querySelector(".ep.held"))), b = t?.previousElementSibling; /* all seen: the "More episodes are out" tile (TODO 323) */ if (st && t) st.scrollLeft = b ? b.offsetLeft - st.firstElementChild.offsetLeft : 0; }
   const t = S.view === "show" ? showById(S.showId)?.title : S.view === "fr" ? S.fr?.page?.title || frEntry()?.title : VIEW_TITLE[S.view];
   document.title = t ? `${t} · Anime Hub` : "Anime Hub";
   paintPtitle(S.view === "home" ? dayWord(new Date().getHours()) : t);
@@ -9498,9 +9693,9 @@ function patchShow(build = Det) {
      marking a season, Elias 2026-10-22). */
   for (const sel of [".hero .cta", ".eps-head .ctl", ".rels"]) {
     const as = cur.querySelectorAll(sel), bs = fresh.querySelectorAll(sel);
-    as.forEach((a, k) => (bs[k] ? morphNode(a, bs[k]) : a.remove()));
+    as.forEach((a, k) => (bs[k] ? btnFx(a, () => morphNode(a, bs[k])) : a.remove()));
   }
-  cur.querySelectorAll(".rels").forEach(glide); // the glide indicator follows the new active chip
+  cur.querySelectorAll(".rels,.eps-head .ctl .seg").forEach(glide); // the glide indicator follows the new active chip
   /* The now-playing badge (Loading → Playing) sits beside the art-free
      chips; only it moves — #airline keeps the text entryDraw put there. */
   const pa = cur.querySelector(".hero .meta .playing"), pb = fresh.querySelector(".hero .meta .playing");
@@ -9512,15 +9707,30 @@ function patchShow(build = Det) {
   const curTiles = [...cur.querySelectorAll(".ep[data-v]")], freshTiles = [...fresh.querySelectorAll(".ep[data-v]")];
   const next = new Map(freshTiles.map((el) => [el.dataset.v, el]));
   const sameCount = curTiles.length === freshTiles.length;
+  const sb = cur.querySelector(".eps.strip")?.getBoundingClientRect(), seenTile = (t) => { const b = t.getBoundingClientRect(); return !sb || (b.right > sb.left && b.left < sb.right); };
+  let turned = 0; // the ticks on screen follow each other; the rest just change
   curTiles.forEach((tile, idx) => {
     const el = next.get(tile.dataset.v) || (sameCount ? freshTiles[idx] : null);
     if (!el) return;
     const art = tile.querySelector(".epimg");
-    tile.className = el.className;
+    /* What turns on this tile: seen, the select circle, its tick. The class
+       starts the movement (CSS), --tk its place in the row; what goes away
+       stays on as .fxo until it has left. */
+    const has = (c) => [tile.classList.contains(c), el.classList.contains(c)], fx = [];
+    if (fxOn()) for (const [c, k] of [["watched", "tick"], ["pick", "pick"], ["sel", "sel"]]) { const [o, n] = has(c); if (o !== n && !(c === "sel" && has("pick")[0] !== has("pick")[1])) fx.push([k, n]); }
+    if (!fx.length && tile._fx) { morphChildren(tile, el); if (tile.className !== el.className) tile.className = el.className + " " + tile._fx; tile.dataset.v = el.dataset.v; tile.dataset.a = el.dataset.a; return; } // a poll in the middle of it
+    const gone = fx.filter(([, n]) => !n).map(([k]) => k === "tick" ? tile.querySelector(".tick:not(.fxo)") : k === "pick" ? tile.querySelector(".selbox:not(.fxo)") : tile.querySelector(".selbox:not(.fxo) .ico"));
+    if (fx.length) tile.style.setProperty("--tk", (seenTile(tile) ? Math.min(turned++, 10) * 45 : 0) + "ms");
+    const cls = fx.map(([k, n]) => k + (n ? "in" : "out")).join(" ");
+    tile.className = el.className + (cls ? " " + cls : "");
     tile.dataset.v = el.dataset.v;
     tile.dataset.a = el.dataset.a;
     tile.innerHTML = el.innerHTML;
     if (art) tile.querySelector(".epimg")?.replaceWith(art);
+    if (!fx.length) return;
+    for (const g of gone) if (g) { g.classList.add("fxo"); (g.classList.contains("ico") ? tile.querySelector(".selbox") : tile.querySelector(".epa"))?.append(g); }
+    tile._fx = cls; clearTimeout(tile._fxt);
+    tile._fxt = setTimeout(() => { tile._fx = ""; tile.classList.remove(...cls.split(" ")); tile.querySelectorAll(".fxo").forEach((n) => n.remove()); }, 1100);
   });
   paintPortals();
   /* Keep keyboard focus on the control that acted (its node may be new). */
@@ -11970,9 +12180,11 @@ const A = {
   frsel: (v) => {
     const mid = +v;
     if (!S.fr || mid === S.fr.eid) return;
+    const out = frLeave(mid);
     S.fr.eid = mid; S.sel = null; paintSel();
     history.replaceState(navSnap(), "", navUrl());
-    render();
+    S.frSwap = true; render(); S.frSwap = false;
+    out();
     $("#app .eps-head .on")?.scrollIntoView({ block: "nearest", inline: "center" }); // the phone's tabs are one sideways row
     frLoad(mid); // the hub starts this entry's online list and stills
   },
@@ -11985,7 +12197,7 @@ const A = {
   castlang: (v) => { S.castLang = v; const e = frEntry(); if (e) aboutPaint(e.id); },
   tagspoil: (v) => { (S.tagsOpen ||= {})[v] = true; aboutPaint(+v); },
   tagsmore: (v, t) => { t.closest(".about")?.classList.add("tagsopen"); t.closest(".tgm")?.setAttribute("hidden", ""); },
-  descx: (v, t) => { if (isPhone()) t.classList.toggle("open"); }, // phones: the summary opens in place
+  descx: (v, t) => { const w = t.closest(".descw"); if (w) descToggle(w); else if (isPhone()) t.classList.toggle("open"); }, // phones: the summary opens in place
   frbulk: (v, t) => { const e = frEntry(); if (e) frMark(e, null, t.dataset.w === "true"); },
   frahead: (v) => { const e = frEntry(); if (e) frMark(e, JSON.parse(v), true); },
   /* Opening a playlist is a step back can undo (Elias: back quit the Library):
