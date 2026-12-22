@@ -2,10 +2,13 @@
 #   powershell -ExecutionPolicy Bypass -File desktop\windows\build.ps1
 # Result: AnimeHub-windows-x64.zip, one AnimeHub\ folder with
 #   AnimeHub.exe   the desktop wrapper (window + hub)
-#   python\        Python's official embeddable build - users install no Python,
-#                  with its license (LICENSE-python.txt, the PSF license) and
-#                  Mozilla's CA roots (cacert.pem, LICENSE-certifi.txt, MPL-2.0)
+#   python\        Python's official embeddable build - users install no Python.
+#                  Add nothing here: up to build 606 / v0.6 the app's updater
+#                  takes any change in python\ for a new Python and refuses
+#                  to install (Decision 129)
 #   app\           hub.py, animehub\, web\, mpv\, LICENSE
+#   app\bundled\   Python's license (LICENSE-python.txt, the PSF license) and
+#                  Mozilla's CA roots (cacert.pem, LICENSE-certifi.txt, MPL-2.0)
 #   README.txt     what to install next to it (mpv, Git for Windows, ani-cli)
 #   Add to Start menu.cmd   puts a Start-menu shortcut to AnimeHub.exe
 # Needs cargo (Rust; the GNU toolchain also wants binutils' windres for the
@@ -52,26 +55,26 @@ if ((Get-FileHash $CertifiWhl -Algorithm SHA256).Hash -ne $CertifiSha256) {
 }
 
 if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
-New-Item -ItemType Directory -Force "$Stage\app" | Out-Null
+New-Item -ItemType Directory -Force "$Stage\app\bundled" | Out-Null
 Copy-Item (Join-Path $Out "release\anime-hub-desktop.exe") "$Stage\AnimeHub.exe"
 Expand-Archive $PyZip "$Stage\python"
 # The embeddable Python takes sys.path from its ._pth file only (not the
 # script's folder): add the app folder, relative to python\.
 $Pth = Get-ChildItem "$Stage\python\python*._pth" | Select-Object -First 1
 Add-Content $Pth.FullName "../app" -Encoding Ascii
-# The PSF license travels with the Python it covers (the Android build ships the same file).
-Copy-Item (Join-Path $Repo "android\licenses\LICENSE-python.txt") "$Stage\python\LICENSE-python.txt"
+# The PSF license travels with the package (the Android build ships the same file).
+Copy-Item (Join-Path $Repo "android\licenses\LICENSE-python.txt") "$Stage\app\bundled\LICENSE-python.txt"
 # Clean Windows installs keep ~15 cached root CAs and rely on CryptoAPI's lazy
 # fetch, which Python's OpenSSL never triggers: bundle Mozilla's CA roots
-# beside python.exe so HTTPS works out of the box on a fresh PC (TODO 326).
+# with the app so HTTPS works out of the box on a fresh PC (TODO 326).
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $Whl = [IO.Compression.ZipFile]::OpenRead($CertifiWhl)
 try {
     $CaEntry = $Whl.GetEntry("certifi/cacert.pem")
     $LicEntry = $Whl.Entries | Where-Object { $_.FullName -like "certifi-*.dist-info/*/LICENSE" -or $_.FullName -like "certifi-*.dist-info/LICENSE" } | Select-Object -First 1
     if (-not $CaEntry -or -not $LicEntry) { throw "certifi wheel missing cacert.pem or LICENSE" }
-    [IO.Compression.ZipFileExtensions]::ExtractToFile($CaEntry, "$Stage\python\cacert.pem", $true)
-    [IO.Compression.ZipFileExtensions]::ExtractToFile($LicEntry, "$Stage\python\LICENSE-certifi.txt", $true)
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($CaEntry, "$Stage\app\bundled\cacert.pem", $true)
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($LicEntry, "$Stage\app\bundled\LICENSE-certifi.txt", $true)
 } finally { $Whl.Dispose() }
 foreach ($item in "hub.py", "animehub", "web", "mpv", "LICENSE") {
     Copy-Item -Recurse (Join-Path $Repo $item) "$Stage\app\"

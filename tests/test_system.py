@@ -526,14 +526,13 @@ class WindowsCaBundleTests(unittest.TestCase):
             self.assertIsNone(system.ca_bundle())
             self.assertFalse(system.install_ca_bundle())
 
-    def test_ca_bundle_finds_sibling_cacert(self):
+    def test_ca_bundle_finds_the_zips_own(self):
+        self.assertEqual(system.BUNDLED_CA, support.ROOT.resolve() / "bundled" / "cacert.pem")
         with tempfile.TemporaryDirectory() as d:
-            py = Path(d) / "python.exe"
             ca = Path(d) / "cacert.pem"
-            py.write_bytes(b"")
             ca.write_text(self.TEST_CA_PEM, encoding="ascii")
-            with patch.object(system, "WINDOWS", True), patch.object(sys, "executable", str(py)):
-                self.assertEqual(system.ca_bundle(), str(ca.resolve()))
+            with patch.object(system, "WINDOWS", True), patch.object(system, "BUNDLED_CA", ca):
+                self.assertEqual(system.ca_bundle(), str(ca))
 
     def test_install_ca_bundle_adds_roots_even_in_unicode_path(self):
         import ssl
@@ -569,8 +568,8 @@ class WindowsCaBundleTests(unittest.TestCase):
 
     def test_smoke_checks_for_bundled_ca_and_license(self):
         smoke = (support.ROOT / "desktop" / "windows" / "smoke.py").read_text(encoding="utf-8")
-        self.assertIn('"python/cacert.pem"', smoke)
-        self.assertIn('"python/LICENSE-certifi.txt"', smoke)
+        self.assertIn('"app/bundled/cacert.pem"', smoke)
+        self.assertIn('"app/bundled/LICENSE-certifi.txt"', smoke)
 
 
 class WindowsPackageTests(unittest.TestCase):

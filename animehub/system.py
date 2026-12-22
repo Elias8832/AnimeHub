@@ -76,16 +76,17 @@ def utf8_stdio():
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
+BUNDLED_CA = Path(__file__).resolve().parent.parent / "bundled" / "cacert.pem"
+
+
 def ca_bundle():
-    """Windows: path to a bundled Mozilla CA file beside python.exe (the
-    Windows zip ships python/cacert.pem), else certifi if installed, else
-    None. Off Windows always None."""
+    """Windows: path to the Mozilla CA file the Windows zip ships
+    (app\\bundled\\cacert.pem; build.ps1 says why not in python\\), else
+    certifi if installed, else None. Off Windows always None."""
     if not WINDOWS:
         return None
-    if sys.executable:
-        bundled = Path(sys.executable).resolve().parent / "cacert.pem"
-        if bundled.is_file():
-            return str(bundled)
+    if BUNDLED_CA.is_file():
+        return str(BUNDLED_CA)
     try:
         import certifi
         path = certifi.where()
