@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import LOADED_AT, alpics, android, anicli, anilist, artsize, background, catalog, database, downloader, firewall, fonts, franchise, journal, lengths, library, mal, mapping, metadata, pages, peersync, phoneplay, player, playlists, progress, recap, recommend, schedule, remote, settings, streaming, subtitles, sync, system, tools, upscale, update, util
+from . import LOADED_AT, alpics, android, anicli, anilist, artsize, background, catalog, database, discord, downloader, firewall, fonts, franchise, journal, lengths, library, mal, mapping, metadata, pages, peersync, phoneplay, player, playlists, progress, recap, recommend, schedule, remote, settings, streaming, subtitles, sync, system, tools, upscale, update, util
 from .config import config, APP_BROWSERS, CONFIG_PATH, CONFIG_WARNINGS, WEB
 
 
@@ -243,7 +243,7 @@ REMOTE_BLOCKED_SETTINGS = frozenset({
     "upscale_banners", "upscale_style",
     "update_check", "update_vpn_only", "update_channel", "update_asked",
     "vpn_warn", "aniskip_vpn_warn",
-    "measure_lengths",
+    "measure_lengths", "discord_status",
     "mpv_keys", "mpv_keys2", "mpv_look", "mpv_marks", "mpv_sub_sdh",
     *settings.MPV_OPTIONS,
     "mpv_start_volume", "mpv_skip_seconds",
@@ -1180,7 +1180,7 @@ class Handler(BaseHTTPRequestHandler):
             # Only known boolean keys; everything else is a structured 400.
             keys = ("auto_progress_sync", "auto_add_watch", "auto_catch_up", "peer_bg_sync", "anilist_watched", "vpn_icon", "vpn_warn", "aniskip", "aniskip_vpn_warn", "tour_done", "play_tip_done",
                     "upscale_banners", "hide_spoilers", "update_check", "update_vpn_only", "update_asked", "measure_lengths", "remember_tracks", "mpv_marks", "mpv_sub_sdh", "prepare_online", "phone_play_both",
-                    "keep_running", "start_at_login", "recap_ask")
+                    "keep_running", "start_at_login", "recap_ask", "discord_status")
             # ani-cli bridge preferences: closed vocabularies.
             custom_sub = ("mpv_sub_size", "mpv_sub_color", "mpv_sub_outline_color", "mpv_sub_font")
             choices = {"stream_quality": anicli.STREAM_QUALITIES, "stream_mode": anicli.STREAM_MODES,
@@ -1269,6 +1269,8 @@ class Handler(BaseHTTPRequestHandler):
                             util.log("auto catch-up on toggle failed: %s" % e)
                     elif key == "peer_bg_sync":
                         peersync.refresh_bg_schedule()
+                    elif key == "discord_status":
+                        discord.refresh()
             self.send_json(self._settings_response(ok=True))
         elif route in ("/api/subtitles/profile", "/api/player/profile"):
             # Built-in presets + user-saved profiles: the subtitle look (TODO 290)
@@ -2377,6 +2379,8 @@ def main():
     # Episode lengths: measure the files the scans find.
     lengths.start()
     threading.Thread(target=background.refresh, daemon=True).start()
+    # Discord status (Decision 126, opt-in).
+    discord.refresh()
     update.tidy()
     downloader.recover()
     threading.Thread(target=update.loop, daemon=True).start()
