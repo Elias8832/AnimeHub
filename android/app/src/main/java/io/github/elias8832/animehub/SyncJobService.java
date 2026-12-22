@@ -80,6 +80,7 @@ public class SyncJobService extends JobService {
         ctx = app;
         NetCheck.ctx = app;
         TermuxBridge.ctx = app;
+        Notifier.ctx = app;
         // Mobile data (or no Wi-Fi under the VPN): skip before Python starts.
         if (!Lan.unmeteredHome()) return false;
         new Thread(() -> {

@@ -232,13 +232,31 @@ fn background_wanted() -> bool {
     })
 }
 
-/// Reads `--background` and `--config PATH` (the login entry's arguments).
-fn read_args() -> bool {
+/// Sanitize a `--route` hash fragment so only safe in-app routes pass through.
+fn sanitize_route(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_start_matches(['#', '/']);
+    if trimmed.is_empty() || trimmed.len() > 80 {
+        return None;
+    }
+    if trimmed.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'/')) {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+/// Reads `--background`, `--route HASH` and `--config PATH`.
+fn read_args() -> (bool, Option<String>) {
     let args: Vec<String> = std::env::args().collect();
     if let Some(cfg) = args.iter().position(|a| a == "--config").and_then(|i| args.get(i + 1)) {
         std::env::set_var("ANIME_HUB_CONFIG", expand_home(cfg));
     }
-    args.iter().any(|a| a == "--background")
+    let route = args
+        .iter()
+        .position(|a| a == "--route")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|r| sanitize_route(r));
+    (args.iter().any(|a| a == "--background"), route)
 }
 
 /// A leading `~` or `~/` is the home folder, as animehub/config.py's
@@ -742,9 +760,13 @@ fn ozone_platform() -> &'static str {
     if std::env::var_os("WAYLAND_DISPLAY").is_some() { "wayland" } else { "x11" }
 }
 
-fn app_window_cmd(exe: &str, port: u16) -> Command {
+fn app_window_cmd(exe: &str, port: u16, route: Option<&str>) -> Command {
     let mut cmd = Command::new(exe);
-    cmd.arg(format!("--app=http://127.0.0.1:{port}/?shell=1"))
+    let url = match route.and_then(sanitize_route) {
+        Some(r) => format!("http://127.0.0.1:{port}/?shell=1#{r}"),
+        None => format!("http://127.0.0.1:{port}/?shell=1"),
+    };
+    cmd.arg(format!("--app={url}"))
         .arg(format!("--user-data-dir={}", window_profile(exe, port).display()))
         .arg("--window-size=1440,900")
         .arg("--new-window")
@@ -754,8 +776,8 @@ fn app_window_cmd(exe: &str, port: u16) -> Command {
 }
 
 #[cfg(unix)]
-fn app_window(exe: &str, port: u16) -> Child {
-    let mut cmd = app_window_cmd(exe, port);
+fn app_window(exe: &str, port: u16, route: Option<&str>) -> Child {
+    let mut cmd = app_window_cmd(exe, port, route);
     // X11: WM_CLASS "AnimeHub". Wayland ignores it (WAYLAND_CLASS).
     cmd.arg("--class=AnimeHub").arg(format!("--ozone-platform={}", ozone_platform()));
     // Same kernel leash as the hub: when the wrapper dies, the window must
@@ -791,8 +813,8 @@ fn only_software_adapters<S: AsRef<str>>(adapters: &[S]) -> bool {
 
 /// Windows: the same window on the same leash as the hub.
 #[cfg(windows)]
-fn app_window(exe: &str, port: u16, leash: &windows::Leash) -> Child {
-    let mut cmd = app_window_cmd(exe, port);
+fn app_window(exe: &str, port: u16, route: Option<&str>, leash: &windows::Leash) -> Child {
+    let mut cmd = app_window_cmd(exe, port, route);
     let adapters = windows::active_display_adapters();
     if only_software_adapters(&adapters) {
         trace(
@@ -842,7 +864,7 @@ fn window_lock_held(dir: &std::path::Path, port: u16) -> bool {
 
 #[cfg(unix)]
 fn main() {
-    let background = read_args();
+    let (background, route) = read_args();
     let port = configured_port();
     let exe = match chromium_exe() {
         Some(e) => e,
@@ -889,7 +911,7 @@ fn main() {
     } else if first {
         let mut hub = Some(start_hub(&hub_py));
         wait_for_port(port, hub.as_mut(), 15);
-        let mut win = app_window(&exe, port);
+        let mut win = app_window(&exe, port, route.as_deref());
         let _ = win.wait();
         in_background(&mut hub, || window_lock_held(&dir, port));
     } else {
@@ -899,14 +921,14 @@ fn main() {
         // This chromium hands the window to the running instance's profile
         // singleton and exits. Wait for that: returning now would fire its
         // PR_SET_PDEATHSIG and kill it before the handoff.
-        let mut win = app_window(&exe, port);
+        let mut win = app_window(&exe, port, route.as_deref());
         wait_for_window(&mut win, port, || owner_alive(&dir, port));
     }
 }
 
 #[cfg(windows)]
 fn main() {
-    let background = read_args();
+    let (background, route) = read_args();
     let port = configured_port();
     let exe = chromium_exe().unwrap_or_else(|| {
         if background {
@@ -951,7 +973,7 @@ fn main() {
             trace(port, "stopping the hub");
             return;
         }
-        let mut win = app_window(&exe, port, &leash);
+        let mut win = app_window(&exe, port, route.as_deref(), &leash);
         trace(port, &format!("window opened (pid {})", win.id()));
         let opened = Instant::now();
         let mut held = false; // a browser held the profile while ours ran
@@ -984,7 +1006,7 @@ fn main() {
         trace(port, "stopping the hub");
     } else if !background {
         wait_for_hub(port, None, 120); // the first launch may still be starting its hub
-        let mut win = app_window(&exe, port, &leash);
+        let mut win = app_window(&exe, port, route.as_deref(), &leash);
         trace(port, &format!("window asked for (pid {})", win.id()));
         wait_for_window(&mut win, port, || windows::owner_alive(port));
     }
@@ -1086,6 +1108,19 @@ mod tests {
     #[test]
     fn a_native_browser_keeps_the_old_profile() {
         assert_eq!(window_profile("/usr/bin/true", 8787), wrapper_profile(8787));
+    }
+
+    #[test]
+    fn sanitize_route_allows_only_safe_in_app_hashes() {
+        assert_eq!(sanitize_route("franchise/12345").as_deref(), Some("franchise/12345"));
+        assert_eq!(sanitize_route("#settings/notify").as_deref(), Some("settings/notify"));
+        assert_eq!(sanitize_route("/week").as_deref(), Some("week"));
+        assert_eq!(sanitize_route(""), None);
+        assert_eq!(sanitize_route("http://evil.com"), None);
+        assert_eq!(sanitize_route("franchise/1?foo=bar"), None);
+        let cmd = app_window_cmd("/usr/bin/true", 8787, Some("franchise/42"));
+        let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(args.iter().any(|a| a == "--app=http://127.0.0.1:8787/?shell=1#franchise/42"));
     }
 
     #[test]

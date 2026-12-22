@@ -83,6 +83,8 @@ const ICONS = {
   moon: ['<path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/>'],
   unlock: ['<rect x="5.5" y="10.5" width="13" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 6.6-1.6"/>'],
   fit: ['<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M8 9.5v5M16 9.5v5"/>'],
+  bell: ['<path d="M6.5 10a5.5 5.5 0 0 1 11 0c0 4.5 2 6 2 6H4.5s2-1.5 2-6"/><path d="M10 19a2.2 2.2 0 0 0 4 0"/>'],
+  belloff: ['<path d="M9.5 4.8A5.5 5.5 0 0 1 17.5 10c0 2.5.6 4.1 1.2 5"/><path d="M6.5 10.4c0 4.2-2 5.6-2 5.6h10.7"/><path d="M10 19a2.2 2.2 0 0 0 4 0"/><path d="M3.5 3.5l17 17"/>'],
 };
 const ico = (n, c = "") => `<svg class="ico${ICONS[n][1] ? " ico-f" : ""}${c ? " " + c : ""}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n][0]}</svg>`;
 /* Lucide icons (ISC licence, web/icons/LICENSE-lucide.txt, v1.61.0): a playlist's
@@ -427,6 +429,14 @@ const isStream = (s) => s?.kind === "stream";
 const streamEp = (ep) => ep.id.startsWith("stream:");
 const sourcePrefOf = (mid) => (mid ? S.data?.source_prefs?.[String(mid)] || null : null);
 const preferOnline = (mid) => sourcePrefOf(mid)?.source === "online";
+const notifyPrefOf = (mid) => (mid ? S.data?.notify_prefs?.[String(mid)] || null : null);
+function notifyDefaultCovers(entry) {
+  const st = String(entry?.status || S.data?.spine?.entries?.[String(entry?.id)]?.status || "").toUpperCase();
+  const mode = S.settings?.notify?.airing_lists || "watching";
+  if (mode === "watching") return st === "CURRENT" || st === "REPEATING";
+  if (mode === "watching_planning") return st === "CURRENT" || st === "REPEATING" || st === "PLANNING";
+  return st === "CURRENT" || st === "REPEATING" || st === "PAUSED" || st === "PLANNING";
+}
 function applySourcePref(s, sea, ep) {
   if (!s || !ep) return { s, sea, ep };
   const k = epSlot(s, sea, ep);
@@ -3681,10 +3691,21 @@ function frMore(x0, y0, targetEl = null) {
   const fact = [localN ? (localN === tot ? `all ${localN} on disk` : `${localN} on disk`) : tot ? `${tot} episodes` : ""].filter(Boolean).join(" · ");
   const rw = frRw(e), seen = e.slots.filter((x) => playableSlot(e, x)), allW = seen.length > 0 && seen.every((x) => x.watched);
   const subN = e.slots.reduce((n, x) => n + (x.custom_subs?.length || 0), 0);
+  const nPref = notifyPrefOf(e.id), nCov = notifyDefaultCovers(e);
+  const nRow = !wifiPhone(S.settings) && e.id
+    ? (nPref === "on"
+      ? cmRow("notifypref", String(e.id), "bell", "Airing notifications", "", '<span class="v">Always</span>', 'data-m="default"')
+      : nPref === "mute"
+      ? cmRow("notifypref", String(e.id), "belloff", "Airing notifications", "", '<span class="v">Muted</span>', 'data-m="default"')
+      : nCov
+      ? cmRow("notifypref", String(e.id), "belloff", "Mute airing notifications", "", "", 'data-m="mute"')
+      : cmRow("notifypref", String(e.id), "bell", "Notify when episodes air", "", "", 'data-m="on"'))
+    : "";
   const main = [
     rw ? cmRow("rwend", "aid:" + e.id, "undo", "End rewatch", "", "", 'data-warn="1"')
       : allW && frTarget(e)?.kind !== "rewatch" ? cmRow("rwstart", "aid:" + e.id, "refresh", "Start rewatch") : "",
     cmRow("pladd", "", "list", "Add to playlist", "L", "", `data-r="aid:${e.id}" data-t="${esc(title)}" data-p="${esc(art || "")}" data-c="${esc(col)}"`),
+    nRow,
     e.slots.some((x) => playableSlot(e, x)) ? cmRow("selmode", "", "checkc", picking ? "Stop selecting" : "Select episodes", "S") : "",
     !S.settings?.phone && e.slots.length ? cmRow("subsea", String(e.id), "cc", "Custom subtitles", "", subN ? `<span class="v">${subN}</span>` : "") : "",
     folders.length ? cmRow("folder", folders[0].show_id, "folder", "Open the folder", "F") : "",
@@ -5060,6 +5081,7 @@ function setSections(s) {
       : wifiPhone(s) ? g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture. Also in mpv's list.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow()) : g("Folders", srow("Library folder", `${esc(stateTxt[s.scan?.state] || "")} ${s.scan?.state === "unconfigured" ? "Choose the folder that holds your anime." : "Browse to pick another one."}${changed ? " The configured folder differs from the indexed one — connect it to pick your shows back up." : ""}`,
       `<div class="path">${libPath("settings", s)}${dirBtn("settings")}<button class="btn" data-a="rescan">Rescan</button>${changed ? '<button class="btn pri" data-a="adopt">Connect folder</button>' : ""}</div>`, "wide") + DirPick("settings") + (s.android || wifiPhone(s) ? "" : lengthRow(s)) + (s.library_root ? extraGroup(s) : ""))
       + g("Shows", srow("Hide spoilers", `Unstarted episodes show no title and a blurred picture.${s.android ? "" : " Also in mpv's list."}`, onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + (s.android || wifiPhone(s) ? "" : upscaleRow(s)) + plFanRow()),
+    notify: notifyGroup(s),
     privacy: privacyGroup(s),
     anilist: accountGroup(ani) + `<div class="group adv2${off ? " dis" : ""}"><h3>While you watch</h3>${off ? '<p class="sub">Connect an account to use these.</p>' : ""}
     ${srow("Send watched episodes", `Sends your highest watched episode to ${acct()}.`, onoff("auto_progress_sync", "Send watched episodes", s.auto_progress_sync, off))}
@@ -5121,6 +5143,32 @@ function accountGroup(ani) {
     ${use && ani.connected ? srow("Refresh lists", S.alRefreshing || S.lists?.loading ? `Fetching your ${acct()} lists…` : S.lists?.stamp ? `Updated ${syncAgo(new Date(S.lists.stamp * 1000).toISOString().replace("T", " ").slice(0, 19))}.` : `Fetch your latest ${acct()} progress now.`, pkdo(`<button class="btn" data-a="alrefresh"${S.alRefreshing || S.lists?.loading ? " disabled" : ""}>${S.alRefreshing || S.lists?.loading ? "Refreshing…" : "Refresh"}</button>`)) : ""}
     ${use && ani.connected && !ro ? srow(`Compare with ${acct()}`, "The check you get when connecting, any time.", pkdo(`<button class="btn" data-a="reccheck">Compare</button>`)) : ""}</div>
   `;
+}
+/* Device-local native notifications (Linux, Windows, Android). */
+function notifyGroup(s) {
+  const n = s.notify || {}, on = !!n.enabled, sup = n.supported !== false, permOff = s.android && n.permission === false;
+  const here = s.android ? "this phone" : "the PC";
+  const masterDesc = !sup ? esc(n.reason || `Notifications aren't available on ${here}.`)
+    : s.android ? "Airing pings are scheduled locally on this phone, so they arrive even when the app is closed."
+    : s.background_ok ? "Fires while Anime Hub is running. Turn on Keep running or Start at login under System to get pings when closed."
+    : "Fires while Anime Hub is running.";
+  const permRow = permOff
+    ? srow("Android permission", "Allow notifications in Android so pings can appear.", pkdo('<button class="btn pri" data-a="asknotify">Allow</button>'))
+    : "";
+  const testDis = !sup || permOff || S.notifyTesting;
+  const listOpts = [["watching", "Watching"], ["watching_planning", "Watching & Planning"], ["all", "Watching, Paused & Planning"]];
+  const delayOpts = [["0", "At air time"], ["15", "15 min after"], ["30", "30 min after"], ["60", "1 hour after"], ["120", "2 hours after"]];
+  const dis = !on || !sup;
+  return `<div class="group"><h3>Notifications</h3>
+    ${srow(s.android ? "Phone notifications" : "Desktop notifications", masterDesc, onoff("notify_enabled", "Notifications", on, !sup))}
+    ${permRow}
+    ${srow("Test notification", `Send a sample notification to check how it looks on ${here}.`, pkdo(`<button class="btn" data-a="notifytest"${testDis ? " disabled" : ""}>${S.notifyTesting ? "Sending…" : "Send test"}</button>`))}</div>
+    <div class="group adv2${dis ? " dis" : ""}"><h3>What notifies you</h3>${dis ? '<p class="sub">Turn notifications on above to pick what pings you.</p>' : ""}
+    ${srow("New episodes", (S.ani || {}).connected ? "Skips episodes you already watched. Mute or follow one show in its ⋯ menu." : "Needs a connected account: air times come with your lists.", onoff("notify_airing", "New episodes", n.airing !== false, dis))}
+    ${srow("Lists to watch", "Which lists trigger airing notifications by default.", pick("Lists to watch", "spref", "notify_airing_lists", listOpts, n.airing_lists || "watching", { off: dis || n.airing === false }))}
+    ${srow("Wait after air time", "Gives online sources time to have the episode ready before pinging you.", pick("Wait after air time", "spref", "notify_airing_delay", delayOpts, String(n.airing_delay ?? "0"), { off: dis || n.airing === false }))}
+    ${srow("Downloads", "When an episode or season finishes downloading, or fails.", onoff("notify_downloads", "Downloads", n.downloads !== false, dis))}
+    ${srow("Updates", "When a new Anime Hub or ani-cli version is found.", onoff("notify_updates", "Updates", n.updates !== false, dis))}</div>`;
 }
 /* Discord status (Decision 126, opt-in). While an episode plays, Settings
    re-reads what friends see every few seconds. */
@@ -5240,7 +5288,7 @@ function settPage() {
     return '<div class="wrap page"><p class="empty">Could not reach the hub — retrying…</p></div>';
   }
   /* Settings (Decision 38, regrouped in 61): one section at a time; every setting can be found from the box on top. */
-  const tabs = SET_TABS.filter(([k]) => k !== "phone" || !s.phone || s.android) // a paired phone can't change the remote (Decision 43)
+  const tabs = SET_TABS.filter(([k]) => (k !== "phone" || !s.phone || s.android) && (k !== "notify" || !wifiPhone(s))) // a paired phone can't change the remote or PC notifications (Decision 43)
     .map((t) => s.android && t[0] === "phone" ? ["phone", "PC sync", t[2]] : t[2] === "PC" && s.android ? [t[0], t[1], "This phone"] : t); // the app syncs with a PC there (Decision 91); its System group is the phone
   if (isPhone() && !S.setOpen) return settingsList(tabs, s);
   const tab = tabs.some(([k]) => k === S.setTab) ? S.setTab : tabs[0][0], find = !!S.setQ.trim();
@@ -6564,6 +6612,7 @@ const SETTINGS_INDEX = [
   ["Graphics mode", "performance", "performance graphics mode auto quality balanced fast custom slow vm lag fps gpu software lean"], ["Frosted glass", "performance", "performance frosted glass blur backdrop filter transparent bars menus vm"], ["Blurred backdrop", "performance", "performance blurred backdrop background haze gradient art slow gpu"], ["Card hover effects", "performance", "performance card hover zoom lift sheen colour shift grid scroll"], ["Interface animations", "performance", "performance animations transitions waves pulses calm motion"], ["Hardware decoding", "performance", "mpv hwdec gpu graphics card stutter slow pc choppy performance video"],
   ["Library folder", "library", "folder path library directory browse rescan scan"], ["Extra folders", "library", "extra second another folder drive library add"], ["Rescan", "library", "rescan scan refresh metadata"], ["Show episode lengths", "library", "episode length duration minutes runtime ffprobe measure", "measure_lengths"],
   ["Hide spoilers", "library", "spoiler spoilers hide blur unwatched episode title picture", "hide_spoilers"], ["Sharper banners", "library", "upscayl upscale banner sharper quality gpu", "upscale_banners"], ["Banner look", "library", "upscayl upscale banner natural digital art tta model"], ["Playlist stacks", "library", "playlist stack hover fan wide cascade peek open cards"],
+  ["Desktop notifications", "notify", "notifications notify alerts desktop phone airing episode ping", "notify_enabled"], ["New episodes", "notify", "notifications airing new episode schedule calendar ping", "notify_airing"], ["Lists to watch", "notify", "notifications airing lists watching planning paused"], ["Wait after air time", "notify", "notifications airing delay wait minutes hours after"], ["Downloads", "notify", "notifications download finished failed complete", "notify_downloads"], ["Updates", "notify", "notifications update new version anicli release", "notify_updates"], ["Test notification", "notify", "notifications test sample check"],
   ["VPN in the status line", "privacy", "vpn status icon", "vpn_icon"], ["Online episodes and downloads", "privacy", "vpn warn ask without streaming privacy", "vpn_warn"], ["AniSkip", "privacy", "aniskip vpn warn ask privacy", "aniskip_vpn_warn"], ["Update checks", "privacy", "update updates vpn github ip only", "update_vpn_only"],
   ["AniList", "anilist", "anilist account connect token login disconnect"], ["MyAnimeList", "anilist", "myanimelist mal account connect login disconnect"], ["Refresh lists", "anilist", "anilist mal refresh lists sync update progress now"], ["Send watched episodes", "anilist", "anilist progress sync track episodes", "auto_progress_sync"], ["Catch up watched episodes", "anilist", "anilist mal catch up sync watched episodes automatically", "auto_catch_up"], ["Add shows automatically", "anilist", "anilist add automatically watching", "auto_add_watch"], ["Show what you're watching", "anilist", "discord status rich presence activity friends share", "discord_status"],
   ["Phone remote", "phone", "phone remote mobile wifi pair qr android iphone ios control"], ["Sync with your PC", "phone", "sync pc computer desktop pair transfer watched history playlists"], ["Background sync on Wi-Fi", "phone", "background sync wifi android closed job periodic pc", "peer_bg_sync"], ["Keep the PC playing", "phone", "phone play both pc mpv stop", "phone_play_both"],
@@ -6601,7 +6650,7 @@ function aniBanner(s = S.settings) {
   return `<div class="ani-bar" role="status"><i class="dot warn" aria-hidden="true"></i><span class="ab-tx"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${btn}<button class="ab-x" data-a="anidismiss" aria-label="Dismiss">${ico("close")}</button></div>`;
 }
 /* Ten plain sections (Decision 73, like GNOME's Settings): one or two words you'd look for. */
-const SET_TABS = [["player", "Player", "Watching"], ["subs", "Subtitles", "Watching"], ["skipping", "Skipping", "Watching"], ["online", "Online", "Watching"], ["appearance", "Appearance", "Your hub"], ["performance", "Performance", "Your hub"], ["library", "Library", "Your hub"], ["privacy", "Privacy & VPN", "Accounts"], ["anilist", "Account", "Accounts"], ["phone", "Phone", "Accounts"], ["data", "System", "PC"]];
+const SET_TABS = [["player", "Player", "Watching"], ["subs", "Subtitles", "Watching"], ["skipping", "Skipping", "Watching"], ["online", "Online", "Watching"], ["appearance", "Appearance", "Your hub"], ["performance", "Performance", "Your hub"], ["library", "Library", "Your hub"], ["notify", "Notifications", "Your hub"], ["privacy", "Privacy & VPN", "Accounts"], ["anilist", "Account", "Accounts"], ["phone", "Phone", "Accounts"], ["data", "System", "PC"]];
 const COMMANDS = [
   ["Go to Home", "home start", () => nav("home"), "1"], ["Go to Library", "library shows", () => nav("library"), "2"], ["Go to Journal", "journal history stats", () => nav("history"), "3"], ["Go to Calendar", "calendar airing schedule week", () => nav("week"), "4"],
   ["Year in review", "year in review wrapped recap", () => { nav("year"); loadYearReview(); }],
@@ -6639,6 +6688,7 @@ const srFuzzy = (hay, ql) => {
 const srMatch = (hay, ql) => srFuzzy(hay, ql) !== null;
 /* The Android app's Phone section is PC sync (Decision 91): the remote's rows aren't there, the sync row only is. */
 const SYNC_ROW = "Sync with your PC", setsHere = () => SETTINGS_INDEX.filter(([t, tab, , key]) => (tab !== "phone" || (t === SYNC_ROW) === !!S.settings?.android)
+  && (tab !== "notify" || !wifiPhone(S.settings))
   && (key !== "discord_status" || (!!S.settings?.discord?.ok && !wifiPhone())));
 const setTabName = (k) => S.settings?.android && k === "phone" ? "PC sync" : SET_TABS.find(([x]) => x === k)[1];
 const srSets = (ql, n) => setsHere().map((x) => [x, srFuzzy(`${x[0]} ${x[2]} ${x[1]}`, ql)]).filter(([, f]) => f !== null).sort((a, b) => a[1] - b[1]).slice(0, n).map(([x]) => x);
@@ -8247,13 +8297,14 @@ function setSummary(k, s) {
     appearance: "accent, fonts, zoom, top bar, motion",
     performance: typeof perfSummary === "function" ? perfSummary() : "graphics mode, effects",
     library: s.library_root || "no folder chosen yet",
+    notify: s.notify?.enabled ? ([s.notify.airing && "airing", s.notify.downloads && "downloads", s.notify.updates && "updates"].filter(Boolean).join(", ") || "on") : "off",
     privacy: S.data?.vpn?.active ? "a VPN is on" : "no VPN right now",
     anilist: ani.connected ? `${acct()} · ${ani.user || "you"}` : "not connected",
     phone: s.android ? (S.peer?.paired ? `${S.peer.sync === false ? "paired" : "synced"} with ${S.peer.pc || "your PC"}` : "keep this phone and your PC the same") : "pair a phone with a QR code",
     data: s.update?.found ? `${upName(s.update.found)} is out` : "updates, tools, files",
   }[k] || "";
 }
-const SET_ICONS = { player: "play", subs: "cc", skipping: "next", online: "download", appearance: "edit", performance: "speed", library: "folder", privacy: "shield", anilist: "star", phone: "grid", data: "sliders" };
+const SET_ICONS = { player: "play", subs: "cc", skipping: "next", online: "download", appearance: "edit", performance: "speed", library: "folder", notify: "bell", privacy: "shield", anilist: "star", phone: "grid", data: "sliders" };
 function settingsList(tabs, s) {
   const find = !!S.setQ.trim();
   const warn = (k) => (k === "privacy" && !S.data?.vpn?.active) || (k === "online" && aniState(s).need) || (k === "data" && !!s.update?.found);
@@ -8799,6 +8850,39 @@ const termuxReady = (s) => !!s.tools?.["ani-cli"] && !s.termux && !s.stream?.out
 const filesAsk = () => srow("Your anime files", "To play episodes saved on this phone, Anime Hub needs Android's file access. Online episodes work without it.", pkdo('<button class="btn pri" data-a="askfiles">Allow file access</button>'));
 /* Back from Android's file-access screen: fresh settings, same page (the tour keeps its step). */
 window.hubFilesBack = () => loadSettings().then(() => { if (S.modal?.t === "dlsetup") A.dlrecheck(true); else if (S.modal) paintModal(); else render(true); }).catch(() => {});
+window.hubNotifyBack = () => loadSettings().then(() => { if (S.view === "settings") render(true); }).catch(() => {});
+function openNotifyRoute(route, action = "", ep = "") {
+  const r = String(route || "home").replace(/^[#/]+/, "");
+  if (S.modal) closeModal();
+  clearSearch();
+  const frM = r.match(/^(?:franchise\/|f=)(\d+)$/);
+  const setM = r.match(/^settings\/([a-z]+)$/);
+  if (frM) {
+    const mid = +frM[1];
+    openFranchise(mid);
+    if (!ep || !["play", "download", "retry_download"].includes(action)) return;
+    /* Wait for the page's episodes: a downloaded file plays before the online copy. */
+    (async () => {
+      for (let i = 0; i < 50 && !(S.view === "fr" && S.fr?.eid === mid && S.fr.page?.entries?.some((x) => x.id === mid && x.slots.length)); i++) await sleep(100);
+      if (S.view !== "fr" || S.fr?.eid !== mid) return; // gone elsewhere meanwhile
+      if (action !== "play") return download(mid, [String(ep)]);
+      const local = S.fr.page?.entries?.find((x) => x.id === mid)?.slots.find((x) => x.number === +ep)?.local;
+      play(local ? local.id : `stream:${mid}:${ep}`);
+    })();
+    return;
+  }
+  if (setM) {
+    setClear();
+    S.setTab = setM[1];
+    S.setOpen = true;
+    if (S.view === "settings") render(true); else nav("settings");
+    return;
+  }
+  if (/^(home|library|browse|history|stats|year|settings|week)$/.test(r)) {
+    nav(r);
+  }
+}
+window.hubNotifyOpen = (route, action, ep) => openNotifyRoute(route, action, ep);
 function termuxBox(s) {
   const cmd = (t) => `<div class="tcmd"><code>${esc(t)}</code><button class="btn sm" data-a="copy" data-v="${esc(t)}">Copy</button></div>`;
   const a = aniState(s);
@@ -9093,7 +9177,7 @@ function maybeAskUpdates() {
   if (u && !u.asked && S.settings.tour_done && !S.modal && !isPhone()) openModal({ t: "up" });
 }
 function maybeTour() {
-  if (!S.settings || S.settings.tour_done || location.hash.includes("#show=") || location.hash.includes("#f=") || S.modal) return;
+  if (!S.settings || S.settings.tour_done || location.hash.includes("#show=") || location.hash.includes("#f=") || location.hash.includes("#franchise/") || location.hash.includes("#settings/") || S.modal) return;
   S.tour = { step: 0, choice: "anilist" };
   openModal({ t: "tour" });
 }
@@ -11007,6 +11091,9 @@ async function setToggle(key, on) {
   if (key === "hide_spoilers" && S.data) S.data.hide_spoilers = on;
   if (key === "update_check" && on) upCheck(false);
   if (key === "auto_catch_up" && on) reload();
+  if (key === "notify_enabled" && on && S.settings?.android && S.settings?.notify?.permission === false) {
+    window.AnimeHubApp?.askNotify?.();
+  }
   if (S.view === "settings") render(true);
   if (S.modal?.t === "tour") paintModal();
 }
@@ -11878,6 +11965,23 @@ const A = {
   cmd: (v) => { const c = COMMANDS[+v]; clearSearch(); q.blur(); paintNav(); c && c[2](); },
   /* A new section node, so every section opens with the same .settings entrance. */
   settab: (v) => { if (v !== S.setTab || S.setQ) $("#app .scol")?.remove(); setClear(); S.setTab = v; render(true); scrollTo(0, 0); },
+  asknotify: () => window.AnimeHubApp?.askNotify?.(),
+  notifytest: async () => {
+    if (S.notifyTesting) return;
+    S.notifyTesting = true;
+    if (S.view === "settings") render(true);
+    const r = await api("/api/notify/test", {}).catch(() => ({ error: "Could not reach the hub." }));
+    S.notifyTesting = false;
+    if (S.view === "settings") render(true);
+    toast(r?.error || "Test notification sent.", r?.error ? "err" : undefined);
+  },
+  notifypref: async (v, t) => {
+    const mid = +v, mode = t?.dataset?.m || "default";
+    const r = await api("/api/notify/pref", { media_id: mid, mode }).catch(() => ({ error: "Could not save notification preference." }));
+    if (!r || r.error) return toast(r?.error || "Could not save.", "err");
+    if (S.data) S.data.notify_prefs = r.prefs || {};
+    toast(mode === "on" ? "You'll be notified when episodes air." : mode === "mute" ? "Airing notifications muted for this show." : "Back to default airing notifications.");
+  },
   setclear: () => { setClear(); render(true); $("#setq")?.focus(); },
   /* From a found setting to its place in its section, flashed (TODO 316). */
   setjump: (v, t) => {
@@ -14111,7 +14215,7 @@ navSeeded = true;
 aniStatusRefresh();
 /* A hand-typed or cut-off #show= link never stops the boot (L12). */
 const hashDec = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
-const hashShow = location.hash.match(/^#show=(.+)$/), hashFr = location.hash.match(/^#f=(\d+)$/), hashView = location.hash.match(/^#(library|browse|history|stats|year|settings|week)$/);
+const hashShow = location.hash.match(/^#show=(.+)$/), hashFr = location.hash.match(/^#(?:f=|franchise\/)(\d+)$/), hashSetTab = location.hash.match(/^#settings\/([a-z]+)$/), hashView = location.hash.match(/^#(library|browse|history|stats|year|settings|week)$/);
 applyLook(); // index.html already did; this drops an unknown saved value
 applyZoom(); // before first paint, so the UI never flashes at 100 %
 reload().then(() => {
@@ -14120,6 +14224,7 @@ reload().then(() => {
   const hashRel = hashShow && hashDec(hashShow[1]).match(/^aid:(\d+)$/);
   if (hashRel) { openFranchise(+hashRel[1]); return; } // an old #show=aid:<id> link
   if (hashShow && showById(hashDec(hashShow[1]))) { S.showId = hashDec(hashShow[1]); S.view = "show"; const s = showById(S.showId), t = pickTarget(s); S.seasonIdx = t ? Math.max(0, s.seasons.indexOf(t.sea)) : 0; S.navIn = true; render(); }
+  else if (hashSetTab) { S.setTab = hashSetTab[1]; S.setOpen = true; S.view = "settings"; S.navIn = true; render(); history.replaceState(navSnap(), "", navUrl()); }
   else if (hashView) { S.view = hashView[1]; S.navIn = true; render(); history.replaceState(navSnap(), "", navUrl()); }
 }).then(pollNow).then(loadSettings).then(maybeTour).then(maybeAskUpdates);
 
