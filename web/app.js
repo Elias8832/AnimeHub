@@ -5064,7 +5064,7 @@ function setSections(s) {
     anilist: accountGroup(ani) + `<div class="group adv2${off ? " dis" : ""}"><h3>While you watch</h3>${off ? '<p class="sub">Connect an account to use these.</p>' : ""}
     ${srow("Send watched episodes", `Sends your highest watched episode to ${acct()}.`, onoff("auto_progress_sync", "Send watched episodes", s.auto_progress_sync, off))}
     ${srow("Catch up watched episodes", `Marks episodes watched here when ${acct()} is ahead.`, onoff("auto_catch_up", "Catch up watched episodes", s.auto_catch_up !== false, off))}
-    ${srow("Add shows automatically", "A first watch of a matched show adds it to Watching.", onoff("auto_add_watch", "Add shows automatically", s.auto_add_watch, off))}</div>`,
+    ${srow("Add shows automatically", "A first watch of a matched show adds it to Watching.", onoff("auto_add_watch", "Add shows automatically", s.auto_add_watch, off))}</div>` + discordRow(s),
     phone: s.android ? syncGroup() : s.phone ? "" : phoneGroup(),
     data: s.android ? g("Updates", updateRows(s)) + g("About", srow("Data folder", `<code>${esc(s.data_dir)}</code>`, ""))
       + g("Help", srow("First-run tour", "Walk through your account and Termux again.", pkdo('<button class="btn" data-a="tour">Replay tour</button>')))
@@ -5121,6 +5121,34 @@ function accountGroup(ani) {
     ${use && ani.connected ? srow("Refresh lists", S.alRefreshing || S.lists?.loading ? `Fetching your ${acct()} lists…` : S.lists?.stamp ? `Updated ${syncAgo(new Date(S.lists.stamp * 1000).toISOString().replace("T", " ").slice(0, 19))}.` : `Fetch your latest ${acct()} progress now.`, pkdo(`<button class="btn" data-a="alrefresh"${S.alRefreshing || S.lists?.loading ? " disabled" : ""}>${S.alRefreshing || S.lists?.loading ? "Refreshing…" : "Refresh"}</button>`)) : ""}
     ${use && ani.connected && !ro ? srow(`Compare with ${acct()}`, "The check you get when connecting, any time.", pkdo(`<button class="btn" data-a="reccheck">Compare</button>`)) : ""}</div>
   `;
+}
+/* Discord status (Decision 126, opt-in). While an episode plays, Settings
+   re-reads what friends see every few seconds. */
+function discordRow(s) {
+  const d = s.discord || {};
+  if (!d.ok || s.android || wifiPhone(s)) return "";
+  const txt = {
+    off: "While an episode plays, your friends see the show, the episode and how far you are.",
+    idle: "Shows up when you play an episode.",
+    showing: `Friends see: ${esc(d.text)}.`,
+    missing: "Discord isn't running on this computer.",
+    refused: "Discord didn't accept it. Restart Discord, then switch this off and on.",
+    unmatched: "Not shown: this show has no AniList match.",
+    adult: "Not shown: 18+ shows never are.",
+    unknown: "Not shown yet: AniList isn't answering.",
+  }[d.state] || "";
+  clearTimeout(discordRow.t);
+  if (d.on) discordRow.t = setTimeout(discordPoll, 5000);
+  return `<div class="group"><h3>Discord</h3>${srow("Show what you're watching", txt, onoff("discord_status", "Show what you're watching", d.on))}</div>`;
+}
+async function discordPoll() {
+  const here = () => S.view === "settings" && (S.setTab === "anilist" || S.setQ.trim()), sig = () => JSON.stringify(S.settings?.discord);
+  if (!here()) return;
+  const was = sig();
+  await loadSettings();
+  if (!here()) return;
+  if (sig() !== was) render(true); // draws the row, which asks again
+  else discordRow.t = setTimeout(discordPoll, 5000);
 }
 /* Everything that asks before going out without a VPN, in one place (Decision 73). */
 function privacyGroup(s) {
@@ -6537,7 +6565,7 @@ const SETTINGS_INDEX = [
   ["Library folder", "library", "folder path library directory browse rescan scan"], ["Extra folders", "library", "extra second another folder drive library add"], ["Rescan", "library", "rescan scan refresh metadata"], ["Show episode lengths", "library", "episode length duration minutes runtime ffprobe measure", "measure_lengths"],
   ["Hide spoilers", "library", "spoiler spoilers hide blur unwatched episode title picture", "hide_spoilers"], ["Sharper banners", "library", "upscayl upscale banner sharper quality gpu", "upscale_banners"], ["Banner look", "library", "upscayl upscale banner natural digital art tta model"], ["Playlist stacks", "library", "playlist stack hover fan wide cascade peek open cards"],
   ["VPN in the status line", "privacy", "vpn status icon", "vpn_icon"], ["Online episodes and downloads", "privacy", "vpn warn ask without streaming privacy", "vpn_warn"], ["AniSkip", "privacy", "aniskip vpn warn ask privacy", "aniskip_vpn_warn"], ["Update checks", "privacy", "update updates vpn github ip only", "update_vpn_only"],
-  ["AniList", "anilist", "anilist account connect token login disconnect"], ["MyAnimeList", "anilist", "myanimelist mal account connect login disconnect"], ["Refresh lists", "anilist", "anilist mal refresh lists sync update progress now"], ["Send watched episodes", "anilist", "anilist progress sync track episodes", "auto_progress_sync"], ["Catch up watched episodes", "anilist", "anilist mal catch up sync watched episodes automatically", "auto_catch_up"], ["Add shows automatically", "anilist", "anilist add automatically watching", "auto_add_watch"],
+  ["AniList", "anilist", "anilist account connect token login disconnect"], ["MyAnimeList", "anilist", "myanimelist mal account connect login disconnect"], ["Refresh lists", "anilist", "anilist mal refresh lists sync update progress now"], ["Send watched episodes", "anilist", "anilist progress sync track episodes", "auto_progress_sync"], ["Catch up watched episodes", "anilist", "anilist mal catch up sync watched episodes automatically", "auto_catch_up"], ["Add shows automatically", "anilist", "anilist add automatically watching", "auto_add_watch"], ["Show what you're watching", "anilist", "discord status rich presence activity friends share", "discord_status"],
   ["Phone remote", "phone", "phone remote mobile wifi pair qr android iphone ios control"], ["Sync with your PC", "phone", "sync pc computer desktop pair transfer watched history playlists"], ["Background sync on Wi-Fi", "phone", "background sync wifi android closed job periodic pc", "peer_bg_sync"], ["Keep the PC playing", "phone", "phone play both pc mpv stop", "phone_play_both"],
   ["Tell me about new versions", "data", "update updates version new release github", "update_check"], ["Updates from", "data", "update channel stable unstable beta nightly build"], ["Keep running after closing", "data", "keep running background server close phone tray", "keep_running"], ["Start at login", "data", "start login boot autostart server phone", "start_at_login"],
   ["mpv", "data", "mpv ani-cli upscayl tools player detected"], ["Config file", "data", "config file data folder server port"], ["Keys", "data", "keys keyboard shortcuts hotkeys"], ["First-run tour", "data", "tour setup welcome"],
@@ -6610,7 +6638,8 @@ const srFuzzy = (hay, ql) => {
 };
 const srMatch = (hay, ql) => srFuzzy(hay, ql) !== null;
 /* The Android app's Phone section is PC sync (Decision 91): the remote's rows aren't there, the sync row only is. */
-const SYNC_ROW = "Sync with your PC", setsHere = () => SETTINGS_INDEX.filter(([t, tab]) => tab !== "phone" || (t === SYNC_ROW) === !!S.settings?.android);
+const SYNC_ROW = "Sync with your PC", setsHere = () => SETTINGS_INDEX.filter(([t, tab, , key]) => (tab !== "phone" || (t === SYNC_ROW) === !!S.settings?.android)
+  && (key !== "discord_status" || (!!S.settings?.discord?.ok && !wifiPhone())));
 const setTabName = (k) => S.settings?.android && k === "phone" ? "PC sync" : SET_TABS.find(([x]) => x === k)[1];
 const srSets = (ql, n) => setsHere().map((x) => [x, srFuzzy(`${x[0]} ${x[2]} ${x[1]}`, ql)]).filter(([, f]) => f !== null).sort((a, b) => a[1] - b[1]).slice(0, n).map(([x]) => x);
 /* Library hits: the whole phrase first (srRank), then words in any order, then typos. */

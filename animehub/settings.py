@@ -88,7 +88,9 @@ AUTOMATION_DEFAULTS = {"auto_progress_sync": True, "auto_add_watch": False,
                        "phone_play_both": False,
                        # Play on a new season asks first when the season
                        # before was a while ago (TODO 133, Decision 85).
-                       "recap_ask": True}
+                       "recap_ask": True,
+                       # The Discord app shows friends what plays: opt-in (Decision 126).
+                       "discord_status": False}
 
 
 # Opening/ending skipping in mpv (Decision 39): off, a prompt (Enter skips)
@@ -833,6 +835,11 @@ def _recap_after():
     return str(recap.after_months())
 
 
+def _discord_payload():
+    from . import discord  # discord.py needs this module
+    return discord.payload()
+
+
 def _tools_payload():
     from . import tools  # tools.py needs this module
     return tools.payload()
@@ -997,6 +1004,9 @@ def _settings_payload():
         "termux": android.problem() if system.ANDROID else "",
         # additive (TODO 249): live Termux download readiness (files, library, yt-dlp/ffmpeg, storage, installer)
         "dl_ready": android.dl_status() if system.ANDROID else None,
+        # additive (Decision 126): what friends see in Discord, {ok, on, state, text}
+        "discord": _discord_payload(),
+        "discord_status": automation_enabled("discord_status"),
         # additive (Decision 87): Windows installs its tools on a click — can / missing / job
         "tools_install": _tools_payload(),
     }
