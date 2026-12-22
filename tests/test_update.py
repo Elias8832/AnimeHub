@@ -6,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -583,11 +584,83 @@ class WindowsZip(unittest.TestCase):
         self.assertEqual(self.swap(NEW, sha="0" * 64)["state"], "failed")
         self.assertUntouched()
 
-    def test_another_python_changes_nothing(self):
-        self.assertIn("newer Python", self.swap({**NEW, "python/python313.dll": b""})["error"])
+    # A real new Python: python.exe differs, its files are named by version.
+    NEW_PYTHON = {**{k: v for k, v in NEW.items() if k != "python/python312._pth"}, "python/python.exe": b"other",
+                  "python/python313._pth": b"python313.zip\n.\n../app\n"}
+
+    def tidy(self):
+        with mock.patch.object(update, "ROOT", self.root), mock.patch.object(update, "REPO", self.root / "app"), \
+                mock.patch.object(update, "kind", return_value="windows"):
+            update.tidy()
+
+    def test_a_new_python_swaps_in_too(self):
+        """Decision 129. The old one stays within reach of the hub that still
+        runs on it, until the next start."""
+        self.addCleanup(setattr, sys, "path", list(sys.path))
+        with mock.patch.object(update, "_python_runs", return_value=True) as runs:
+            job = self.swap(self.NEW_PYTHON)
+        self.assertEqual((job["state"], job["error"]), ("done", None))
+        self.assertTrue(str(runs.call_args[0][0]).endswith("python.exe"))
+        self.assertEqual((self.root / "python/python.exe").read_bytes(), b"other")
+        self.assertTrue((self.root / "python/python312._pth").exists())
+        aside, = self.root.glob(".update-*")
+        self.assertEqual((aside / "python/python.exe").read_bytes(), b"python")
+        self.assertEqual(sys.path[0], str(aside / "python"))
+        self.tidy()
+        self.assertEqual(snapshot(self.root), {**self.NEW_PYTHON, "my notes.txt": b"not ours"})
+        self.assertEqual(list(self.root.glob(".update-*")), [])
+
+    def test_tidy_tries_again_while_the_old_python_still_runs(self):
+        """After Restart now the old hub waits on its own Python: Windows
+        won't delete what it holds until it has ended."""
+        self.addCleanup(setattr, sys, "path", list(sys.path))
+        with mock.patch.object(update, "_python_runs", return_value=True):
+            self.swap(self.NEW_PYTHON)
+        real = Path.unlink
+
+        def held(path, *a, **k):
+            if path.name in ("python.exe", "python312._pth"):
+                raise PermissionError("in use")
+            return real(path, *a, **k)
+        with mock.patch.object(Path, "unlink", held):
+            self.tidy()
+        self.assertTrue((self.root / "python/python312._pth").exists())
+        self.assertEqual(len(list(self.root.glob(".update-*"))), 1)
+        self.tidy()
+        self.assertEqual(snapshot(self.root), {**self.NEW_PYTHON, "my notes.txt": b"not ours"})
+
+    def test_a_python_file_that_came_back_is_not_tidied_away(self):
+        self.addCleanup(setattr, sys, "path", list(sys.path))
+        with mock.patch.object(update, "_python_runs", return_value=True):
+            self.swap(self.NEW_PYTHON)
+            back = {**self.NEW_PYTHON, "python/python312._pth": b"back"}
+            self.swap(back)
+        self.tidy()
+        self.assertEqual(snapshot(self.root), {**back, "my notes.txt": b"not ours"})
+
+    def test_a_python_that_does_not_start_here_changes_nothing(self):
+        with mock.patch.object(update, "_python_runs", return_value=False):
+            self.assertIn("doesn't start on this PC", self.swap(self.NEW_PYTHON)["error"])
         self.assertUntouched()
-        self.assertIn("newer Python", self.swap({**NEW, "python/python.exe": b"other"})["error"])
+        self.assertFalse(update._python_runs(self.root / "python/python.exe"))  # b"python" is no program
+        self.assertTrue(update._python_runs(sys.executable))
+
+    def test_the_same_python_is_not_tried(self):
+        with mock.patch.object(update, "_python_runs") as runs:
+            self.swap(NEW)
+        runs.assert_not_called()
+
+    def test_a_new_python_windows_holds_puts_everything_back(self):
+        real, path = update._move, list(sys.path)
+
+        def move(src, dst):
+            if dst.name == "python313._pth":
+                raise PermissionError("in use")
+            return real(src, dst)
+        with mock.patch.object(update, "_move", move), mock.patch.object(update, "_python_runs", return_value=True):
+            self.assertIn("wouldn't let", self.swap(self.NEW_PYTHON)["error"])
         self.assertUntouched()
+        self.assertEqual(sys.path, path)
 
     def test_an_odd_zip_changes_nothing(self):
         for files in ({**NEW, "../evil.txt": b"x"}, {k: v for k, v in NEW.items() if k != "AnimeHub.exe"},
