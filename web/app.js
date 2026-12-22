@@ -5164,7 +5164,7 @@ function notifyGroup(s) {
     ${permRow}
     ${srow("Test notification", `Send a sample notification to check how it looks on ${here}.`, pkdo(`<button class="btn" data-a="notifytest"${testDis ? " disabled" : ""}>${S.notifyTesting ? "Sending…" : "Send test"}</button>`))}</div>
     <div class="group adv2${dis ? " dis" : ""}"><h3>What notifies you</h3>${dis ? '<p class="sub">Turn notifications on above to pick what pings you.</p>' : ""}
-    ${srow("New episodes", "Pings when an episode airs. Batches missed airings and skips episodes you already watched. Per-show mute and follow live in each show's ⋯ menu.", onoff("notify_airing", "New episodes", n.airing !== false, dis))}
+    ${srow("New episodes", (S.ani || {}).connected ? "Skips episodes you already watched. Mute or follow one show in its ⋯ menu." : "Needs a connected account: air times come with your lists.", onoff("notify_airing", "New episodes", n.airing !== false, dis))}
     ${srow("Lists to watch", "Which lists trigger airing notifications by default.", pick("Lists to watch", "spref", "notify_airing_lists", listOpts, n.airing_lists || "watching", { off: dis || n.airing === false }))}
     ${srow("Wait after air time", "Gives online sources time to have the episode ready before pinging you.", pick("Wait after air time", "spref", "notify_airing_delay", delayOpts, String(n.airing_delay ?? "0"), { off: dis || n.airing === false }))}
     ${srow("Downloads", "When an episode or season finishes downloading, or fails.", onoff("notify_downloads", "Downloads", n.downloads !== false, dis))}
@@ -8860,14 +8860,15 @@ function openNotifyRoute(route, action = "", ep = "") {
   if (frM) {
     const mid = +frM[1];
     openFranchise(mid);
-    if (action === "play" && ep) {
-      setTimeout(() => {
-        const local = S.fr?.page?.entries?.find((x) => x.id === mid)?.slots?.find((x) => x.number === +ep && x.local)?.local;
-        play(local ? local.id : `stream:${mid}:${ep}`);
-      }, 350);
-    } else if ((action === "download" || action === "retry_download") && ep) {
-      setTimeout(() => download(mid, [String(ep)]), 350);
-    }
+    if (!ep || !["play", "download", "retry_download"].includes(action)) return;
+    /* Wait for the page's episodes: a downloaded file plays before the online copy. */
+    (async () => {
+      for (let i = 0; i < 50 && !(S.view === "fr" && S.fr?.eid === mid && S.fr.page?.entries?.some((x) => x.id === mid && x.slots.length)); i++) await sleep(100);
+      if (S.view !== "fr" || S.fr?.eid !== mid) return; // gone elsewhere meanwhile
+      if (action !== "play") return download(mid, [String(ep)]);
+      const local = S.fr.page?.entries?.find((x) => x.id === mid)?.slots.find((x) => x.number === +ep)?.local;
+      play(local ? local.id : `stream:${mid}:${ep}`);
+    })();
     return;
   }
   if (setM) {

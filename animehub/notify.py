@@ -48,7 +48,6 @@ _lock = threading.Lock()
 _wake = threading.Event()
 _dl_batches = {}               # media_id -> {"show": str, "ok": [tok], "fail": [(tok, err)]}
 _actions = {}                  # token -> {"action", "route", "media_id", "ep", "exp"}
-_pending_nav = None            # {"route": str, "action": str|None, "ep": str|None, "exp": float}
 _linux_actions_cap = None      # cached bool: notify-send supports --action
 _last_prune = 0.0
 
@@ -82,7 +81,17 @@ def pref_for(media_id):
     return row[0] if row and row[0] in PREF_MODES else None
 
 
-def set_pref(media_id, mode):
+def _skip_aired(media_id, now=None):
+    """Following a show starts with its next episode: one that already aired
+    never pings."""
+    t = float(now if now is not None else time.time())
+    late = t - int(settings.notify_airing_delay()) * 60
+    for item in (schedule._read() or {}).get("items") or ():
+        if item.get("id") == media_id and "ep" in item and float(item.get("at") or 0) <= late:
+            _mark_sent("airing", f"{media_id}:{int(item['ep'])}", t)
+
+
+def set_pref(media_id, mode, now=None):
     """Set a show's notification override: 'on', 'mute', or None/'default'."""
     if isinstance(media_id, bool) or not isinstance(media_id, int) or media_id <= 0:
         raise ValueError("'media_id' must be a positive integer")
@@ -98,6 +107,8 @@ def set_pref(media_id, mode):
                 (media_id, mode, _now_iso()),
             )
         res = mode
+        if mode == "on":
+            _skip_aired(media_id, now)
     else:
         raise ValueError("'mode' must be one of: on, mute, default")
     refresh_android_schedule()
@@ -212,6 +223,9 @@ def on_settings_changed(changed, prev_enabled=None, now=None):
         if now_on and not prev_enabled:
             # Seed baseline so enabling notifications never spams past airings.
             settings.set_setting("notify_enabled_at", str(int(t)))
+    if "notify_airing" in changed or "notify_airing_lists" in changed:
+        # More shows count from now on; what they aired before stays quiet.
+        settings.set_setting("notify_enabled_at", str(int(t)))
     if any(k in changed for k in ("notify_enabled", "notify_airing", "notify_airing_lists", "notify_airing_delay")):
         refresh_android_schedule()
         _wake.set()
@@ -318,6 +332,24 @@ def _can_download_action():
     return bool(anicli.anicli_path())
 
 
+def _alarm_id(media_id, ep):
+    """One id per episode, shared by Android's alarm and its notification."""
+    return ((media_id * 10000) + (ep % 10000)) & 0x7FFFFFFF
+
+
+def _alarm_already_showed(media_id, ep):
+    """Android: True when the episode's own alarm posted it (also while the
+    app was closed). Otherwise it is claimed here, so a late alarm stays quiet."""
+    if not system.ANDROID:
+        return False
+    try:
+        from java import jclass
+        return not jclass("io.github.elias8832.animehub.Notifier").claimAiring(_alarm_id(media_id, ep))
+    except Exception as e:
+        util.log("android notify claim failed: %s" % e)
+        return False
+
+
 def check_airing(now=None):
     """Inspect cached schedule.json and fire airing notifications for due episodes.
     Returns the number of episodes notified (useful for tests)."""
@@ -364,6 +396,9 @@ def check_airing(now=None):
             if _was_sent("airing", key):
                 continue
             if int(entry.get("progress") or 0) >= ep or _episode_watched_locally(mid, ep):
+                _mark_sent("airing", key, t)
+                continue
+            if _alarm_already_showed(mid, ep):
                 _mark_sent("airing", key, t)
                 continue
             due.append({
@@ -470,7 +505,7 @@ def upcoming_airings(now=None, limit=SCHEDULE_LIMIT):
         if int(entry.get("progress") or 0) >= ep:
             continue
         out.append({
-            "id": ((mid * 10000) + (ep % 10000)) & 0x7FFFFFFF,
+            "id": _alarm_id(mid, ep),
             "media_id": mid,
             "ep": ep,
             "title": _entry_title(entry, mid),
@@ -502,11 +537,14 @@ def refresh_android_schedule():
 # --- download & update hooks ----------------------------------------------
 
 def on_download_event(job, ok, remaining_for_show=0):
-    """Called by downloader when a job completes or fails.
-    Batches multi-episode downloads for the same show into one summary."""
-    if not (settings.automation_enabled("notify_enabled") and settings.automation_enabled("notify_downloads")):
-        return False
+    """Called by downloader when a job completes, fails or (ok=None) is cancelled.
+    Batches multi-episode downloads for the same show into one summary; a
+    cancelled episode isn't counted, but can be the one the summary waited for."""
     mid = int(job.get("media_id") or 0)
+    if not (settings.automation_enabled("notify_enabled") and settings.automation_enabled("notify_downloads")):
+        with _lock:
+            _dl_batches.pop(mid, None)
+        return False
     show = job.get("show") or f"Anime #{mid}"
     tok = str(job.get("token") or "")
     err = job.get("error") or ""
@@ -517,12 +555,12 @@ def on_download_event(job, ok, remaining_for_show=0):
         b["show"] = show
         if ok:
             b["ok"].append(tok)
-        else:
+        elif ok is not None:
             b["fail"].append((tok, err))
         if remaining_for_show <= 0:
             batch_to_send = _dl_batches.pop(mid, None)
 
-    if not batch_to_send:
+    if not batch_to_send or not (batch_to_send["ok"] or batch_to_send["fail"]):
         return False
 
     oks = batch_to_send["ok"]
@@ -685,24 +723,9 @@ def consume_action(token, execute=True):
     return handle_action(item["action"], item)
 
 
-def take_pending_nav():
-    """Pop any queued navigation requested by a notification click (for open tabs)."""
-    global _pending_nav
-    now = time.time()
-    with _lock:
-        item = _pending_nav
-        _pending_nav = None
-    if item and item["exp"] > now:
-        return {"route": item["route"], "action": item.get("action"), "ep": item.get("ep")}
-    return None
-
-
-def _open_route(route, action=None, ep=None):
+def _open_route(route):
     """Open or focus AnimeHub at `#<route>`."""
     safe = _safe_route(route)
-    with _lock:
-        global _pending_nav
-        _pending_nav = {"route": safe, "action": action, "ep": ep, "exp": time.time() + 30.0}
     if system.ANDROID:
         return {"ok": True, "route": safe}
     wrapper = background.launcher()
@@ -731,6 +754,14 @@ def _vpn_blocks_online():
     return settings.automation_enabled("vpn_warn") and not settings.vpn_status().get("active")
 
 
+def _played(res, media_id):
+    """Playback that didn't start opens the show page, so the click is never lost."""
+    if isinstance(res, dict) and res.get("error"):
+        util.log("notification play action failed: %s" % res["error"])
+        return _open_route(f"franchise/{int(media_id)}")
+    return res
+
+
 def handle_action(action, meta):
     """Run a notification click or button action safely (respecting VPN rules)."""
     act = (action or "default").strip()
@@ -749,11 +780,11 @@ def handle_action(action, meta):
             files, _ = streaming.entry_files(scan, int(mid))
             local = next((e for e in files or () if e.get("number") == int(ep)), None)
             if local:
-                return player.start_play(local["id"])
+                return _played(player.start_play(local["id"]), mid)
             if _vpn_blocks_online():
                 # Never bypass the VPN warning: open the show page instead.
                 return _open_route(f"franchise/{int(mid)}")
-            return streaming.start_stream(f"stream:{int(mid)}:{int(ep)}")
+            return _played(streaming.start_stream(f"stream:{int(mid)}:{int(ep)}"), mid)
         except Exception as e:
             util.log("notification play action failed: %s" % e)
             return _open_route(route)
@@ -848,6 +879,44 @@ def _build_windows_toast_xml(title, body, launch_url, icon, button_links):
     )
 
 
+WINDOWS_APP_ID = "AnimeHub"
+# PowerShell reads the XML from an env var, so anime titles never touch its parsing.
+WINDOWS_TOAST_SCRIPT = (
+    "$ErrorActionPreference = 'Stop';"
+    "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null;"
+    "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null;"
+    "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument;"
+    "$xml.LoadXml($env:ANIMEHUB_TOAST_XML);"
+    "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml);"
+    "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:ANIMEHUB_TOAST_APP).Show($toast)"
+)
+
+
+def _register_windows_app():
+    """Windows drops toasts from an app it doesn't know, without an error. This
+    per-user key names Anime Hub and its icon; no Start menu shortcut needed."""
+    import winreg
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, "Software\\Classes\\AppUserModelId\\" + WINDOWS_APP_ID,
+                            0, winreg.KEY_SET_VALUE) as key:
+        winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, "Anime Hub")
+        winreg.SetValueEx(key, "IconUri", 0, winreg.REG_SZ, str(_DEFAULT_ICON))
+
+
+def _show_windows_toast(ps, xml_text):
+    """Show one toast; "" when Windows took it, else what went wrong."""
+    try:
+        _register_windows_app()
+        r = subprocess.run(
+            [ps, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", WINDOWS_TOAST_SCRIPT],
+            env={**os.environ, "ANIMEHUB_TOAST_XML": xml_text, "ANIMEHUB_TOAST_APP": WINDOWS_APP_ID},
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+            timeout=30, check=False, **system.quiet(),
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e)
+    return "" if r.returncode == 0 else (r.stderr.strip() or "PowerShell exit code %s" % r.returncode)
+
+
 def _send_windows(title, body, channel, route, icon, actions, meta):
     ps = shutil.which("powershell.exe") or shutil.which("powershell")
     if not ps:
@@ -860,34 +929,11 @@ def _send_windows(title, body, channel, route, icon, actions, meta):
         tok = _register_action(aid, route, meta)
         buttons.append((lbl, base + tok))
     xml_text = _build_windows_toast_xml(title, body, launch_url, icon, buttons)
-    # PowerShell script reads the XML from an env var so arbitrary anime titles
-    # never touch PowerShell string parsing.
-    script = (
-        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null;"
-        "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null;"
-        "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument;"
-        "$xml.LoadXml($env:ANIMEHUB_TOAST_XML);"
-        "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml);"
-        "$aumid = 'AnimeHub';"
-        "try { [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($aumid).Show($toast) } "
-        "catch { [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show($toast) }"
-    )
-    env = {**os.environ, "ANIMEHUB_TOAST_XML": xml_text}
 
     def _run():
-        try:
-            subprocess.run(
-                [ps, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=15,
-                check=False,
-                **system.quiet(),
-            )
-        except (OSError, subprocess.SubprocessError) as e:
-            util.log("windows notify failed: %s" % e)
+        err = _show_windows_toast(ps, xml_text)
+        if err:
+            util.log("windows notify failed: %s" % err)
 
     threading.Thread(target=_run, name="notify-win", daemon=True).start()
     return True

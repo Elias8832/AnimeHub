@@ -27,6 +27,8 @@ public class Notifier {
     static final String TAG = "AnimeHub";
     static final String PREFS = "animehub_notify";
     static final String KEY_AIRINGS = "scheduled_airings";
+    static final String KEY_SHOWN = "shown_airings";
+    static final long SHOWN_KEEP_MS = 14L * 24 * 3600 * 1000;
     static final String ACTION_AIRING = "io.github.elias8832.animehub.ACTION_AIRING_NOTIFY";
     static final String CH_AIRING = "airing";
     static final String CH_DOWNLOADS = "downloads";
@@ -55,6 +57,31 @@ public class Notifier {
             return c.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
                     == PackageManager.PERMISSION_GRANTED;
         }
+        return true;
+    }
+
+    /**
+     * True for the first caller per episode. The alarm and the open app both
+     * see an episode air; only the one that claims it posts.
+     */
+    public static synchronized boolean claimAiring(int id) {
+        Context c = ctx;
+        if (c == null) return true;
+        SharedPreferences sp = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        JSONObject keep = new JSONObject();
+        try {
+            JSONObject old = new JSONObject(sp.getString(KEY_SHOWN, "{}"));
+            for (java.util.Iterator<String> it = old.keys(); it.hasNext(); ) {
+                String k = it.next();
+                if (now - old.optLong(k) < SHOWN_KEEP_MS) keep.put(k, old.optLong(k));
+            }
+            if (keep.has(String.valueOf(id))) return false;
+            keep.put(String.valueOf(id), now);
+        } catch (org.json.JSONException e) {
+            Log.w(TAG, "could not read shown airings", e);
+        }
+        sp.edit().putString(KEY_SHOWN, keep.toString()).commit();
         return true;
     }
 
@@ -116,7 +143,7 @@ public class Notifier {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(c, ch)
                 : new Notification.Builder(c);
-        b.setSmallIcon(R.mipmap.ic_launcher)
+        b.setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle(title == null ? "Anime Hub" : title)
                 .setContentText(body == null ? "" : body)
                 .setAutoCancel(true)
@@ -159,13 +186,16 @@ public class Notifier {
                 c, id, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    /** An alarm that is due but still on its way (Android may hold it back) stays, or its episode would get lost. */
     static void cancelOld(Context c, AlarmManager am, String oldJson) {
         if (oldJson == null || oldJson.isEmpty()) return;
         try {
+            long now = System.currentTimeMillis();
             JSONArray prev = new JSONArray(oldJson);
             for (int i = 0; i < prev.length(); i++) {
-                int id = prev.getJSONObject(i).optInt("id", 0);
-                if (id != 0) am.cancel(alarmIntent(c, id, null));
+                JSONObject o = prev.getJSONObject(i);
+                int id = o.optInt("id", 0);
+                if (id != 0 && o.optLong("fire_at_ms", 0L) > now) am.cancel(alarmIntent(c, id, null));
             }
         } catch (Exception ignored) {}
     }

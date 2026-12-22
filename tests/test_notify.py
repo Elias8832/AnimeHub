@@ -5,6 +5,7 @@ import json
 import tempfile
 import threading
 import time
+import types
 import unittest
 import urllib.error
 import urllib.request
@@ -14,7 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests import support
-from animehub import anilist, database, notify, remote, schedule, server, settings, system
+from animehub import anilist, database, downloader, notify, remote, schedule, server, settings, system
 from animehub.config import config
 
 
@@ -41,14 +42,12 @@ class NotifyBase(unittest.TestCase):
         with notify._lock:
             notify._dl_batches.clear()
             notify._actions.clear()
-            notify._pending_nav = None
         notify._last_prune = 0.0
 
     def tearDown(self):
         with notify._lock:
             notify._dl_batches.clear()
             notify._actions.clear()
-            notify._pending_nav = None
         for p in reversed(self.patches):
             p.stop()
         self.tmp.cleanup()
@@ -145,7 +144,7 @@ class AiringTests(NotifyBase):
                 {"id": 103, "ep": 1, "at": t0 - 40},
             ],
         )
-        notify.set_pref(102, "on")
+        notify.set_pref(102, "on", now=t0 - 3600)
         notify.set_pref(103, "mute")
         self.assertEqual(notify.check_airing(now=t0), 2)
         self.assertEqual(len(self.sent), 1)
@@ -211,6 +210,53 @@ class AiringTests(NotifyBase):
         self.assertEqual(notify.upcoming_airings(now=t0), [])
 
 
+    def test_following_a_show_starts_with_its_next_episode(self):
+        t0 = 1_700_000_000
+        self._enable(at=t0 - 86400)
+        self._seed_schedule(
+            [{"id": 102, "title": "Planning Show", "status": "PLANNING", "progress": 0}],
+            [{"id": 102, "ep": 1, "at": t0 - 3600}, {"id": 102, "ep": 2, "at": t0 + 3600}],
+        )
+        notify.set_pref(102, "on", now=t0)
+        self.assertEqual(notify.check_airing(now=t0), 0)
+        self.assertEqual(notify.check_airing(now=t0 + 3600), 1)
+        self.assertEqual(self.sent[0]["body"], "Episode 2 is out")
+
+    def test_more_lists_do_not_ping_what_already_aired(self):
+        t0 = 1_700_000_000
+        self._enable(at=t0 - 86400)
+        self._seed_schedule(
+            [{"id": 102, "title": "Planning Show", "status": "PLANNING", "progress": 0}],
+            [{"id": 102, "ep": 1, "at": t0 - 3600}],
+        )
+        settings.set_setting("notify_airing_lists", "all")
+        notify.on_settings_changed(["notify_airing_lists"], prev_enabled=True, now=t0)
+        self.assertEqual(notify.check_airing(now=t0), 0)
+
+    def test_android_alarm_and_open_app_ping_once(self):
+        """The alarm posts an episode by itself, also with the app closed; the
+        app's own check then stays quiet, and claims what the alarm hasn't shown."""
+        t0 = 1_700_000_000
+        self._enable(at=t0 - 86400)
+        entries = [{"id": 101, "title": "A", "status": "CURRENT", "progress": 0},
+                   {"id": 102, "title": "B", "status": "CURRENT", "progress": 0}]
+        self._seed_schedule(entries, [{"id": 101, "ep": 1, "at": t0 + 60}, {"id": 102, "ep": 1, "at": t0 + 60}])
+        shown = {i["id"] for i in notify.upcoming_airings(now=t0) if i["media_id"] == 101}
+
+        class Notifier:
+            @staticmethod
+            def claimAiring(i):
+                new = i not in shown
+                shown.add(i)
+                return new
+        java = types.ModuleType("java")
+        java.jclass = lambda name: Notifier
+        with patch.object(system, "ANDROID", True), patch.dict("sys.modules", {"java": java}):
+            self.assertEqual(notify.check_airing(now=t0 + 120), 1)
+            self.assertEqual(notify.check_airing(now=t0 + 180), 0)
+        self.assertEqual([n["title"] for n in self.sent], ["B"])
+
+
 class DownloadAndUpdateTests(NotifyBase):
     def test_download_batching_single_and_season(self):
         self._enable()
@@ -228,6 +274,22 @@ class DownloadAndUpdateTests(NotifyBase):
         notify.on_download_event({"media_id": 56, "show": "Frieren", "token": "3", "error": "timeout"}, False, remaining_for_show=0)
         self.assertEqual(len(self.sent), 1)
         self.assertEqual(self.sent[0]["body"], "2 downloaded · 1 failed")
+
+    def test_cancelling_the_rest_still_reports_what_finished(self):
+        self._enable()
+        notify.on_download_event({"media_id": 56, "show": "Frieren", "token": "1"}, True, remaining_for_show=2)
+        jobs = [{"id": n, "media_id": 56, "show": "Frieren", "token": str(n), "status": "queued"} for n in (2, 3)]
+        with patch.object(downloader, "_downloads", jobs):
+            downloader.download_cancel(2)
+            self.assertEqual(self.sent, [])
+            downloader.download_cancel_many([3])
+        self.assertEqual([n["body"] for n in self.sent], ["Episode 1 downloaded"])
+        self.assertEqual(notify._dl_batches, {})
+        # Nothing finished: nothing to say.
+        jobs = [{"id": 4, "media_id": 57, "show": "Dandadan", "token": "1", "status": "queued"}]
+        with patch.object(downloader, "_downloads", jobs):
+            downloader.download_cancel(4)
+        self.assertEqual(len(self.sent), 1)
 
     def test_single_download_failure_offers_retry(self):
         self._enable()
@@ -264,6 +326,15 @@ class ActionAndHttpTests(NotifyBase):
             stream_mock.assert_not_called()
             dl_mock.assert_not_called()
             self.assertEqual(opened.call_count, 2)
+
+    def test_play_that_fails_opens_the_show_page(self):
+        settings.set_automation("vpn_warn", False)
+        with patch.object(notify, "_open_route", return_value={"ok": True}) as opened, \
+             patch("animehub.library.scan_library", return_value=[]), \
+             patch("animehub.streaming.entry_files", return_value=([], None)), \
+             patch("animehub.streaming.start_stream", return_value={"error": "no sources"}):
+            notify.handle_action("play", {"media_id": 101, "ep": 5, "route": "franchise/101"})
+        opened.assert_called_once_with("franchise/101")
 
     def test_windows_toast_xml_escapes_special_characters(self):
         xml = notify._build_windows_toast_xml(

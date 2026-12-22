@@ -166,31 +166,37 @@ def download_cancel(job_id):
         job = next((j for j in _downloads if j["id"] == job_id), None)
         if not job:
             return {"error": "unknown download"}
-        if job["status"] == "queued":
+        dropped = [job] if job["status"] == "queued" else []
+        if dropped:
             job["status"] = "cancelled"
         elif job["status"] == "running":
             job["cancel"] = True
             if job.get("proc"):
                 _dl_stop(job, job["proc"])
+        left = _left_after(dropped)
+    _notify_cancelled(left)
     return {"ok": True}
 
 
 def download_cancel_many(job_ids):
     """Cancel several queued/running downloads in one atomic pass (TODO 249)."""
     want = set(job_ids)
-    cancelled = 0
+    cancelled, dropped = 0, []
     with _dl_cv:
         for job in _downloads:
             if job["id"] not in want:
                 continue
             if job["status"] == "queued":
                 job["status"] = "cancelled"
+                dropped.append(job)
                 cancelled += 1
             elif job["status"] == "running":
                 job["cancel"] = True
                 if job.get("proc"):
                     _dl_stop(job, job["proc"])
                 cancelled += 1
+        left = _left_after(dropped)
+    _notify_cancelled(left)
     return {"ok": True, "cancelled": cancelled}
 
 
@@ -224,6 +230,16 @@ def _remaining_for_show(media_id, exclude_job=None):
         and j.get("media_id") == media_id
         and j.get("status") in ("queued", "running")
     )
+
+
+def _left_after(dropped):
+    """One (job, episodes still coming) per show. Caller must hold _dl_cv."""
+    return [(dict(j), _remaining_for_show(m)) for m, j in {j.get("media_id"): j for j in dropped}.items()]
+
+
+def _notify_cancelled(left):
+    for job, remaining in left:
+        _notify_download(job, None, remaining)
 
 
 def _notify_download(job, ok, remaining):
@@ -512,14 +528,12 @@ def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None,
     with _dl_cv:
         if cancelled:
             job["status"] = "cancelled"
-            rem, snap = 0, None
         else:
             util.log("download %s E%s failed: %s" % (job["media_id"], job["token"], msg or rc))
             job.update(status="failed", error=friendly_download_error(msg, f"E{job['token']}"))
-            rem = _remaining_for_show(job.get("media_id"), exclude_job=job)
-            snap = dict(job)
-    if snap is not None:
-        _notify_download(snap, False, rem)
+        rem = _remaining_for_show(job.get("media_id"), exclude_job=job)
+        snap = dict(job)
+    _notify_download(snap, None if cancelled else False, rem)
 
 
 def _dl_adopt(media_id, dest):
