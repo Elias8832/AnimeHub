@@ -14,8 +14,8 @@ function block(start, end) {
 }
 const shows = ["Naruto", "Frieren: Beyond Journey's End", "Attack on Titan", "One Piece", "Bleach"].map((title, id) => ({ id, title }));
 const ctx = vm.createContext({ S: { data: { shows } }, SETTINGS_INDEX: [["Skip intros", "skipping", "opening op"], ["Subtitle language", "subs", "subs"]] });
-vm.runInContext(block("const srRank = ", "\n") + "\n" + block("function typoEdits(", "/* Library hits") + block("const srLocal = ", "\n}).filter") + "\n}).filter(Boolean).sort((a, b) => a.r - b.r).slice(0, n);\nthis.api = { srLocal, srMatch, srSets };", ctx);
-const { srLocal, srMatch, srSets } = ctx.api;
+vm.runInContext(block("const srRank = ", "\n") + "\n" + block("function typoEdits(", "/* Library hits") + block("const srLocal = ", "\n}).filter") + "\n}).filter(Boolean).sort((a, b) => a.r - b.r).slice(0, n);\nthis.api = { srLocal, srFuzzy, srSets };", ctx);
+const { srLocal, srFuzzy, srSets } = ctx.api;
 const titles = (q) => srLocal(q.toLowerCase(), 5).map((x) => x.s.title);
 
 test("one slip still finds the show", () => {
@@ -31,13 +31,13 @@ test("exact hits come before typo hits, and nonsense finds nothing", () => {
 });
 
 test("settings and commands forgive a slip too", () => {
-  assert.ok(srMatch("go to library library shows", "libary"));
+  assert.notEqual(srFuzzy("go to library library shows", "libary"), null);
   assert.deepEqual(srSets("subtitel", 5).map((x) => x[0]), ["Subtitle language"]);
 });
 
 test("typing and AniList's answers redraw only the results, not the whole bar", () => {
   const typing = block('q.addEventListener("input"', "\n});");
-  assert.match(typing, /if \(open\) paintSr\(\); else paintNav\(\);/);
+  assert.match(typing, /if \(!open\) paintNav\(\); else if \(srW\.on\) srTyped\(\); else paintSr\(\);/);
   const al = block("  alsearch: async () => {", "  catpick:");
   assert.doesNotMatch(al, /paintNav\(/);
   assert.match(block("function paintNav() {", "\n}"), /paintSr\(\);/);
