@@ -5,6 +5,7 @@ import json
 import os
 import re
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -615,10 +616,41 @@ def eps_of(show):
             yield ep
 
 
+_img_mtimes = threading.local()
+
+
+@contextmanager
+def _poster_mtime_cache():
+    """Snapshot POSTERS mtimes with a single scandir() for the duration of one
+    full_library() call (avoids hundreds of per-file stat() syscalls)."""
+    prev = getattr(_img_mtimes, "cache", None)
+    posters = config.POSTERS
+    table = {}
+    try:
+        with os.scandir(posters) as it:
+            for entry in it:
+                try:
+                    table[entry.name] = int(entry.stat().st_mtime)
+                except OSError:
+                    pass
+    except OSError:
+        table = None
+    _img_mtimes.cache = (posters, table) if table is not None else None
+    try:
+        yield
+    finally:
+        _img_mtimes.cache = prev
+
+
 def img_url(name):
     if not name:
         return None
-    p = config.POSTERS / os.path.basename(name)
+    base = os.path.basename(name)
+    cached = getattr(_img_mtimes, "cache", None)
+    if cached is not None and cached[0] == config.POSTERS:
+        mt = cached[1].get(base)
+        return f"{name}?v={mt}" if mt is not None else name
+    p = config.POSTERS / base
     try:
         return f"{name}?v={int(p.stat().st_mtime)}"
     except OSError:
@@ -920,6 +952,11 @@ def spine_build_local(scan, curations, streams=()):
 
 
 def full_library():
+    with database.session(), settings.settings_snapshot(), _poster_mtime_cache():
+        return _full_library()
+
+
+def _full_library():
     scan = scan_library()
     merge_db(scan)
     kept = metadata.kept_local()

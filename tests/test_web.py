@@ -136,7 +136,9 @@ class Frontend(unittest.TestCase):
     def test_appearance_prefs(self):
         # Decision 38 replaced the Decision 28 palettes with device preferences.
         self.assertEqual(run_js("return LOOKS;"), {"motion": ["full", "calm", "off", "always"], "art": ["full", "soft", "off"], "bar": ["tabs", "classic", "line", "capsule", "island"],
-                                                    "fan": ["cascade", "fan", "wide", "peek"], "glow": ["on", "pictures", "bars", "off"]})  # Playlist stacks (Decision 64); Glow (TODO 236)
+                                                    "fan": ["cascade", "fan", "wide", "peek"], "glow": ["on", "pictures", "bars", "off"],
+                                                    "perf": ["auto", "quality", "balanced", "fast", "custom"], "pglass": ["on", "off"], "pblur": ["on", "off"],
+                                                    "phover": ["on", "off"], "panim": ["on", "off"]})  # Playlist stacks (Decision 64); Glow (TODO 236); Performance (TODO 341)
         self.assertEqual(run_js("return lookGet('glow');"), "on")
         self.assertIn('d.dataset.glow=g("glow")||"on";', HTML)
         self.assertIn(':root:is([data-glow=bars],[data-glow=off]) .lib2 .card::before', CSS)
@@ -656,7 +658,7 @@ class SettingsLayout(unittest.TestCase):
     """Decision 61, re-sorted in 73: ten plain sections, a find box on top."""
     def test_every_setting_points_at_a_section_that_exists(self):
         tabs = set(re.findall(r'\["(\w+)", "[^"]+", "(?:Watching|Your hub|Accounts|PC)"\]', APP))
-        self.assertEqual(tabs, {"player", "subs", "skipping", "online", "appearance", "library", "privacy", "anilist", "phone", "data"})
+        self.assertEqual(tabs, {"player", "subs", "skipping", "online", "appearance", "performance", "library", "privacy", "anilist", "phone", "data"})
         index = APP[APP.index("const SETTINGS_INDEX = ["):APP.index("const SET_TABS")]
         used = set(re.findall(r'\["[^"]+", "(\w+)", "', index))
         self.assertTrue(used)
@@ -1087,7 +1089,8 @@ console.log(JSON.stringify(out));
         self.assertIn("    tourSearch(),\n    [\"You're set\",", APP)
         pages = APP[APP.index("  return tourPages(["):APP.index("tourSearch(),\n")]
         self.assertEqual(pages.count('\n    ["'), 6)  # TODO 226: a page is [title, note, body]
-        self.assertTrue(pages.rstrip().endswith("${bgRows(s)}`],"))
+        self.assertTrue(pages.rstrip().endswith("tourPerf(),"))
+        self.assertIn("${bgRows(s)}`],\n    tourPerf(),", pages)
 
     def test_tour_lists_what_it_found(self):
         self.assertIn('<div class="group"><h3>Found</h3>${tourFound(s, a, n, ok)}</div>', APP)

@@ -28,6 +28,10 @@ def enabled():
 
 
 def _key(rel):
+    if not rel or config.LIBRARY is None:
+        return None
+    if not rel.startswith("@"):
+        return os.path.join(str(config.LIBRARY), *rel.split("/"))
     from . import library  # library imports this module
     p = library.abs_path(rel)
     return str(p) if p else None
@@ -55,6 +59,8 @@ def get(rel):
     if config.LIBRARY is None or not rel:
         return None
     _load()
+    if not _known:
+        return None
     key = _key(rel)
     hit = _known.get(key) if key else None
     return hit[2] if hit else None

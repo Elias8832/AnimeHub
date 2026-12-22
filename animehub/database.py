@@ -2,11 +2,14 @@
 
 import json
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 
 from . import util
 from .config import config
+
+_tls = threading.local()
 
 
 def _connect(**kw):
@@ -19,7 +22,42 @@ def _connect(**kw):
 
 
 @contextmanager
+def session():
+    """Reuse one SQLite connection across sequential `db()` calls on this
+    thread (e.g. a single `/api/library` request) instead of opening and
+    closing dozens of connections. Safe across DB swaps in tests."""
+    prev = getattr(_tls, "session", None)
+    if prev is not None and prev[0] == config.DB:
+        yield prev[1]
+        return
+    prev_depth = getattr(_tls, "depth", 0)
+    conn = _connect()
+    _tls.session = (config.DB, conn)
+    _tls.depth = 0
+    try:
+        yield conn
+    finally:
+        _tls.session = prev
+        _tls.depth = prev_depth
+        conn.close()
+
+
+@contextmanager
 def db():
+    sess = getattr(_tls, "session", None)
+    if sess is not None and sess[0] == config.DB:
+        conn = sess[1]
+        depth = getattr(_tls, "depth", 0)
+        _tls.depth = depth + 1
+        try:
+            if depth == 0:
+                with conn:
+                    yield conn
+            else:
+                yield conn
+        finally:
+            _tls.depth = depth
+        return
     conn = _connect()
     try:
         with conn:
