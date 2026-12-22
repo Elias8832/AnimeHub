@@ -321,7 +321,7 @@ const imgSeen = new Set();
 const poster = (title, url, o = {}) => {
   url = pic(url);
   const seen = !!url && imgSeen.has(url);
-  return `<div class="poster${url ? " hasimg" : ""}${seen ? " ready" : ""}${o.c ? " " + o.c : ""}${o.wait ? " wait" : ""}" style="--h:${hueOf(title)}">${url ? `<img loading="lazy"${seen ? ' class="ready"' : ' decoding="async"'} alt="" src="${esc(url)}">` : ""}<span>${esc(title)}</span></div>`;
+  return `<div class="poster${url ? " hasimg" : ""}${seen ? " ready" : ""}${o.c ? " " + o.c : ""}${o.wait ? " wait" : ""}" style="--h:${hueOf(title)}">${url ? `<img loading="lazy" decoding="async"${seen ? ' class="ready"' : ""} alt="" src="${esc(url)}">` : ""}<span>${esc(title)}</span></div>`;
 };
 
 function fmtTime(s) {
@@ -422,7 +422,7 @@ const epTotal = (s) => s.seasons.reduce((a, x) => a + x.episodes.length, 0);
 const epWatched = (s) => s.seasons.reduce((a, x) => a + x.episodes.filter((e) => e.watched).length, 0);
 /* Disk shows, then releases' online episodes ("aid:<id>", same shape). */
 const allShows = () => (S.data ? [...S.data.shows, ...(S.data.streams || [])] : []);
-const showById = (id) => allShows().find((x) => x.id === id) || null;
+const showById = (id) => (id ? (typeof epIndex === "function" ? epIndex()?.byId.get(id) : allShows().find((s) => s.id === id)) || null : null);
 const isStream = (s) => s?.kind === "stream";
 const streamEp = (ep) => ep.id.startsWith("stream:");
 const sourcePrefOf = (mid) => (mid ? S.data?.source_prefs?.[String(mid)] || null : null);
@@ -458,16 +458,19 @@ function epIndex() {
   if (!d || !Array.isArray(d.shows)) return null;
   const n = d.shows.length + (d.streams?.length || 0);
   if (!epIdx || epIdx.d !== d || epIdx.shows !== d.shows || epIdx.streams !== d.streams || epIdx.n !== n) {
-    const at = new Map(), slot = new Map(), bySlot = new Map(); // episode → where it is; its slot; a slot's episodes (watch facts read live)
-    for (const s of allShows()) for (const sea of s.seasons) for (const ep of sea.episodes) {
-      if (at.has(ep.id)) continue;
-      at.set(ep.id, { s, sea, ep });
-      const k = epSlot(s, sea, ep);
-      if (!k) continue;
-      slot.set(ep.id, k);
-      if (bySlot.has(k)) bySlot.get(k).push(ep); else bySlot.set(k, [ep]);
+    const byId = new Map(), at = new Map(), slot = new Map(), bySlot = new Map(); // show by id; episode → where it is; its slot; a slot's episodes (watch facts read live)
+    for (const s of allShows()) {
+      if (!byId.has(s.id)) byId.set(s.id, s);
+      for (const sea of s.seasons || []) for (const ep of sea.episodes || []) {
+        if (at.has(ep.id)) continue;
+        at.set(ep.id, { s, sea, ep });
+        const k = epSlot(s, sea, ep);
+        if (!k) continue;
+        slot.set(ep.id, k);
+        if (bySlot.has(k)) bySlot.get(k).push(ep); else bySlot.set(k, [ep]);
+      }
     }
-    epIdx = { d, shows: d.shows, streams: d.streams, n, at, slot, bySlot };
+    epIdx = { d, shows: d.shows, streams: d.streams, n, byId, at, slot, bySlot };
   }
   return epIdx;
 }
@@ -682,13 +685,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /* Appearance (Decision 38): device preferences in localStorage, put on
    <html> by index.html before first paint. The accent follows the show on
    screen unless one colour is picked. */
-const LOOKS = { motion: ["full", "calm", "off", "always"], art: ["full", "soft", "off"], bar: ["tabs", "classic", "line", "capsule", "island"], fan: ["cascade", "fan", "wide", "peek"], glow: ["on", "pictures", "bars", "off"] };
+const LOOKS = { motion: ["full", "calm", "off", "always"], art: ["full", "soft", "off"], bar: ["tabs", "classic", "line", "capsule", "island"], fan: ["cascade", "fan", "wide", "peek"], glow: ["on", "pictures", "bars", "off"], perf: ["auto", "quality", "balanced", "fast", "custom"], pglass: ["on", "off"], pblur: ["on", "off"], phover: ["on", "off"], panim: ["on", "off"] };
 const ACCENTS = ["#f2a46f", "#b8d7c6", "#9ccbe8", "#e58ccf", "#e6c27c", "#c3a6f2"];
 /* The tab's icon wears the chosen accent (TODO 139, Decision 59); "follow" keeps the default. */
 const ACCENT_ICONS = { "#f2a46f": "orange", "#b8d7c6": "sage", "#9ccbe8": "blue", "#e58ccf": "pink", "#e6c27c": "gold", "#c3a6f2": "violet" };
 const ACCENT_FOLLOW = "conic-gradient(#f2a46f, #9ccbe8, #e58ccf, #b8d7c6, #f2a46f)"; // "follows the show" as a dot
 const accentIcon = (a) => ACCENT_ICONS[a] ? `/icons/${ACCENT_ICONS[a]}.svg` : "/icon.svg?v=2";
-const lookGet = (k) => { const v = lsGet(k, LOOKS[k][0]); return LOOKS[k].includes(v) ? v : LOOKS[k][0]; };
+const lookGet = (k) => { let v = lsGet(k, LOOKS[k][0]); if (k === "perf" && v === "full") v = "quality"; return LOOKS[k].includes(v) ? v : LOOKS[k][0]; };
 const accentGet = () => { const v = lsGet("accent", "follow"); return ACCENTS.includes(v) ? v : "follow"; };
 const grainGet = () => lsGet("grain", true) !== false;
 /* Fonts (TODO 122, Decisions 69 and 100): text, titles and numbers each
@@ -2981,6 +2984,23 @@ function gtrayFit() {
   if (t && b) b.hidden = !S.genOpen && t.scrollHeight <= t.clientHeight + 2;
 }
 const wallCards = (m) => m.cold ? S.data.shows.map(showCard) : S.lib.tab === "PLAYLISTS" ? plWall() : S.lib.tab === "UNTRACKED" ? m.untracked.map(showCard) : libList(m).map(entryCard);
+/* Lazy slice renderer for paintWall so a 350-show wall only builds HTML for
+   the first screenful synchronously and renders later batches on demand. */
+function wallBatch(m) {
+  const [list, fn] = m.cold ? [S.data.shows, showCard]
+    : S.lib.tab === "PLAYLISTS" ? [plWall(), (h) => h]
+    : S.lib.tab === "UNTRACKED" ? [m.untracked, showCard]
+    : [libList(m), entryCard];
+  return {
+    length: list.length,
+    slice(a = 0, b = list.length) {
+      const out = [], end = Math.min(b, list.length);
+      for (let k = a; k < end; k++) out.push(fn(list[k], k));
+      return out;
+    },
+    join(sep = "") { return list.map(fn).join(sep); },
+  };
+}
 /* New cards are drawn in full once, off screen too, so the browser knows their
    real height before it may skip them (CSS .card.full). from: the first new one. */
 function wallLearn(w, from = 0) {
@@ -3000,8 +3020,7 @@ function wallReach(w, n, total) {
 function paintWall(fade, w = $("#wall"), still) {
   if (!w || plDrag?.on) return;
   const m = libModel();
-  const cards = wallCards(m);
-  let html = cards.join("");
+  const cards = wallBatch(m);
   const empty = S.lib.tab === "PLAYLISTS" ? "" /* the open playlist's banner says it's empty and has the Add button */ : `<div class="emptyx" style="grid-column:1/-1"><div class="eico">${ico("search")}</div><b>${m.entries.length || S.data.shows.length ? "Nothing matches these filters." : "No shows found."}</b>${m.entries.length || S.data.shows.length ? "" : S.settings?.android ? "<span>Shows you watch show up here. Search to find one.</span>" : "<span>Check your library folder, then rescan.</span>"}</div>`;
   const lc = (w.closest(".tpeek") || document).querySelector(".lmain .filters .lh .n"); // the heading counts what the filters leave
   if (lc) lc.textContent = cards.length;
@@ -3022,16 +3041,23 @@ function paintWall(fade, w = $("#wall"), still) {
   clearTimeout(paintWall.more);
   /* A fresh wall shows its first screenful at once and the rest in batches
      over the next frames — building all ~300 cards in one go froze the page
-     change (TODO 126; phones first, Decision 44). */
+     change (TODO 126; phones first, Decision 44). Defer batches while scrolling
+     so DOM insertions never hitch an active scroll unless near the rendered bottom. */
+  if (fade && !fx && cards.length > 36) w.textContent = "";
   if ((fx || !w.firstChild) && cards.length > 36) {
     const coarse = mq("(pointer:coarse)"), head = coarse ? 24 : 36;
     w.innerHTML = cards.slice(0, head).join(""); wallLearn(w);
     let i = wallReach(w, head, cards.length);
     if (i > head) { w.insertAdjacentHTML("beforeend", cards.slice(head, i).join("")); wallLearn(w, head); }
-    const more = () => { if (!w.isConnected) return; w.insertAdjacentHTML("beforeend", cards.slice(i, i + 30).join("")); wallLearn(w, i); i += 30; if (i < cards.length) paintWall.more = setTimeout(more, 24); };
+    const more = () => {
+      if (!w.isConnected) return;
+      if (scrolling && scrollY + innerHeight * 2.2 < document.documentElement.scrollHeight) { paintWall.more = setTimeout(more, 140); return; }
+      w.insertAdjacentHTML("beforeend", cards.slice(i, i + 30).join("")); wallLearn(w, i); i += 30;
+      if (i < cards.length) paintWall.more = setTimeout(more, lean.on ? 48 : 24);
+    };
     if (i < cards.length) paintWall.more = setTimeout(more, coarse ? 380 : 650); // after the page has settled
-  } else if (fx || !w.firstChild) { w.innerHTML = html || empty; wallLearn(w); } else morphHTML(w, html || empty);
-  gtrayFit();
+  } else if (fade || !w.firstChild) { w.innerHTML = cards.join("") || empty; wallLearn(w); } else morphHTML(w, cards.join("") || empty);
+  if ($(".gtray")) requestAnimationFrame(gtrayFit);
 }
 
 /* ---------- detail ---------- */
@@ -3229,15 +3255,16 @@ function openFranchise(mid, fromShow = null) {
 }
 /* Library (Decision 38): the accent follows the poster you point at at once;
    the background only after you rest on it (~0.45 s), so sweeping is calm. */
-let libRest = 0;
+let libRest = 0, scrolling = false, scrollEndT = 0;
 document.addEventListener("pointerover", (e) => {
+  if (lean.on || scrolling) return;
   const c = e.target.closest?.("#app .lib2 .card, #app .lib2 .plit"); // a playlist's rows too (Elias, 2026-11-10)
   if (!c || e.pointerType === "touch" || c === libRest.el) return;
   clearTimeout(libRest.t); clearTimeout(libRest.a);
   const art = { blur: c.dataset.poster || null, sharp: null, color: c.dataset.color || colorOfId(+c.dataset.v) || null };
   /* A colour change restyles the whole page (~15 ms with a full wall), so here it
      swaps without the fade and skips posters the pointer only sweeps across. */
-  libRest = { el: c, a: setTimeout(() => { document.documentElement.classList.add("amb-now"); accentFrom(art.blur, art.color); }, 140), t: setTimeout(() => { if (S.view === "library" || S.view === "browse") { S.libHover = art; swapLayer("cv-blur", lookGet("art") === "off" ? null : art.blur); } }, 450) };
+  libRest = { el: c, a: setTimeout(() => { if (!perfState().hover || scrolling) return; document.documentElement.classList.add("amb-now"); accentFrom(art.blur, art.color); }, 140), t: setTimeout(() => { if (perfState().hover && perfState().blur && !scrolling && (S.view === "library" || S.view === "browse")) { S.libHover = art; swapLayer("cv-blur", lookGet("art") === "off" ? null : art.blur); } }, 450) };
 }, { passive: true });
 /* Hovering a card prefetches its page (stored data only — the hub starts nothing). */
 let peekTimer = 0;
@@ -5018,6 +5045,17 @@ function setSections(s) {
       + srow("Glow", "The light around pictures and progress bars.", lookSeg("glow", [["on", "On"], ["pictures", "Pictures only"], ["bars", "Progress bars only"], ["off", "Off"]], "Glow")) // TODO 236: Elias isn't sure about it yet
       + srow("Film grain", "A light texture over the background.", lookSeg("grain", [["on", "On"], ["off", "Off"]], "Film grain"))
       + srow("Motion", motionLine(), lookSeg("motion", [["full", "Full"], ["calm", "Calm"], ["off", "Off"], ["always", "Always"]], "Motion"))),
+    performance: (() => {
+      const ps = typeof perfState === "function" ? perfState() : { pref: "auto", glass: true, blur: true, hover: true, anim: true };
+      const modes = [["auto", "Auto"], ["quality", "Quality"], ["balanced", "Balanced"], ["fast", "Fast"], ...(ps.pref === "custom" ? [["custom", "Custom"]] : [])];
+      const sw = (label, k, on) => pick(label, "look", k, [["on", "On"], ["off", "Off"]], on ? "on" : "off");
+      return g("Graphics", srow("Graphics mode", typeof perfLine === "function" ? perfLine() : "", pick("Graphics mode", "look", "perf", modes, ps.pref))
+        + srow("Frosted glass", "Translucent blurred bars, menus and search. Biggest GPU cost on VMs and weak graphics.", sw("Frosted glass", "pglass", ps.glass))
+        + srow("Blurred backdrop", "Full-screen blurred show artwork behind pages. Off uses a fast colour gradient instead.", sw("Blurred backdrop", "pblur", ps.blur))
+        + srow("Card hover effects", "Poster zoom, lift, sheen and hover colour shift across the grid.", sw("Card hover effects", "phover", ps.hover))
+        + srow("Interface animations", "Page entrances, card waves, edge fades and idle pulses.", sw("Interface animations", "panim", ps.anim)))
+        + (s.android || wifiPhone(s) ? "" : g("Video", srow("Hardware decoding", "The graphics chip decodes the video, so a slower PC plays without stutter.", mpvSeg(s.mpv || {}, "hwdec", "Hardware decoding"))));
+    })(),
     library: s.android && !s.files_ok ? g("Your files", filesAsk()) + g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow())
       : wifiPhone(s) ? g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture. Also in mpv's list.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow()) : g("Folders", srow("Library folder", `${esc(stateTxt[s.scan?.state] || "")} ${s.scan?.state === "unconfigured" ? "Choose the folder that holds your anime." : "Browse to pick another one."}${changed ? " The configured folder differs from the indexed one — connect it to pick your shows back up." : ""}`,
       `<div class="path">${libPath("settings", s)}${dirBtn("settings")}<button class="btn" data-a="rescan">Rescan</button>${changed ? '<button class="btn pri" data-a="adopt">Connect folder</button>' : ""}</div>`, "wide") + DirPick("settings") + (s.android || wifiPhone(s) ? "" : lengthRow(s)) + (s.library_root ? extraGroup(s) : ""))
@@ -5545,12 +5583,11 @@ function playerGroup(s) {
     ctl: foldStat("7 settings"),
     body: mouseBody,
   }) : "";
-  return `${here}<div class="group"><h3>Player profile</h3><p class="sub">Switches everything below but hardware decoding and the season reminder.${pf.reset}</p>
+  return `${here}<div class="group"><h3>Player profile</h3><p class="sub">Switches everything below but the season reminder.${pf.reset}</p>
     ${pf.row}</div>
     <div class="group"><h3>When an episode starts</h3><p class="sub">Your mpv.conf always loads. A choice here wins over it; My config leaves it to your file.</p>
     ${srow("Fullscreen", "Start every episode in fullscreen.", mpvSeg(m, "fullscreen", "Fullscreen"))}
-    ${srow("Starting volume", "Where I left it: the volume the last episode ended on.", mpick(m, "start_volume", "Starting volume", [["own", "My config"], ["last", "Where I left it"], ["25", "25"], ["50", "50"], ["75", "75"], ["100", "100"]]))}
-    ${srow("Hardware decoding", "The graphics chip decodes the video, so a slower PC plays without stutter.", mpvSeg(m, "hwdec", "Hardware decoding"))}</div>
+    ${srow("Starting volume", "Where I left it: the volume the last episode ended on.", mpick(m, "start_volume", "Starting volume", [["own", "My config"], ["last", "Where I left it"], ["25", "25"], ["50", "50"], ["75", "75"], ["100", "100"]]))}</div>
     <div class="group"><h3>Controls</h3><p class="sub">From the next episode on.</p>
     ${srow("Player design", "Anime Hub's own controls, mpv's plain ones, or your own skin.", mpick(m, "design", "Player design", [["on", "Anime Hub"], ["off", "mpv's own"], ["own", "My config"]]))}
     ${hub && (m.looks || []).length ? srow("Player layout", PLAYER_LINES[m.look] || "", pick("Player layout", "spref", "mpv_look", m.looks.map((v) => [v, PLAYER_LOOKS[v] || v]), m.look), "prev", `<span class="choice pkprev" aria-hidden="true">${PL_LOOKS[m.look]?.() || ""}</span>`) : ""}
@@ -6490,12 +6527,13 @@ const srRank = (t, ql) => { const l = String(t || "").toLowerCase(), i = l.index
 const SETTINGS_INDEX = [
   ["Profile", "player", "mpv player profile preset default save anime hub youtube netflix prime video amazon vlc plain"], ["Fullscreen", "player", "mpv fullscreen window player config"], ["Starting volume", "player", "mpv volume start remember last"], ["Player design", "player", "mpv controls design skin osc interface anime hub controls"], ["Player layout", "player", "mpv look layout design style float dock skin"],
   ["Season reminder", "player", "recap recaps season before previous remind remember new season popup last episode", "recap_ask"], ["Remind me after", "player", "recap reminder season before months wait remember"],
-  ["Smooth controls while playing", "player", "mpv smooth lag laggy video sync display refresh"], ["Hardware decoding", "player", "mpv hwdec gpu graphics card stutter slow pc choppy performance"], ["Loaded part on the seek bar", "player", "mpv buffer cache loaded preload seek bar"], ["Seek bar preview", "player", "mpv thumbnail preview seek bar hover online stream thumbfast"], ["Skip length", "player", "mpv skip buttons jump seconds forward back length arrow keys"], ["Click (fullscreen)", "player", "mpv mouse click pause picture fullscreen"], ["Click (windowed)", "player", "mpv mouse click pause picture windowed non fullscreen"], ["Double-click", "player", "mpv mouse double click fullscreen"], ["Scroll wheel", "player", "mpv mouse scroll wheel volume seek"], ["Right click", "player", "mpv mouse right click menu context pause fullscreen"], ["Right double-click", "player", "mpv mouse right double click menu pause fullscreen"], ["Play / pause", "player", "mpv keys hotkeys shortcuts keyboard bind keybind input space mouse button middle side"], ["Back 10 s", "player", "mpv keys jump seek 10 seconds j l second key"], ["Forward 1 min", "player", "mpv keys jump seek minute up down"], ["Next chapter", "player", "mpv keys chapter page up down"], ["Next frame", "player", "mpv keys frame step period comma"], ["Normal speed", "player", "mpv keys speed reset backspace"], ["Subtitles on / off", "player", "mpv keys subtitles visibility hide show captions c v"], ["Easy-read on / off", "player", "mpv keys easy read readable bionic subtitles toggle hotkey shortcut"], ["Back to the start", "player", "mpv keys jump percent number 1 2 3 4 5 6 7 8 9 point home 0 start"], ["Skip opening or ending", "player", "mpv keys skip intro opening ending credits s netflix"], ["Next episode", "player", "mpv keys next previous episode shift n p"], ["Finish episode", "player", "mpv keys finish episode watched enter"], ["Who wins", "player", "mpv input.conf priority config settings override clash conflict"],
+  ["Smooth controls while playing", "player", "mpv smooth lag laggy video sync display refresh"], ["Loaded part on the seek bar", "player", "mpv buffer cache loaded preload seek bar"], ["Seek bar preview", "player", "mpv thumbnail preview seek bar hover online stream thumbfast"], ["Skip length", "player", "mpv skip buttons jump seconds forward back length arrow keys"], ["Click (fullscreen)", "player", "mpv mouse click pause picture fullscreen"], ["Click (windowed)", "player", "mpv mouse click pause picture windowed non fullscreen"], ["Double-click", "player", "mpv mouse double click fullscreen"], ["Scroll wheel", "player", "mpv mouse scroll wheel volume seek"], ["Right click", "player", "mpv mouse right click menu context pause fullscreen"], ["Right double-click", "player", "mpv mouse right double click menu pause fullscreen"], ["Play / pause", "player", "mpv keys hotkeys shortcuts keyboard bind keybind input space mouse button middle side"], ["Back 10 s", "player", "mpv keys jump seek 10 seconds j l second key"], ["Forward 1 min", "player", "mpv keys jump seek minute up down"], ["Next chapter", "player", "mpv keys chapter page up down"], ["Next frame", "player", "mpv keys frame step period comma"], ["Normal speed", "player", "mpv keys speed reset backspace"], ["Subtitles on / off", "player", "mpv keys subtitles visibility hide show captions c v"], ["Easy-read on / off", "player", "mpv keys easy read readable bionic subtitles toggle hotkey shortcut"], ["Back to the start", "player", "mpv keys jump percent number 1 2 3 4 5 6 7 8 9 point home 0 start"], ["Skip opening or ending", "player", "mpv keys skip intro opening ending credits s netflix"], ["Next episode", "player", "mpv keys next previous episode shift n p"], ["Finish episode", "player", "mpv keys finish episode watched enter"], ["Who wins", "player", "mpv input.conf priority config settings override clash conflict"],
   ["Sub or dub", "subs", "sub dub audio language online japanese english"], ["Sub/Dub on downloaded shows", "subs", "sub dub local disk online switch downloaded source play"], ["Remember audio and subtitles", "subs", "audio subtitle subs track language dual remember", "remember_tracks"], ["Preferred audio", "subs", "mpv audio language alang japanese english german default track"], ["Preferred subtitles", "subs", "mpv subtitle language slang english german japanese spanish french off default track"], ["Hide [SDH] cues", "subs", "mpv subtitle sdh closed caption music sighs hearing impaired filter strip"], ["Profile", "subs", "mpv subtitle profile preset default save anime hub easy read yellow contrast boxed"], ["Styled subtitles", "subs", "mpv subtitle styled ass keep scale restyle replace override strip plain signs songs"], ["Easy-read subtitles", "subs", "mpv subtitle easy read readable bionic adhd focus first letter bigger bold word starts lexend atkinson letter spacing contrast"], ["Word starts", "subs", "easy read bionic bigger first letter bold word starts"], ["Softer word tails", "subs", "easy read dim fade softer word tails"], ["Readability font", "subs", "easy read lexend atkinson hyperlegible dyslexia font"], ["Letter spacing", "subs", "easy read letter spacing tracking crowding"], ["Calm contrast", "subs", "easy read warm contrast box glare"], ["Font", "subs", "mpv subtitle font typeface family lexend atkinson"], ["Size", "subs", "mpv subtitle size scale exact px slider bigger smaller extra"], ["Bold", "subs", "mpv subtitle bold weight thick"], ["Colour", "subs", "mpv subtitle colour color custom hex white warm yellow cyan green grey"], ["Outline", "subs", "mpv subtitle outline border thick thin none"], ["Outline colour", "subs", "mpv subtitle outline border colour color custom hex black charcoal blue white"], ["Edge softness", "subs", "mpv subtitle blur edge soft sharp gaussian"], ["Line spacing", "subs", "mpv subtitle line spacing gap tight relaxed wide"], ["Background", "subs", "mpv subtitle background box shadow drop dim solid"], ["Position", "subs", "mpv subtitle position height bottom raised high top margin"],
   ["Skip openings", "skipping", "skip opening op intro chapter mpv"], ["Skip endings", "skipping", "skip ending credits ed outro chapter mpv"], ["Mark them on the seek bar", "skipping", "mpv timeline chapters marks opening ending seek bar", "mpv_marks"], ["Skip times from AniSkip", "skipping", "aniskip skip times opening ending privacy", "aniskip"],
   ["Quality", "online", "quality resolution 1080 720 stream download"], ["Load the next episode early", "online", "prepare next episode speed faster ready", "prepare_online"], ["Preload while watching", "online", "mpv cache buffer preload ram memory unlimited online stream seek preview back"], ["ani-cli", "online", "ani-cli update version install streaming"],
   ["Accent colour", "appearance", "colour color accent theme follow"], ["Text font", "appearance", "font fonts typeface text letters serif"], ["Title font", "appearance", "font fonts typeface title heading"], ["Your fonts", "appearance", "font fonts import add installed system pc upload ttf otf woff own remove"], ["Zoom", "appearance", "zoom size scale bigger smaller"],
   ["Top bar", "appearance", "top bar nav search settings button style island capsule tabs"], ["Background art", "appearance", "background art blur wallpaper image"], ["Film grain", "appearance", "grain noise texture"], ["Motion", "appearance", "motion animation animations calm reduce always windows effects"],
+  ["Graphics mode", "performance", "performance graphics mode auto quality balanced fast custom slow vm lag fps gpu software lean"], ["Frosted glass", "performance", "performance frosted glass blur backdrop filter transparent bars menus vm"], ["Blurred backdrop", "performance", "performance blurred backdrop background haze gradient art slow gpu"], ["Card hover effects", "performance", "performance card hover zoom lift sheen colour shift grid scroll"], ["Interface animations", "performance", "performance animations transitions waves pulses calm motion"], ["Hardware decoding", "performance", "mpv hwdec gpu graphics card stutter slow pc choppy performance video"],
   ["Library folder", "library", "folder path library directory browse rescan scan"], ["Extra folders", "library", "extra second another folder drive library add"], ["Rescan", "library", "rescan scan refresh metadata"], ["Show episode lengths", "library", "episode length duration minutes runtime ffprobe measure", "measure_lengths"],
   ["Hide spoilers", "library", "spoiler spoilers hide blur unwatched episode title picture", "hide_spoilers"], ["Sharper banners", "library", "upscayl upscale banner sharper quality gpu", "upscale_banners"], ["Banner look", "library", "upscayl upscale banner natural digital art tta model"], ["Playlist stacks", "library", "playlist stack hover fan wide cascade peek open cards"],
   ["VPN in the status line", "privacy", "vpn status icon", "vpn_icon"], ["Online episodes and downloads", "privacy", "vpn warn ask without streaming privacy", "vpn_warn"], ["AniSkip", "privacy", "aniskip vpn warn ask privacy", "aniskip_vpn_warn"], ["Update checks", "privacy", "update updates vpn github ip only", "update_vpn_only"],
@@ -6535,7 +6573,7 @@ function aniBanner(s = S.settings) {
   return `<div class="ani-bar" role="status"><i class="dot warn" aria-hidden="true"></i><span class="ab-tx"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${btn}<button class="ab-x" data-a="anidismiss" aria-label="Dismiss">${ico("close")}</button></div>`;
 }
 /* Ten plain sections (Decision 73, like GNOME's Settings): one or two words you'd look for. */
-const SET_TABS = [["player", "Player", "Watching"], ["subs", "Subtitles", "Watching"], ["skipping", "Skipping", "Watching"], ["online", "Online", "Watching"], ["appearance", "Appearance", "Your hub"], ["library", "Library", "Your hub"], ["privacy", "Privacy & VPN", "Accounts"], ["anilist", "Account", "Accounts"], ["phone", "Phone", "Accounts"], ["data", "System", "PC"]];
+const SET_TABS = [["player", "Player", "Watching"], ["subs", "Subtitles", "Watching"], ["skipping", "Skipping", "Watching"], ["online", "Online", "Watching"], ["appearance", "Appearance", "Your hub"], ["performance", "Performance", "Your hub"], ["library", "Library", "Your hub"], ["privacy", "Privacy & VPN", "Accounts"], ["anilist", "Account", "Accounts"], ["phone", "Phone", "Accounts"], ["data", "System", "PC"]];
 const COMMANDS = [
   ["Go to Home", "home start", () => nav("home"), "1"], ["Go to Library", "library shows", () => nav("library"), "2"], ["Go to Journal", "journal history stats", () => nav("history"), "3"], ["Go to Calendar", "calendar airing schedule week", () => nav("week"), "4"],
   ["Year in review", "year in review wrapped recap", () => { nav("year"); loadYearReview(); }],
@@ -8178,6 +8216,7 @@ function setSummary(k, s) {
     subs: `${st.mode === "dub" ? "dub" : "sub"} · remember tracks, subtitle look`,
     online: aniSum || (s.tools?.["ani-cli"] ? `quality: ${st.quality ? QLABEL[st.quality] || st.quality + "p" : "best"}` : "ani-cli not installed"),
     appearance: "accent, fonts, zoom, top bar, motion",
+    performance: typeof perfSummary === "function" ? perfSummary() : "graphics mode, effects",
     library: s.library_root || "no folder chosen yet",
     privacy: S.data?.vpn?.active ? "a VPN is on" : "no VPN right now",
     anilist: ani.connected ? `${acct()} · ${ani.user || "you"}` : "not connected",
@@ -8185,7 +8224,7 @@ function setSummary(k, s) {
     data: s.update?.found ? `${upName(s.update.found)} is out` : "updates, tools, files",
   }[k] || "";
 }
-const SET_ICONS = { player: "play", subs: "cc", skipping: "next", online: "download", appearance: "edit", library: "folder", privacy: "shield", anilist: "star", phone: "grid", data: "sliders" };
+const SET_ICONS = { player: "play", subs: "cc", skipping: "next", online: "download", appearance: "edit", performance: "speed", library: "folder", privacy: "shield", anilist: "star", phone: "grid", data: "sliders" };
 function settingsList(tabs, s) {
   const find = !!S.setQ.trim();
   const warn = (k) => (k === "privacy" && !S.data?.vpn?.active) || (k === "online" && aniState(s).need) || (k === "data" && !!s.update?.found);
@@ -8672,6 +8711,16 @@ function tourLooks(s) {
     pick("Player layout", "tourlook", null, [["soft", PLAYER_LOOKS.soft], ["deck", PLAYER_LOOKS.deck], ["own", "My own"]], look), "prev",
     look === "own" ? "" : `<span class="choice pkprev" aria-hidden="true">${PL_LOOKS[look]()}</span>`);
 }
+/* The performance page (first-run tour): lets new setups see what Auto chose
+   and switch between Auto, Quality, Balanced and Fast before entering the library. */
+function tourPerf() {
+  const ps = perfState(), cur = ps.pref === "custom" ? "auto" : ps.pref;
+  return ["Performance", "", `<p class="sub">Choose how Anime Hub balances looks and speed on this PC. Fine-tune individual effects anytime in Settings → Performance.</p>`
+    + srow("Graphics mode", perfLine(), pick("Graphics mode", "tourperf", null, [["auto", "Auto"], ["quality", "Quality"], ["balanced", "Balanced"], ["fast", "Fast"]], cur))
+    + srow("Auto", "Starts at Quality on a GPU, steps down to Balanced then Fast if it stutters — or straight to Fast on software graphics.", "")
+    + srow("Quality & Balanced", "Quality keeps every blur and frosted glass bar. Balanced drops frosted glass and grain while keeping blurred art and hover effects.", "")
+    + srow("Fast", "Colour gradient backdrop, opaque bars and flat scrolling — built for VMs and older hardware.", "")];
+}
 /* The search page: only what search does today, in the words of its own sections. */
 function tourSearch() {
   return ["Search", "", (isPhone() ? "" : `<p class="sub">Press ${kb("/")} on any page.</p>`)
@@ -8694,6 +8743,7 @@ function tourBlocks() {
     ["A few tools", "", toolsShown(s.tools_install || {}) ? toolsBox(s, true) : tourTools(s)],
     ["Pick your player", "", tourLooks(s)],
     ["Keep it running?", "", `<p class="sub">For the phone remote in a phone's browser. The Android app doesn't need it.</p>${bgRows(s)}`],
+    tourPerf(),
     tourSearch(),
     ["You're set", "", `<div class="group"><h3>Found</h3>${tourFound(s, a, n, ok)}</div>${tourSwitches(s, a)}`],
   ], s);
@@ -9157,7 +9207,18 @@ function sampleColor(img) {
 /* The page's art (Decision 38): show page → that show (sharp banner +
    blurred poster); Home → the up-next show; Library/History/Stats → the last
    watched show (blur only); Settings → none, a neutral glow. */
-const colorOfId = (id) => (id && S.data?.spine?.entries?.find((e) => e.id === id)?.color) || null;
+let spineIdx = null;
+function entryById(id) {
+  const es = S.data?.spine?.entries;
+  if (!id || !Array.isArray(es)) return null;
+  if (!spineIdx || spineIdx.es !== es || spineIdx.n !== es.length) {
+    const map = new Map();
+    for (const e of es) map.set(e.id, e);
+    spineIdx = { es, n: es.length, map };
+  }
+  return spineIdx.map.get(id) || null;
+}
+const colorOfId = (id) => entryById(id)?.color || null;
 const showColor = (s) => colorOfId(s?.meta?.anilist_id);
 const lastShow = () => { for (const h of S.data?.history || []) { const c = findEpContext(h.id); if (c) return c.s; } return null; };
 function canvasArt() {
@@ -9261,14 +9322,28 @@ function paintCanvas(art = canvasArt()) { // art: a back swipe brings the page b
    most of what made it choppy). Slow is measured, in two ways: three accent steps over
    LEAN_MS, where a fast step takes a slow one back, and scrolling that keeps
    missing frames (scrollPace). One busy moment on a fast PC counts for neither. */
-const LEAN_MS = 24, lean = { on: false, slow: 0 };
-function goLean() { lean.on = true; document.documentElement.classList.add("lean"); }
+const LEAN_MS = 24, lean = { on: false, slow: 0, auto: false, tier: 0, reason: "", gpu: "" };
+function goLean(reason = "slow") {
+  lean.auto = true;
+  lean.tier = 2;
+  if (!lean.reason || reason === "gpu") lean.reason = reason;
+  lean.on = true;
+  document.documentElement.classList.add("lean");
+  if (typeof applyPerf === "function") applyPerf();
+}
+/* One level down: Quality -> Balanced, and Fast only if that wasn't enough. */
+function leanStep() {
+  if (lean.tier) return goLean();
+  lean.tier = 1; lean.auto = true; lean.reason = "slow";
+  if (typeof applyPerf === "function") applyPerf();
+}
 function leanVote(slow) {
   lean.slow = Math.max(0, lean.slow + (slow ? 1 : -1));
-  if (lean.slow >= 3) goLean();
+  if (lean.slow >= 3) { lean.slow = 0; leanStep(); }
   return slow;
 }
-/* Frames are timed while the page scrolls: 8 of 30 that took over 30 ms is slow. */
+/* Frames are timed while the page scrolls: 8 of 30 that took over 30 ms steps
+   Auto down one level (Quality -> Balanced -> Fast). */
 const pace = { f: 0, last: 0, until: 0, n: 0, slow: 0 };
 function scrollPace() {
   pace.until = performance.now() + 150;
@@ -9278,8 +9353,12 @@ function scrollPace() {
 }
 function paceStep(t) {
   if (pace.last) {
+    const dt = t - pace.last;
     pace.n++;
-    if (t - pace.last > 30 && ++pace.slow >= 8) goLean();
+    if (dt > 30 && (pace.slow += dt > 120 && dt < 800 ? 2 : 1) >= 8) {
+      pace.n = pace.slow = 0;
+      leanStep();
+    }
     if (pace.n >= 30) pace.n = pace.slow = 0;
   }
   pace.last = t;
@@ -9287,6 +9366,84 @@ function paceStep(t) {
 }
 /* AniList's colour first (works in every browser); else a hue read from the
    art — privacy browsers (Helium, Brave…) block that read, so it's the fallback. */
+/* Software rendering (Windows VM / WARP / SwiftShader / llvmpipe / --disable-gpu):
+   switch to lean mode before the first scroll so live blurs, grain and hover layers never run. */
+const SOFT_GPU = /swiftshader|llvmpipe|softpipe|software|basic render driver|warp|mesa offscreen|subzero/i;
+let softGpuName = "";
+function detectSoftGpu() {
+  softGpuName = "";
+  if (typeof document === "undefined" || typeof document.createElement !== "function") return false;
+  try {
+    const c = document.createElement("canvas");
+    const gl = c.getContext("webgl2") || c.getContext("webgl");
+    if (!gl) return !/firefox/i.test(navigator.userAgent); // LibreWolf and friends switch WebGL off for privacy: says nothing about the GPU, so the stutter check decides
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    const r = String((ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) || gl.getParameter(gl.RENDERER) || "");
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    const hit = SOFT_GPU.test(r);
+    if (hit) softGpuName = r.replace(/^ANGLE\s*\([^,]+,\s*/i, "").replace(/\)\s*$/, "").slice(0, 48);
+    return hit;
+  } catch { return false; }
+}
+/* Resolved graphics-performance settings (Settings -> Performance).
+   Auto steps down automatically on stutter (Quality -> Balanced -> Fast), or
+   jumps straight to Fast on software GPUs. Picking Quality / Balanced / Fast
+   sets the four effect switches below; flipping any switch selects the
+   matching preset or Custom. */
+const PERF_KEYS = ["pglass", "pblur", "phover", "panim"];
+const PERF_PRESETS = { quality: [true, true, true, true], balanced: [false, true, true, true], fast: [false, false, false, false] };
+function perfState() {
+  const pref = lookGet("perf");
+  const autoBase = lean.tier >= 2 ? "fast" : lean.tier === 1 ? "balanced" : "quality";
+  const base = pref === "auto" ? autoBase : pref;
+  const [glass, blur, hover, anim] = PERF_PRESETS[base] || PERF_KEYS.map((k) => lookGet(k) === "on");
+  const fast = !glass && !blur && !hover && !anim;
+  return { pref, base, glass, blur, hover, anim, lean: pref !== "quality" && (fast || (!hover && !anim)) };
+}
+function perfSet(k, v) {
+  if (k === "perf") {
+    lsSet("perf", v);
+    const p = PERF_PRESETS[v];
+    if (p) PERF_KEYS.forEach((pk, i) => lsSet(pk, p[i] ? "on" : "off"));
+    return;
+  }
+  const st = perfState();
+  const cur = { pglass: st.glass, pblur: st.blur, phover: st.hover, panim: st.anim };
+  cur[k] = v === "on";
+  PERF_KEYS.forEach((pk) => lsSet(pk, cur[pk] ? "on" : "off"));
+  const hit = Object.entries(PERF_PRESETS).find(([, p]) => PERF_KEYS.every((pk, i) => cur[pk] === p[i]));
+  lsSet("perf", hit ? hit[0] : "custom");
+}
+function applyPerf() {
+  const d = document.documentElement, st = perfState();
+  d.dataset.pGlass = st.glass ? "on" : "off";
+  d.dataset.pBlur = st.blur ? "on" : "off";
+  d.dataset.pHover = st.hover ? "on" : "off";
+  d.dataset.pAnim = st.anim ? "on" : "off";
+  lean.on = st.lean;
+  d.classList.toggle("lean", st.lean);
+}
+function perfLine() {
+  const st = perfState();
+  if (st.pref === "auto") {
+    if (lean.tier >= 2 && lean.reason === "gpu") return `Software graphics detected${lean.gpu ? ` (${esc(lean.gpu)})` : ""} — using Fast.`;
+    if (lean.tier >= 2) return "Sustained stutter detected — stepped down to Fast.";
+    if (lean.tier === 1) return "Some stutter detected — stepped down to Balanced.";
+    return "Steps down automatically if things stutter (Quality → Balanced → Fast). Currently Quality.";
+  }
+  return {
+    quality: "All blur, frosted glass, hover effects and animations stay on.",
+    balanced: "Drops live frosted glass and film grain; keeps blurred backgrounds, hover effects and animations.",
+    fast: "Lowest load: colour gradient backdrop, opaque bars and flat scrolling layers.",
+    custom: "Using your own mix of effects below.",
+  }[st.pref] || "";
+}
+function perfSummary() {
+  const st = perfState();
+  if (st.pref === "auto") return lean.tier >= 2 ? "auto · fast" : lean.tier === 1 ? "auto · balanced" : "auto · quality";
+  return { quality: "quality", balanced: "balanced", fast: "fast", custom: "custom" }[st.pref] || "auto";
+}
+if (!lean.on && !mq("(pointer:coarse)") && detectSoftGpu()) { lean.gpu = softGpuName; goLean("gpu"); }
 /* Library hover (html.amb-now): the CSS fade would restyle the whole page on
    every frame (~15 ms with a full wall), so the colour steps there instead:
    5 steps over 0.4 s, still a fade, a fraction of the work. */
@@ -9372,10 +9529,11 @@ function morphAttrs(a, b) {
 function morphNode(a, b) {
   if (a.nodeType !== 1) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
   if (a.dataset.bg !== undefined && a.dataset.bg !== b.dataset.bg) { a.removeAttribute("style"); a._bg = null; }
+  const isCtl = a.tagName === "INPUT" || a.tagName === "SELECT", bv = isCtl ? b.value : null;
   morphAttrs(a, b);
   if (a._own || a.id === "wall") return;
   morphChildren(a, b);
-  if ((a.tagName === "INPUT" || a.tagName === "SELECT") && a !== document.activeElement && a.value !== b.value) a.value = b.value;
+  if (isCtl && a !== document.activeElement && a.value !== bv) a.value = bv;
 }
 function morphChildren(a, b) {
   const old = [...a.childNodes], byKey = new Map(), used = new Set();
@@ -9782,6 +9940,8 @@ function paintWork() {
   const el = $("#work");
   if (!el) return;
   const w = isPhone() ? workShown() : null;
+  if (!w && !el._on) return;
+  el._on = !!w;
   el.classList.toggle("on", !!w);
   el.setAttribute("aria-hidden", w ? "false" : "true");
   el.tabIndex = w ? 0 : -1;
@@ -9884,7 +10044,8 @@ async function pollNow() {
     else if (S.modal?.t === "nxt") closeModal(); // answered elsewhere
   } catch {}
   const dlLiveAny = [...(S.dl || []), ...(S.pcDl || [])].some((j) => j.status === "running" || j.status === "queued");
-  pollSoon(S.rmtOpen || S.data?.now || S.pcNow || dlLiveAny || S.lists?.loading ? 1000 : S.artWorking ? 1500 : 2000); // while playing: Home follows mpv within a second; idle: a sync with the phone or PC shows within 2 s (Decision 99)
+  const busy = !!(S.rmtOpen || S.data?.now || S.pcNow || dlLiveAny || S.lists?.loading);
+  pollSoon(busy ? 1000 : S.artWorking ? 1500 : document.hidden ? 10000 : 2000); // while playing: Home follows mpv within a second; idle: 2 s visible, 10 s hidden (Decision 99)
 }
 /* A banner was upscaled (or put back) under the same name: point every
    copy of its URL at the new ?v= stamp — the data the page draws from and
@@ -10678,7 +10839,7 @@ function ppClose(fromBack, quiet) {
   else if (!fromBack) ovClosed("pp");
   setTimeout(reload, 400);
 }
-document.addEventListener("visibilitychange", () => { if (document.hidden && PP.id) ppReport({}); if (S.settings?.android) api("/api/peer", { op: document.hidden ? "away" : "soon" }).catch(() => {}); if (!document.hidden && S.ani?.connected) api("/api/anilist/refresh", { force: false }).catch(() => {}); }); // back in the app: sync with the PC (Decision 91) and refresh lists (Decision 121); away: stop waiting on it (Decision 99)
+document.addEventListener("visibilitychange", () => { if (document.hidden && PP.id) ppReport({}); if (S.settings?.android) api("/api/peer", { op: document.hidden ? "away" : "soon" }).catch(() => {}); if (!document.hidden) { pollSoon(0); if (S.ani?.connected) api("/api/anilist/refresh", { force: false }).catch(() => {}); } }); // back in the app: wake polling, sync with the PC (Decision 91) and refresh lists (Decision 121); away: stop waiting on it (Decision 99)
 /* where: "pc" or "phone" to skip the phone's "Play where?" (Decision 71). */
 async function play(id, version = 0, mode, asked, fromStart, skipOk, where, rewatch = false) {
   if (recapOn() && !S.recapPass?.has(id) && recapCandidate(id)) {
@@ -11013,7 +11174,9 @@ const A = {
   season: (v) => { S.seasonIdx = +v; render(); },
   look: (v, t) => {
     const k = t.dataset.k;
-    lsSet(k, k === "grain" ? v === "on" : v); applyLook();
+    if (k === "perf" || PERF_KEYS.includes(k)) perfSet(k, v);
+    else lsSet(k, k === "grain" ? v === "on" : v);
+    applyLook();
     if (k === "bar") requestAnimationFrame(() => $$("[data-glide]").forEach(glide)); // the tabs moved
     $$(`[data-a=look][data-k="${k}"]`).forEach((b) => { const on = b.dataset.v === v; b.classList.toggle("on", on); b.setAttribute(b.getAttribute("role") === "radio" ? "aria-checked" : "aria-pressed", on); });
     paintCanvas();
@@ -12017,6 +12180,7 @@ const A = {
     }).catch(() => toast("Could not save — is the hub running?"));
   },
   tourlook: (v) => tourSave(v === "own" ? { mpv_design: "own" } : { mpv_design: "on", mpv_look: v }, (m) => { m.design = v === "own" ? "own" : "on"; if (v !== "own") m.look = v; }),
+  tourperf: (v) => { perfSet("perf", v); applyLook(); paintCanvas(); if (S.modal?.t === "tour") paintModal(); },
   tourback: () => { S.tour.step--; paintModal(true); },
   tourskip: () => finishTour(true),
   tournext: () => {
@@ -12860,6 +13024,7 @@ const zoomGet = () => { const v = lsGet("hubZoom", 100); return typeof v === "nu
 function applyLook() {
   const d = document.documentElement, a = accentGet();
   d.dataset.motion = lookGet("motion"); d.dataset.art = lookGet("art"); d.dataset.bar = lookGet("bar"); d.dataset.plfan = lookGet("fan"); d.dataset.glow = lookGet("glow"); d.dataset.grain = grainGet() ? "on" : "off";
+  applyPerf();
   a === "follow" ? d.style.removeProperty("--fixed") : d.style.setProperty("--fixed", a);
   $('link[rel="icon"]')?.setAttribute("href", accentIcon(a));
   applyFonts();
@@ -12946,7 +13111,7 @@ document.addEventListener("pointerdown", (e) => {
 /* cursor-following sheen on cards; subtle 3D tilt on the detail poster */
 let pmRaf = 0;
 document.addEventListener("pointermove", (e) => {
-  if (reduceMotion() || e.pointerType === "touch") return;
+  if (!perfState().hover || scrolling || reduceMotion() || e.pointerType === "touch") return;
   const t = e.target.closest && e.target.closest(".pw,.cont,.ep,.hero .poster");
   if (!t) return;
   cancelAnimationFrame(pmRaf);
@@ -12999,39 +13164,58 @@ q.addEventListener("keydown", (e) => {
   else if (qq) { e.preventDefault(); q.blur(); brOpenSearch(qq); }
 });
 /* The Library's go-to-top button, once you've scrolled past the first row or two. */
+let totopEl = null, sc1On = false, sc2On = false, topOn = false;
 function paintTop() {
-  let el = $("#totop");
-  if (!el) { el = document.createElement("button"); el.id = "totop"; el.dataset.a = "totop"; el.setAttribute("aria-label", "Back to top"); el.innerHTML = ico("up"); document.body.append(el); }
-  el.classList.toggle("on", S.view === "library" && scrollY > 500);
+  const show = S.view === "library" && scrollY > 500;
+  if (!totopEl && !show) return;
+  if (!totopEl) { totopEl = $("#totop"); }
+  if (!totopEl) { totopEl = document.createElement("button"); totopEl.id = "totop"; totopEl.dataset.a = "totop"; totopEl.setAttribute("aria-label", "Back to top"); totopEl.innerHTML = ico("up"); document.body.append(totopEl); }
+  if (show !== topOn) { topOn = show; totopEl.classList.toggle("on", show); }
 }
-addEventListener("scroll", () => { document.body.classList.toggle("sc", scrollY > 8); document.body.classList.toggle("sc2", scrollY > 84); paintTop(); artDim(); sbQueue(true); scrollPace(); }, { passive: true }); // the dock keeps its size while you scroll (Elias, TODO 236)
+addEventListener("scroll", () => {
+  const y = scrollY, s1 = y > 8, s2 = y > 84;
+  if (s1 !== sc1On) { sc1On = s1; document.body.classList.toggle("sc", s1); }
+  if (s2 !== sc2On) { sc2On = s2; document.body.classList.toggle("sc2", s2); }
+  if (!scrolling) { scrolling = true; if (libRest) { clearTimeout(libRest.t); clearTimeout(libRest.a); } }
+  clearTimeout(scrollEndT); scrollEndT = setTimeout(() => { scrolling = false; if (sbState.dirty) { sbState.dirty = false; sbQueue(false); } }, 140);
+  paintTop(); artDim(); sbQueue(true); scrollPace();
+}, { passive: true }); // the dock keeps its size while you scroll (Elias, TODO 236)
 /* Floating desktop overlay scrollbar (#sbar): native html scrolling stays intact,
    while the opaque browser gutter is hidden on fine pointers so #canvas, #nav and
-   #status reach the edge cleanly. */
-function paintSbar(flash) {
-  const bar = $("#sbar"), th = bar?.firstElementChild;
+   #status reach the edge cleanly. Track & document heights are cached across scroll
+   ticks and re-measured only on resize/ResizeObserver/pointer interaction so scroll
+   frames never force synchronous layout or dirty thumb height. */
+const sbState = { bar: null, th: null, trackH: 0, scrollH: 0, clientH: 0, h: -1, y: -1, show: null, on: false, dirty: false };
+function paintSbar(flash, measure = true) {
+  const bar = sbState.bar || (sbState.bar = $("#sbar"));
+  const th = sbState.th || (sbState.th = bar?.firstElementChild || null);
   if (!bar || !th) return;
-  const trackH = bar.clientHeight;
-  if (!trackH) return; // hidden on touch / coarse pointers (display:none)
   const de = document.documentElement;
-  const m = sbarMetrics(de.scrollHeight, de.clientHeight, de.scrollTop, trackH);
-  bar.classList.toggle("none", !m.show);
-  if (!m.show) { bar.classList.remove("on"); return; }
-  th.style.height = m.h + "px";
-  th.style.transform = `translate3d(0,${m.y}px,0)`;
+  if (measure || !sbState.trackH || !sbState.clientH) {
+    sbState.trackH = bar.clientHeight;
+    sbState.scrollH = de.scrollHeight;
+    sbState.clientH = de.clientHeight;
+  }
+  if (!sbState.trackH) return; // hidden on touch / coarse pointers (display:none)
+  const m = sbarMetrics(sbState.scrollH, sbState.clientH, scrollY, sbState.trackH);
+  if (m.show !== sbState.show) { sbState.show = m.show; bar.classList.toggle("none", !m.show); }
+  if (!m.show) { if (sbState.on) { sbState.on = false; bar.classList.remove("on"); } return; }
+  if (m.h !== sbState.h) { sbState.h = m.h; th.style.height = m.h + "px"; }
+  if (m.y !== sbState.y) { sbState.y = m.y; th.style.transform = `translate3d(0,${m.y}px,0)`; }
   if (flash) {
-    bar.classList.add("on");
+    if (!sbState.on) { sbState.on = true; bar.classList.add("on"); }
     clearTimeout(paintSbar.t);
-    paintSbar.t = setTimeout(() => bar.classList.remove("on"), 1000);
+    paintSbar.t = setTimeout(() => { sbState.on = false; bar.classList.remove("on"); }, 1000);
   }
 }
-function sbQueue(flash) {
+function sbQueue(flash, measure = !flash) {
   if (flash) sbQueue.fl = true;
+  if (measure) sbQueue.ms = true;
   if (sbQueue.f) return;
   sbQueue.f = requestAnimationFrame(() => {
-    const fl = !!sbQueue.fl;
-    sbQueue.f = 0; sbQueue.fl = false;
-    paintSbar(fl);
+    const fl = !!sbQueue.fl, ms = !!sbQueue.ms;
+    sbQueue.f = 0; sbQueue.fl = false; sbQueue.ms = false;
+    paintSbar(fl, ms);
   });
 }
 (() => {
@@ -13074,7 +13258,7 @@ function sbQueue(flash) {
   bar.addEventListener("lostpointercapture", end);
   addEventListener("resize", () => sbQueue(false), { passive: true });
   if ("ResizeObserver" in window) {
-    const ro = new ResizeObserver(() => sbQueue(false));
+    const ro = new ResizeObserver(() => { if (scrolling) sbState.dirty = true; else sbQueue(false); });
     ro.observe(document.body);
     ro.observe(bar);
   }
@@ -13083,10 +13267,12 @@ function sbQueue(flash) {
 /* The show page's art fades into the dark as you scroll (Decision 67): --sd
    on the wash layer alone, once per frame. */
 function artDim() {
+  if (S.view !== "fr" && !artDim.on) return;
   if (artDim.f) return;
   artDim.f = requestAnimationFrame(() => {
     artDim.f = 0;
     const w = $("#canvas .cv-wash");
+    artDim.on = S.view === "fr";
     if (w) w.style.setProperty("--sd", S.view === "fr" ? Math.min(1, Math.max(0, (scrollY - 60) / (innerHeight * 0.9))).toFixed(3) : "0");
   });
 }
