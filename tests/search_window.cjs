@@ -20,7 +20,7 @@ function shelf(q, { shows = [], al = [], recent = [], alresq = q.toLowerCase(), 
     esc: (x) => String(x).replace(/"/g, "&quot;"), ico: (n) => `[${n}]`, fmtName: (x) => x, setTabName: (x) => x, poster: (t, u) => `<img src="${u}">`, hl: (t) => t,
     lsGet: (k, d) => ls[k] ?? d, lsSet: (k, v) => { ls[k] = v; }, showById: (id) => shows.find((x) => x.id === id) || null,
     alSearchable: () => true, aniMode: () => false, srEntry: () => null, spineOf: () => null, pickTarget: () => null, epWatched: () => 0, epTotal: () => 12,
-    candLabel: (x) => x.title.english, KIND_WORD: {}, SET_ICONS: {},
+    candLabel: (x) => x.title.english, KIND_WORD: {}, setIco: () => "sliders",
     COMMANDS: [["Go to Home", "home start", null, "1", "home"], ["Open settings", "settings options", null, ",", "sliders"], ["Rescan library", "rescan scan refresh", null, "", "refresh"], ["Show keys", "keys", null, "?"]],
   });
   vm.runInContext(`${block("const srRank = ", "\n")}
@@ -98,7 +98,7 @@ test("cards without a picture wait for AniList's details, unless there's nothing
 function typing({ items = [], al = true } = {}) {
   let now = 10000, timers = new Map(), id = 0; const log = { paints: 0, ghost: null };
   const ctx = vm.createContext({
-    S: { q: "", alq: null, alBusy: false, menu: "sr" }, log, $: () => null, reduceMotion: () => false, alSearchable: () => al,
+    S: { q: "", alq: null, alBusy: false, menu: "sr" }, log, $: () => null, fxOn: () => true, alSearchable: () => al,
     Date: { now: () => now }, setTimeout: (f, ms) => { timers.set(++id, [now + ms, f]); return id; }, clearTimeout: (t) => timers.delete(t),
     srGroups: () => [{ items }], srGhost: (x) => { log.ghost = x.t || null; }, srPick: (i) => { log.pick = i; },
   });
@@ -138,7 +138,7 @@ test("emptying the field: the art goes at once and doesn't flash back", () => {
   assert.match(code, /if \(!x\) return srArt\(null\);/);
   const runs = [], host = (id) => ({ id, children: [{ animate: (f, o) => runs.push(o) }], append() {} });
   const hosts = { "#srart": host("srart"), "#srlit": host("srlit") };
-  const ctx = vm.createContext({ $: (x) => hosts[x], reduceMotion: () => false, document: { createElement: () => ({ style: {}, animate: () => ({}) }) } });
+  const ctx = vm.createContext({ $: (x) => hosts[x], fxOn: () => true, document: { createElement: () => ({ style: {}, animate: () => ({}) }) } });
   vm.runInContext(`var srW = { art: "old.jpg" }; ${block("function srArt(x, now) {", "/* The shelf fades out where it goes on. */")} srArt(null);`, ctx);
   assert.equal(runs.length, 2);
   assert.ok(runs.every((o) => o.fill === "forwards"), "it stays gone until it's removed");

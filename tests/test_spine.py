@@ -41,6 +41,11 @@ class SpineBuildTests(unittest.TestCase):
         self.assertEqual(e["local_show_id"], "frieren")
         self.assertEqual(spine["untracked"], [])
 
+    def test_an_episodes_length_reaches_the_calendar(self):
+        """Stated minutes pass through ("on air now"); a list without them says None."""
+        spine = library.spine_build([dict(entry(1), duration=24), entry(2)], [])
+        self.assertEqual({e["id"]: e["duration"] for e in spine["entries"]}, {1: 24, 2: None})
+
     def test_partial_when_fewer_files_than_release(self):
         spine = library.spine_build([entry(11061, eps=148)], [local_show("hxh", 11061, 60)])
         self.assertEqual(spine["entries"][0]["capability"], "partial")

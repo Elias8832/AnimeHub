@@ -17,7 +17,7 @@ function context(mode, entries, shows, playlists = [], untracked = []) {
     isPhone: () => !!context.phone,
     entryCard: (e) => `entry:${e.id}`, showCard: (s) => `show:${s.id}`, FMT: { TV: "TV" }, fmtName: (f) => ({ TV: "TV" })[f] || f,
     LUCIDE: { "cloud-rain": "<path/>" }, lu: (n) => `<svg data-icon="${n}"></svg>`,
-    esc: (x) => String(x), ico: (n) => `[${n}]`, poster: (t, u) => `<img alt="${t}" src="${u}">`,
+    esc: (x) => String(x), ico: (n) => `[${n}]`, icoL: (n) => `[${n}]`, poster: (t, u) => `<img alt="${t}" src="${u}">`,
     hl: (t, q) => String(t).replace(new RegExp(q, "i"), (m) => `<mark>${m}</mark>`),
     epTotal: (s) => s.seasons.reduce((a, x) => a + x.episodes.length, 0), epWatched: (s) => s.seasons.reduce((a, x) => a + x.episodes.filter((e) => e.watched).length, 0),
     pickTarget: (s) => { for (const sea of s.seasons) { const ep = sea.episodes.find((e) => !e.watched); if (ep) return { sea, ep, kind: ep.position ? "resume" : "play" }; } return null; },
@@ -79,7 +79,7 @@ test("the banner's up next is the first show not finished, with its next episode
   const p = { id: 1, name: "x", items: [{ ref: "sid:a", title: "Mushishi" }, { ref: "sid:b", title: "Haibane" }] };
   assert.equal(api.plNext(p).i, 1);
   const html = api.plHead(p);
-  assert.match(html, /2 shows · 1 finished/);
+  assert.match(html.replace(/<\/?span[^>]*>/g, ""), /2 shows · 1 finished/);
   assert.match(html, /up next<\/small><b>Haibane<\/b><span>E2<\/span>/);
   assert.match(html, /data-a="play" data-v="e2"[^>]*>.*Resume/);
   assert.match(html, /data-a="plopen" data-v="sid:b"/); // the banner itself opens the show
@@ -204,13 +204,13 @@ test("the side list: your playlists under Playlists while its tab is open, the o
   const ctx = vm.createContext({ S: { data: { playlists: [
     { id: 7, name: "Rainy <days>", color: "#9cf", icon: "", items: [1, 2, 3] },
     { id: 8, name: "Summer", color: "#e8c", icon: "sun", items: [] },
-  ] } }, esc: (x) => String(x), plColor: (p) => p.color, plIcon: (p) => (p.icon ? `<i data-icon="${p.icon}"></i>` : ""), ico: (n) => `<svg ${n}>`, Date: { now: () => ctx.now } });
+  ] } }, esc: (x) => String(x), plColor: (p) => p.color, plIcon: (p) => (p.icon ? `<i data-icon="${p.icon}"></i>` : ""), ico: (n) => `<svg ${n}>`, icoL: (n) => `<svg ${n}>`, Date: { now: () => ctx.now } });
   ctx.now = 1000;
   vm.runInContext(source.slice(a, b) + ";this.rows = railPlRows; this.chev = railChev;", ctx);
   let i = 0; const next = () => i++, rows = (open, cur) => ctx.rows(open, cur, next).split("</div>").filter(Boolean);
   let r = rows(true, null); // the page opened on the overview: no motion
   assert.equal(r.length, 2);
-  assert.match(r[0], /class="lsubw" style="--plc:#9cf;--i:0;/);
+  assert.match(r[0], /class="lsubw" id="lspl-7" data-pl="7" style="--plc:#9cf;--i:0;/);
   assert.match(r[0], /data-a="plgo" data-v="7" title="Rainy <days>"><span class="lsubin"><i class="dot"><\/i><b>Rainy <days><\/b><span class="n">3<\/span>/);
   assert.match(r[1], /class="lsubw last"/); // the guide line ends at the last
   assert.match(ctx.chev(), /^<span class="lchev open" [^>]*><svg chevr><\/span>$/); // pointing down, no motion on the first draw
@@ -240,7 +240,7 @@ test("an open playlist's banner: back, icon, name, count and note, pin and ⋯, 
   assert.match(html, /data-a="plback"/);
   assert.match(html, /<h1><span class="plico"><svg data-icon="cloud-rain"><\/svg><\/span>Rainy <days><\/h1>/);
   assert.match(html, /<p class="plnote2">slow & cosy<\/p>/);
-  assert.match(html, /2 shows/);
+  assert.match(html, /<span class="plcnt" data-k="n">2<\/span> shows/); // the number rolls when it changes
   assert.match(html, /In this order/);
   assert.match(html, /data-icon="cloud-rain"/);
   assert.match(html, /data-a="plpin"/);
@@ -256,6 +256,46 @@ test("an empty playlist says so once, in the banner, with Add a show", () => {
   assert.match(html, /no shows yet/i);
   assert.match(html, /data-a="plfocus"/);
   assert.doesNotMatch(html, /In this order|class="plhd"/);
+});
+
+test("an empty playlist offers up to eight of your shows on the page; a phone keeps its button", () => {
+  const entries = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, media_id: i + 1, title: `S${i + 1}`, status: "PLANNING", format: "TV", year: 2020 }));
+  const api = context("local", entries, []), html = api.plHead(list({ items: [] }));
+  assert.equal((html.match(/data-a="plfirst"/g) || []).length, 8);
+  assert.match(html, /data-a="plfirst" data-v="aid:1" data-t="S1"/);
+  assert.doesNotMatch(api.plHead(list()), /plfirst/);
+  assert.doesNotMatch(context("local", [], []).plHead(list({ items: [] })), /Start with/); // nothing to offer: no heading over nothing
+  context.phone = true;
+  try { assert.doesNotMatch(api.plHead(list({ items: [] })), /plfirst/); } finally { context.phone = false; }
+});
+
+test("opening grows out of the card and ends exactly on the banner, back is the same way", () => {
+  const a = source.indexOf("function plMatch("), b = source.indexOf("/* The banner's art without its shade");
+  const { plMatch, plWay } = vm.runInNewContext(source.slice(a, b) + ";({ plMatch, plWay })", { zoomGet: () => 100 });
+  const card = { r: { left: 300, top: 200, width: 120, height: 170 }, box: { width: 120, height: 170 }, rad: 10, url: "p", fy: .25 };
+  const top = { r: { left: 280, top: 90, width: 1200, height: 340 }, box: { width: 1200, height: 340 }, rad: 16, url: "p", fy: .3 };
+  for (const nat of [{ w: 460, h: 650 }, null]) { // the same picture, and another one
+    const m = plMatch(card, top, nat), f = plWay(m, 1200, 340, 16), nums = (s) => s.match(/-?[\d.]+(e-?\d+)?/g).map(Number);
+    const [x, y, k] = nums(f[0].transform), [ct, cr, cb, cl] = nums(f[0].clipPath);
+    const near = (v, w) => assert.ok(Math.abs(v - w) < .01, `${v} is not ${w}`);
+    near(280 + x + cl * k, 300); near(90 + y + ct * k, 200); // starts on the card's own corner
+    near((1200 - cl - cr) * k, 120); near((340 - ct - cb) * k, 170); // and at its size
+    const [ex, ey, ek] = nums(f.at(-1).transform); near(ex, 0); near(ey, 0); near(ek, 1);
+  }
+});
+
+test("moves without the mouse stay inside the list and are saved one after another", async () => {
+  const a = source.indexOf("let plMoveQ ="), b = source.indexOf("const plPost ="), sent = [];
+  const S = { data: { playlists: [] } }, p = { id: 4, items: [{ ref: "a" }, { ref: "b" }, { ref: "c" }] };
+  const ctx = vm.createContext({ S, plCurrent: () => p, plReorder: (l, f, t) => { const x = [...l]; x.splice(t, 0, x.splice(f, 1)[0]); return x; }, plFx: (f) => f(), render() {}, plSee() {}, $: () => null,
+    document: { activeElement: null, getElementById: () => null }, api: async (path, body) => { sent.push(body); return { playlists: [`answer ${sent.length}`] }; } });
+  vm.runInContext(source.slice(a, b) + ";this.move = plMoveTo; this.done = () => plMoveQ;", ctx);
+  ctx.move("a", -1); ctx.move("c", 3); // already at the ends: nothing to save
+  ctx.move("c", 0); ctx.move("a", 9);
+  await ctx.done();
+  assert.equal(p.items.map((x) => x.ref).join(""), "cba");
+  assert.equal(JSON.stringify(sent.map((x) => [x.ref, x.by])), JSON.stringify([["c", -2], ["a", 1]]));
+  assert.equal(JSON.stringify(S.data.playlists), JSON.stringify(["answer 2"])); // an answer that is out of date is not drawn
 });
 
 test("each playlist picks its layout: banner or cover on top, a list or posters below", () => {
@@ -292,7 +332,9 @@ test("find shows: before typing, your Watching and Planning shows not on the lis
   assert.equal(api.plFindGroups("mush", p)[0].rows.map((r) => r.title).join(), "Mushishi");
   const html = api.plFindHTML(p);
   assert.match(html, /<h2 id="dt">Add shows<\/h2>[\s\S]*id="plq"[\s\S]*data-a="close"/);
-  assert.match(html, /<button class="plfr" data-a="plfadd" data-v="aid:1"[\s\S]*?Add<b>›<\/b><\/span><\/button>/); // the whole row adds
+  assert.match(html, /<button class="plfr" data-a="plfadd" data-v="aid:1"[\s\S]*?<span>Add<\/span>\[plus\]<\/span><\/button>/); // the whole row adds; the plus turns into a tick
+  context.phone = true;
+  try { assert.match(api.plFindHTML(p), /<span class="dls">to x<\/span>[\s\S]*Add<b>›<\/b><\/span><\/button>/); } finally { context.phone = false; } // a phone keeps its own row
   /* a show added here keeps its row, marked, so a second click takes it off */
   api.ctx.S.plJust2 = new Set(["aid:3"]);
   assert.match(api.plFindList(p), /plfr added[^>]*data-v="aid:3"[\s\S]*Added/);
@@ -306,7 +348,7 @@ test("Settings: four ways to open a stack, a ‹ value › to pick one, the chos
   const block = source.slice(source.indexOf("const PL_FANS = "), source.indexOf("/* A segmented control for one Appearance preference. */"));
   const row_ = source.slice(source.indexOf("const srow = "), source.indexOf("const onoff = "));
   const ctx = vm.createContext({ S: { data: { spine: { entries: [{ title: "F", banner: "f.jpg" }] } } }, lookGet: () => "cascade",
-    esc: (x) => String(x), ico: (n) => `<svg data-i="${n}"></svg>`, poster: (t, u) => `<img alt="${t}" src="${u}">` });
+    esc: (x) => String(x), ico: (n) => `<svg data-i="${n}"></svg>`, icoL: (n) => `<svg data-i="${n}"></svg>`, poster: (t, u) => `<img alt="${t}" src="${u}">` });
   vm.runInContext(row_ + block + ";this.row = plFanRow();", ctx);
   const row = ctx.row;
   assert.equal((row.match(/data-k="fan"/g) || []).length, 3); // ‹, the list, ›

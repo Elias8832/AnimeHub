@@ -192,6 +192,18 @@ class MatchDialog(unittest.TestCase):
         self.assertEqual(got, ['2013 · TV · <em class="mok">11 ep</em>', "2013 · TV · 11 ep"])
         self.assertIn("<small>${candFits(x, n)}</small>", APP)
 
+    def test_a_match_can_be_taken_back(self):
+        """Matching or keeping a folder offers Undo, and an error stays in the
+        dialog, in a line that is always there."""
+        fn = APP[APP.index("async function commitMatch("):APP.index("function matchErr(")]
+        self.assertIn('matchUndo(id, "/api/match", { show_id: id, anilist_id: null })', fn)
+        self.assertIn('matchUndo(v, "/api/keep-local", { show_id: v, keep: !keep })', APP)
+        self.assertIn('<div class="msg" role="alert">${esc(m.err)}</div>', APP)
+
+    def test_a_folder_waiting_its_turn_is_not_no_match(self):
+        """It said "no match found" while its search was still in the queue."""
+        self.assertIn("(m.busy || !m.cands) && !best ?", APP)
+
 
 class Desktop(unittest.TestCase):
     def test_desktop_entry_names_the_window_class(self):
