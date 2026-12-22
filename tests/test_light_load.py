@@ -2,10 +2,11 @@
 and less is drawn. The page's own files travel gzipped and stay in the
 browser until they change; answers say HTTP/1.1, so a browser asks "has this
 changed?" at all (Chrome never did of a 1.0 server); day-cached files answer
-that with a bodiless 304; an idle page comes to rest (no shimmer or drift
+that with a bodiless 304; an idle page comes to rest (no shimmer
 that nobody can see). The page side is pinned as source."""
 
 import gzip
+import re
 import shutil
 import unittest
 import unittest.mock
@@ -143,12 +144,13 @@ class PagePins(unittest.TestCase):
         self.assertIn('t.parentElement.classList.remove("shoff");', APP)
         self.assertIn('t.parentElement.classList.remove("hasimg", "shoff");', APP)
 
-    def test_art_nobody_sees_holds_still(self):
-        self.assertIn("#canvas .rest{animation-play-state:paused}", CSS)
-        self.assertIn('el.classList.toggle("rest", getComputedStyle(el).opacity === "0");', APP)
-        # it moves again as its fade-in starts, and a layer that gets a picture is never left resting
-        self.assertIn('cv.addEventListener("transitionrun", (e) => { if (e.propertyName === "opacity") e.target.classList.remove("rest"); });', APP)
-        self.assertIn('off.classList.remove("out", "rest");', APP)
+    def test_the_art_holds_still(self):
+        """The sharp art used to drift: the whole window was drawn again for as
+        long as a show page was open. Its own layer keeps scrolling cheap."""
+        art = re.search(r"^\.cv-art\{[^}]*\}", CSS, re.M)[0]
+        self.assertNotIn("animation", art)
+        self.assertIn("will-change:transform", art)
+        self.assertNotIn("@keyframes drift", CSS)
 
     def test_strips_are_measured_together(self):
         body = APP.split("function strips(root = $(\"#app\")) {", 1)[1].split("\n}\n", 1)[0]
@@ -193,8 +195,232 @@ class TabSwitch(unittest.TestCase):
 
     def test_the_accent_on_a_touch_screen_asks_for_no_style(self):
         body = APP.split("function ambFade(to) {", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn('const from = !to || reduceMotion() || mq("(pointer:coarse)") ? "" : getComputedStyle(root).getPropertyValue("--amb").trim();', body)
+        self.assertIn('const from = !to || lean.on || reduceMotion() || mq("(pointer:coarse)") ? "" : getComputedStyle(root).getPropertyValue("--amb").trim();', body)
         self.assertEqual(body.count("getComputedStyle"), 1)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_a_slow_accent_fade_ends_early_and_marks_a_weak_pc(self):
+        code = APP[APP.index("const LEAN_MS = "):APP.index("/* AniList's colour first (works in every browser)")] \
+            + APP[APP.index("let ambStep = 0;"):APP.index("/* The phone's status bar (theme-color)")]
+        out = run_js("""
+          let clock = 0, cost = 0, tick = null, reads = 0;
+          const set = [];
+          const performance = { now: () => clock };
+          const document = { documentElement: { classList: { add: () => {} },
+            style: { setProperty: (k, v) => set.push(v), removeProperty: () => {} } } };
+          const getComputedStyle = () => { reads++; clock += cost; return { getPropertyValue: () => "red" }; };
+          const reduceMotion = () => false, mq = () => false;
+          const setInterval = (f) => { tick = f; return 1; }, clearInterval = () => { tick = null; };
+          """ + code + """
+          const fade = () => { set.length = 0; ambFade("blue"); while (tick) tick(); return set.length; };
+          const r = {};
+          cost = 5; r.fast = [fade(), fade()];
+          cost = 90; r.hiccup = fade(); cost = 5; r.after = [fade(), lean.on];
+          cost = 90; r.slow = [fade(), fade(), fade()]; r.first = [lean.tier, lean.on];
+          r.still = [fade(), fade(), fade()]; r.marked = [lean.tier, lean.on];
+          reads = 0; r.weak = [fade(), reads];
+          return r;
+        """)
+        self.assertEqual(out, {"fast": [5, 5], "hiccup": 2, "after": [5, False],
+                               "slow": [2, 2, 2], "first": [1, False],   # Balanced comes first
+                               "still": [2, 2, 2], "marked": [2, True], "weak": [1, 0]})
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_choppy_scrolling_marks_a_weak_pc(self):
+        code = APP[APP.index("const LEAN_MS = "):APP.index("/* AniList's colour first (works in every browser)")]
+        out = run_js("""
+          let clock = 0, next = null; const marks = [];
+          const performance = { now: () => clock };
+          const document = { documentElement: { classList: { add: (c) => marks.push(c) } } };
+          const requestAnimationFrame = (f) => { next = f; return 1; };
+          """ + code + """
+          const scroll = (times) => { scrollPace(); for (const ms of times) { clock += ms; const f = next; next = null; if (!f) return; f(clock); scrollPace(); } };
+          const rest = () => { clock += 1000; const f = next; next = null; if (f) f(clock); };
+          const r = {};
+          scroll(Array(200).fill(17)); r.fast = [lean.on, !!next];
+          rest(); r.asleep = !next;                       // nothing runs once the page stands still
+          scroll([17, 90, 60, 17, 80, 17, 70]); rest(); r.hiccup = lean.on;
+          scroll(Array(40).fill(17)); rest();
+          scroll(Array(20).fill(50)); r.slow = [lean.on, marks];
+          next = null; scrollPace(); r.done = !next;      // known: no more timing
+          return r;
+        """)
+        self.assertEqual(out, {"fast": [False, True], "asleep": True, "hiccup": False,
+                               "slow": [True, ["lean"]], "done": True})
+        # the picture is there at once, with no fade to run
+        self.assertIn(":root.lean .poster img:not(.ready){opacity:1;transform:none;visibility:hidden}", CSS)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_software_gpu_marks_lean_at_startup(self):
+        code = APP[APP.index("const SOFT_GPU = "):APP.index("/* Resolved graphics-performance")]
+        out = run_js("""
+          let renderer = null, hasGl = true, lost = 0;
+          const navigator = { userAgent: "Mozilla/5.0 Chrome/146.0 Safari/537.36" };
+          const document = {
+            createElement: () => ({
+              getContext: () => !hasGl ? null : ({
+                RENDERER: 1,
+                getExtension: (n) => n === "WEBGL_debug_renderer_info" ? { UNMASKED_RENDERER_WEBGL: 2 } : { loseContext: () => lost++ },
+                getParameter: (p) => p === 2 ? renderer : "WebKit WebGL",
+              }),
+            }),
+          };
+          """ + code + """
+          const check = (r, gl = true) => { renderer = r; hasGl = gl; return detectSoftGpu(); };
+          return {
+            swiftshader: check("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"),
+            warp: check("ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0)"),
+            llvmpipe: check("llvmpipe (LLVM 19.1.0, 256 bits)"),
+            nogl: check("", false),
+            rtx: check("ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti SUPER Direct3D11)"),
+            igpu: check("ANGLE (AMD, AMD Radeon 610M Graphics)"),
+            privacy: check(""),
+            librewolf: (navigator.userAgent = "Mozilla/5.0 Gecko/20100101 Firefox/146.0", check("", false)),
+            lost,
+          };
+        """)
+        self.assertEqual(out, {
+            "swiftshader": True, "warp": True, "llvmpipe": True, "nogl": True,
+            "rtx": False, "igpu": False, "privacy": False, "librewolf": False, "lost": 6,
+        })
+        self.assertIn('if (!lean.on && !mq("(pointer:coarse)") && detectSoftGpu()) { lean.gpu = softGpuName; goLean("gpu"); }', APP)
+
+    def test_lean_mode_disables_heavy_compositor_effects(self):
+        self.assertIn(":root[data-p-glass=off],:root.lean{--glass:rgba(24,25,32,.95);--glass-h:rgba(38,40,49,.97);--glass-pop:#1b1c23}", CSS)
+        self.assertIn(":root[data-p-glass=off] *,:root[data-p-glass=off] *::before,:root[data-p-glass=off] *::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}", CSS)
+        self.assertIn(":root[data-p-blur=off] .cv-grain,:root[data-p-blur=off] .cv-blur{display:none!important}", CSS)
+        self.assertIn(":root[data-p-blur=off] body:not(.pg-fr):not(.pg-show) #canvas{display:none!important}", CSS)
+        self.assertIn(":root[data-p-blur=off]:not([data-art=off]) body:not(.pg-fr):not(.pg-show){background-image:radial-gradient(", CSS)
+        self.assertIn(":root[data-p-hover=off] .poster img{transition:none;transform:none}", CSS)
+        self.assertIn(":root[data-p-anim=off] .lnav,:root[data-p-anim=off] .home2.wide .hstrip,:root[data-p-anim=off] .sp2 .eps.strip{-webkit-mask:none;mask:none}", CSS)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_performance_settings_presets_and_overrides(self):
+        """Settings -> Performance presets sync the four On/Off effect rows,
+        Auto steps Quality -> Balanced -> Fast on stutter (or straight to Fast
+        on software GPUs), and flipping one effect sets Custom or the matching preset."""
+        looks = re.search(r"const LOOKS = .*", APP).group(0)
+        perf_code = APP[APP.index("const PERF_KEYS = "):APP.index("if (!lean.on && !mq(")]
+        out = run_js(looks + """
+          const store = {};
+          const lsGet = (k, d) => (k in store ? store[k] : d);
+          const lsSet = (k, v) => { store[k] = v; };
+          const lookGet = (k) => { let v = lsGet(k, LOOKS[k][0]); if (k === "perf" && v === "full") v = "quality"; return LOOKS[k].includes(v) ? v : LOOKS[k][0]; };
+          const esc = (s) => String(s ?? "");
+          const lean = { on: false, slow: 0, auto: false, tier: 0, reason: "", gpu: "" };
+          const classes = new Set();
+          const document = { documentElement: { dataset: {}, classList: { toggle: (c, on) => on ? classes.add(c) : classes.delete(c) } } };
+          """ + perf_code + """
+          const snap = () => { applyPerf(); return { ...perfState(), leanCls: classes.has("lean"), line: perfLine(), sum: perfSummary(), ds: { ...document.documentElement.dataset } }; };
+          const r = {};
+          r.autoClean = snap();
+          lean.auto = true; lean.tier = 1; lean.reason = "slow";
+          r.autoBalanced = snap();
+          lean.tier = 2; lean.reason = "gpu"; lean.gpu = "SwiftShader";
+          r.autoSoft = snap();
+          perfSet("perf", "quality");
+          r.qualityOverride = snap();
+          perfSet("perf", "balanced");
+          r.balanced = snap();
+          perfSet("perf", "fast");
+          perfSet("pblur", "on");
+          r.customFromFast = snap();
+          perfSet("pblur", "off");
+          r.backToFast = snap();
+          perfSet("perf", "quality");
+          perfSet("pglass", "off");
+          r.matchesBalanced = snap();
+          store.perf = "full";
+          r.legacyFull = snap();
+          return r;
+        """)
+        self.assertEqual((out["autoClean"]["base"], out["autoClean"]["glass"], out["autoClean"]["blur"], out["autoClean"]["leanCls"]), ("quality", True, True, False))
+        self.assertEqual((out["autoBalanced"]["base"], out["autoBalanced"]["glass"], out["autoBalanced"]["blur"], out["autoBalanced"]["hover"], out["autoBalanced"]["leanCls"]), ("balanced", False, True, True, False))
+        self.assertIn("Balanced", out["autoBalanced"]["line"])
+        self.assertEqual(out["autoBalanced"]["sum"], "auto · balanced")
+        self.assertEqual((out["autoSoft"]["base"], out["autoSoft"]["glass"], out["autoSoft"]["blur"], out["autoSoft"]["hover"], out["autoSoft"]["anim"], out["autoSoft"]["leanCls"]), ("fast", False, False, False, False, True))
+        self.assertIn("SwiftShader", out["autoSoft"]["line"])
+        self.assertEqual((out["qualityOverride"]["glass"], out["qualityOverride"]["blur"], out["qualityOverride"]["hover"], out["qualityOverride"]["anim"], out["qualityOverride"]["leanCls"]), (True, True, True, True, False))
+        self.assertEqual((out["balanced"]["glass"], out["balanced"]["blur"], out["balanced"]["hover"], out["balanced"]["anim"], out["balanced"]["leanCls"]), (False, True, True, True, False))
+        self.assertEqual((out["customFromFast"]["pref"], out["customFromFast"]["glass"], out["customFromFast"]["blur"], out["customFromFast"]["hover"], out["customFromFast"]["leanCls"]), ("custom", False, True, False, True))
+        self.assertEqual(out["backToFast"]["pref"], "fast")
+        self.assertEqual(out["matchesBalanced"]["pref"], "balanced")
+        self.assertEqual(out["legacyFull"]["pref"], "quality")
+        self.assertIn("function tourPerf()", APP)
+        self.assertIn('pick("Graphics mode", "tourperf", null, [["auto", "Auto"], ["quality", "Quality"], ["balanced", "Balanced"], ["fast", "Fast"]]', APP)
+
+    def test_hidden_overlays_do_not_hold_compositor_layers(self):
+        self.assertIn(".cv-art.out{will-change:auto}", CSS)
+        toast = re.search(r"#toast\{[^}]+\}", CSS).group(0)
+        self.assertNotIn("backdrop-filter", toast)
+        self.assertIn("visibility:hidden", toast)
+        self.assertIn("#toast.on{opacity:1;visibility:visible;transform:translateY(0) scale(1);-webkit-backdrop-filter:blur(20px) saturate(1.3);backdrop-filter:blur(20px) saturate(1.3);", CSS)
+        totop = re.search(r"#totop\{[^}]+\}", CSS).group(0)
+        self.assertNotIn("backdrop-filter", totop)
+        self.assertIn("#totop.on{opacity:1;visibility:visible;transform:none;pointer-events:auto;backdrop-filter:blur(18px);", CSS)
+        self.assertIn('if (S.view !== "fr" && !artDim.on) return;', APP)
+
+    def test_cards_off_the_screen_are_skipped_on_a_pc(self):
+        """Library and Browse alike. A card is drawn in full once first: the
+        browser keeps its real height, so Back lands on the same show."""
+        self.assertIn(":is(.lib2 .wall,.brwall) .card .pw{content-visibility:auto;", CSS)
+        rule = CSS.split("@supports (overflow-clip-margin:content-box 40px){@media not (pointer:coarse){", 1)[1].split("\n}}", 1)[0]
+        self.assertIn(".brwall)>.card{content-visibility:auto;contain-intrinsic-size:auto 151px auto 290px;overflow-clip-margin:content-box 40px}", rule)
+        self.assertIn(".brwall)>.card.full{content-visibility:visible}", rule)
+        wall = APP.split("function paintWall(", 1)[1].split("\n}\n", 1)[0]
+        self.assertEqual(wall.count("wallLearn(w"), 4)  # the first screenful, down to where you were, each batch, a short wall
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_back_to_the_library_builds_down_to_where_you_were(self):
+        """The wall is built in batches: with only the first one in, the page
+        was too short to scroll back to a place further down."""
+        code = APP[APP.index("function wallReach("):APP.index("function paintWall(")]
+        out = run_js("const innerHeight = 700;" + code + """
+          const w = { offsetHeight: 1800 }; // 36 cards: 50 px of page each
+          const at = (y, total = 500) => { S.wallTo = y; return wallReach(w, 36, total); };
+          return { top: at(0), near: at(100), far: at(10000), end: at(90000), short: at(10000, 30) };
+        """)
+        self.assertEqual(out["top"], 36)      # opening the tab stays quick
+        self.assertEqual(out["near"], 36)
+        self.assertGreater(out["far"] * 50, 10000 + 700)
+        self.assertLess(out["far"], 300)      # and no more than it takes
+        self.assertEqual(out["end"], 500)
+        self.assertEqual(out["short"], 36)
+        self.assertIn("S.wallTo = h.scroll || 0; S.navQuiet = !!quiet; render(stay); S.wallTo = 0;", APP)  # Back
+        go = APP.split("function nav(view, fn, quiet) {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('(view === "library" && tabScroll.list === libAt())', go)      # another list starts at its top
+        self.assertIn("S.wallTo = y; render(); S.wallTo = 0;", go)
+
+    def test_a_finished_entrance_lets_go_of_the_cards(self):
+        """"both" kept every card in a layer of its own for good."""
+        for rule in (".wall.fade .card:nth-child(-n+36){animation:rise ", ".wall.fade .card:nth-child(-n+36) .prog i{animation:growx ", ".brrow.fade .card{animation:rise "):
+            self.assertRegex(CSS.split(rule, 1)[1].split(";", 1)[0], r" backwards$")
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_browse_adds_the_next_page_without_drawing_the_first_again(self):
+        code = APP[APP.index("function brGrow() {"):APP.index("function brGridHTML(st) {")]
+        out = run_js("""
+          let html = [], ph = 7, more = { firstElementChild: {}, remove() { more = null; } }, learnt = null;
+          const wall = { dataset: { k: "all" }, getElementsByClassName: (c) => c === "brc" ? { length: html.length } : Array.from({ length: ph }, () => ({ remove() { ph--; } })),
+            insertAdjacentHTML: (_, s) => { html.push(...(s.match(/<c\\d+>/g) || [])); ph += (s.match(/P/g) || []).length; } };
+          const $ = (q) => q.endsWith("brwall") ? wall : more;
+          const brKey = (k) => k, brSpec = () => "all", brStatus = () => 0, brWatch = () => {}, BR_PH = "P", wallLearn = (w, n) => { learnt = n; };
+          const brCards = (c, st, from) => c.items.slice(from).map((i) => `<c${i}>`).join("");
+          """ + code + """
+          const c = { items: [0, 1, 2], busy: true, has_next: true };
+          S.view = "browse"; S.brc = { all: c };
+          const r = {};
+          r.empty = brGrow();                                             // the first page: drawn whole
+          html = ["<c0>", "<c1>", "<c2>"];
+          r.asked = [brGrow(), html.length, ph, more.firstElementChild.textContent];
+          c.items.push(3, 4); c.busy = false; c.has_next = false;
+          r.came = [brGrow(), html.join(""), ph, more, learnt];
+          more = { firstElementChild: {} }; wall.dataset.k = "top"; r.other = brGrow();   // another list on screen
+          wall.dataset.k = "all"; c.err = "busy"; r.failed = brGrow();                    // the message needs the page
+          return r;
+        """)
+        self.assertEqual(out, {"empty": False, "asked": [True, 3, 7, "Loading…"],
+                               "came": [True, "<c0><c1><c2><c3><c4>", 0, None, 3], "other": False, "failed": False})
 
     def test_recommendations_off_the_screen_are_skipped_on_touch(self):
         touch = CSS.split("@media (pointer:coarse){\n  html{transition:none}", 1)[1].split("\n}\n", 1)[0]
@@ -239,7 +465,7 @@ class TabSwitch(unittest.TestCase):
         self.assertIn("body.pg-sfr .cv-blur{filter:blur(28px) saturate(1.3) brightness(.55)}", CSS)
         self.assertIn("@media (pointer:coarse){:root:not([data-art=soft]) body.pg-sfr #canvas.cvc{--cvf:blur(28px) saturate(1.3) brightness(.55);--cvp:84px}}", CSS)
         # the picture is still set on the layer (Soft, the banner fix), and handed to the canvas
-        self.assertIn('if (url) { off.style.backgroundImage = cssUrl(url); off.classList.remove("out", "rest"); cvPicture(off, url); }', APP)
+        self.assertIn('if (url) { off.style.backgroundImage = cssUrl(url); off.classList.remove("out"); cvPicture(off, url); }', APP)
         self.assertIn('if (mq("(pointer:coarse)") && typeof ResizeObserver === "function") {', APP)
         # the CSS is read a frame after the look changed, never while a page builds
         look = APP.split("function cvLook() {", 1)[1].split("\n}\n", 1)[0]
@@ -292,6 +518,64 @@ const tick = () => new Promise((r) => setTimeout(r));
         # the show page's look, a poster: still the middle columns (the box is narrower than a poster)
         self.assertEqual(two, {"f": "blur(28px) saturate(1.3) brightness(.55)", "q": "high", "size": [308, 474], "img": "/copy/b.jpg",
                                "a": [81.31, 0, 297.39, 650, 84, 84, 140, 306]})
+
+    def test_round2_frontend_hot_paths(self):
+        """Indexed lookups, lazy wall slicing, cached scrollbar layout, and
+        slower hidden-tab polling keep low-end machines responsive."""
+        # O(1) show and spine-entry maps instead of O(n) linear scans
+        self.assertIn("epIndex()?.byId.get(id)", APP)
+        self.assertIn("function entryById(id)", APP)
+        # paintWall renders only the first screenful synchronously even under reduced motion
+        wall = APP[APP.index("function paintWall("):APP.index("/* ---------- detail ---------- */")]
+        self.assertIn("const cards = wallBatch(m);", wall)
+        self.assertIn('if (fade && !fx && cards.length > 36) w.textContent = "";', wall)
+        self.assertIn('if ((fx || !w.firstChild) && cards.length > 36) {', wall)
+        self.assertIn("if (scrolling && scrollY + innerHeight * 2.2 < document.documentElement.scrollHeight)", wall)
+        # hidden tabs slow polling to 10s and wake immediately when visible again
+        self.assertIn("document.hidden ? 10000 : 2000", APP)
+        self.assertIn("if (!document.hidden) { pollSoon(0);", APP)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_sbar_skips_layout_reads_during_scroll(self):
+        """Scroll ticks reuse cached track/document heights and only touch
+        thumb height when it actually changes."""
+        import json, subprocess
+        start = APP.index("const sbState = ")
+        end = APP.index("(() => {\n  const bar = $(\"#sbar\")", start)
+        metrics_start = APP.index("function sbarMetrics(")
+        metrics_end = APP.index("\n}\n", metrics_start) + 3
+        src = """
+let reads = 0, hWrites = 0, yWrites = 0, scrollY = 0;
+const th = { style: { set height(v) { hWrites++; }, set transform(v) { yWrites++; } } };
+const bar = {
+  firstElementChild: th,
+  get clientHeight() { reads++; return 800; },
+  classList: { toggle() {}, add() {}, remove() {} },
+};
+const document = {
+  documentElement: {
+    get scrollHeight() { reads++; return 4000; },
+    get clientHeight() { reads++; return 800; },
+  },
+};
+const $ = (s) => (s === "#sbar" ? bar : null);
+const requestAnimationFrame = (fn) => fn();
+%s
+%s
+paintSbar(false, true);          // initial layout measure
+const afterInit = { reads, hWrites, yWrites };
+for (let i = 1; i <= 5; i++) {
+  scrollY = i * 200;
+  paintSbar(true, false);        // scroll ticks: zero layout reads, zero height writes
+}
+const afterScroll = { reads, hWrites, yWrites };
+console.log(JSON.stringify({ afterInit, afterScroll }));
+""" % (APP[metrics_start:metrics_end], APP[start:end])
+        out = subprocess.run(["node", "-"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        r = json.loads(out.stdout)
+        self.assertEqual(r["afterInit"], {"reads": 3, "hWrites": 1, "yWrites": 1})
+        self.assertEqual(r["afterScroll"], {"reads": 3, "hWrites": 1, "yWrites": 6})
 
 
 if __name__ == "__main__":

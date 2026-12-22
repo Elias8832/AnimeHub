@@ -136,7 +136,9 @@ class Frontend(unittest.TestCase):
     def test_appearance_prefs(self):
         # Decision 38 replaced the Decision 28 palettes with device preferences.
         self.assertEqual(run_js("return LOOKS;"), {"motion": ["full", "calm", "off", "always"], "art": ["full", "soft", "off"], "bar": ["tabs", "classic", "line", "capsule", "island"],
-                                                    "fan": ["cascade", "fan", "wide", "peek"], "glow": ["on", "pictures", "bars", "off"]})  # Playlist stacks (Decision 64); Glow (TODO 236)
+                                                    "fan": ["cascade", "fan", "wide", "peek"], "glow": ["on", "pictures", "bars", "off"],
+                                                    "perf": ["auto", "quality", "balanced", "fast", "custom"], "pglass": ["on", "off"], "pblur": ["on", "off"],
+                                                    "phover": ["on", "off"], "panim": ["on", "off"]})  # Playlist stacks (Decision 64); Glow (TODO 236); Performance (TODO 341)
         self.assertEqual(run_js("return lookGet('glow');"), "on")
         self.assertIn('d.dataset.glow=g("glow")||"on";', HTML)
         self.assertIn(':root:is([data-glow=bars],[data-glow=off]) .lib2 .card::before', CSS)
@@ -315,7 +317,7 @@ class BrowseTab(unittest.TestCase):
         self.assertIn("(o?.err && !o.data)", APP)
 
     def test_back_lands_where_you_were(self):
-        self.assertIn('if (from === "browse" || from === "history") navKeep();', APP)
+        self.assertIn('if (from === "browse" || from === "history" || (from === "library" && view !== from)) navKeep();', APP)
         self.assertIn('history.scrollRestoration = "manual"', APP)
 
     def test_browse_gaps_search_entities_show_extras_and_phone(self):
@@ -656,7 +658,7 @@ class SettingsLayout(unittest.TestCase):
     """Decision 61, re-sorted in 73: eleven plain sections, a find box on top."""
     def test_every_setting_points_at_a_section_that_exists(self):
         tabs = set(re.findall(r'\["(\w+)", "[^"]+", "(?:Watching|Your hub|Accounts|PC)"\]', APP))
-        self.assertEqual(tabs, {"player", "subs", "skipping", "online", "appearance", "library", "notify", "privacy", "anilist", "phone", "data"})
+        self.assertEqual(tabs, {"player", "subs", "skipping", "online", "appearance", "performance", "library", "notify", "privacy", "anilist", "phone", "data"})
         index = APP[APP.index("const SETTINGS_INDEX = ["):APP.index("const SET_TABS")]
         used = set(re.findall(r'\["[^"]+", "(\w+)", "', index))
         self.assertTrue(used)
@@ -1087,7 +1089,8 @@ console.log(JSON.stringify(out));
         self.assertIn("    tourSearch(),\n    [\"You're set\",", APP)
         pages = APP[APP.index("  return tourPages(["):APP.index("tourSearch(),\n")]
         self.assertEqual(pages.count('\n    ["'), 6)  # TODO 226: a page is [title, note, body]
-        self.assertTrue(pages.rstrip().endswith("${bgRows(s)}`],"))
+        self.assertTrue(pages.rstrip().endswith("tourPerf(),"))
+        self.assertIn("${bgRows(s)}`],\n    tourPerf(),", pages)
 
     def test_tour_lists_what_it_found(self):
         self.assertIn('<div class="group"><h3>Found</h3>${tourFound(s, a, n, ok)}</div>', APP)
@@ -2323,7 +2326,7 @@ console.log(JSON.stringify([html, f([])]));""")
     def test_it_keeps_its_place(self):
         self.assertIn("histMount(); strips(); artDim();", APP)
         self.assertIn("if (Math.abs(st.scrollLeft - (S.jhX || 0)) > 1) st.scrollLeft = S.jhX || 0;", APP)
-        self.assertIn('if (from === "browse" || from === "history") navKeep();', APP)
+        self.assertIn('if (from === "browse" || from === "history" || (from === "library" && view !== from)) navKeep();', APP)
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
@@ -2369,6 +2372,7 @@ const window = { IntersectionObserver: 1 }, $ = () => ({});
 class IntersectionObserver { constructor(f) { this.f = f; } observe() { setTimeout(() => this.f([{ isIntersecting: true }]), 1); } disconnect() { this.f = () => {}; } }
 const api = () => { calls++; return answer(); };
 let brIO = null;
+const brGrow = () => false; // nothing to add to: the page is drawn (test_light_load has the other way)
 const brPaint = () => { paints++; brWatch(); };
 (async () => {
   answer = () => new Promise(() => {}); // a slow page: one paint to say "Loading…", not one per frame
@@ -2493,7 +2497,7 @@ const A = {""" + act + """};
         # "This can only be changed on the PC" (TODO 305). They're left out there, as in the Android app.
         from animehub.server import REMOTE_BLOCKED_SETTINGS
         code = "".join(fn_src(n) for n in ("setSections", "playerGroup", "subsGroup", "skipGroup", "privacyGroup",
-                                           "updateRows", "toolsFold", "easyReadRows", "lengthRow", "upscaleRow"))
+                                           "updateRows", "toolsFold", "easyReadRows", "lengthRow", "upscaleRow", "discordRow"))
         code += re.search(r"const bgRows = [\s\S]*?\n(?=function )", APP).group(0)
         code += re.search(r"const wifiPhone = .*", APP).group(0) if "const wifiPhone" in APP else ""
         out = node_js(STUBS + """
@@ -2507,12 +2511,12 @@ const defs = { S: { settings: {}, ani: {}, data: {} },
 defs.mpick = (m, k, label, opts) => defs.pick(label, "spref", "mpv_" + k);
 defs.mpvSeg = (m, k) => defs.mpick(m, k);
 const run = (s) => { defs.S.settings = s; const r = runWith(%s, defs, "setSections(s)", []); return { keys: keys(Object.values(r).join("")), html: Object.values(r).join("") }; };
-const base = { mpv: { design: "on", looks: ["a"], keys: {} }, update: {}, stream: {}, tools: { mpv: "mpv" }, background_ok: true, library_root: "/x" };
+const base = { discord: { ok: true, on: false, state: "off" }, mpv: { design: "on", looks: ["a"], keys: {} }, update: {}, stream: {}, tools: { mpv: "mpv" }, background_ok: true, library_root: "/x" };
 const pc = run({ ...base }), wifi = run({ ...base, phone: true }), app = run({ ...base, phone: true, android: true });
 console.log(JSON.stringify({ pc: pc.keys, wifi: wifi.keys, app: app.keys, wifiBtns: (wifi.html.match(/data-a="(upcheck|toolsinstall)"/g) || []), pcBtns: (pc.html.match(/data-a="(upcheck|toolsinstall)"/g) || []) }));
 """.replace("runWith(%s", "runWith(" + json.dumps(code)).replace("const run = (s) => { defs.S.settings = s;", "const run = (s) => { defs.S.settings = s; defs.s = s;"))
         blocked = set(REMOTE_BLOCKED_SETTINGS)
-        self.assertTrue({"mpv_design", "measure_lengths", "upscale_banners", "keep_running", "vpn_warn", "update_check"} <= set(out["pc"]))  # the PC draws them
+        self.assertTrue({"mpv_design", "measure_lengths", "upscale_banners", "keep_running", "vpn_warn", "update_check", "discord_status"} <= set(out["pc"]))  # the PC draws them
         self.assertEqual(sorted(blocked & set(out["wifi"])), [])
         self.assertEqual(out["wifiBtns"], [])
         self.assertEqual(len(out["pcBtns"]), 2)

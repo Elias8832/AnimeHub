@@ -76,16 +76,17 @@ def utf8_stdio():
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
+BUNDLED_CA = Path(__file__).resolve().parent.parent / "bundled" / "cacert.pem"
+
+
 def ca_bundle():
-    """Windows: path to a bundled Mozilla CA file beside python.exe (the
-    Windows zip ships python/cacert.pem), else certifi if installed, else
-    None. Off Windows always None."""
+    """Windows: path to the Mozilla CA file the Windows zip ships
+    (app\\bundled\\cacert.pem; build.ps1 says why not in python\\), else
+    certifi if installed, else None. Off Windows always None."""
     if not WINDOWS:
         return None
-    if sys.executable:
-        bundled = Path(sys.executable).resolve().parent / "cacert.pem"
-        if bundled.is_file():
-            return str(bundled)
+    if BUNDLED_CA.is_file():
+        return str(BUNDLED_CA)
     try:
         import certifi
         path = certifi.where()
@@ -636,6 +637,35 @@ def check_folder_name(name):
         if WINDOWS and name.split(".", 1)[0].rstrip(" ").upper() in WINDOWS_DEVICE_NAMES:
             raise ValueError(f'"{name}" is a reserved name on Windows.')
     return name
+
+
+def mpv_conf_files():
+    """Where mpv looks for the user's mpv.conf, whether or not it's there."""
+    home = Path.home()
+    if os.environ.get("MPV_HOME"):
+        return [Path(os.environ["MPV_HOME"]) / "mpv.conf"]
+    if WINDOWS:
+        dirs = [Path(os.environ["APPDATA"]) / "mpv"] if os.environ.get("APPDATA") else []
+        exe = shutil.which("mpv")
+        if exe:  # a portable mpv keeps its config beside it
+            dirs.insert(0, Path(exe).resolve().parent / "portable_config")
+        dirs.append(Path(os.environ.get("SCOOP") or home / "scoop") / "apps" / "mpv" / "current" / "portable_config")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME")
+        dirs = [(Path(base) if base and os.path.isabs(base) else home / ".config") / "mpv", home / ".mpv"]
+    return [d / "mpv.conf" for d in dirs]
+
+
+def mpv_conf_sets(option):
+    """True when the user's mpv.conf sets `option` (a commented line doesn't count)."""
+    line = re.compile(r"^\s*(?:--)?%s\s*(?:=|$)" % re.escape(option), re.M)
+    for path in mpv_conf_files():
+        try:
+            if line.search(path.read_text(encoding="utf-8", errors="replace")):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def pictures_dir():

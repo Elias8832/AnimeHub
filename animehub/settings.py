@@ -1,5 +1,6 @@
 """User settings: stored preferences, AniList automations, VPN status, library folder."""
 
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -12,7 +13,27 @@ from . import android, anicli, background, database, fonts, lengths, library, sy
 from .config import config, CONFIG, CONFIG_PATH, PLAYER_FONTS, PLAYER_LOOKS
 
 
+_snap = threading.local()
+
+
+@contextmanager
+def settings_snapshot():
+    """Read the whole settings table once for this thread (settings_payload calls
+    get_setting ~115 times; one SQLite open instead of 115 matters on Windows NTFS)."""
+    prev = getattr(_snap, "cur", None)
+    with database.db() as c:
+        rows = dict(c.execute("SELECT key, value FROM settings").fetchall())
+    _snap.cur = (config.DB, rows)
+    try:
+        yield rows
+    finally:
+        _snap.cur = prev
+
+
 def get_setting(key):
+    cur = getattr(_snap, "cur", None)
+    if cur is not None and cur[0] == config.DB:
+        return cur[1].get(key)
     with database.db() as c:
         row = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
     return row[0] if row else None
@@ -22,6 +43,9 @@ def set_setting(key, value):
     with database.db() as c:
         c.execute("INSERT INTO settings(key,value) VALUES(?,?) "
                   "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(value)))
+    cur = getattr(_snap, "cur", None)
+    if cur is not None and cur[0] == config.DB:
+        cur[1][key] = str(value)
 
 
 # AniList automations (TODO 15, Decision 5): one key per automatic write,
@@ -65,6 +89,8 @@ AUTOMATION_DEFAULTS = {"auto_progress_sync": True, "auto_add_watch": False,
                        # Play on a new season asks first when the season
                        # before was a while ago (TODO 133, Decision 85).
                        "recap_ask": True,
+                       # The Discord app shows friends what plays: opt-in (Decision 126).
+                       "discord_status": False,
                        # Device-local notifications: opt-in master switch,
                        # plus per-category toggles once turned on.
                        "notify_enabled": False,
@@ -111,12 +137,22 @@ MPV_OPTIONS = {"mpv_fullscreen": ("on", "--fs", "--no-fs"),
                # While playing, mpv only redraws its overlay with a new video
                # frame: 24 times a second, however fast the screen is. Synced to
                # the display it redraws every refresh (Decision 55).
-               "mpv_smooth": ("on", "--video-sync=display-vdrop", "--video-sync=audio")}
+               "mpv_smooth": ("on", "--video-sync=display-vdrop", "--video-sync=audio"),
+               # mpv decodes on the processor unless told otherwise, too much
+               # for a weak PC (Decision 124). auto-safe: only the methods mpv
+               # trusts, and back to the processor for what the chip can't do.
+               "mpv_hwdec": ("on", "--hwdec=auto-safe", "--hwdec=no")}
 
 
 def mpv_mode(key):
     v = get_setting(key)
-    return v if v in MPV_MODES else MPV_OPTIONS[key][0]
+    if v in MPV_MODES:
+        return v
+    # Someone who set hwdec in mpv.conf had a reason (a driver that breaks the
+    # picture): theirs stays until a choice is made in Settings.
+    if key == "mpv_hwdec" and system.mpv_conf_sets("hwdec"):
+        return "own"
+    return MPV_OPTIONS[key][0]
 
 
 # Settings → mpv beyond on/off/own (Decision 53). Setting → (default, choices).
@@ -819,6 +855,11 @@ def _recap_after():
     return str(recap.after_months())
 
 
+def _discord_payload():
+    from . import discord  # discord.py needs this module
+    return discord.payload()
+
+
 def _tools_payload():
     from . import tools  # tools.py needs this module
     return tools.payload()
@@ -901,6 +942,11 @@ def settings_payload():
     promises. The library root is chosen in the UI's folder picker
     (Decision 32: /api/browse + /api/library-root, written back to the
     config file); adopting a changed root stays explicit (Decision 23.7)."""
+    with database.session(), settings_snapshot():
+        return _settings_payload()
+
+
+def _settings_payload():
     from . import notify
     up = upscale.payload()
     return {
@@ -985,6 +1031,9 @@ def settings_payload():
         "termux": android.problem() if system.ANDROID else "",
         # additive (TODO 249): live Termux download readiness (files, library, yt-dlp/ffmpeg, storage, installer)
         "dl_ready": android.dl_status() if system.ANDROID else None,
+        # additive (Decision 126): what friends see in Discord, {ok, on, state, text}
+        "discord": _discord_payload(),
+        "discord_status": automation_enabled("discord_status"),
         # additive (Decision 87): Windows installs its tools on a click — can / missing / job
         "tools_install": _tools_payload(),
     }

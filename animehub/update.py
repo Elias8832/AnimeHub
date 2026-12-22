@@ -10,6 +10,7 @@ the one rolling "unstable" release CI rebuilds after each green push to
 master. CI stamps its builds with build.json (number, commit)."""
 
 import hashlib
+import importlib
 import json
 import os
 import platform
@@ -51,6 +52,7 @@ BRANCH = "master"
 ROOT = REPO.parent
 TOP = "AnimeHub/"
 LEFT = ".update-"  # what an install leaves beside the app; gone at the next start
+DONE = "done.json"  # in a backup folder nobody needs back: the python\ files to delete with it
 
 _job = {"state": "idle", "percent": 0, "error": None, "note": None}
 STARTED = time.time()  # this run's start: the page knows a restart by it
@@ -643,13 +645,38 @@ def _unpack(archive, stage):
     return stage / TOP.rstrip("/")
 
 
+def _python_runs(exe):
+    """A new version's Python starts on this PC, with the modules the hub
+    can't work without. Asked before anything is moved: a Python that needs
+    a newer Windows would leave an app that never opens again."""
+    try:
+        return subprocess.run([str(exe), "-B", "-c", "import ctypes, sqlite3, ssl, zlib"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60,
+                              **system.quiet()).returncode == 0
+    except (OSError, subprocess.SubprocessError) as e:
+        util.log("update: the new Python didn't start: %s" % e)
+        return False
+
+
+def _keep_running(aside, dropped):
+    """python\\ was swapped under the running hub, which still loads a module
+    now and then: its own Python's compiled modules are in aside now. They
+    stay there until the next start (tidy), as do the files the new Python
+    has no use for (dropped: the old pythonXY.zip holds the old library)."""
+    for older in aside.parent.glob(LEFT + "*-old/" + DONE):
+        older.write_text("[]")  # this list is the newer truth
+    (aside / DONE).write_text(json.dumps(dropped))
+    sys.path.insert(0, str(aside / "python"))
+    importlib.invalidate_caches()
+
+
 def _swap_zip(found, root):
     """A Windows zip copy (Decision 79). Windows won't let a running program
     be overwritten, but it can be moved: every changed file goes aside into
     a backup folder and the new one takes its place, so the running app
-    keeps going and the next start is the new version. python\\ stays; a
-    version with another Python says to download it by hand. Any failure
-    puts every moved file back."""
+    keeps going and the next start is the new version, on its own Python
+    when that changed (Decision 129). Any failure puts every moved file
+    back."""
     tag = uuid.uuid4().hex[:12]
     archive, stage, aside = root / f"{LEFT}{tag}.zip", root / f"{LEFT}{tag}", root / f"{LEFT}{tag}-old"
     error, moved = None, []
@@ -658,11 +685,12 @@ def _swap_zip(found, root):
         new = _unpack(archive, stage)
         with _lock:
             _job["percent"] = 90
+        incoming = _files(new)
         mine = _files(root / "python")
-        for rel, path in _files(new / "python").items():
-            if rel not in mine or not _same(path, mine[rel]):
-                raise LookupError
-        incoming = {rel: path for rel, path in _files(new).items() if not rel.startswith("python/")}
+        python = any(rel.startswith("python/") and not (rel[7:] in mine and _same(path, mine[rel[7:]]))
+                     for rel, path in incoming.items())
+        if python and not _python_runs(new / "python" / "python.exe"):
+            raise LookupError
         for rel, path in sorted(incoming.items()):
             target = root / rel
             if target.is_file() and _same(path, target):
@@ -678,8 +706,11 @@ def _swap_zip(found, root):
             if "app/" + rel not in incoming and "__pycache__" not in rel:
                 _move(target, aside / "app" / rel)
                 moved.append((None, (target, aside / "app" / rel)))
+        if python:
+            aside.mkdir(exist_ok=True)
+            _keep_running(aside, sorted("python/" + rel for rel in mine if "python/" + rel not in incoming))
     except LookupError:
-        error = "This version comes with a newer Python, so it can't swap in. Download the zip by hand; your data stays."
+        error = "The Python this version comes with doesn't start on this PC, so nothing changed."
     except (ValueError, zipfile.BadZipFile):
         error = "That download didn't look right, so nothing changed."
     except PermissionError:
@@ -692,7 +723,7 @@ def _swap_zip(found, root):
         error = "The update failed, so nothing changed."
     if error and not _put_back(moved):
         error += f" Some old files couldn't go back; they are in {aside}."
-    else:
+    elif error or not python:
         shutil.rmtree(aside, ignore_errors=True)  # the running exe stays, tidy() takes it next start
     archive.unlink(missing_ok=True)
     shutil.rmtree(stage, ignore_errors=True)
@@ -717,12 +748,33 @@ def _put_back(moved):
 
 
 def tidy():
-    """At start: what the last install left beside a zip copy (the old
-    exe Windows wouldn't let go of while it ran)."""
+    """At start: what the last install left beside a zip copy (the old exe
+    and Python, which Windows wouldn't let go of while they ran). After
+    Restart now the old hub still waits (system.hand_over), so what it holds
+    goes at the start after."""
     if kind() != "windows" or not zip_copy():
         return
     for p in ROOT.glob(LEFT + "*"):
         if not p.is_dir():
             p.unlink(missing_ok=True)
+        elif (p / DONE).is_file():
+            _tidy_python(p)
         elif not p.name.endswith("-old") or set(_files(p)) <= {"AnimeHub.exe"}:
             shutil.rmtree(p, ignore_errors=True)  # a backup that holds more is someone's way back
+
+
+def _tidy_python(aside):
+    """An install that swapped Python too (_keep_running). Its list goes
+    last: until everything is gone, the next start tries again."""
+    try:
+        dropped = json.loads((aside / DONE).read_text())
+    except (OSError, ValueError):
+        dropped = []
+    left = False
+    for path in [ROOT / rel for rel in dropped] + [p for rel, p in _files(aside).items() if rel != DONE]:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            left = True
+    if not left:
+        shutil.rmtree(aside, ignore_errors=True)

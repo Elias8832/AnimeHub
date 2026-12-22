@@ -323,7 +323,7 @@ const imgSeen = new Set();
 const poster = (title, url, o = {}) => {
   url = pic(url);
   const seen = !!url && imgSeen.has(url);
-  return `<div class="poster${url ? " hasimg" : ""}${seen ? " ready" : ""}${o.c ? " " + o.c : ""}${o.wait ? " wait" : ""}" style="--h:${hueOf(title)}">${url ? `<img loading="lazy"${seen ? ' class="ready"' : ' decoding="async"'} alt="" src="${esc(url)}">` : ""}<span>${esc(title)}</span></div>`;
+  return `<div class="poster${url ? " hasimg" : ""}${seen ? " ready" : ""}${o.c ? " " + o.c : ""}${o.wait ? " wait" : ""}" style="--h:${hueOf(title)}">${url ? `<img loading="lazy" decoding="async"${seen ? ' class="ready"' : ""} alt="" src="${esc(url)}">` : ""}<span>${esc(title)}</span></div>`;
 };
 
 function fmtTime(s) {
@@ -424,7 +424,7 @@ const epTotal = (s) => s.seasons.reduce((a, x) => a + x.episodes.length, 0);
 const epWatched = (s) => s.seasons.reduce((a, x) => a + x.episodes.filter((e) => e.watched).length, 0);
 /* Disk shows, then releases' online episodes ("aid:<id>", same shape). */
 const allShows = () => (S.data ? [...S.data.shows, ...(S.data.streams || [])] : []);
-const showById = (id) => allShows().find((x) => x.id === id) || null;
+const showById = (id) => (id ? (typeof epIndex === "function" ? epIndex()?.byId.get(id) : allShows().find((s) => s.id === id)) || null : null);
 const isStream = (s) => s?.kind === "stream";
 const streamEp = (ep) => ep.id.startsWith("stream:");
 const sourcePrefOf = (mid) => (mid ? S.data?.source_prefs?.[String(mid)] || null : null);
@@ -468,16 +468,19 @@ function epIndex() {
   if (!d || !Array.isArray(d.shows)) return null;
   const n = d.shows.length + (d.streams?.length || 0);
   if (!epIdx || epIdx.d !== d || epIdx.shows !== d.shows || epIdx.streams !== d.streams || epIdx.n !== n) {
-    const at = new Map(), slot = new Map(), bySlot = new Map(); // episode → where it is; its slot; a slot's episodes (watch facts read live)
-    for (const s of allShows()) for (const sea of s.seasons) for (const ep of sea.episodes) {
-      if (at.has(ep.id)) continue;
-      at.set(ep.id, { s, sea, ep });
-      const k = epSlot(s, sea, ep);
-      if (!k) continue;
-      slot.set(ep.id, k);
-      if (bySlot.has(k)) bySlot.get(k).push(ep); else bySlot.set(k, [ep]);
+    const byId = new Map(), at = new Map(), slot = new Map(), bySlot = new Map(); // show by id; episode → where it is; its slot; a slot's episodes (watch facts read live)
+    for (const s of allShows()) {
+      if (!byId.has(s.id)) byId.set(s.id, s);
+      for (const sea of s.seasons || []) for (const ep of sea.episodes || []) {
+        if (at.has(ep.id)) continue;
+        at.set(ep.id, { s, sea, ep });
+        const k = epSlot(s, sea, ep);
+        if (!k) continue;
+        slot.set(ep.id, k);
+        if (bySlot.has(k)) bySlot.get(k).push(ep); else bySlot.set(k, [ep]);
+      }
     }
-    epIdx = { d, shows: d.shows, streams: d.streams, n, at, slot, bySlot };
+    epIdx = { d, shows: d.shows, streams: d.streams, n, byId, at, slot, bySlot };
   }
   return epIdx;
 }
@@ -692,13 +695,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /* Appearance (Decision 38): device preferences in localStorage, put on
    <html> by index.html before first paint. The accent follows the show on
    screen unless one colour is picked. */
-const LOOKS = { motion: ["full", "calm", "off", "always"], art: ["full", "soft", "off"], bar: ["tabs", "classic", "line", "capsule", "island"], fan: ["cascade", "fan", "wide", "peek"], glow: ["on", "pictures", "bars", "off"] };
+const LOOKS = { motion: ["full", "calm", "off", "always"], art: ["full", "soft", "off"], bar: ["tabs", "classic", "line", "capsule", "island"], fan: ["cascade", "fan", "wide", "peek"], glow: ["on", "pictures", "bars", "off"], perf: ["auto", "quality", "balanced", "fast", "custom"], pglass: ["on", "off"], pblur: ["on", "off"], phover: ["on", "off"], panim: ["on", "off"] };
 const ACCENTS = ["#f2a46f", "#b8d7c6", "#9ccbe8", "#e58ccf", "#e6c27c", "#c3a6f2"];
 /* The tab's icon wears the chosen accent (TODO 139, Decision 59); "follow" keeps the default. */
 const ACCENT_ICONS = { "#f2a46f": "orange", "#b8d7c6": "sage", "#9ccbe8": "blue", "#e58ccf": "pink", "#e6c27c": "gold", "#c3a6f2": "violet" };
 const ACCENT_FOLLOW = "conic-gradient(#f2a46f, #9ccbe8, #e58ccf, #b8d7c6, #f2a46f)"; // "follows the show" as a dot
 const accentIcon = (a) => ACCENT_ICONS[a] ? `/icons/${ACCENT_ICONS[a]}.svg` : "/icon.svg?v=2";
-const lookGet = (k) => { const v = lsGet(k, LOOKS[k][0]); return LOOKS[k].includes(v) ? v : LOOKS[k][0]; };
+const lookGet = (k) => { let v = lsGet(k, LOOKS[k][0]); if (k === "perf" && v === "full") v = "quality"; return LOOKS[k].includes(v) ? v : LOOKS[k][0]; };
 const accentGet = () => { const v = lsGet("accent", "follow"); return ACCENTS.includes(v) ? v : "follow"; };
 const grainGet = () => lsGet("grain", true) !== false;
 /* Fonts (TODO 122, Decisions 69 and 100): text, titles and numbers each
@@ -1147,7 +1150,7 @@ function brLoad(more) {
     const have = new Set(c.items.map((x) => x.id));
     c.items.push(...(r.items || []).filter((x) => !have.has(x.id))); c.page = r.page; c.has_next = !!r.has_next;
   }).catch((e) => brFail(c, e))
-    .finally(() => { c.busy = false; if (S.view === "browse") brPaint(); });
+    .finally(() => { c.busy = false; if (S.view === "browse" && !(more && S.brc[brKey(brSpec())] === c && brGrow())) brPaint(); });
   return c;
 }
 function brLoadOver() {
@@ -1296,9 +1299,28 @@ function brEntityHead(ent, c) {
     <div class="brent-body">${isPerson && info?.image ? `<span class="brent-pic">${poster(name, info.image)}</span>` : ""}
       <div class="brent-tx"><h1 class="hd">${esc(name)}</h1>${sub ? `<div class="brent-sub">${esc(sub)}</div>` : ""}${bio ? `<p class="brent-bio">${esc(shortBio ? bio.slice(0, 260).replace(/\s+\S*$/, "") + "…" : bio)}${bio.length > 260 ? ` <button class="link-btn" data-a="brbio">${S.br.bioOpen ? "Show less" : "Read more"}</button>` : ""}</p>` : ""}</div></div></div>`;
 }
+function brCards(c, st, from = 0) {
+  const L = S.br.list, noYear = !brEntity() && brSeasonList() && !!brSea();
+  const ranked = L === "all" && brSort() === "score" && !brOn(); // the places on AniList, as the Overview's Top rated row shows them
+  return c.items.slice(from).map((x, i) => brCard(x, from + i, { st, rank: ranked ? from + i + 1 : 0, noYear, person: L === "person" })).join("");
+}
+/* The next page goes in at the end of the list. Drawing the whole page again for
+   it cost more with every page loaded, twice each time (asked, then arrived):
+   the longer you scrolled, the longer it stuck. False: draw the page instead. */
+function brGrow() {
+  const key = brKey(brSpec()), c = S.brc[key], w = $("#brmain .brwall"), more = $("#brmain .brmore");
+  if (S.view !== "browse" || !c || c.err || !w || !more || w.dataset.k !== key) return false;
+  const have = w.getElementsByClassName("brc").length;
+  if (!have || have > c.items.length) return false;
+  for (const ph of [...w.getElementsByClassName("brphc")]) ph.remove();
+  w.insertAdjacentHTML("beforeend", (have < c.items.length ? brCards(c, brStatus(), have) : "") + (c.busy ? BR_PH.repeat(7) : ""));
+  wallLearn(w, have);
+  if (c.has_next) more.firstElementChild.textContent = c.busy ? "Loading…" : "Show more"; else more.remove();
+  brWatch();
+  return true;
+}
 function brGridHTML(st) {
   const L = S.br.list, c = brLoad(), ent = brEntity(), sea = !ent && brSeasonList() ? brSea() : null, q = !ent ? (S.br.q || "").trim() : "";
-  const ranked = L === "all" && brSort() === "score" && !brOn(); // the places on AniList, as the Overview's Top rated row shows them
   const title = ent ? (L === "person" ? "Roles" : "Anime") : sea ? brSeaLabel(sea) : q ? `“${q}”` : (BR_LISTS.find(([k]) => k === L) || [0, ""])[1];
   /* The app's own round arrows, before the title: they stay under the pointer as you step (no pills naming the
      neighbours, Elias: "this looks bad"); the season they go to is their tooltip. */
@@ -1317,7 +1339,7 @@ function brGridHTML(st) {
   let body;
   if (!c.items.length && c.err) body = brErr(c);
   else if (!c.items.length && !c.busy && c.page) body = `<div class="emptyx brnone"><div class="eico">${ico("search")}</div><b>Nothing matches</b><span>${ent ? "No anime listed on AniList." : "No show on AniList has all of these."}</span>${ent ? "" : `<button class="btn" data-a="bclear">Clear filters</button>`}</div>`;
-  else body = `<div class="wall brwall">${c.items.map((x, i) => brCard(x, i, { st, rank: ranked ? i + 1 : 0, noYear: !!sea, person: L === "person" })).join("")}${c.busy ? BR_PH.repeat(c.items.length ? 7 : 21) : ""}</div>
+  else body = `<div class="wall brwall" data-k="${esc(brKey(brSpec()))}">${brCards(c, st)}${c.busy ? BR_PH.repeat(c.items.length ? 7 : 21) : ""}</div>
     ${c.has_next && c.items.length ? `<div class="brmore"><button class="btn" data-a="bmore">${c.busy ? "Loading…" : "Show more"}</button></div>` : ""}${c.err && c.items.length ? `<p class="brnote">${c.due ? (brTickOn(), `AniList is busy — ${brWhen(c)}`) : esc(c.err)} <button class="link-btn" data-a="bmore">Try now</button></p>` : ""}`;
   return (ent ? brEntityHead(ent, c) : "") + head + body;
 }
@@ -1411,6 +1433,7 @@ function brPaint(fade) {
     const d = $(`.brw .fdrop[data-k="${fk}"]`);
     if (d && !d.classList.contains("open")) { d.classList.add("open", "now"); d.querySelector(".fdb")?.setAttribute("aria-expanded", "true"); setTimeout(() => d.classList.toggle("now", false), 250); }
   }
+  wallLearn($("#brmain .brwall"));
   if (fade) for (const w of $$("#brmain .brwall, #brmain .brrow")) { w.classList.toggle("fade", false); void w.offsetWidth; w.classList.add("fade"); }
   brWatch();
 }
@@ -1424,8 +1447,8 @@ function brWatch() {
   brIO = new IntersectionObserver(([en]) => {
     if (!en.isIntersecting) return;
     const was = !!S.brc[brKey(brSpec())]?.busy;
-    if (brLoad(true).busy && !was) brPaint();
-  }, { rootMargin: "600px 0px" });
+    if (brLoad(true).busy && !was && !brGrow()) brPaint();
+  }, { rootMargin: "1400px 0px" }); // two screens early, so the end is rarely seen
   brIO.observe(m);
 }
 function brGo(list, push = true, sort = "") {
@@ -2971,11 +2994,43 @@ function gtrayFit() {
   if (t && b) b.hidden = !S.genOpen && t.scrollHeight <= t.clientHeight + 2;
 }
 const wallCards = (m) => m.cold ? S.data.shows.map(showCard) : S.lib.tab === "PLAYLISTS" ? plWall() : S.lib.tab === "UNTRACKED" ? m.untracked.map(showCard) : libList(m).map(entryCard);
+/* Lazy slice renderer for paintWall so a 350-show wall only builds HTML for
+   the first screenful synchronously and renders later batches on demand. */
+function wallBatch(m) {
+  const [list, fn] = m.cold ? [S.data.shows, showCard]
+    : S.lib.tab === "PLAYLISTS" ? [plWall(), (h) => h]
+    : S.lib.tab === "UNTRACKED" ? [m.untracked, showCard]
+    : [libList(m), entryCard];
+  return {
+    length: list.length,
+    slice(a = 0, b = list.length) {
+      const out = [], end = Math.min(b, list.length);
+      for (let k = a; k < end; k++) out.push(fn(list[k], k));
+      return out;
+    },
+    join(sep = "") { return list.map(fn).join(sep); },
+  };
+}
+/* New cards are drawn in full once, off screen too, so the browser knows their
+   real height before it may skip them (CSS .card.full). from: the first new one. */
+function wallLearn(w, from = 0) {
+  if (!w || mq("(pointer:coarse)")) return;
+  const cs = [...w.children].slice(from);
+  for (const c of cs) c.classList.add("full");
+  requestAnimationFrame(() => requestAnimationFrame(() => { for (const c of cs) c.classList.remove("full"); }));
+}
+addEventListener("resize", () => { clearTimeout(wallLearn.t); wallLearn.t = setTimeout(() => $$("#wall, #brmain .brwall").forEach((w) => wallLearn(w)), 250); });
+/* Back to a place further down (S.wallTo, set by nav and applyNav): enough
+   cards to reach it, and a screen more, have to be there at once. n: how many
+   are in already; they say how tall the others will be. */
+function wallReach(w, n, total) {
+  if (!S.wallTo || n >= total || !w.offsetHeight) return n;
+  return Math.max(n, Math.min(total, Math.ceil(((S.wallTo * 1.05 + 2 * innerHeight) * n) / w.offsetHeight)));
+}
 function paintWall(fade, w = $("#wall"), still) {
   if (!w || plDrag?.on) return;
   const m = libModel();
-  const cards = wallCards(m);
-  let html = cards.join("");
+  const cards = wallBatch(m);
   const empty = S.lib.tab === "PLAYLISTS" ? "" /* the open playlist's banner says it's empty and has the Add button */ : `<div class="emptyx" style="grid-column:1/-1"><div class="eico">${ico("search")}</div><b>${m.entries.length || S.data.shows.length ? "Nothing matches these filters." : "No shows found."}</b>${m.entries.length || S.data.shows.length ? "" : S.settings?.android ? "<span>Shows you watch show up here. Search to find one.</span>" : "<span>Check your library folder, then rescan.</span>"}</div>`;
   const lc = (w.closest(".tpeek") || document).querySelector(".lmain .filters .lh .n"); // the heading counts what the filters leave
   if (lc) lc.textContent = cards.length;
@@ -2987,19 +3042,32 @@ function paintWall(fade, w = $("#wall"), still) {
   if (lv && S.lib.tab !== "UNTRACKED") for (const el of pk ? [pk.querySelector(".lph .n")] : $$("#app .lph .n, .libbar .lnm i")) if (el) el.textContent = cards.length;
   w.className = "wall" + (S.lib.tab === "PLAYLISTS" && !m.cold ? (plc ? (plc.view === "posters" ? " plposters" : " plrows") + (plc.dim ? " pldim" : "") : " plgrid") : "") + lv + (fx ? " fade" : "");
   if (plc) w.style.setProperty("--plc", plColor(plc)); else w.style.removeProperty("--plc"); // the rows take the playlist's colour
-  if (still) { w.innerHTML = cards.slice(0, 24).join("") || empty; return; } // the pager's copy: what's in sight
+  if (still) { // the pager's copy: what's in sight
+    w.innerHTML = cards.slice(0, 24).join("") || empty;
+    const n = wallReach(w, 24, cards.length);
+    if (n > 24) w.insertAdjacentHTML("beforeend", cards.slice(24, n).join(""));
+    return;
+  }
   clearTimeout(paintWall.more);
   /* A fresh wall shows its first screenful at once and the rest in batches
      over the next frames — building all ~300 cards in one go froze the page
-     change (TODO 126; phones first, Decision 44). */
+     change (TODO 126; phones first, Decision 44). Defer batches while scrolling
+     so DOM insertions never hitch an active scroll unless near the rendered bottom. */
+  if (fade && !fx && cards.length > 36) w.textContent = "";
   if ((fx || !w.firstChild) && cards.length > 36) {
     const coarse = mq("(pointer:coarse)"), head = coarse ? 24 : 36;
-    w.innerHTML = cards.slice(0, head).join("");
-    let i = head;
-    const more = () => { if (!w.isConnected) return; w.insertAdjacentHTML("beforeend", cards.slice(i, i + 30).join("")); i += 30; if (i < cards.length) paintWall.more = setTimeout(more, 24); };
-    paintWall.more = setTimeout(more, coarse ? 380 : 650); // after the page has settled
-  } else if (fx || !w.firstChild) w.innerHTML = html || empty; else morphHTML(w, html || empty);
-  gtrayFit();
+    w.innerHTML = cards.slice(0, head).join(""); wallLearn(w);
+    let i = wallReach(w, head, cards.length);
+    if (i > head) { w.insertAdjacentHTML("beforeend", cards.slice(head, i).join("")); wallLearn(w, head); }
+    const more = () => {
+      if (!w.isConnected) return;
+      if (scrolling && scrollY + innerHeight * 2.2 < document.documentElement.scrollHeight) { paintWall.more = setTimeout(more, 140); return; }
+      w.insertAdjacentHTML("beforeend", cards.slice(i, i + 30).join("")); wallLearn(w, i); i += 30;
+      if (i < cards.length) paintWall.more = setTimeout(more, lean.on ? 48 : 24);
+    };
+    if (i < cards.length) paintWall.more = setTimeout(more, coarse ? 380 : 650); // after the page has settled
+  } else if (fade || !w.firstChild) { w.innerHTML = cards.join("") || empty; wallLearn(w); } else morphHTML(w, cards.join("") || empty);
+  if ($(".gtray")) requestAnimationFrame(gtrayFit);
 }
 
 /* ---------- detail ---------- */
@@ -3197,15 +3265,16 @@ function openFranchise(mid, fromShow = null) {
 }
 /* Library (Decision 38): the accent follows the poster you point at at once;
    the background only after you rest on it (~0.45 s), so sweeping is calm. */
-let libRest = 0;
+let libRest = 0, scrolling = false, scrollEndT = 0;
 document.addEventListener("pointerover", (e) => {
+  if (lean.on || scrolling) return;
   const c = e.target.closest?.("#app .lib2 .card, #app .lib2 .plit"); // a playlist's rows too (Elias, 2026-11-10)
   if (!c || e.pointerType === "touch" || c === libRest.el) return;
   clearTimeout(libRest.t); clearTimeout(libRest.a);
   const art = { blur: c.dataset.poster || null, sharp: null, color: c.dataset.color || colorOfId(+c.dataset.v) || null };
   /* A colour change restyles the whole page (~15 ms with a full wall), so here it
      swaps without the fade and skips posters the pointer only sweeps across. */
-  libRest = { el: c, a: setTimeout(() => { document.documentElement.classList.add("amb-now"); accentFrom(art.blur, art.color); }, 140), t: setTimeout(() => { if (S.view === "library" || S.view === "browse") { S.libHover = art; swapLayer("cv-blur", lookGet("art") === "off" ? null : art.blur); } }, 450) };
+  libRest = { el: c, a: setTimeout(() => { if (!perfState().hover || scrolling) return; document.documentElement.classList.add("amb-now"); accentFrom(art.blur, art.color); }, 140), t: setTimeout(() => { if (perfState().hover && perfState().blur && !scrolling && (S.view === "library" || S.view === "browse")) { S.libHover = art; swapLayer("cv-blur", lookGet("art") === "off" ? null : art.blur); } }, 450) };
 }, { passive: true });
 /* Hovering a card prefetches its page (stored data only — the hub starts nothing). */
 let peekTimer = 0;
@@ -4997,6 +5066,17 @@ function setSections(s) {
       + srow("Glow", "The light around pictures and progress bars.", lookSeg("glow", [["on", "On"], ["pictures", "Pictures only"], ["bars", "Progress bars only"], ["off", "Off"]], "Glow")) // TODO 236: Elias isn't sure about it yet
       + srow("Film grain", "A light texture over the background.", lookSeg("grain", [["on", "On"], ["off", "Off"]], "Film grain"))
       + srow("Motion", motionLine(), lookSeg("motion", [["full", "Full"], ["calm", "Calm"], ["off", "Off"], ["always", "Always"]], "Motion"))),
+    performance: (() => {
+      const ps = typeof perfState === "function" ? perfState() : { pref: "auto", glass: true, blur: true, hover: true, anim: true };
+      const modes = [["auto", "Auto"], ["quality", "Quality"], ["balanced", "Balanced"], ["fast", "Fast"], ...(ps.pref === "custom" ? [["custom", "Custom"]] : [])];
+      const sw = (label, k, on) => pick(label, "look", k, [["on", "On"], ["off", "Off"]], on ? "on" : "off");
+      return g("Graphics", srow("Graphics mode", typeof perfLine === "function" ? perfLine() : "", pick("Graphics mode", "look", "perf", modes, ps.pref))
+        + srow("Frosted glass", "Translucent blurred bars, menus and search. Biggest GPU cost on VMs and weak graphics.", sw("Frosted glass", "pglass", ps.glass))
+        + srow("Blurred backdrop", "Full-screen blurred show artwork behind pages. Off uses a fast colour gradient instead.", sw("Blurred backdrop", "pblur", ps.blur))
+        + srow("Card hover effects", "Poster zoom, lift, sheen and hover colour shift across the grid.", sw("Card hover effects", "phover", ps.hover))
+        + srow("Interface animations", "Page entrances, card waves, edge fades and idle pulses.", sw("Interface animations", "panim", ps.anim)))
+        + (s.android || wifiPhone(s) ? "" : g("Video", srow("Hardware decoding", "The graphics chip decodes the video, so a slower PC plays without stutter.", mpvSeg(s.mpv || {}, "hwdec", "Hardware decoding"))));
+    })(),
     library: s.android && !s.files_ok ? g("Your files", filesAsk()) + g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow())
       : wifiPhone(s) ? g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture. Also in mpv's list.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow()) : g("Folders", srow("Library folder", `${esc(stateTxt[s.scan?.state] || "")} ${s.scan?.state === "unconfigured" ? "Choose the folder that holds your anime." : "Browse to pick another one."}${changed ? " The configured folder differs from the indexed one — connect it to pick your shows back up." : ""}`,
       `<div class="path">${libPath("settings", s)}${dirBtn("settings")}<button class="btn" data-a="rescan">Rescan</button>${changed ? '<button class="btn pri" data-a="adopt">Connect folder</button>' : ""}</div>`, "wide") + DirPick("settings") + (s.android || wifiPhone(s) ? "" : lengthRow(s)) + (s.library_root ? extraGroup(s) : ""))
@@ -5006,7 +5086,7 @@ function setSections(s) {
     anilist: accountGroup(ani) + `<div class="group adv2${off ? " dis" : ""}"><h3>While you watch</h3>${off ? '<p class="sub">Connect an account to use these.</p>' : ""}
     ${srow("Send watched episodes", `Sends your highest watched episode to ${acct()}.`, onoff("auto_progress_sync", "Send watched episodes", s.auto_progress_sync, off))}
     ${srow("Catch up watched episodes", `Marks episodes watched here when ${acct()} is ahead.`, onoff("auto_catch_up", "Catch up watched episodes", s.auto_catch_up !== false, off))}
-    ${srow("Add shows automatically", "A first watch of a matched show adds it to Watching.", onoff("auto_add_watch", "Add shows automatically", s.auto_add_watch, off))}</div>`,
+    ${srow("Add shows automatically", "A first watch of a matched show adds it to Watching.", onoff("auto_add_watch", "Add shows automatically", s.auto_add_watch, off))}</div>` + discordRow(s),
     phone: s.android ? syncGroup() : s.phone ? "" : phoneGroup(),
     data: s.android ? g("Updates", updateRows(s)) + g("About", srow("Data folder", `<code>${esc(s.data_dir)}</code>`, ""))
       + g("Help", srow("First-run tour", "Walk through your account and Termux again.", pkdo('<button class="btn" data-a="tour">Replay tour</button>')))
@@ -5089,6 +5169,34 @@ function notifyGroup(s) {
     ${srow("Wait after air time", "Gives online sources time to have the episode ready before pinging you.", pick("Wait after air time", "spref", "notify_airing_delay", delayOpts, String(n.airing_delay ?? "0"), { off: dis || n.airing === false }))}
     ${srow("Downloads", "When an episode or season finishes downloading, or fails.", onoff("notify_downloads", "Downloads", n.downloads !== false, dis))}
     ${srow("Updates", "When a new Anime Hub or ani-cli version is found.", onoff("notify_updates", "Updates", n.updates !== false, dis))}</div>`;
+}
+/* Discord status (Decision 126, opt-in). While an episode plays, Settings
+   re-reads what friends see every few seconds. */
+function discordRow(s) {
+  const d = s.discord || {};
+  if (!d.ok || s.android || wifiPhone(s)) return "";
+  const txt = {
+    off: "While an episode plays, your friends see the show, the episode and how far you are.",
+    idle: "Shows up when you play an episode.",
+    showing: `Friends see: ${esc(d.text)}.`,
+    missing: "Discord isn't running on this computer.",
+    refused: "Discord didn't accept it. Restart Discord, then switch this off and on.",
+    unmatched: "Not shown: this show has no AniList match.",
+    adult: "Not shown: 18+ shows never are.",
+    unknown: "Not shown yet: AniList isn't answering.",
+  }[d.state] || "";
+  clearTimeout(discordRow.t);
+  if (d.on) discordRow.t = setTimeout(discordPoll, 5000);
+  return `<div class="group"><h3>Discord</h3>${srow("Show what you're watching", txt, onoff("discord_status", "Show what you're watching", d.on))}</div>`;
+}
+async function discordPoll() {
+  const here = () => S.view === "settings" && (S.setTab === "anilist" || S.setQ.trim()), sig = () => JSON.stringify(S.settings?.discord);
+  if (!here()) return;
+  const was = sig();
+  await loadSettings();
+  if (!here()) return;
+  if (sig() !== was) render(true); // draws the row, which asks again
+  else discordRow.t = setTimeout(discordPoll, 5000);
 }
 /* Everything that asks before going out without a VPN, in one place (Decision 73). */
 function privacyGroup(s) {
@@ -5356,7 +5464,7 @@ function motionLine() {
   const os = /Windows/.test(navigator.userAgent) ? "Windows" : "Your system";
   return matchMedia("(prefers-reduced-motion:reduce)").matches
     ? `${os} has animations turned off, so Full and Calm stay still. Always moves anyway.`
-    : `Calm drops drifting and pulsing. Always moves even when ${os === "Windows" ? os : "the system"} turns animations off.`;
+    : `Calm drops pulsing. Always moves even when ${os === "Windows" ? os : "the system"} turns animations off.`;
 }
 function lookSeg(k, opts, label) {
   const cur = k === "grain" ? (grainGet() ? "on" : "off") : lookGet(k);
@@ -6501,11 +6609,12 @@ const SETTINGS_INDEX = [
   ["Quality", "online", "quality resolution 1080 720 stream download"], ["Load the next episode early", "online", "prepare next episode speed faster ready", "prepare_online"], ["Preload while watching", "online", "mpv cache buffer preload ram memory unlimited online stream seek preview back"], ["ani-cli", "online", "ani-cli update version install streaming"],
   ["Accent colour", "appearance", "colour color accent theme follow"], ["Text font", "appearance", "font fonts typeface text letters serif"], ["Title font", "appearance", "font fonts typeface title heading"], ["Your fonts", "appearance", "font fonts import add installed system pc upload ttf otf woff own remove"], ["Zoom", "appearance", "zoom size scale bigger smaller"],
   ["Top bar", "appearance", "top bar nav search settings button style island capsule tabs"], ["Background art", "appearance", "background art blur wallpaper image"], ["Film grain", "appearance", "grain noise texture"], ["Motion", "appearance", "motion animation animations calm reduce always windows effects"],
+  ["Graphics mode", "performance", "performance graphics mode auto quality balanced fast custom slow vm lag fps gpu software lean"], ["Frosted glass", "performance", "performance frosted glass blur backdrop filter transparent bars menus vm"], ["Blurred backdrop", "performance", "performance blurred backdrop background haze gradient art slow gpu"], ["Card hover effects", "performance", "performance card hover zoom lift sheen colour shift grid scroll"], ["Interface animations", "performance", "performance animations transitions waves pulses calm motion"], ["Hardware decoding", "performance", "mpv hwdec gpu graphics card stutter slow pc choppy performance video"],
   ["Library folder", "library", "folder path library directory browse rescan scan"], ["Extra folders", "library", "extra second another folder drive library add"], ["Rescan", "library", "rescan scan refresh metadata"], ["Show episode lengths", "library", "episode length duration minutes runtime ffprobe measure", "measure_lengths"],
   ["Hide spoilers", "library", "spoiler spoilers hide blur unwatched episode title picture", "hide_spoilers"], ["Sharper banners", "library", "upscayl upscale banner sharper quality gpu", "upscale_banners"], ["Banner look", "library", "upscayl upscale banner natural digital art tta model"], ["Playlist stacks", "library", "playlist stack hover fan wide cascade peek open cards"],
   ["Desktop notifications", "notify", "notifications notify alerts desktop phone airing episode ping", "notify_enabled"], ["New episodes", "notify", "notifications airing new episode schedule calendar ping", "notify_airing"], ["Lists to watch", "notify", "notifications airing lists watching planning paused"], ["Wait after air time", "notify", "notifications airing delay wait minutes hours after"], ["Downloads", "notify", "notifications download finished failed complete", "notify_downloads"], ["Updates", "notify", "notifications update new version anicli release", "notify_updates"], ["Test notification", "notify", "notifications test sample check"],
   ["VPN in the status line", "privacy", "vpn status icon", "vpn_icon"], ["Online episodes and downloads", "privacy", "vpn warn ask without streaming privacy", "vpn_warn"], ["AniSkip", "privacy", "aniskip vpn warn ask privacy", "aniskip_vpn_warn"], ["Update checks", "privacy", "update updates vpn github ip only", "update_vpn_only"],
-  ["AniList", "anilist", "anilist account connect token login disconnect"], ["MyAnimeList", "anilist", "myanimelist mal account connect login disconnect"], ["Refresh lists", "anilist", "anilist mal refresh lists sync update progress now"], ["Send watched episodes", "anilist", "anilist progress sync track episodes", "auto_progress_sync"], ["Catch up watched episodes", "anilist", "anilist mal catch up sync watched episodes automatically", "auto_catch_up"], ["Add shows automatically", "anilist", "anilist add automatically watching", "auto_add_watch"],
+  ["AniList", "anilist", "anilist account connect token login disconnect"], ["MyAnimeList", "anilist", "myanimelist mal account connect login disconnect"], ["Refresh lists", "anilist", "anilist mal refresh lists sync update progress now"], ["Send watched episodes", "anilist", "anilist progress sync track episodes", "auto_progress_sync"], ["Catch up watched episodes", "anilist", "anilist mal catch up sync watched episodes automatically", "auto_catch_up"], ["Add shows automatically", "anilist", "anilist add automatically watching", "auto_add_watch"], ["Show what you're watching", "anilist", "discord status rich presence activity friends share", "discord_status"],
   ["Phone remote", "phone", "phone remote mobile wifi pair qr android iphone ios control"], ["Sync with your PC", "phone", "sync pc computer desktop pair transfer watched history playlists"], ["Background sync on Wi-Fi", "phone", "background sync wifi android closed job periodic pc", "peer_bg_sync"], ["Keep the PC playing", "phone", "phone play both pc mpv stop", "phone_play_both"],
   ["Tell me about new versions", "data", "update updates version new release github", "update_check"], ["Updates from", "data", "update channel stable unstable beta nightly build"], ["Keep running after closing", "data", "keep running background server close phone tray", "keep_running"], ["Start at login", "data", "start login boot autostart server phone", "start_at_login"],
   ["mpv", "data", "mpv ani-cli upscayl tools player detected"], ["Config file", "data", "config file data folder server port"], ["Keys", "data", "keys keyboard shortcuts hotkeys"], ["First-run tour", "data", "tour setup welcome"],
@@ -6541,7 +6650,7 @@ function aniBanner(s = S.settings) {
   return `<div class="ani-bar" role="status"><i class="dot warn" aria-hidden="true"></i><span class="ab-tx"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${btn}<button class="ab-x" data-a="anidismiss" aria-label="Dismiss">${ico("close")}</button></div>`;
 }
 /* Ten plain sections (Decision 73, like GNOME's Settings): one or two words you'd look for. */
-const SET_TABS = [["player", "Player", "Watching"], ["subs", "Subtitles", "Watching"], ["skipping", "Skipping", "Watching"], ["online", "Online", "Watching"], ["appearance", "Appearance", "Your hub"], ["library", "Library", "Your hub"], ["notify", "Notifications", "Your hub"], ["privacy", "Privacy & VPN", "Accounts"], ["anilist", "Account", "Accounts"], ["phone", "Phone", "Accounts"], ["data", "System", "PC"]];
+const SET_TABS = [["player", "Player", "Watching"], ["subs", "Subtitles", "Watching"], ["skipping", "Skipping", "Watching"], ["online", "Online", "Watching"], ["appearance", "Appearance", "Your hub"], ["performance", "Performance", "Your hub"], ["library", "Library", "Your hub"], ["notify", "Notifications", "Your hub"], ["privacy", "Privacy & VPN", "Accounts"], ["anilist", "Account", "Accounts"], ["phone", "Phone", "Accounts"], ["data", "System", "PC"]];
 const COMMANDS = [
   ["Go to Home", "home start", () => nav("home"), "1"], ["Go to Library", "library shows", () => nav("library"), "2"], ["Go to Journal", "journal history stats", () => nav("history"), "3"], ["Go to Calendar", "calendar airing schedule week", () => nav("week"), "4"],
   ["Year in review", "year in review wrapped recap", () => { nav("year"); loadYearReview(); }],
@@ -6578,7 +6687,9 @@ const srFuzzy = (hay, ql) => {
 };
 const srMatch = (hay, ql) => srFuzzy(hay, ql) !== null;
 /* The Android app's Phone section is PC sync (Decision 91): the remote's rows aren't there, the sync row only is. */
-const SYNC_ROW = "Sync with your PC", setsHere = () => SETTINGS_INDEX.filter(([t, tab]) => (tab !== "phone" || (t === SYNC_ROW) === !!S.settings?.android) && (tab !== "notify" || !wifiPhone(S.settings)));
+const SYNC_ROW = "Sync with your PC", setsHere = () => SETTINGS_INDEX.filter(([t, tab, , key]) => (tab !== "phone" || (t === SYNC_ROW) === !!S.settings?.android)
+  && (tab !== "notify" || !wifiPhone(S.settings))
+  && (key !== "discord_status" || (!!S.settings?.discord?.ok && !wifiPhone())));
 const setTabName = (k) => S.settings?.android && k === "phone" ? "PC sync" : SET_TABS.find(([x]) => x === k)[1];
 const srSets = (ql, n) => setsHere().map((x) => [x, srFuzzy(`${x[0]} ${x[2]} ${x[1]}`, ql)]).filter(([, f]) => f !== null).sort((a, b) => a[1] - b[1]).slice(0, n).map(([x]) => x);
 /* Library hits: the whole phrase first (srRank), then words in any order, then typos. */
@@ -7957,7 +8068,6 @@ const PAGE_MARKS = [["pg-fr", ".frpage"], ["pg-sfr", ".sp2.frpage"], ["pg-uph", 
   ["pg-back", ".sp2 .backbtn:not([data-a=rmtclose]), .set2 .sback"]];
 function pageMarks(app = $("#app")) {
   for (const [cls, sel] of PAGE_MARKS) document.body.classList.toggle(cls, !!app.querySelector(sel));
-  cvRestSoon(); // a page can hide the art (pg-sfr, pg-uph)
   cvLook(); // and a show page on a phone blurs it more (pg-sfr)
 }
 /* The show page's Play row as a strip like the remote's (Elias, TODO 239: "still
@@ -8185,6 +8295,7 @@ function setSummary(k, s) {
     subs: `${st.mode === "dub" ? "dub" : "sub"} · remember tracks, subtitle look`,
     online: aniSum || (s.tools?.["ani-cli"] ? `quality: ${st.quality ? QLABEL[st.quality] || st.quality + "p" : "best"}` : "ani-cli not installed"),
     appearance: "accent, fonts, zoom, top bar, motion",
+    performance: typeof perfSummary === "function" ? perfSummary() : "graphics mode, effects",
     library: s.library_root || "no folder chosen yet",
     notify: s.notify?.enabled ? ([s.notify.airing && "airing", s.notify.downloads && "downloads", s.notify.updates && "updates"].filter(Boolean).join(", ") || "on") : "off",
     privacy: S.data?.vpn?.active ? "a VPN is on" : "no VPN right now",
@@ -8193,7 +8304,7 @@ function setSummary(k, s) {
     data: s.update?.found ? `${upName(s.update.found)} is out` : "updates, tools, files",
   }[k] || "";
 }
-const SET_ICONS = { player: "play", subs: "cc", skipping: "next", online: "download", appearance: "edit", library: "folder", notify: "bell", privacy: "shield", anilist: "star", phone: "grid", data: "sliders" };
+const SET_ICONS = { player: "play", subs: "cc", skipping: "next", online: "download", appearance: "edit", performance: "speed", library: "folder", notify: "bell", privacy: "shield", anilist: "star", phone: "grid", data: "sliders" };
 function settingsList(tabs, s) {
   const find = !!S.setQ.trim();
   const warn = (k) => (k === "privacy" && !S.data?.vpn?.active) || (k === "online" && aniState(s).need) || (k === "data" && !!s.update?.found);
@@ -8680,6 +8791,16 @@ function tourLooks(s) {
     pick("Player layout", "tourlook", null, [["soft", PLAYER_LOOKS.soft], ["deck", PLAYER_LOOKS.deck], ["own", "My own"]], look), "prev",
     look === "own" ? "" : `<span class="choice pkprev" aria-hidden="true">${PL_LOOKS[look]()}</span>`);
 }
+/* The performance page (first-run tour): lets new setups see what Auto chose
+   and switch between Auto, Quality, Balanced and Fast before entering the library. */
+function tourPerf() {
+  const ps = perfState(), cur = ps.pref === "custom" ? "auto" : ps.pref;
+  return ["Performance", "", `<p class="sub">Choose how Anime Hub balances looks and speed on this PC. Fine-tune individual effects anytime in Settings → Performance.</p>`
+    + srow("Graphics mode", perfLine(), pick("Graphics mode", "tourperf", null, [["auto", "Auto"], ["quality", "Quality"], ["balanced", "Balanced"], ["fast", "Fast"]], cur))
+    + srow("Auto", "Starts at Quality on a GPU, steps down to Balanced then Fast if it stutters — or straight to Fast on software graphics.", "")
+    + srow("Quality & Balanced", "Quality keeps every blur and frosted glass bar. Balanced drops frosted glass and grain while keeping blurred art and hover effects.", "")
+    + srow("Fast", "Colour gradient backdrop, opaque bars and flat scrolling — built for VMs and older hardware.", "")];
+}
 /* The search page: only what search does today, in the words of its own sections. */
 function tourSearch() {
   return ["Search", "", (isPhone() ? "" : `<p class="sub">Press ${kb("/")} on any page.</p>`)
@@ -8702,6 +8823,7 @@ function tourBlocks() {
     ["A few tools", "", toolsShown(s.tools_install || {}) ? toolsBox(s, true) : tourTools(s)],
     ["Pick your player", "", tourLooks(s)],
     ["Keep it running?", "", `<p class="sub">For the phone remote in a phone's browser. The Android app doesn't need it.</p>${bgRows(s)}`],
+    tourPerf(),
     tourSearch(),
     ["You're set", "", `<div class="group"><h3>Found</h3>${tourFound(s, a, n, ok)}</div>${tourSwitches(s, a)}`],
   ], s);
@@ -9197,7 +9319,18 @@ function sampleColor(img) {
 /* The page's art (Decision 38): show page → that show (sharp banner +
    blurred poster); Home → the up-next show; Library/History/Stats → the last
    watched show (blur only); Settings → none, a neutral glow. */
-const colorOfId = (id) => (id && S.data?.spine?.entries?.find((e) => e.id === id)?.color) || null;
+let spineIdx = null;
+function entryById(id) {
+  const es = S.data?.spine?.entries;
+  if (!id || !Array.isArray(es)) return null;
+  if (!spineIdx || spineIdx.es !== es || spineIdx.n !== es.length) {
+    const map = new Map();
+    for (const e of es) map.set(e.id, e);
+    spineIdx = { es, n: es.length, map };
+  }
+  return spineIdx.map.get(id) || null;
+}
+const colorOfId = (id) => entryById(id)?.color || null;
 const showColor = (s) => colorOfId(s?.meta?.anilist_id);
 const lastShow = () => { for (const h of S.data?.history || []) { const c = findEpContext(h.id); if (c) return c.s; } return null; };
 function canvasArt() {
@@ -9226,9 +9359,8 @@ function swapLayer(cls, url) {
   if (canvasNow[cls] === url) return;
   canvasNow[cls] = url;
   const [a, b] = $$("#canvas ." + cls), on = a.classList.contains("out") ? b : a, off = on === a ? b : a;
-  if (url) { off.style.backgroundImage = cssUrl(url); off.classList.remove("out", "rest"); cvPicture(off, url); }
+  if (url) { off.style.backgroundImage = cssUrl(url); off.classList.remove("out"); cvPicture(off, url); }
   on.classList.add("out");
-  cvRestSoon();
 }
 /* Touch screens: the blurred art is drawn once per picture into a small canvas
    in its layer (CSS #canvas.cvc, TODO 224); the screen only scales and fades it.
@@ -9287,22 +9419,6 @@ if (mq("(pointer:coarse)") && typeof ResizeObserver === "function") {
   });
   for (const el of $$("#canvas .cv-blur")) { const c = document.createElement("canvas"); el.append(c); ro.observe(c); }
 }
-/* The sharp art drifts for good, and it kept drifting while faded out: on
-   every page the screen was asked for a new frame 60 times a second with
-   nothing to show (a phone never came to rest). A layer nobody can see now
-   holds still ("rest"); it moves again the moment it starts to fade in. */
-const cvRest = () => $$("#canvas .cv-art").forEach((el) => {
-  if (el.getAnimations().some((a) => a.transitionProperty === "opacity")) return; // mid-fade: its end comes back here
-  el.classList.toggle("rest", getComputedStyle(el).opacity === "0");
-});
-function cvRestSoon() { clearTimeout(cvRestSoon.t); cvRestSoon.t = setTimeout(cvRest, 1400); }
-{
-  const cv = $("#canvas");
-  cv.addEventListener("transitionrun", (e) => { if (e.propertyName === "opacity") e.target.classList.remove("rest"); });
-  for (const ev of ["transitionend", "transitioncancel"]) cv.addEventListener(ev, (e) => { if (e.propertyName === "opacity") cvRestSoon(); });
-  addEventListener("resize", cvRestSoon);
-  cvRestSoon();
-}
 function paintCanvas(art = canvasArt()) { // art: a back swipe brings the page before's in with the slide
   cvLook();
   const mode = lookGet("art");
@@ -9311,25 +9427,155 @@ function paintCanvas(art = canvasArt()) { // art: a back swipe brings the page b
   swapLayer("cv-art", mode === "full" ? art?.sharp : null);
   accentFrom(art?.blur || art?.sharp, art?.color);
 }
+/* A slow device goes without two effects (html.lean): the accent changes in one
+   step instead of fading (each of the five steps restyles the whole page, a
+   ~90 ms stall), and a poster is just there when its picture is in, instead of
+   fading and zooming for 0.9 s (scrolling a wall of them ran dozens at once,
+   most of what made it choppy). Slow is measured, in two ways: three accent steps over
+   LEAN_MS, where a fast step takes a slow one back, and scrolling that keeps
+   missing frames (scrollPace). One busy moment on a fast PC counts for neither. */
+const LEAN_MS = 24, lean = { on: false, slow: 0, auto: false, tier: 0, reason: "", gpu: "" };
+function goLean(reason = "slow") {
+  lean.auto = true;
+  lean.tier = 2;
+  if (!lean.reason || reason === "gpu") lean.reason = reason;
+  lean.on = true;
+  document.documentElement.classList.add("lean");
+  if (typeof applyPerf === "function") applyPerf();
+}
+/* One level down: Quality -> Balanced, and Fast only if that wasn't enough. */
+function leanStep() {
+  if (lean.tier) return goLean();
+  lean.tier = 1; lean.auto = true; lean.reason = "slow";
+  if (typeof applyPerf === "function") applyPerf();
+}
+function leanVote(slow) {
+  lean.slow = Math.max(0, lean.slow + (slow ? 1 : -1));
+  if (lean.slow >= 3) { lean.slow = 0; leanStep(); }
+  return slow;
+}
+/* Frames are timed while the page scrolls: 8 of 30 that took over 30 ms steps
+   Auto down one level (Quality -> Balanced -> Fast). */
+const pace = { f: 0, last: 0, until: 0, n: 0, slow: 0 };
+function scrollPace() {
+  pace.until = performance.now() + 150;
+  if (pace.f || lean.on) return;
+  pace.last = 0;
+  pace.f = requestAnimationFrame(paceStep);
+}
+function paceStep(t) {
+  if (pace.last) {
+    const dt = t - pace.last;
+    pace.n++;
+    if (dt > 30 && (pace.slow += dt > 120 && dt < 800 ? 2 : 1) >= 8) {
+      pace.n = pace.slow = 0;
+      leanStep();
+    }
+    if (pace.n >= 30) pace.n = pace.slow = 0;
+  }
+  pace.last = t;
+  pace.f = !lean.on && t < pace.until ? requestAnimationFrame(paceStep) : 0;
+}
 /* AniList's colour first (works in every browser); else a hue read from the
    art — privacy browsers (Helium, Brave…) block that read, so it's the fallback. */
+/* Software rendering (Windows VM / WARP / SwiftShader / llvmpipe / --disable-gpu):
+   switch to lean mode before the first scroll so live blurs, grain and hover layers never run. */
+const SOFT_GPU = /swiftshader|llvmpipe|softpipe|software|basic render driver|warp|mesa offscreen|subzero/i;
+let softGpuName = "";
+function detectSoftGpu() {
+  softGpuName = "";
+  if (typeof document === "undefined" || typeof document.createElement !== "function") return false;
+  try {
+    const c = document.createElement("canvas");
+    const gl = c.getContext("webgl2") || c.getContext("webgl");
+    if (!gl) return !/firefox/i.test(navigator.userAgent); // LibreWolf and friends switch WebGL off for privacy: says nothing about the GPU, so the stutter check decides
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    const r = String((ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) || gl.getParameter(gl.RENDERER) || "");
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    const hit = SOFT_GPU.test(r);
+    if (hit) softGpuName = r.replace(/^ANGLE\s*\([^,]+,\s*/i, "").replace(/\)\s*$/, "").slice(0, 48);
+    return hit;
+  } catch { return false; }
+}
+/* Resolved graphics-performance settings (Settings -> Performance).
+   Auto steps down automatically on stutter (Quality -> Balanced -> Fast), or
+   jumps straight to Fast on software GPUs. Picking Quality / Balanced / Fast
+   sets the four effect switches below; flipping any switch selects the
+   matching preset or Custom. */
+const PERF_KEYS = ["pglass", "pblur", "phover", "panim"];
+const PERF_PRESETS = { quality: [true, true, true, true], balanced: [false, true, true, true], fast: [false, false, false, false] };
+function perfState() {
+  const pref = lookGet("perf");
+  const autoBase = lean.tier >= 2 ? "fast" : lean.tier === 1 ? "balanced" : "quality";
+  const base = pref === "auto" ? autoBase : pref;
+  const [glass, blur, hover, anim] = PERF_PRESETS[base] || PERF_KEYS.map((k) => lookGet(k) === "on");
+  const fast = !glass && !blur && !hover && !anim;
+  return { pref, base, glass, blur, hover, anim, lean: pref !== "quality" && (fast || (!hover && !anim)) };
+}
+function perfSet(k, v) {
+  if (k === "perf") {
+    lsSet("perf", v);
+    const p = PERF_PRESETS[v];
+    if (p) PERF_KEYS.forEach((pk, i) => lsSet(pk, p[i] ? "on" : "off"));
+    return;
+  }
+  const st = perfState();
+  const cur = { pglass: st.glass, pblur: st.blur, phover: st.hover, panim: st.anim };
+  cur[k] = v === "on";
+  PERF_KEYS.forEach((pk) => lsSet(pk, cur[pk] ? "on" : "off"));
+  const hit = Object.entries(PERF_PRESETS).find(([, p]) => PERF_KEYS.every((pk, i) => cur[pk] === p[i]));
+  lsSet("perf", hit ? hit[0] : "custom");
+}
+function applyPerf() {
+  const d = document.documentElement, st = perfState();
+  d.dataset.pGlass = st.glass ? "on" : "off";
+  d.dataset.pBlur = st.blur ? "on" : "off";
+  d.dataset.pHover = st.hover ? "on" : "off";
+  d.dataset.pAnim = st.anim ? "on" : "off";
+  lean.on = st.lean;
+  d.classList.toggle("lean", st.lean);
+}
+function perfLine() {
+  const st = perfState();
+  if (st.pref === "auto") {
+    if (lean.tier >= 2 && lean.reason === "gpu") return `Software graphics detected${lean.gpu ? ` (${esc(lean.gpu)})` : ""} — using Fast.`;
+    if (lean.tier >= 2) return "Sustained stutter detected — stepped down to Fast.";
+    if (lean.tier === 1) return "Some stutter detected — stepped down to Balanced.";
+    return "Steps down automatically if things stutter (Quality → Balanced → Fast). Currently Quality.";
+  }
+  return {
+    quality: "All blur, frosted glass, hover effects and animations stay on.",
+    balanced: "Drops live frosted glass and film grain; keeps blurred backgrounds, hover effects and animations.",
+    fast: "Lowest load: colour gradient backdrop, opaque bars and flat scrolling layers.",
+    custom: "Using your own mix of effects below.",
+  }[st.pref] || "";
+}
+function perfSummary() {
+  const st = perfState();
+  if (st.pref === "auto") return lean.tier >= 2 ? "auto · fast" : lean.tier === 1 ? "auto · balanced" : "auto · quality";
+  return { quality: "quality", balanced: "balanced", fast: "fast", custom: "custom" }[st.pref] || "auto";
+}
+if (!lean.on && !mq("(pointer:coarse)") && detectSoftGpu()) { lean.gpu = softGpuName; goLean("gpu"); }
 /* Library hover (html.amb-now): the CSS fade would restyle the whole page on
    every frame (~15 ms with a full wall), so the colour steps there instead:
    5 steps over 0.4 s, still a fade, a fraction of the work. */
 let ambStep = 0;
+/* One step's restyle, done on the spot so it can be timed (the frame would do it anyway). */
+const ambCost = (root) => { const t = performance.now(); getComputedStyle(root).getPropertyValue("--amb"); return performance.now() - t; };
 function ambFade(to) {
   const root = document.documentElement;
   clearInterval(ambStep);
-  /* Where the colour only steps once (touch screens, reduced motion) the
-     colour now on screen isn't needed, and asking for it made the browser
-     style the whole new page on the spot. */
-  const from = !to || reduceMotion() || mq("(pointer:coarse)") ? "" : getComputedStyle(root).getPropertyValue("--amb").trim();
+  /* Where the colour only steps once (touch screens, reduced motion, a weak
+     PC) the colour now on screen isn't needed, and asking for it made the
+     browser style the whole new page on the spot. */
+  const from = !to || lean.on || reduceMotion() || mq("(pointer:coarse)") ? "" : getComputedStyle(root).getPropertyValue("--amb").trim();
   if (!from) return to ? root.style.setProperty("--amb", to) : root.style.removeProperty("--amb");
   let k = 0;
   ambStep = setInterval(() => {
     k++;
     root.style.setProperty("--amb", k >= 5 ? to : `color-mix(in oklch, ${to} ${k * 20}%, ${from})`);
-    if (k >= 5) clearInterval(ambStep);
+    if (k >= 5) return clearInterval(ambStep);
+    if (leanVote(ambCost(root) > LEAN_MS)) k = 4; // too slow to fade: the next step is the last
   }, 80);
 }
 /* The phone's status bar (theme-color) takes a deep tone of the page's
@@ -9395,10 +9641,11 @@ function morphAttrs(a, b) {
 function morphNode(a, b) {
   if (a.nodeType !== 1) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
   if (a.dataset.bg !== undefined && a.dataset.bg !== b.dataset.bg) { a.removeAttribute("style"); a._bg = null; }
+  const isCtl = a.tagName === "INPUT" || a.tagName === "SELECT", bv = isCtl ? b.value : null;
   morphAttrs(a, b);
   if (a._own || a.id === "wall") return;
   morphChildren(a, b);
-  if ((a.tagName === "INPUT" || a.tagName === "SELECT") && a !== document.activeElement && a.value !== b.value) a.value = b.value;
+  if (isCtl && a !== document.activeElement && a.value !== bv) a.value = bv;
 }
 function morphChildren(a, b) {
   const old = [...a.childNodes], byKey = new Map(), used = new Set();
@@ -9479,7 +9726,7 @@ function render(inPlace = false) {
   app._view = viewKey();
   if (S.view === "fr") frLastSig = frSig();
   if (S.view === "library") { paintWall(!!S.fadeNext); S.fadeNext = false; startMetaWatch(); }
-  if (S.view === "browse") brWatch();
+  if (S.view === "browse") { if (!morph) wallLearn($("#brmain .brwall")); brWatch(); }
   lazyBg();
   $$("#app [data-glide]").forEach(glide);
   histMount(); strips(); artDim();
@@ -9545,7 +9792,8 @@ function tabSlide(from, to) {
   if (!cls) return;
   app.classList.remove("enter", "tab-l", "tab-r"); void app.offsetWidth; app.classList.add(cls);
 }
-const tabScroll = {};
+const tabScroll = {}; // tab → where you left it; list: the Library list that was open
+const libAt = () => S.lib.tab + (S.lib.tab === "PLAYLISTS" ? "/" + (S.lib.pl ?? "") : "");
 /* quiet: the tab pager already showed the page sliding in, so it is drawn
    with no entrance at all (no fade, no slide, nothing rising). */
 /* A tab a swipe brought in was already on screen as its copy: it stays as it
@@ -9559,14 +9807,19 @@ function nav(view, fn, quiet) {
   frOpenTok++; // a show page still waiting to open (openFranchise) doesn't pull you back
   const from = S.view;
   if (TAB_AT[from] != null) tabScroll[from] = scrollY;
-  if (from === "browse" || from === "history") navKeep(); // back to Browse or the Journal lands where you were in it
+  if (from === "browse" || from === "history" || (from === "library" && view !== from)) navKeep(); // back lands where you were in it
+  if (from === "library") tabScroll.list = libAt();
   const go = () => {
     const prev = S.view;
     backSave();
     S.navIn = true; S.navQuiet = !!quiet; S.view = view; clearSearch(); fIdx = -1; S.jhX = 0;
     if (view === "library" && !quiet) S.fadeNext = true;
     if (fn) fn(prev);
-    render(); scrollTo(0, view === "browse" && (prev === "fr" || prev === "show") ? tabScroll.browse || 0 : TAB_AT[view] != null && TAB_AT[from] != null && isPhone() ? tabScroll[view] || 0 : 0); pushNav();
+    const page = prev === "fr" || prev === "show";
+    const kept = page && (view === "browse" || (view === "library" && tabScroll.list === libAt())); // another list of the Library starts at its top
+    const y = kept || (TAB_AT[view] != null && TAB_AT[from] != null && isPhone()) ? tabScroll[view] || 0 : 0;
+    S.wallTo = y; render(); S.wallTo = 0;
+    scrollTo(0, y); pushNav();
   };
   if (quiet) { go(); return calmIn($("#app")); }
   dip(go);
@@ -9799,6 +10052,8 @@ function paintWork() {
   const el = $("#work");
   if (!el) return;
   const w = isPhone() ? workShown() : null;
+  if (!w && !el._on) return;
+  el._on = !!w;
   el.classList.toggle("on", !!w);
   el.setAttribute("aria-hidden", w ? "false" : "true");
   el.tabIndex = w ? 0 : -1;
@@ -9901,7 +10156,8 @@ async function pollNow() {
     else if (S.modal?.t === "nxt") closeModal(); // answered elsewhere
   } catch {}
   const dlLiveAny = [...(S.dl || []), ...(S.pcDl || [])].some((j) => j.status === "running" || j.status === "queued");
-  pollSoon(S.rmtOpen || S.data?.now || S.pcNow || dlLiveAny || S.lists?.loading ? 1000 : S.artWorking ? 1500 : 2000); // while playing: Home follows mpv within a second; idle: a sync with the phone or PC shows within 2 s (Decision 99)
+  const busy = !!(S.rmtOpen || S.data?.now || S.pcNow || dlLiveAny || S.lists?.loading);
+  pollSoon(busy ? 1000 : S.artWorking ? 1500 : document.hidden ? 10000 : 2000); // while playing: Home follows mpv within a second; idle: 2 s visible, 10 s hidden (Decision 99)
 }
 /* A banner was upscaled (or put back) under the same name: point every
    copy of its URL at the new ?v= stamp — the data the page draws from and
@@ -10695,7 +10951,7 @@ function ppClose(fromBack, quiet) {
   else if (!fromBack) ovClosed("pp");
   setTimeout(reload, 400);
 }
-document.addEventListener("visibilitychange", () => { if (document.hidden && PP.id) ppReport({}); if (S.settings?.android) api("/api/peer", { op: document.hidden ? "away" : "soon" }).catch(() => {}); if (!document.hidden && S.ani?.connected) api("/api/anilist/refresh", { force: false }).catch(() => {}); }); // back in the app: sync with the PC (Decision 91) and refresh lists (Decision 121); away: stop waiting on it (Decision 99)
+document.addEventListener("visibilitychange", () => { if (document.hidden && PP.id) ppReport({}); if (S.settings?.android) api("/api/peer", { op: document.hidden ? "away" : "soon" }).catch(() => {}); if (!document.hidden) { pollSoon(0); if (S.ani?.connected) api("/api/anilist/refresh", { force: false }).catch(() => {}); } }); // back in the app: wake polling, sync with the PC (Decision 91) and refresh lists (Decision 121); away: stop waiting on it (Decision 99)
 /* where: "pc" or "phone" to skip the phone's "Play where?" (Decision 71). */
 async function play(id, version = 0, mode, asked, fromStart, skipOk, where, rewatch = false) {
   if (recapOn() && !S.recapPass?.has(id) && recapCandidate(id)) {
@@ -11033,7 +11289,9 @@ const A = {
   season: (v) => { S.seasonIdx = +v; render(); },
   look: (v, t) => {
     const k = t.dataset.k;
-    lsSet(k, k === "grain" ? v === "on" : v); applyLook();
+    if (k === "perf" || PERF_KEYS.includes(k)) perfSet(k, v);
+    else lsSet(k, k === "grain" ? v === "on" : v);
+    applyLook();
     if (k === "bar") requestAnimationFrame(() => $$("[data-glide]").forEach(glide)); // the tabs moved
     $$(`[data-a=look][data-k="${k}"]`).forEach((b) => { const on = b.dataset.v === v; b.classList.toggle("on", on); b.setAttribute(b.getAttribute("role") === "radio" ? "aria-checked" : "aria-pressed", on); });
     paintCanvas();
@@ -12054,6 +12312,7 @@ const A = {
     }).catch(() => toast("Could not save — is the hub running?"));
   },
   tourlook: (v) => tourSave(v === "own" ? { mpv_design: "own" } : { mpv_design: "on", mpv_look: v }, (m) => { m.design = v === "own" ? "own" : "on"; if (v !== "own") m.look = v; }),
+  tourperf: (v) => { perfSet("perf", v); applyLook(); paintCanvas(); if (S.modal?.t === "tour") paintModal(); },
   tourback: () => { S.tour.step--; paintModal(true); },
   tourskip: () => finishTour(true),
   tournext: () => {
@@ -12897,10 +13156,10 @@ const zoomGet = () => { const v = lsGet("hubZoom", 100); return typeof v === "nu
 function applyLook() {
   const d = document.documentElement, a = accentGet();
   d.dataset.motion = lookGet("motion"); d.dataset.art = lookGet("art"); d.dataset.bar = lookGet("bar"); d.dataset.plfan = lookGet("fan"); d.dataset.glow = lookGet("glow"); d.dataset.grain = grainGet() ? "on" : "off";
+  applyPerf();
   a === "follow" ? d.style.removeProperty("--fixed") : d.style.setProperty("--fixed", a);
   $('link[rel="icon"]')?.setAttribute("href", accentIcon(a));
   applyFonts();
-  cvRestSoon();
 }
 function applyFonts() {
   const d = document.documentElement, t = fontGet("text"), h = fontGet("title"), n = fontGet("num");
@@ -12984,7 +13243,7 @@ document.addEventListener("pointerdown", (e) => {
 /* cursor-following sheen on cards; subtle 3D tilt on the detail poster */
 let pmRaf = 0;
 document.addEventListener("pointermove", (e) => {
-  if (reduceMotion() || e.pointerType === "touch") return;
+  if (!perfState().hover || scrolling || reduceMotion() || e.pointerType === "touch") return;
   const t = e.target.closest && e.target.closest(".pw,.cont,.ep,.hero .poster");
   if (!t) return;
   cancelAnimationFrame(pmRaf);
@@ -13037,39 +13296,58 @@ q.addEventListener("keydown", (e) => {
   else if (qq) { e.preventDefault(); q.blur(); brOpenSearch(qq); }
 });
 /* The Library's go-to-top button, once you've scrolled past the first row or two. */
+let totopEl = null, sc1On = false, sc2On = false, topOn = false;
 function paintTop() {
-  let el = $("#totop");
-  if (!el) { el = document.createElement("button"); el.id = "totop"; el.dataset.a = "totop"; el.setAttribute("aria-label", "Back to top"); el.innerHTML = ico("up"); document.body.append(el); }
-  el.classList.toggle("on", S.view === "library" && scrollY > 500);
+  const show = S.view === "library" && scrollY > 500;
+  if (!totopEl && !show) return;
+  if (!totopEl) { totopEl = $("#totop"); }
+  if (!totopEl) { totopEl = document.createElement("button"); totopEl.id = "totop"; totopEl.dataset.a = "totop"; totopEl.setAttribute("aria-label", "Back to top"); totopEl.innerHTML = ico("up"); document.body.append(totopEl); }
+  if (show !== topOn) { topOn = show; totopEl.classList.toggle("on", show); }
 }
-addEventListener("scroll", () => { document.body.classList.toggle("sc", scrollY > 8); document.body.classList.toggle("sc2", scrollY > 84); paintTop(); artDim(); sbQueue(true); }, { passive: true }); // the dock keeps its size while you scroll (Elias, TODO 236)
+addEventListener("scroll", () => {
+  const y = scrollY, s1 = y > 8, s2 = y > 84;
+  if (s1 !== sc1On) { sc1On = s1; document.body.classList.toggle("sc", s1); }
+  if (s2 !== sc2On) { sc2On = s2; document.body.classList.toggle("sc2", s2); }
+  if (!scrolling) { scrolling = true; if (libRest) { clearTimeout(libRest.t); clearTimeout(libRest.a); } }
+  clearTimeout(scrollEndT); scrollEndT = setTimeout(() => { scrolling = false; if (sbState.dirty) { sbState.dirty = false; sbQueue(false); } }, 140);
+  paintTop(); artDim(); sbQueue(true); scrollPace();
+}, { passive: true }); // the dock keeps its size while you scroll (Elias, TODO 236)
 /* Floating desktop overlay scrollbar (#sbar): native html scrolling stays intact,
    while the opaque browser gutter is hidden on fine pointers so #canvas, #nav and
-   #status reach the edge cleanly. */
-function paintSbar(flash) {
-  const bar = $("#sbar"), th = bar?.firstElementChild;
+   #status reach the edge cleanly. Track & document heights are cached across scroll
+   ticks and re-measured only on resize/ResizeObserver/pointer interaction so scroll
+   frames never force synchronous layout or dirty thumb height. */
+const sbState = { bar: null, th: null, trackH: 0, scrollH: 0, clientH: 0, h: -1, y: -1, show: null, on: false, dirty: false };
+function paintSbar(flash, measure = true) {
+  const bar = sbState.bar || (sbState.bar = $("#sbar"));
+  const th = sbState.th || (sbState.th = bar?.firstElementChild || null);
   if (!bar || !th) return;
-  const trackH = bar.clientHeight;
-  if (!trackH) return; // hidden on touch / coarse pointers (display:none)
   const de = document.documentElement;
-  const m = sbarMetrics(de.scrollHeight, de.clientHeight, de.scrollTop, trackH);
-  bar.classList.toggle("none", !m.show);
-  if (!m.show) { bar.classList.remove("on"); return; }
-  th.style.height = m.h + "px";
-  th.style.transform = `translate3d(0,${m.y}px,0)`;
+  if (measure || !sbState.trackH || !sbState.clientH) {
+    sbState.trackH = bar.clientHeight;
+    sbState.scrollH = de.scrollHeight;
+    sbState.clientH = de.clientHeight;
+  }
+  if (!sbState.trackH) return; // hidden on touch / coarse pointers (display:none)
+  const m = sbarMetrics(sbState.scrollH, sbState.clientH, scrollY, sbState.trackH);
+  if (m.show !== sbState.show) { sbState.show = m.show; bar.classList.toggle("none", !m.show); }
+  if (!m.show) { if (sbState.on) { sbState.on = false; bar.classList.remove("on"); } return; }
+  if (m.h !== sbState.h) { sbState.h = m.h; th.style.height = m.h + "px"; }
+  if (m.y !== sbState.y) { sbState.y = m.y; th.style.transform = `translate3d(0,${m.y}px,0)`; }
   if (flash) {
-    bar.classList.add("on");
+    if (!sbState.on) { sbState.on = true; bar.classList.add("on"); }
     clearTimeout(paintSbar.t);
-    paintSbar.t = setTimeout(() => bar.classList.remove("on"), 1000);
+    paintSbar.t = setTimeout(() => { sbState.on = false; bar.classList.remove("on"); }, 1000);
   }
 }
-function sbQueue(flash) {
+function sbQueue(flash, measure = !flash) {
   if (flash) sbQueue.fl = true;
+  if (measure) sbQueue.ms = true;
   if (sbQueue.f) return;
   sbQueue.f = requestAnimationFrame(() => {
-    const fl = !!sbQueue.fl;
-    sbQueue.f = 0; sbQueue.fl = false;
-    paintSbar(fl);
+    const fl = !!sbQueue.fl, ms = !!sbQueue.ms;
+    sbQueue.f = 0; sbQueue.fl = false; sbQueue.ms = false;
+    paintSbar(fl, ms);
   });
 }
 (() => {
@@ -13112,7 +13390,7 @@ function sbQueue(flash) {
   bar.addEventListener("lostpointercapture", end);
   addEventListener("resize", () => sbQueue(false), { passive: true });
   if ("ResizeObserver" in window) {
-    const ro = new ResizeObserver(() => sbQueue(false));
+    const ro = new ResizeObserver(() => { if (scrolling) sbState.dirty = true; else sbQueue(false); });
     ro.observe(document.body);
     ro.observe(bar);
   }
@@ -13121,10 +13399,12 @@ function sbQueue(flash) {
 /* The show page's art fades into the dark as you scroll (Decision 67): --sd
    on the wash layer alone, once per frame. */
 function artDim() {
+  if (S.view !== "fr" && !artDim.on) return;
   if (artDim.f) return;
   artDim.f = requestAnimationFrame(() => {
     artDim.f = 0;
     const w = $("#canvas .cv-wash");
+    artDim.on = S.view === "fr";
     if (w) w.style.setProperty("--sd", S.view === "fr" ? Math.min(1, Math.max(0, (scrollY - 60) / (innerHeight * 0.9))).toFixed(3) : "0");
   });
 }
@@ -13377,7 +13657,7 @@ function peekFresh(to) {
     el.innerHTML = `<div class="pkpg">${peekAs(to, PEEK_PAGE[to])}</div>`;
     if (to === "history") { loadAlData(); loadYearReview(); } // render() asks for it on the Journal; it lands in pagerStale
     const w = el.firstChild.querySelector("#wall");
-    if (w) paintWall(false, w, true);
+    if (w) { S.wallTo = tabScroll[to] || 0; paintWall(false, w, true); S.wallTo = 0; }
     peekIO ||= "IntersectionObserver" in window ? new IntersectionObserver((es) => es.forEach((en) => { if (en.isIntersecting) { peekIO.unobserve(en.target); applyBg(en.target); } }), { rootMargin: "300px 100%" }) : null;
     for (const b of el.querySelectorAll("[data-bg]")) (bgSeen.has(b.dataset.bg) || !peekIO ? applyBg(b) : peekIO.observe(b));
     el.querySelectorAll("[data-glide]").forEach(glide);
@@ -13902,7 +14182,7 @@ function applyNav(h, quiet) {
     if (h.pl && !(S.data.playlists || []).some((p) => p.id === h.pl)) h.pl = null; // deleted since
     S.lib.tab = h.lt; if (h.pl !== undefined) S.lib.pl = h.pl; S.plq = ""; S.plJust2 = null; saveLib(); S.fadeNext = true;
   }
-  clearSearch(); S.navQuiet = !!quiet; render(stay);
+  clearSearch(); S.wallTo = h.scroll || 0; S.navQuiet = !!quiet; render(stay); S.wallTo = 0;
   if (stay && wasPl !== !!plCurrent()) plSlide(wasPl ? "plout" : "plin");
   if (S.view === "fr") frLoad(h.fr);
   history.replaceState(h, "", navUrl());

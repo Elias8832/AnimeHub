@@ -8,6 +8,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM,
 };
+use windows_sys::Win32::Graphics::Gdi::{
+    EnumDisplayDevicesW, DISPLAY_DEVICEW, DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICE_MIRRORING_DRIVER,
+};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
     SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -148,6 +151,31 @@ pub fn error_box(msg: &str) {
     unsafe {
         MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR);
     }
+}
+
+/// Active non-mirroring display adapter names reported by Windows GDI.
+pub fn active_display_adapters() -> Vec<String> {
+    let mut out = Vec::new();
+    let mut idx = 0u32;
+    loop {
+        let mut dev: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
+        dev.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
+        let ok = unsafe { EnumDisplayDevicesW(std::ptr::null(), idx, &mut dev, 0) };
+        if ok == 0 {
+            break;
+        }
+        idx += 1;
+        let active = (dev.StateFlags & DISPLAY_DEVICE_ACTIVE) != 0;
+        let mirror = (dev.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER) != 0;
+        if active && !mirror {
+            let len = dev.DeviceString.iter().position(|&c| c == 0).unwrap_or(dev.DeviceString.len());
+            let name = String::from_utf16_lossy(&dev.DeviceString[..len]).trim().to_string();
+            if !name.is_empty() {
+                out.push(name);
+            }
+        }
+    }
+    out
 }
 
 /* The tray icon (Decision 51): a hidden window on its own thread, which gets
