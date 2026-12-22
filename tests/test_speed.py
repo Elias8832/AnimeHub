@@ -411,5 +411,58 @@ class FrontendPins(unittest.TestCase):
         self.assertNotIn(".poster:has(img)", CSS)
 
 
+class RequestBatching(Isolated):
+    def test_database_session_reuses_one_connection_and_commits(self):
+        from animehub import database
+        opens = 0
+        real_connect = database._connect
+
+        def counting_connect(**kw):
+            nonlocal opens
+            opens += 1
+            return real_connect(**kw)
+
+        with patch.object(database, "_connect", side_effect=counting_connect):
+            with database.session():
+                with database.db() as c:
+                    c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('k1', 'v1')")
+                with database.db() as c:
+                    self.assertEqual(c.execute("SELECT value FROM settings WHERE key='k1'").fetchone()[0], "v1")
+                with database.db() as c:
+                    self.assertEqual(c.execute("SELECT COUNT(*) FROM settings WHERE key='k1'").fetchone()[0], 1)
+        self.assertEqual(opens, 1)
+        # Committed data persists outside the session
+        with database.db() as c:
+            self.assertEqual(c.execute("SELECT value FROM settings WHERE key='k1'").fetchone()[0], "v1")
+
+    def test_full_library_batches_db_settings_and_poster_stats(self):
+        from animehub import database, settings
+        config.POSTERS.mkdir(parents=True, exist_ok=True)
+        poster = config.POSTERS / "sample.jpg"
+        poster.write_bytes(b"jpg")
+        expected = library.img_url("/img/sample.jpg")
+        with library._poster_mtime_cache():
+            self.assertEqual(library.img_url("/img/sample.jpg"), expected)
+            self.assertEqual(library.img_url("/img/missing.jpg"), "/img/missing.jpg")
+
+        opens = 0
+        real_connect = database._connect
+
+        def counting_connect(**kw):
+            nonlocal opens
+            opens += 1
+            return real_connect(**kw)
+
+        with patch.object(config, "LIBRARY", None), \
+             patch.object(database, "_connect", side_effect=counting_connect):
+            library.full_library()
+        self.assertEqual(opens, 1)
+
+        opens = 0
+        with patch.object(database, "_connect", side_effect=counting_connect):
+            settings.settings_payload()
+        self.assertEqual(opens, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

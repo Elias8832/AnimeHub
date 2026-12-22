@@ -19,7 +19,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 ZIP = REPO / "desktop" / "target" / "AnimeHub-windows-x64.zip"
 NEEDED = ("AnimeHub.exe", "README.txt", "Add to Start menu.cmd", "python/python.exe", "python/vcruntime140.dll",
-          "python/LICENSE-python.txt", "python/cacert.pem", "python/LICENSE-certifi.txt",
+          "app/bundled/LICENSE-python.txt", "app/bundled/cacert.pem", "app/bundled/LICENSE-certifi.txt",
           "app/hub.py", "app/animehub/server.py", "app/web/index.html", "app/LICENSE",
           "app/mpv/skip-credits.lua", "app/mpv/player-soft.lua", "app/mpv/player-deck.lua", "app/mpv/player-mouse.lua",
           "app/mpv/player-thumb.lua", "app/mpv/sub-easyread.lua", "app/mpv/LICENSE-thumbfast.txt",
@@ -128,6 +128,19 @@ def check_runtime_deps(z):
             assert not missing, f"{name} needs unbundled VC++ runtime DLLs: {missing}"
 
 
+def check_python_folder(z):
+    """python/ is python.org's zip and nothing else, but for the ._pth line:
+    up to build 606 the updater refuses any other python/ (Decision 129)."""
+    pin = re.search(r'\$PyVersion = "([\d.]+)"', (REPO / "desktop" / "windows" / "build.ps1").read_text(encoding="utf-8"))[1]
+    with zipfile.ZipFile(ZIP.parent / "tools" / f"python-{pin}-embed-amd64.zip") as official:
+        want = {i.filename: i.CRC for i in official.infolist() if not i.is_dir() and not i.filename.endswith("._pth")}
+    top = "AnimeHub/python/"
+    got = {i.filename[len(top):]: i.CRC for i in z.infolist()
+           if i.filename.startswith(top) and not i.is_dir() and not i.filename.endswith("._pth")}
+    odd = sorted(n for n in want.keys() | got.keys() if want.get(n) != got.get(n))
+    assert not odd, f"python/ is not python.org's own: {odd}"
+
+
 def check_entries(z, data):
     names = raw_names(data)
     assert names and all("\\" not in n for n in names), "backslashes in the zip's paths"
@@ -138,6 +151,7 @@ def check_entries(z, data):
     assert not junk, f"doesn't belong in the zip: {junk[:5]}"
     assert z.read("AnimeHub/AnimeHub.exe").count(b"\x89PNG\r\n\x1a\n") >= ICONS, "the exe lost its icon"
     check_runtime_deps(z)
+    check_python_folder(z)
     code = [n for n in names if n.endswith((".py", ".js", ".lua"))]
     provider = [n for n in code if "/app/" in n and re.search(rb"allanime|hianime", z.read(n))]
     assert not provider, f"provider code: {provider}"  # Decision 1

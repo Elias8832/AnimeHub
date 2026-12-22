@@ -1,5 +1,6 @@
 """User settings: stored preferences, AniList automations, VPN status, library folder."""
 
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -12,7 +13,27 @@ from . import android, anicli, background, database, fonts, lengths, library, sy
 from .config import config, CONFIG, CONFIG_PATH, PLAYER_FONTS, PLAYER_LOOKS
 
 
+_snap = threading.local()
+
+
+@contextmanager
+def settings_snapshot():
+    """Read the whole settings table once for this thread (settings_payload calls
+    get_setting ~115 times; one SQLite open instead of 115 matters on Windows NTFS)."""
+    prev = getattr(_snap, "cur", None)
+    with database.db() as c:
+        rows = dict(c.execute("SELECT key, value FROM settings").fetchall())
+    _snap.cur = (config.DB, rows)
+    try:
+        yield rows
+    finally:
+        _snap.cur = prev
+
+
 def get_setting(key):
+    cur = getattr(_snap, "cur", None)
+    if cur is not None and cur[0] == config.DB:
+        return cur[1].get(key)
     with database.db() as c:
         row = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
     return row[0] if row else None
@@ -22,6 +43,9 @@ def set_setting(key, value):
     with database.db() as c:
         c.execute("INSERT INTO settings(key,value) VALUES(?,?) "
                   "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(value)))
+    cur = getattr(_snap, "cur", None)
+    if cur is not None and cur[0] == config.DB:
+        cur[1][key] = str(value)
 
 
 # AniList automations (TODO 15, Decision 5): one key per automatic write,
@@ -898,6 +922,11 @@ def settings_payload():
     promises. The library root is chosen in the UI's folder picker
     (Decision 32: /api/browse + /api/library-root, written back to the
     config file); adopting a changed root stays explicit (Decision 23.7)."""
+    with database.session(), settings_snapshot():
+        return _settings_payload()
+
+
+def _settings_payload():
     up = upscale.payload()
     return {
         "auto_progress_sync": automation_enabled("auto_progress_sync"),

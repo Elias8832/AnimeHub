@@ -216,12 +216,14 @@ class TabSwitch(unittest.TestCase):
           const r = {};
           cost = 5; r.fast = [fade(), fade()];
           cost = 90; r.hiccup = fade(); cost = 5; r.after = [fade(), lean.on];
-          cost = 90; r.slow = [fade(), fade(), fade()]; r.marked = lean.on;
+          cost = 90; r.slow = [fade(), fade(), fade()]; r.first = [lean.tier, lean.on];
+          r.still = [fade(), fade(), fade()]; r.marked = [lean.tier, lean.on];
           reads = 0; r.weak = [fade(), reads];
           return r;
         """)
         self.assertEqual(out, {"fast": [5, 5], "hiccup": 2, "after": [5, False],
-                               "slow": [2, 2, 2], "marked": True, "weak": [1, 0]})
+                               "slow": [2, 2, 2], "first": [1, False],   # Balanced comes first
+                               "still": [2, 2, 2], "marked": [2, True], "weak": [1, 0]})
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_choppy_scrolling_marks_a_weak_pc(self):
@@ -248,6 +250,116 @@ class TabSwitch(unittest.TestCase):
         # the picture is there at once, with no fade to run
         self.assertIn(":root.lean .poster img:not(.ready){opacity:1;transform:none;visibility:hidden}", CSS)
 
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_software_gpu_marks_lean_at_startup(self):
+        code = APP[APP.index("const SOFT_GPU = "):APP.index("/* Resolved graphics-performance")]
+        out = run_js("""
+          let renderer = null, hasGl = true, lost = 0;
+          const navigator = { userAgent: "Mozilla/5.0 Chrome/146.0 Safari/537.36" };
+          const document = {
+            createElement: () => ({
+              getContext: () => !hasGl ? null : ({
+                RENDERER: 1,
+                getExtension: (n) => n === "WEBGL_debug_renderer_info" ? { UNMASKED_RENDERER_WEBGL: 2 } : { loseContext: () => lost++ },
+                getParameter: (p) => p === 2 ? renderer : "WebKit WebGL",
+              }),
+            }),
+          };
+          """ + code + """
+          const check = (r, gl = true) => { renderer = r; hasGl = gl; return detectSoftGpu(); };
+          return {
+            swiftshader: check("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"),
+            warp: check("ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0)"),
+            llvmpipe: check("llvmpipe (LLVM 19.1.0, 256 bits)"),
+            nogl: check("", false),
+            rtx: check("ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti SUPER Direct3D11)"),
+            igpu: check("ANGLE (AMD, AMD Radeon 610M Graphics)"),
+            privacy: check(""),
+            librewolf: (navigator.userAgent = "Mozilla/5.0 Gecko/20100101 Firefox/146.0", check("", false)),
+            lost,
+          };
+        """)
+        self.assertEqual(out, {
+            "swiftshader": True, "warp": True, "llvmpipe": True, "nogl": True,
+            "rtx": False, "igpu": False, "privacy": False, "librewolf": False, "lost": 6,
+        })
+        self.assertIn('if (!lean.on && !mq("(pointer:coarse)") && detectSoftGpu()) { lean.gpu = softGpuName; goLean("gpu"); }', APP)
+
+    def test_lean_mode_disables_heavy_compositor_effects(self):
+        self.assertIn(":root[data-p-glass=off],:root.lean{--glass:rgba(24,25,32,.95);--glass-h:rgba(38,40,49,.97);--glass-pop:#1b1c23}", CSS)
+        self.assertIn(":root[data-p-glass=off] *,:root[data-p-glass=off] *::before,:root[data-p-glass=off] *::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}", CSS)
+        self.assertIn(":root[data-p-blur=off] .cv-grain,:root[data-p-blur=off] .cv-blur{display:none!important}", CSS)
+        self.assertIn(":root[data-p-blur=off] body:not(.pg-fr):not(.pg-show) #canvas{display:none!important}", CSS)
+        self.assertIn(":root[data-p-blur=off]:not([data-art=off]) body:not(.pg-fr):not(.pg-show){background-image:radial-gradient(", CSS)
+        self.assertIn(":root[data-p-hover=off] .poster img{transition:none;transform:none}", CSS)
+        self.assertIn(":root[data-p-anim=off] .lnav,:root[data-p-anim=off] .home2.wide .hstrip,:root[data-p-anim=off] .sp2 .eps.strip{-webkit-mask:none;mask:none}", CSS)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_performance_settings_presets_and_overrides(self):
+        """Settings -> Performance presets sync the four On/Off effect rows,
+        Auto steps Quality -> Balanced -> Fast on stutter (or straight to Fast
+        on software GPUs), and flipping one effect sets Custom or the matching preset."""
+        looks = re.search(r"const LOOKS = .*", APP).group(0)
+        perf_code = APP[APP.index("const PERF_KEYS = "):APP.index("if (!lean.on && !mq(")]
+        out = run_js(looks + """
+          const store = {};
+          const lsGet = (k, d) => (k in store ? store[k] : d);
+          const lsSet = (k, v) => { store[k] = v; };
+          const lookGet = (k) => { let v = lsGet(k, LOOKS[k][0]); if (k === "perf" && v === "full") v = "quality"; return LOOKS[k].includes(v) ? v : LOOKS[k][0]; };
+          const esc = (s) => String(s ?? "");
+          const lean = { on: false, slow: 0, auto: false, tier: 0, reason: "", gpu: "" };
+          const classes = new Set();
+          const document = { documentElement: { dataset: {}, classList: { toggle: (c, on) => on ? classes.add(c) : classes.delete(c) } } };
+          """ + perf_code + """
+          const snap = () => { applyPerf(); return { ...perfState(), leanCls: classes.has("lean"), line: perfLine(), sum: perfSummary(), ds: { ...document.documentElement.dataset } }; };
+          const r = {};
+          r.autoClean = snap();
+          lean.auto = true; lean.tier = 1; lean.reason = "slow";
+          r.autoBalanced = snap();
+          lean.tier = 2; lean.reason = "gpu"; lean.gpu = "SwiftShader";
+          r.autoSoft = snap();
+          perfSet("perf", "quality");
+          r.qualityOverride = snap();
+          perfSet("perf", "balanced");
+          r.balanced = snap();
+          perfSet("perf", "fast");
+          perfSet("pblur", "on");
+          r.customFromFast = snap();
+          perfSet("pblur", "off");
+          r.backToFast = snap();
+          perfSet("perf", "quality");
+          perfSet("pglass", "off");
+          r.matchesBalanced = snap();
+          store.perf = "full";
+          r.legacyFull = snap();
+          return r;
+        """)
+        self.assertEqual((out["autoClean"]["base"], out["autoClean"]["glass"], out["autoClean"]["blur"], out["autoClean"]["leanCls"]), ("quality", True, True, False))
+        self.assertEqual((out["autoBalanced"]["base"], out["autoBalanced"]["glass"], out["autoBalanced"]["blur"], out["autoBalanced"]["hover"], out["autoBalanced"]["leanCls"]), ("balanced", False, True, True, False))
+        self.assertIn("Balanced", out["autoBalanced"]["line"])
+        self.assertEqual(out["autoBalanced"]["sum"], "auto · balanced")
+        self.assertEqual((out["autoSoft"]["base"], out["autoSoft"]["glass"], out["autoSoft"]["blur"], out["autoSoft"]["hover"], out["autoSoft"]["anim"], out["autoSoft"]["leanCls"]), ("fast", False, False, False, False, True))
+        self.assertIn("SwiftShader", out["autoSoft"]["line"])
+        self.assertEqual((out["qualityOverride"]["glass"], out["qualityOverride"]["blur"], out["qualityOverride"]["hover"], out["qualityOverride"]["anim"], out["qualityOverride"]["leanCls"]), (True, True, True, True, False))
+        self.assertEqual((out["balanced"]["glass"], out["balanced"]["blur"], out["balanced"]["hover"], out["balanced"]["anim"], out["balanced"]["leanCls"]), (False, True, True, True, False))
+        self.assertEqual((out["customFromFast"]["pref"], out["customFromFast"]["glass"], out["customFromFast"]["blur"], out["customFromFast"]["hover"], out["customFromFast"]["leanCls"]), ("custom", False, True, False, True))
+        self.assertEqual(out["backToFast"]["pref"], "fast")
+        self.assertEqual(out["matchesBalanced"]["pref"], "balanced")
+        self.assertEqual(out["legacyFull"]["pref"], "quality")
+        self.assertIn("function tourPerf()", APP)
+        self.assertIn('pick("Graphics mode", "tourperf", null, [["auto", "Auto"], ["quality", "Quality"], ["balanced", "Balanced"], ["fast", "Fast"]]', APP)
+
+    def test_hidden_overlays_do_not_hold_compositor_layers(self):
+        self.assertIn(".cv-art.out{will-change:auto}", CSS)
+        toast = re.search(r"#toast\{[^}]+\}", CSS).group(0)
+        self.assertNotIn("backdrop-filter", toast)
+        self.assertIn("visibility:hidden", toast)
+        self.assertIn("#toast.on{opacity:1;visibility:visible;transform:translateY(0) scale(1);-webkit-backdrop-filter:blur(20px) saturate(1.3);backdrop-filter:blur(20px) saturate(1.3);", CSS)
+        totop = re.search(r"#totop\{[^}]+\}", CSS).group(0)
+        self.assertNotIn("backdrop-filter", totop)
+        self.assertIn("#totop.on{opacity:1;visibility:visible;transform:none;pointer-events:auto;backdrop-filter:blur(18px);", CSS)
+        self.assertIn('if (S.view !== "fr" && !artDim.on) return;', APP)
+
     def test_cards_off_the_screen_are_skipped_on_a_pc(self):
         """Library and Browse alike. A card is drawn in full once first: the
         browser keeps its real height, so Back lands on the same show."""
@@ -256,7 +368,7 @@ class TabSwitch(unittest.TestCase):
         self.assertIn(".brwall)>.card{content-visibility:auto;contain-intrinsic-size:auto 151px auto 290px;overflow-clip-margin:content-box 40px}", rule)
         self.assertIn(".brwall)>.card.full{content-visibility:visible}", rule)
         wall = APP.split("function paintWall(", 1)[1].split("\n}\n", 1)[0]
-        self.assertEqual(wall.count("wallLearn(w"), 6)  # the first screenful, down to where you were, each batch, a short wall; after a filter: its head, each batch
+        self.assertEqual(wall.count("wallLearn(w"), 5)  # each batch; the first screenful, down to where you were, a short wall; after a filter: its head
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_back_to_the_library_builds_down_to_where_you_were(self):
@@ -406,6 +518,64 @@ const tick = () => new Promise((r) => setTimeout(r));
         # the show page's look, a poster: still the middle columns (the box is narrower than a poster)
         self.assertEqual(two, {"f": "blur(28px) saturate(1.3) brightness(.55)", "q": "high", "size": [308, 474], "img": "/copy/b.jpg",
                                "a": [81.31, 0, 297.39, 650, 84, 84, 140, 306]})
+
+    def test_round2_frontend_hot_paths(self):
+        """Indexed lookups, lazy wall slicing, cached scrollbar layout, and
+        slower hidden-tab polling keep low-end machines responsive."""
+        # O(1) show and spine-entry maps instead of O(n) linear scans
+        self.assertIn("epIndex()?.byId.get(id)", APP)
+        self.assertIn("function entryById(id)", APP)
+        # paintWall renders only the first screenful synchronously even under reduced motion
+        wall = APP[APP.index("function paintWall("):APP.index("/* ---------- detail ---------- */")]
+        self.assertIn("const cards = wallBatch(m);", wall)
+        self.assertIn('if (fade && !fx && cards.length > 36) w.textContent = "";', wall)
+        self.assertIn('if ((fx || !w.firstChild) && cards.length > 36) {', wall)
+        self.assertIn("if (scrolling && scrollY + innerHeight * 2.2 < document.documentElement.scrollHeight)", wall)
+        # hidden tabs slow polling to 10s and wake immediately when visible again
+        self.assertIn("document.hidden ? 10000 : 2000", APP)
+        self.assertIn("if (!document.hidden) { pollSoon(0);", APP)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_sbar_skips_layout_reads_during_scroll(self):
+        """Scroll ticks reuse cached track/document heights and only touch
+        thumb height when it actually changes."""
+        import json, subprocess
+        start = APP.index("const sbState = ")
+        end = APP.index("(() => {\n  const bar = $(\"#sbar\")", start)
+        metrics_start = APP.index("function sbarMetrics(")
+        metrics_end = APP.index("\n}\n", metrics_start) + 3
+        src = """
+let reads = 0, hWrites = 0, yWrites = 0, scrollY = 0;
+const th = { style: { set height(v) { hWrites++; }, set transform(v) { yWrites++; } } };
+const bar = {
+  firstElementChild: th,
+  get clientHeight() { reads++; return 800; },
+  classList: { toggle() {}, add() {}, remove() {} },
+};
+const document = {
+  documentElement: {
+    get scrollHeight() { reads++; return 4000; },
+    get clientHeight() { reads++; return 800; },
+  },
+};
+const $ = (s) => (s === "#sbar" ? bar : null);
+const requestAnimationFrame = (fn) => fn();
+%s
+%s
+paintSbar(false, true);          // initial layout measure
+const afterInit = { reads, hWrites, yWrites };
+for (let i = 1; i <= 5; i++) {
+  scrollY = i * 200;
+  paintSbar(true, false);        // scroll ticks: zero layout reads, zero height writes
+}
+const afterScroll = { reads, hWrites, yWrites };
+console.log(JSON.stringify({ afterInit, afterScroll }));
+""" % (APP[metrics_start:metrics_end], APP[start:end])
+        out = subprocess.run(["node", "-"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        r = json.loads(out.stdout)
+        self.assertEqual(r["afterInit"], {"reads": 3, "hWrites": 1, "yWrites": 1})
+        self.assertEqual(r["afterScroll"], {"reads": 3, "hWrites": 1, "yWrites": 6})
 
 
 if __name__ == "__main__":

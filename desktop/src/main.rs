@@ -765,10 +765,43 @@ fn app_window(exe: &str, port: u16) -> Child {
     result.unwrap_or_else(|e| fail(&format!("could not open its window ({exe}): {e}")))
 }
 
+/// Pure software / no-3D-GPU display adapters (e.g. a Windows VM without GPU
+/// passthrough). Chromium/Edge falls back to WARP/SwiftShader 3D emulation on
+/// these, which is ~3–4× slower than its native 2D software compositor.
+#[cfg(any(windows, test))]
+fn is_software_adapter(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    [
+        "microsoft basic display",
+        "microsoft basic render",
+        "microsoft hyper-v video",
+        "microsoft remote display",
+        "standard vga",
+        "red hat qxl",
+        "qemu",
+    ]
+    .iter()
+    .any(|pat| low.contains(pat))
+}
+
+#[cfg(any(windows, test))]
+fn only_software_adapters<S: AsRef<str>>(adapters: &[S]) -> bool {
+    !adapters.is_empty() && adapters.iter().all(|a| is_software_adapter(a.as_ref()))
+}
+
 /// Windows: the same window on the same leash as the hub.
 #[cfg(windows)]
 fn app_window(exe: &str, port: u16, leash: &windows::Leash) -> Child {
-    match app_window_cmd(exe, port).spawn() {
+    let mut cmd = app_window_cmd(exe, port);
+    let adapters = windows::active_display_adapters();
+    if only_software_adapters(&adapters) {
+        trace(
+            port,
+            &format!("software display adapter ({}); using 2D software rendering", adapters.join(", ")),
+        );
+        cmd.arg("--disable-gpu").arg("--disable-gpu-compositing");
+    }
+    match cmd.spawn() {
         Ok(child) => {
             leash.hold(&child);
             child
@@ -1053,5 +1086,19 @@ mod tests {
     #[test]
     fn a_native_browser_keeps_the_old_profile() {
         assert_eq!(window_profile("/usr/bin/true", 8787), wrapper_profile(8787));
+    }
+
+    #[test]
+    fn software_display_adapter_detection_only_matches_pure_software_gpus() {
+        assert!(only_software_adapters(&["Microsoft Basic Display Adapter"]));
+        assert!(only_software_adapters(&["Red Hat QXL controller"]));
+        assert!(only_software_adapters(&["Microsoft Hyper-V Video", "Microsoft Remote Display Adapter"]));
+        assert!(only_software_adapters(&["QEMU Standard PC"]));
+        assert!(!only_software_adapters(&["NVIDIA GeForce RTX 4070 Ti SUPER"]));
+        assert!(!only_software_adapters(&["AMD Radeon 610M Graphics"]));
+        assert!(!only_software_adapters(&["Intel(R) UHD Graphics 620"]));
+        assert!(!only_software_adapters(&["VMware SVGA 3D"]));
+        assert!(!only_software_adapters(&["Microsoft Basic Display Adapter", "NVIDIA GeForce RTX 4070"]));
+        assert!(!only_software_adapters::<&str>(&[]));
     }
 }
