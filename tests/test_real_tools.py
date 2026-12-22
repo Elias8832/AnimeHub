@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 import unittest
@@ -198,6 +199,65 @@ class RealDisk(unittest.TestCase):
         with mock.patch.object(update, "ROOT", root), mock.patch.object(update, "REPO", root / "app"), \
                 mock.patch.object(update, "kind", return_value="windows"):
             self.assertTrue(wait_for(lambda: update.tidy() or not list(root.glob(".update-*")), 5), list(root.glob(".update-*")))
+
+    @unittest.skipUnless(system.WINDOWS, "Windows")
+    def test_an_update_swaps_the_python_it_runs_on(self):
+        """Decision 129. A process on python\\python.exe installs a zip whose
+        Python differs, goes on loading compiled modules of its own Python,
+        and starts the new one. The new files are the same programs with a
+        byte more; Windows holds them just the same."""
+        from tests.test_update import NEW, windows_zip
+        base = Path(sys.base_prefix)
+        root = Path(tempfile.mkdtemp(dir=support.TMP)) / "Anime Hub"
+        binaries = [base / "python.exe", *base.glob("python3*.dll"), *base.glob("vcruntime*.dll"),
+                    *(p for p in (base / "DLLs").iterdir() if p.suffix in (".pyd", ".dll"))]
+        pth = "python%d%d._pth" % sys.version_info[:2]
+        lib = ("%s\n.\n../app\n" % (base / "Lib")).encode()
+        for p in binaries:
+            (root / "python").mkdir(parents=True, exist_ok=True)
+            shutil.copy(p, root / "python" / p.name)
+        (root / "python" / pth).write_bytes(lib)
+        (root / "python" / "dropped.zip").write_bytes(b"the old library")
+        files = {k: v for k, v in NEW.items() if not k.startswith("python/")}
+        for name, data in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(b"old " + data)
+        body = windows_zip({**files, "python/" + pth: lib,
+                            **{"python/" + p.name: p.read_bytes() + b"\0" for p in binaries}})
+        (root.parent / "new.zip").write_bytes(body)
+        script = root.parent / "hub.py"
+        script.write_text(textwrap.dedent("""
+            import hashlib, subprocess, sys
+            from pathlib import Path
+            sys.path.insert(0, sys.argv[1])
+            root = Path(sys.argv[2])
+            from animehub import update
+            body = (root.parent / "new.zip").read_bytes()
+            update.urlopen = lambda *a, **k: Reply(body)
+            import io
+            class Reply(io.BytesIO):
+                headers = {}
+            for name in ("_zoneinfo", "_elementtree"):
+                assert name not in sys.modules, name
+            update._swap_zip({"download": update.DOWNLOADS + "x", "sha256": hashlib.sha256(body).hexdigest()}, root)
+            assert update._job["state"] == "done", update._job
+            import _zoneinfo, _elementtree
+            assert ".update-" in _zoneinfo.__file__, _zoneinfo.__file__
+            new = subprocess.run([sys.executable, "-c", "import ssl, _zoneinfo; print(_zoneinfo.__file__)"],
+                                 capture_output=True, text=True)
+            assert new.returncode == 0 and ".update-" not in new.stdout, new
+        """), encoding="utf-8")
+        env = {**os.environ, "XDG_CONFIG_HOME": str(root.parent / "config"), "XDG_DATA_HOME": str(root.parent / "share")}
+        r = subprocess.run([root / "python" / "python.exe", script, support.ROOT, root], capture_output=True, text=True,
+                           env=env, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        from animehub import update
+        for p in binaries:
+            self.assertEqual((root / "python" / p.name).read_bytes(), p.read_bytes() + b"\0", p.name)
+        with mock.patch.object(update, "ROOT", root), mock.patch.object(update, "REPO", root / "app"), \
+                mock.patch.object(update, "kind", return_value="windows"):
+            self.assertTrue(wait_for(lambda: update.tidy() or not list(root.glob(".update-*")), 5), list(root.glob(".update-*")))
+        self.assertFalse((root / "python" / "dropped.zip").exists())
 
     def test_a_restart_brings_the_hub_back_in_its_own_place(self):
         """Restart now (after an install): a real hub stops, and a hub that
