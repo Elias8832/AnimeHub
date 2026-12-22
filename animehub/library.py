@@ -792,6 +792,7 @@ def spine_build(entries, scan, streamed=frozenset(), online=False, missed=frozen
                     "average": e.get("average"),  # additive: AniList's community score
                     "popularity": e.get("popularity"),  # additive: AniList's member count
                     "episodes": e.get("episodes"), "format": e.get("format"),
+                    "duration": e.get("duration"),  # additive: minutes an episode runs (the Calendar's "on air now")
                     "year": e.get("year"), "airing": e.get("airing"),
                     "genres": e.get("genres") or [],
                     "next_episode": e.get("next_episode"),

@@ -36,6 +36,7 @@ function homepage(data, o = {}) {
     isPhone: () => false, isTabletP: () => false, // the PC layout (phones: test_phone_layout.py)
     fmtIn: () => "soon", airsIn: () => 0,
     plHomeHTML: () => "", // pinned playlists: tests/playlists.cjs
+    here: () => "the PC", lsGet: (k, d) => o.ls?.[k] ?? d,
   });
   vm.runInContext(
     block("/* @pure:start */", "/* @pure:end */") +
@@ -555,7 +556,7 @@ test("Recommended holds its place while it loads (TODO 320)", () => {
   let html = app.Home();
   assert.match(html, /<section class="hsec recw" aria-busy="true"><div class="sh"><h2>Recommended for you<\/h2><span class="rwait">/);
   assert.match(html, /<span class="rwait"><i class="spin"><\/i>loading<\/span>/);
-  assert.equal((html.match(/class="rec ghost"/g) || []).length, 7);
+  assert.equal((html.match(/class="rec ghost"/g) || []).length, 16);
   app.S.recs = { at: Date.now(), state: "failed", items: [] }; // AniList didn't answer: no endless loading row
   html = app.Home();
   assert.doesNotMatch(html, /recw|rec ghost/);
@@ -572,4 +573,38 @@ test("a just-connected account asks for Recommended before its lists land (TODO 
   assert.equal(vm.runInContext("recsOn()", app), false);
   app.S.ani = { connected: true };
   assert.equal(vm.runInContext("recsOn()", app), true); // the spine is still the disk's here
+});
+
+/* Home polish on the PC (2026-12-22). */
+test("Ready to start lies on the same grid as the other rows", () => {
+  const seen = { ...episode("seen", latest), show_id: "Seen" }, pages = { fmtName: (f) => f, cssUrl: (u) => `url(${u})`, pic: (u) => u, poster: (t) => `<i>${t}</i>` };
+  const home = (n) => Object.assign(homepage({ continue: [seen], history: [seen],
+    shows: [show("Seen", [seen]), ...Array.from({ length: n }, (_, k) => ({ ...show(`New ${k}`, [episode(`n${k}`, null)]), poster: "/p.jpg" }))] }), pages).Home();
+  const row = (html) => html.slice(html.indexOf("Ready to start"));
+  assert.equal((row(home(3)).match(/class="hc"/g) || []).length, 3); // a few: wide cards that fill the row
+  const many = row(home(12));
+  assert.equal((many.match(/class="rec rdyc"/g) || []).length, 12); // more: posters you page through
+  assert.match(many, /data-a="strip"/);
+});
+
+test("a show marked Not interested stays out of Recommended", () => {
+  const ep = episode("e1", latest);
+  const app = homepage({ shows: [show("Blue Box", [ep])], continue: [ep], history: [ep], spine: { entries: [] } }, { ani: true, ls: { recsNo: [9] } });
+  app.S.recs = { at: Date.now(), state: "ready", items: [{ id: 9, title: "No" }, { id: 10, title: "Yes" }] };
+  assert.deepEqual([...app.recsFor()].map((r) => r.id), [10]);
+});
+
+test("a new episode's card says when it's not on the PC yet", () => {
+  const now = Date.now(), entry = { id: 5, title: "Airing", airing: "RELEASING", status: "CURRENT", progress: 4, episodes: 12,
+    next_episode: { number: 6, at: now / 1000 + 86400 } };
+  const app = homepage({ shows: [], streams: [], continue: [], history: [], spine: { entries: [entry] } }, { ani: true });
+  const [x] = app.newEps(null, now);
+  assert.match(app.newCard(x, 0, now), /<small>[^<]*not on [^<]+ yet<\/small>/);
+});
+
+test("an empty Home offers the next step as a button", () => {
+  const html = (d) => homepage({ shows: [], continue: [], history: [], ...d }).Home();
+  assert.match(html({}), /data-a="gofolder"/);
+  assert.doesNotMatch(html({}), /data-v="browse"/); // no ani-cli: nothing to find online
+  assert.match(html({ stream_ready: true }), /data-v="browse"/);
 });

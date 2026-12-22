@@ -256,7 +256,7 @@ class TabSwitch(unittest.TestCase):
         self.assertIn(".brwall)>.card{content-visibility:auto;contain-intrinsic-size:auto 151px auto 290px;overflow-clip-margin:content-box 40px}", rule)
         self.assertIn(".brwall)>.card.full{content-visibility:visible}", rule)
         wall = APP.split("function paintWall(", 1)[1].split("\n}\n", 1)[0]
-        self.assertEqual(wall.count("wallLearn(w"), 4)  # the first screenful, down to where you were, each batch, a short wall
+        self.assertEqual(wall.count("wallLearn(w"), 6)  # the first screenful, down to where you were, each batch, a short wall; after a filter: its head, each batch
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_back_to_the_library_builds_down_to_where_you_were(self):
@@ -291,7 +291,7 @@ class TabSwitch(unittest.TestCase):
           let html = [], ph = 7, more = { firstElementChild: {}, remove() { more = null; } }, learnt = null;
           const wall = { dataset: { k: "all" }, getElementsByClassName: (c) => c === "brc" ? { length: html.length } : Array.from({ length: ph }, () => ({ remove() { ph--; } })),
             insertAdjacentHTML: (_, s) => { html.push(...(s.match(/<c\\d+>/g) || [])); ph += (s.match(/P/g) || []).length; } };
-          const $ = (q) => q.endsWith("brwall") ? wall : more;
+          const $ = (q) => q.endsWith("brwall") ? wall : more, fxOn = () => false;
           const brKey = (k) => k, brSpec = () => "all", brStatus = () => 0, brWatch = () => {}, BR_PH = "P", wallLearn = (w, n) => { learnt = n; };
           const brCards = (c, st, from) => c.items.slice(from).map((i) => `<c${i}>`).join("");
           """ + code + """

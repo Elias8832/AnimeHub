@@ -112,7 +112,7 @@ class PhoneLayout(unittest.TestCase):
         self.assertIn("#toast .tm{min-width:0;", CSS)
         self.assertIn("#toast .tact{flex:none;white-space:nowrap;", CSS)
         self.assertIn('toastUndo(s?.title || "Show", () => contHide(v, false), "Removed until you play it again")', APP)
-        self.assertIn('toastUndo(item.title, async () => { if (await plPost({ op: "add", id: p.id, item, at })) render(true); }, `Removed from ${p.name}`)', APP)
+        self.assertIn('toastUndo(item.title, async () => { if (await plPost({ op: "add", id: p.id, item, at })) plFx(() => render(true), { lit: ref }); }, `Removed from ${p.name}`)', APP)
 
 
 class TouchSmoothness(unittest.TestCase):
@@ -142,7 +142,8 @@ class TabSlideAndSearch(unittest.TestCase):
         self.assertNotIn("#app.tab-l{animation:tabL .34s cubic-bezier(.2,.8,.2,1) both", CSS)  # no fill: no transform left on #app
 
     def test_touch_search(self):
-        self.assertIn('sr.innerHTML = S.menu === "sr" ? (touchSearch() ? srHTMLTouch() : srHTML()) : "";', APP)
+        self.assertIn('if (!touchSearch()) return paintSrPc(sr);', APP)
+        self.assertIn('sr.innerHTML = S.menu === "sr" ? srHTMLTouch() : "";', APP)
         for a in ("srshow:", "srclr:", "srlist:", "srgo:"):
             self.assertIn(a, APP)
         self.assertIn('#pal .pclose:after{content:"";display:block;width:18px', CSS)  # a round close button (round 4, Search B)
@@ -171,7 +172,7 @@ class BackAndSwipes(unittest.TestCase):
         from elsewhere, back goes where you came from."""
         # from one playlist to another (the side list) the step is replaced, so back still lands on the overview
         self.assertIn('history[swap || inOv ? "replaceState" : "pushState"]({ ...navSnap(), inApp: true, plStep: true }, "", navUrl()); },', APP)
-        self.assertIn('const swap = !!plCurrent(); S.lib.pl = +v;', APP)
+        self.assertIn('const swap = !!plCurrent(), land = !swap && plStep0(+v); S.lib.pl = +v;', APP)
         self.assertIn('if (step) history.pushState({ ...navSnap(), inApp: true, plTab: true }, "", navUrl()); else navKeep();', APP)
         # on the overview, a second click on the side list's Playlists goes back to the tab before
         self.assertIn('if (v === "PLAYLISTS" && S.lib.tab === v && isRail()) return history.state?.plTab ? history.back() : A.tab(plFrom', APP)
@@ -636,7 +637,7 @@ class PhoneRound4(unittest.TestCase):
         self.assertIn(".pal2.touch.up .plist{display:flex;flex-direction:column-reverse;", CSS)
         self.assertIn('"srtop art" + fresh', APP)
         self.assertIn('<div class="srscope">', APP)
-        self.assertIn('srplan: (v, t) => {', APP)
+        self.assertRegex(APP, r'srplan: (async )?\(v, t\) => \{')
         self.assertIn("return l?.closest(\".up\") ? { scrollTop: l.scrollHeight - l.clientHeight + l.scrollTop } : l;", APP)  # pull-to-close only from the visual top
 
     def test_search_field_is_a_dock_pill(self):

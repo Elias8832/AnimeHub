@@ -195,6 +195,7 @@ GPL-3.0. See [LICENSE](LICENSE).
 - The Windows package bundles Python's embeddable build (PSF licence, `python/LICENSE-python.txt`) and Mozilla's CA root certificates from [certifi](https://github.com/certifi/python-certifi) (MPL 2.0, `python/LICENSE-certifi.txt`).
 - Sharper banners by [Upscayl](https://upscayl.org), if you install it.
 - Playlist icons: [Lucide](https://lucide.dev), ISC licence (text in `web/icons/LICENSE-lucide.txt`).
+- Small icons on a PC: [Heroicons](https://heroicons.com) 16 px, MIT licence (text in `web/icons/LICENSE-heroicons.txt`).
 - Fonts: [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk), [Inter](https://github.com/rsms/inter) (its digits), [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), [Barlow Condensed](https://github.com/jpt/barlow), [Lexend](https://github.com/googlefonts/lexend) and [Atkinson Hyperlegible](https://github.com/google/fonts/tree/main/ofl/atkinsonhyperlegible), all under the SIL Open Font License 1.1 (licence texts in `web/fonts/`). `mpv/fonts/` holds the same fonts as plain TTF files for the player's controls and subtitles.
 
 ## Screenshots
