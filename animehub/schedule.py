@@ -105,6 +105,11 @@ def _build(ids, key, account=None):
             starts += _ask(STARTS, {"ids": part}).get("media") or []
         _write({"key": key, "ts": time.time(), "account_id": account, "items": merge(airings, starts)})
         _failed_at = 0.0
+        try:
+            from . import notify
+            notify.refresh_android_schedule()
+        except Exception:
+            pass
     except Exception as e:
         _failed_at = time.time()
         util.log("Airing calendar not built: %s" % e)

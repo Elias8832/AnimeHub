@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import LOADED_AT, alpics, android, anicli, anilist, artsize, background, catalog, database, discord, downloader, firewall, fonts, franchise, journal, lengths, library, mal, mapping, metadata, pages, peersync, phoneplay, player, playlists, progress, recap, recommend, schedule, remote, settings, streaming, subtitles, sync, system, tools, upscale, update, util
+from . import LOADED_AT, alpics, android, anicli, anilist, artsize, background, catalog, database, discord, downloader, firewall, fonts, franchise, journal, lengths, library, mal, mapping, metadata, notify, pages, peersync, phoneplay, player, playlists, progress, recap, recommend, schedule, remote, settings, streaming, subtitles, sync, system, tools, upscale, update, util
 from .config import config, APP_BROWSERS, CONFIG_PATH, CONFIG_WARNINGS, WEB
 
 
@@ -240,6 +240,8 @@ SYNC_SOON = ("/api/watched", "/api/bulk-watched", "/api/entry-watched", "/api/pl
 # updates, VPN security guards, and PC mpv player/design/cache/key settings.
 REMOTE_BLOCKED_SETTINGS = frozenset({
     "keep_running", "start_at_login", "peer_bg_sync",
+    "notify_enabled", "notify_airing", "notify_airing_lists", "notify_airing_delay",
+    "notify_downloads", "notify_updates",
     "upscale_banners", "upscale_style",
     "update_check", "update_vpn_only", "update_channel", "update_asked",
     "vpn_warn", "aniskip_vpn_warn",
@@ -741,6 +743,34 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 r = mal.auth_finish(qs.get("code", [None])[0], qs.get("state", [None])[0])
             self.send_file_body(mal_callback_page(r).encode(), "text/html; charset=utf-8")
+        elif route.startswith("/notify-action/"):
+            # Windows Toast click/action handoff (127.0.0.1 only; blocked on remote).
+            # Plain Open redirects immediately; mutating actions (Play/Download)
+            # render a same-origin page that POSTs /api/notify/action so GET stays side-effect-free.
+            tok = route[len("/notify-action/"):]
+            item = notify.lookup_action(tok) if tok and "/" not in tok else None
+            if not item:
+                self.send_response(302)
+                self.send_header("Location", "/#home")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            elif item["action"] in ("default", "open", ""):
+                notify.consume_action(tok, execute=False)
+                self.send_response(302)
+                self.send_header("Location", "/#" + item["route"])
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            else:
+                page = (
+                    "<!doctype html><meta charset=utf-8><title>Anime Hub</title>"
+                    "<body style='background:#101114;color:#e5e7eb;font-family:system-ui'>"
+                    "<script>"
+                    f"fetch('/api/notify/action',{{method:'POST',headers:{{'Content-Type':'application/json'}},"
+                    f"body:JSON.stringify({{token:{json.dumps(tok)}}})}})"
+                    f".finally(function(){{location.replace('/#'+{json.dumps(item['route'])});}});"
+                    "</script></body>"
+                )
+                self.send_file_body(page.encode(), "text/html; charset=utf-8")
         elif route == "/api/now":
             outbox_n = sync.outbox_count()
             # ani-cli downloads (additive): the nav's downloads popover.
@@ -1180,11 +1210,14 @@ class Handler(BaseHTTPRequestHandler):
             # Only known boolean keys; everything else is a structured 400.
             keys = ("auto_progress_sync", "auto_add_watch", "auto_catch_up", "peer_bg_sync", "anilist_watched", "vpn_icon", "vpn_warn", "aniskip", "aniskip_vpn_warn", "tour_done", "play_tip_done",
                     "upscale_banners", "hide_spoilers", "update_check", "update_vpn_only", "update_asked", "measure_lengths", "remember_tracks", "mpv_marks", "mpv_sub_sdh", "prepare_online", "phone_play_both",
-                    "keep_running", "start_at_login", "recap_ask", "discord_status")
+                    "keep_running", "start_at_login", "recap_ask", "discord_status",
+                    "notify_enabled", "notify_airing", "notify_downloads", "notify_updates")
             # ani-cli bridge preferences: closed vocabularies.
             custom_sub = ("mpv_sub_size", "mpv_sub_color", "mpv_sub_outline_color", "mpv_sub_font")
             choices = {"stream_quality": anicli.STREAM_QUALITIES, "stream_mode": anicli.STREAM_MODES,
                        "stream_mode_switch": settings.STREAM_MODE_SWITCH,
+                       "notify_airing_lists": settings.NOTIFY_AIRING_LISTS,
+                       "notify_airing_delay": settings.NOTIFY_AIRING_DELAYS,
                        "skip_op": settings.SKIP_MODES, "skip_ed": settings.SKIP_MODES,
                        **{key: settings.MPV_MODES for key in settings.MPV_OPTIONS},
                        "mpv_look": tuple(settings.PLAYER_LOOKS),
@@ -1234,6 +1267,7 @@ class Handler(BaseHTTPRequestHandler):
             for ckey in ("mpv_sub_color", "mpv_sub_outline_color"):
                 if ckey in body:
                     settings.set_sub_color(ckey, body[ckey])
+            prev_notify_enabled = settings.automation_enabled("notify_enabled")
             for key in choices:
                 if key in body:
                     settings.set_setting(key, body[key])
@@ -1271,7 +1305,28 @@ class Handler(BaseHTTPRequestHandler):
                         peersync.refresh_bg_schedule()
                     elif key == "discord_status":
                         discord.refresh()
+            notify_keys = [k for k in body if k.startswith("notify_")]
+            if notify_keys:
+                notify.on_settings_changed(notify_keys, prev_enabled=prev_notify_enabled)
             self.send_json(self._settings_response(ok=True))
+        elif route == "/api/notify/test":
+            r = notify.send_test()
+            self.send_json(r, 200 if r.get("ok") else 400)
+        elif route == "/api/notify/pref":
+            if not self._fields(body, ints=("media_id",)):
+                return
+            mode = body.get("mode")
+            try:
+                saved = notify.set_pref(body["media_id"], mode)
+            except ValueError as e:
+                self._bad(str(e))
+                return
+            self.send_json({"ok": True, "media_id": body["media_id"], "mode": saved, "prefs": notify.all_prefs()})
+        elif route == "/api/notify/action":
+            if not self._fields(body, strings=("token",)):
+                return
+            r = notify.consume_action(body["token"])
+            self.send_json(r, 200 if not (isinstance(r, dict) and r.get("error")) else 400)
         elif route in ("/api/subtitles/profile", "/api/player/profile"):
             # Built-in presets + user-saved profiles: the subtitle look (TODO 290)
             # and Settings → Player (TODO 296).
@@ -2384,6 +2439,7 @@ def main():
     update.tidy()
     downloader.recover()
     threading.Thread(target=update.loop, daemon=True).start()
+    threading.Thread(target=notify.loop, daemon=True).start()
     if system.ANDROID:
         # Termux's ani-cli may have changed since the last start (Decision 88).
         threading.Thread(target=android.fetch_anicli, kwargs={"force": True}, daemon=True).start()

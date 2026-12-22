@@ -24,7 +24,7 @@ function model(q, { shows = [], al = [], scope } = {}) {
     COMMANDS: [["Go to Home", "home start"], ["Open settings", "settings preferences options"], ["Rescan library", "rescan scan refresh"]],
   });
   vm.runInContext(block("const srRank = ", "\n"), ctx);
-  vm.runInContext(block("function typoEdits(", "const srMatch"), ctx);
+  vm.runInContext(block("function typoEdits(", "/* The Android app's Phone section"), ctx);
   vm.runInContext(`var srSets = (ql, n) => ${JSON.stringify(SETTINGS)}.map((x) => [x, srFuzzy(x[0] + " " + x[2] + " " + x[1], ql)]).filter(([, f]) => f !== null).sort((a, b) => a[1] - b[1]).slice(0, n).map(([x]) => x);`, ctx);
   vm.runInContext(block("/* @srtouch:start */", "/* @srtouch:end */"), ctx);
   ctx.q = q; ctx.scope = scope;

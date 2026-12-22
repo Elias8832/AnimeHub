@@ -693,22 +693,22 @@ class SearchPalette(unittest.TestCase):
     def test_palette(self):
         self.assertIn('["VPN in the status line", "privacy", "vpn status icon", "vpn_icon"]', APP)
         self.assertIn('data-a="srsw" data-v="${key}"', APP)
-        self.assertIn('if (S.menu === "sr" && keep != null) srPreview(', APP)  # touch: no keyboard ring until the arrows are used (TODO 238)
+        self.assertIn('if (S.menu === "sr" && keep != null) srRing(keep);', APP)  # touch: no keyboard ring until the arrows are used (TODO 238)
         # the palette opens centred with its own line; the top bar only holds the button
         self.assertIn('function openSearch() { if (S.menu !== "sr") { S.menu = "sr"; ovOpen("sr", () => A.srclose()); paintNav(); } q.focus(); }', APP)
         self.assertIn('if (e.key === "/" && !inInput) { e.preventDefault(); openSearch(); return; }', APP)
         self.assertIn('<div id="pal" role="dialog" aria-label="Search">', HTML)
         self.assertIn('<button class="search" id="srb" data-a="sropen"', HTML)
-        self.assertIn('const tabs = SET_TABS.filter(([k]) => k !== "phone" || !s.phone || s.android)', APP)
+        self.assertIn('const tabs = SET_TABS.filter(([k]) => (k !== "phone" || !s.phone || s.android) && (k !== "notify" || !wifiPhone(s)))', APP)
         self.assertIn('<nav class="snav" aria-label="Settings sections"${isPhone() ? "" : \' data-glide="snav"\'}>${isPhone() ? "" : setSearch()}${tabs.map(', APP)
         self.assertIn("r.classList.add(\"flash\")", APP)
 
 
 class SettingsLayout(unittest.TestCase):
-    """Decision 61, re-sorted in 73: ten plain sections, a find box on top."""
+    """Decision 61, re-sorted in 73: eleven plain sections, a find box on top."""
     def test_every_setting_points_at_a_section_that_exists(self):
         tabs = set(re.findall(r'\["(\w+)", "[^"]+", "(?:Watching|Your hub|Accounts|PC)"\]', APP))
-        self.assertEqual(tabs, {"player", "subs", "skipping", "online", "appearance", "performance", "library", "privacy", "anilist", "phone", "data"})
+        self.assertEqual(tabs, {"player", "subs", "skipping", "online", "appearance", "performance", "library", "notify", "privacy", "anilist", "phone", "data"})
         index = APP[APP.index("const SETTINGS_INDEX = ["):APP.index("const SET_TABS")]
         used = set(re.findall(r'\["[^"]+", "(\w+)", "', index))
         self.assertTrue(used)
@@ -1065,7 +1065,7 @@ console.log(JSON.stringify({ first, said, ran }));""")
     def test_command_keys_match_the_tabs(self):
         # Journal and Calendar still said 3 and 4 after Browse became the third tab
         tabs = [n for _, n in re.findall(r'\["(\w+)", "(\w+)"\]', re.search(r"const TABS = (.*);", APP).group(1))]
-        shown = dict(re.findall(r'\["Go to (\w+)", .*?"(\d)"\]', APP))
+        shown = dict(re.findall(r'\["Go to (\w+)", [^\]]*?"(\d)"[,\]]', APP))
         self.assertEqual(shown, {n: str(i + 1) for i, n in enumerate(tabs)})
 
     def test_journal(self):

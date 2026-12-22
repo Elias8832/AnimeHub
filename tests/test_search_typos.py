@@ -114,6 +114,18 @@ class TitleList(unittest.TestCase):
     def test_the_very_title_comes_first(self):
         self.assertEqual(self.ids("naruto")[:2], [20, 1735])
 
+    def test_a_show_missing_a_word_only_when_none_has_them_all(self):
+        row = lambda mid, *names: [mid, 1, list(names), "TV", 2022, 12, names[0]]
+        index = titles._Index([row(1, "bocchi the rock"), row(2, "tale of the rock"), row(3, "bocchi the rock recap")])
+        self.assertEqual([r[0] for r, _ in index.search("bocci the rock", 9)], [1, 3])
+        self.assertEqual([r[0] for r, _ in index.search("bxqqhi the rock", 9)], [1, 2, 3])  # nobody has it: the rest still finds something
+
+    def test_a_lone_last_letter_is_the_start_of_a_word(self):
+        row = lambda mid, *names: [mid, 1, list(names), "TV", 2022, 12, names[0]]
+        index = titles._Index([row(1, "liz to aoi tori", "e blue bird"), row(2, "blue exorcist"), row(3, "blue period")])
+        self.assertEqual([r[0] for r, _ in index.search("blue e", 9)], [2, 1])  # "e" itself is a word somewhere: no reason to stop there
+        self.assertEqual(self.ids("one p"), [21, 30])
+
     def test_far_off_finds_nothing(self):
         self.assertEqual(self.ids("xyzqw"), [])
         self.assertEqual(self.ids("one pxxxx"), [])
@@ -194,13 +206,32 @@ class SearchBox(unittest.TestCase):
         with mock.patch.object(anilist, "anilist_request", side_effect=AssertionError("no AniList")):
             first = metadata.instant_media_candidates("naurto")
         self.assertEqual(first[0], {"id": 20, "title": {"romaji": "Naruto", "english": None}, "format": "TV",
-                                    "seasonYear": 2002, "episodes": 220, "coverImage": {}, "stub": True})
+                                    "seasonYear": 2002, "episodes": 220, "coverImage": {}, "stub": True, "slips": 1})
         with mock.patch.object(anilist, "anilist_request", side_effect=self.details):
             metadata.local_media_candidates("naurto")
         with mock.patch.object(anilist, "anilist_request", side_effect=AssertionError("no AniList")):
             again = metadata.instant_media_candidates("naruto")
         self.assertEqual(again[0]["popularity"], 500)  # filled in once, whole from then on
         self.assertNotIn("stub", again[0])
+
+    def test_the_same_search_twice_answers_the_same(self):
+        """The second time all details are here and the page asks no more:
+        the instant rows must be the well-known shows, not the list's first ten."""
+        ids = list(range(1, 31))
+        hits = [((i, 1, ["blue"], "TV", 2020, 12, "Blue %d" % i), 1.0) for i in ids]
+        full = lambda payload: {"data": {"Page": {"media": [{"id": i, "popularity": i, "title": {}} for i in payload["variables"]["ids"]]}}}
+        with mock.patch.object(metadata, "_title_hits", return_value=hits), \
+             mock.patch.object(anilist, "anilist_request", side_effect=full):
+            asked = [m["id"] for m in metadata.local_media_candidates("blue")]
+            self.assertEqual(asked, ids[:-11:-1])
+            self.assertEqual([m["id"] for m in metadata.instant_media_candidates("blue")], asked)
+            # one show further down has no details yet: a stand-in shows, so the page still asks
+            with mock.patch.object(metadata, "_title_hits", return_value=hits + [((99, 1, ["blue"], "TV", 2020, 12, "Blue 99"), 1.0)]):
+                self.assertTrue(any(m.get("stub") for m in metadata.instant_media_candidates("blue")))
+
+    def test_hits_say_how_close_they_are(self):
+        with mock.patch.object(anilist, "anilist_request", side_effect=self.details):
+            self.assertEqual([m["slips"] for m in metadata.local_media_candidates("naruto")], [-1, 0])  # the very title, then a title holding it
 
     def test_only_missing_shows_are_asked_for(self):
         with mock.patch.object(anilist, "anilist_request", side_effect=self.details) as req:

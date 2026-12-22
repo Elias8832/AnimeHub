@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- keep periodic Wi-Fi background sync scheduled across reboots (Decision 121) -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- opt-in airing, download and update notifications (Android 13+) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- ani-cli runs in the user's Termux (Decision 88) -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
     <queries><package android:name="com.termux" /></queries>
@@ -34,9 +36,20 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="animehub" android:host="pair" />
             </intent-filter>
+            <!-- notification tap / action deep link -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="animehub" android:host="open" />
+            </intent-filter>
         </activity>
         <receiver android:name=".TermuxResult" android:exported="false" />
         <receiver android:name=".Updater$Result" android:exported="false" />
+        <receiver android:name=".NotifyReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
         <service android:name=".SyncJobService"
             android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="false" />

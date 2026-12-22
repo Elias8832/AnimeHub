@@ -485,12 +485,24 @@ def migration_35(c):
         media_id INTEGER PRIMARY KEY, source TEXT NOT NULL, updated_at TEXT NOT NULL)""")
 
 
+def migration_36(c):
+    """Device-local notification preferences and deduplication log:
+    - notify_prefs: per-show override ('on' = always notify, 'mute' = never).
+    - notify_sent: already-notified items (airing episodes, updates) so
+      restarts and schedule refreshes never repeat a ping."""
+    c.execute("""CREATE TABLE IF NOT EXISTS notify_prefs(
+        media_id INTEGER PRIMARY KEY, mode TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS notify_sent(
+        kind TEXT NOT NULL, key TEXT NOT NULL, sent_at REAL NOT NULL,
+        PRIMARY KEY(kind, key))""")
+
+
 MIGRATIONS = [migration_1, migration_2, migration_3, migration_4, migration_5, migration_6, migration_7,
               migration_8, migration_9, migration_10, migration_reserved, migration_reserved,
               migration_reserved, migration_reserved, migration_15, migration_16, migration_17,
               migration_18, migration_19, migration_20, migration_21, migration_22, migration_23, migration_24, migration_25,
               migration_26, migration_27, migration_28, migration_29, migration_30, migration_31, migration_32,
-              migration_33, migration_34, migration_35]
+              migration_33, migration_34, migration_35, migration_36]
 
 
 def snapshot_before(target_version):

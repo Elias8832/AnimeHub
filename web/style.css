@@ -131,10 +131,10 @@ svg.ico.i16{width:16px!important;height:16px!important;fill:currentColor;stroke:
 .i16.i-check .ln{stroke-width:1.75}
 .i16>*{transition:transform .26s var(--ease),opacity .2s}
 .i-trash .lid{transform-origin:13px 5px}.i-trash .bin{transform-origin:8px 15px}.i-trash .bit{opacity:0}
-.i-clock .hand,.i-compass .needle,.i-speed .hand{transform-origin:8px 8px}
+.i-clock .hand,.i-compass .needle,.i-speed .hand{transform-origin:8px 8px}.i-bell,.i-belloff{transform-origin:8px 1px}
 .i-folder .ffront{transform-origin:8px 14px}.i-filter>*{transform-origin:8px 8px}
 .i-user .ub{transform-origin:8px 14px}
-svg.ico.i16:is(.i-refresh,.i-gear,.i-close,.i-plus,.i-undo,.i-search,.i-edit,.i-tag,.i-shield){transition:transform .32s var(--ease),opacity .18s,color .18s,scale .22s var(--ease)} /* outranks a page's own .ico rule, which would make them jump */
+svg.ico.i16:is(.i-refresh,.i-gear,.i-close,.i-plus,.i-undo,.i-search,.i-edit,.i-tag,.i-shield,.i-bell){transition:transform .32s var(--ease),opacity .18s,color .18s,scale .22s var(--ease)} /* outranks a page's own .ico rule, which would make them jump */
 @media not (pointer:coarse){:root:not([data-motion=off]) :is(button,a,summary,.ih):not(:disabled,[data-st]):hover{
   >.i-trash .lid{transform:rotate(16deg)}
   >.i-download .arrow{transform:translateY(1.5px)}
@@ -165,6 +165,7 @@ svg.ico.i16:is(.i-refresh,.i-gear,.i-close,.i-plus,.i-undo,.i-search,.i-edit,.i-
   >.i-clock .hand{transform:rotate(90deg)}
   >.i-compass .needle{transform:rotate(60deg)}
   >.i-speed .hand{transform:rotate(40deg)}
+  >.i-bell{transform:rotate(9deg)}>.i-bell .clap{transform:translateX(-1px)}
   >.i-cal .cday{transform:translateX(3.5px)}
   >.i-grid .q1{transform:translate(-.75px,-.75px)}>.i-grid .q2{transform:translate(.75px,-.75px)}>.i-grid .q3{transform:translate(-.75px,.75px)}>.i-grid .q4{transform:translate(.75px,.75px)}
   >.i-dots circle:first-child{transform:translateY(-1px)}>.i-dots circle:last-child{transform:translateY(1px)}
@@ -2198,58 +2199,97 @@ body.srch #pal{display:grid}
 .pal2 .mi b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pal2 .mi b mark{background:none;color:var(--accent)}
 .pal2 .mi small{display:block;font:500 12px var(--ui);color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pal2 .mi .r{margin-left:auto;display:flex;gap:8px;align-items:center;flex:none}
 .pal2 .mi .switch{transform:scale(.8)}
-.pspin{display:none}
-/* the PC's palette: list, one gliding highlight, a pane about the picked row, the keys once at the bottom */
-@media (min-width:701px) and (not (pointer:coarse)){
-  #pal.leave{display:grid;pointer-events:none;background:transparent;transition:background .16s}
-  #pal.leave .pbox{animation:palout .16s cubic-bezier(.4,0,1,1) both}
-  .pspin{display:block;width:14px;height:14px;opacity:0;transition:opacity .2s;border-color:rgba(255,255,255,.14);border-top-color:var(--accent)}
-  #pal.busy .pspin{opacity:1}
-  #pal .pclose{position:relative;height:24px;padding:0 8px;transition:background .18s,color .18s,transform .12s}
-  #pal .pclose::before{content:"";position:absolute;inset:-6px} /* 36 px to hit */
-  #pal .pclose:hover{background:rgba(255,255,255,.14)}#pal .pclose:active{transform:translateY(1px)}
-}
-@keyframes palout{to{opacity:0;transform:translateY(-6px) scale(.985)}}
-.pc .plist{position:relative;overscroll-behavior:contain;scroll-padding:36px 0 10px;padding-bottom:12px}
-.pc .plist>.glide{z-index:0;left:10px;right:10px;width:auto;border-radius:12px;background:var(--pick);transform:translateY(var(--gy,0));transition:transform .17s var(--ease),height .17s var(--ease)}
-.pc .psec{position:relative;z-index:1;margin:0;height:34px;padding:8px 12px 0;display:flex;align-items:center;font:600 12px var(--ui);color:var(--mute)}
-.pc .mi+.psec{margin-top:6px}
-.pc .psec .link-btn{margin-left:auto;height:26px;padding:0 10px;font:inherit;transition:color .18s,background .18s,transform .12s}
-.pc .mi{z-index:1;min-height:40px;overflow:hidden;background:none!important}
-.pc .mi>.ico{flex:none;margin:0 5px;color:var(--mute);transition:color .16s}
-.pc .mi.sel>.ico{color:var(--accent)}
-.pc .mi small{color:#9a9a9f}.pc .mi.sel small{color:var(--ink-2)}
-.pc .mi .kb{transition:color .16s,background .16s}.pc .mi.sel .kb{color:var(--ink);background:rgba(255,255,255,.12)}
-.pc .srx{display:grid;place-items:center;width:32px;height:32px;margin-right:-6px;border-radius:50%;color:var(--mute);opacity:0;cursor:pointer}
-.pc .mi.sel .srx,.pc .srx:focus-visible{opacity:1}.pc .srx:hover{color:var(--ink);background:rgba(255,255,255,.1)}.pc .srx:active{transform:scale(.88)}
-/* + Planning: quiet in the list, a button on the picked row, white under the pointer; then a ring and a drawn tick in the same place */
-.pladd{position:relative;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 14px 0 10px;margin-right:-4px;border-radius:999px;font:600 12px var(--ui);color:#9a9a9f;transition:background .18s,color .18s,transform .12s var(--ease)}
-.pc .pladd .ico{color:inherit}
-.pc .mi.sel button.pladd{background:rgba(255,255,255,.12);color:var(--ink)}
-.pc .mi button.pladd:hover:not([data-st]){background:var(--ink);color:#111}
-.pladd:active:not([data-st]){transform:scale(.95)}
-.pladd[data-st=busy] .spin{width:12px;height:12px;margin:2px;border-color:color-mix(in srgb,currentColor 25%,transparent);border-top-color:currentColor}
-.pc .pladd.on,.pc .pladd[data-st=done]{color:var(--ink-2);background:none!important}
-.pc :is(.pladd.on,.pladd[data-st=done])>.ico{color:var(--ok)}
-.pc .mi:has([data-st=done])::after{content:"";position:absolute;inset:0;z-index:-1;border-radius:12px;pointer-events:none;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--ok) 20%,transparent));animation:addLit .9s ease-out both}
-@keyframes addLit{0%{opacity:0;transform:translateX(40%)}35%{opacity:1;transform:none}100%{opacity:0}}
-.pc .srno{display:flex;align-items:center;gap:10px;height:44px;margin:0;padding:8px 12px 0;color:var(--ink-2);font-size:14px}
-.pc .srno.err{height:34px;padding-top:0;color:var(--mute);font-size:13px}.pc .srno .link-btn{height:28px;padding:0 10px;font-size:13px;color:var(--ink)}
-.pc .pview{position:relative;overflow:hidden}
-.pc .pvc{position:absolute;inset:0;padding:18px;overflow:hidden}
-.pc .pa{display:block;height:190px;border-radius:14px;background:var(--s2) center 30%/cover;box-shadow:var(--edge);margin-bottom:16px}
-.pc .pa.pi{display:grid;place-items:center;color:var(--accent-hi);background:radial-gradient(80% 120% at 50% 118%,color-mix(in srgb,var(--accent) 30%,transparent),transparent 72%),rgba(255,255,255,.03)}
-.pc .pa.pi .ico{width:52px;height:52px;stroke-width:1.4}
-.pc .pview h3{margin:0;font:700 30px/1 var(--display);text-transform:uppercase;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.pc .pview p{margin:8px 0 0;font:500 13px/1.45 var(--ui);color:var(--ink-2)}
-.pc .pview .pd{font-weight:400;font-size:14px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
-.pc .pbar2{display:block;height:4px;margin-top:12px;border-radius:4px;background:rgba(255,255,255,.14);overflow:hidden}
-.pc .pbar2 i{display:block;height:100%;border-radius:4px;background:var(--accent)}
-.pc .pvc>.btn{margin-top:18px}
-.pal2 .pfoot{grid-column:1/-1;display:flex;align-items:center;gap:22px;height:42px;padding:0 22px;border-top:1px solid rgba(255,255,255,.08);font:500 12px var(--ui);color:#9a9a9f}
-.pal2 .pfoot span{display:flex;gap:6px;align-items:center}.pal2 .pfoot b{font-weight:500}
+.pal2 .cap{padding:24px 14px;color:var(--mute)}
+
+/* The PC's search window (TODO 342): one shelf over the picked show's art.
+   .pc is on #pal wherever the phone's search page isn't (touchSearch). */
+#pal:not(.pc) :is(#srart,#srlit,#srgh){display:none}
+#pal.pc{--fs:58px;--pad:32px;--pw:132px;padding-top:min(12vh,130px);transition:background .18s}
+#pal.pc.bye{display:grid;background:transparent;pointer-events:none}
+#pal.pc .pbox{position:relative;width:min(1080px,94vw);height:auto;padding:26px var(--pad);border-radius:26px;background:#131418;box-shadow:0 40px 100px rgba(0,0,0,.55);backdrop-filter:none;animation:none;isolation:isolate}
+#pal.pc .pbox:after{content:"";position:absolute;inset:0;z-index:3;border-radius:inherit;box-shadow:inset 0 0 0 1px rgba(255,255,255,.11);pointer-events:none}
+#srart{position:absolute;inset:0 0 auto;height:calc(var(--fs)*1.12 + 336px);z-index:-1;overflow:hidden;border-radius:26px 26px 0 0}
+#srart i{position:absolute;inset:0;background:center 24%/cover no-repeat}
+#srart .cov{background:none}
+#srart .cov i:first-child{inset:-60px;filter:blur(44px) saturate(1.3) brightness(.6)}
+#srart .cov i:last-child{left:auto;width:350px;background-position:center 16%;-webkit-mask:linear-gradient(90deg,transparent,#000 60%);mask:linear-gradient(90deg,transparent,#000 60%)}
+#srart:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(19,20,24,.9),rgba(19,20,24,.66) 42%,rgba(19,20,24,.12) 82%),linear-gradient(0deg,#131418 2%,rgba(19,20,24,.86) 16%,rgba(19,20,24,.5) 44%,transparent 74%),linear-gradient(180deg,rgba(19,20,24,.72),rgba(19,20,24,.4) 104px,transparent 190px)}
+#srlit{position:absolute;left:50%;top:0;width:min(1500px,120vw);height:900px;margin-left:calc(min(1500px,120vw)/-2);pointer-events:none;opacity:.42;transition:opacity .2s}
+#srlit i{position:absolute;inset:120px 200px;background:center/cover no-repeat;filter:blur(90px) saturate(1.7)}
+#pal.bye #srlit{opacity:0}
+#pal.pc .pin{position:relative;height:calc(var(--fs)*1.12);padding:0;border:0;gap:0}
+#pal.pc .pin .sp{display:none}
+#pal.pc .pin input,#srgh{font:700 var(--fs)/1.12 var(--display);text-transform:uppercase;color:var(--ink);caret-color:var(--accent)}
+#pal.pc .pin input::placeholder{color:transparent}
+#srgh{position:absolute;inset:0 64px 0 0;white-space:pre;overflow:hidden;pointer-events:none;-webkit-mask:linear-gradient(90deg,#000 calc(100% - 70px),transparent);mask:linear-gradient(90deg,#000 calc(100% - 70px),transparent)}
+#srgh i{font-style:normal;visibility:hidden}
+#srgh b{font-weight:700;color:rgba(243,243,241,.5)}
+#srgh span{margin-left:18px;font:600 calc(var(--fs)*.36)/1 var(--ui);text-transform:none;color:var(--ink-2);text-shadow:0 1px 10px rgba(0,0,0,.6)}
+#srgh .new{animation:srFade .22s ease}
+#pal.pc.bye #srgh i{visibility:visible}
+#pal.pc .pclose{margin-left:auto;height:24px;padding:0 8px;background:rgba(14,15,18,.62);color:var(--ink-2)}#pal.pc .pclose:hover{color:var(--ink)}
+#pal.pc .sic{display:grid;place-items:center;width:40px;height:40px;flex:none;border-radius:12px;background:rgba(255,255,255,.08);color:var(--accent)}
+#pal.pc :is(.kb,.switch){flex:none}
+.srwin{flex:1;min-width:0;display:flex;flex-direction:column}
+.srinf{min-height:166px;max-width:560px;padding-top:8px}
+.srinf.new>*{animation:srUp .26s var(--ease) backwards}.srinf.new>:nth-child(2){animation-delay:30ms}.srinf.new>:nth-child(3){animation-delay:60ms}
+.srinf .mt{display:flex;align-items:center;gap:10px;min-height:24px;font:500 14px var(--ui);color:var(--ink-2);text-shadow:0 1px 10px rgba(0,0,0,.6)}
+.srinf .mt em{font:600 12px/20px var(--ui);padding:0 7px;border-radius:5px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.4);color:var(--ink)}
+.srinf .mt strong{font-weight:600;color:var(--accent-hi)}
+.srinf .ds{margin:10px 0 0;min-height:42px;font:400 14px/1.5 var(--ui);color:var(--ink-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-shadow:0 1px 10px rgba(0,0,0,.6)}
+.srinf .ac{display:flex;align-items:center;gap:10px;margin-top:16px}
+.srinf .btn{height:40px;font-size:14px;backdrop-filter:none}
+.srinf .btn:not(.pri){background:rgba(255,255,255,.16);box-shadow:none}.srinf .btn:not(.pri):hover:not(:disabled){background:rgba(255,255,255,.24)}
+.srinf .btn .ico{width:16px;height:16px;transition:transform .25s var(--ease)}
+.srinf .btn.pri .kb{background:rgba(0,0,0,.1);color:rgba(0,0,0,.6)}
+.srinf .plan:hover:not(:disabled) .ico{transform:rotate(90deg)}
+.srinf .plan:disabled{opacity:1;color:var(--accent-hi)}.srinf .plan:disabled .ico{animation:srTick .3s var(--ease)}
+.srwin .shelf{display:flex;gap:32px;margin:10px calc(var(--pad)*-1) 0;padding:6px var(--pad) 0;overflow-x:auto;scrollbar-width:none;scroll-padding:0 60px}
+.srwin .shelf::-webkit-scrollbar{display:none}
+.srwin .shelf.mr{-webkit-mask:linear-gradient(90deg,#000 calc(100% - 90px),transparent);mask:linear-gradient(90deg,#000 calc(100% - 90px),transparent)}
+.srwin .shelf.ml{-webkit-mask:linear-gradient(90deg,transparent,#000 90px);mask:linear-gradient(90deg,transparent,#000 90px)}
+.srwin .shelf.ml.mr{-webkit-mask:linear-gradient(90deg,transparent,#000 90px,#000 calc(100% - 90px),transparent);mask:linear-gradient(90deg,transparent,#000 90px,#000 calc(100% - 90px),transparent)}
+.srwin .sg{flex:none}
+.srwin h2{display:flex;align-items:baseline;gap:12px;margin:0 0 12px;font:600 14px/1.3 var(--ui);color:var(--ink-2);white-space:nowrap}
+.srwin h2 .link-btn{padding:0;font:500 13px/1 var(--ui);color:var(--mute)}.srwin h2 .link-btn:hover{color:var(--ink)}
+.srwin .shr{position:relative;isolation:isolate;display:flex;gap:14px}
+.srwin .mi:before{display:none}
+.srwin .pc{position:relative;display:block;width:var(--pw);padding:0;border-radius:0;background:none!important;cursor:pointer}
+.srwin .pc .poster{width:100%;border-radius:10px;padding:10px;font-size:12px;box-shadow:0 14px 30px -14px rgba(0,0,0,.8);transition:outline-color .12s,transform .15s var(--ease);outline:2px solid transparent;outline-offset:2px}
+/* the card itself comes in: its picture only fades and settles, no shimmer */
+.srwin .poster.hasimg:not(.ready){animation:none;background-position:50% 0}.srwin .poster img{transition:opacity .28s,transform .5s var(--ease)}
+.srwin .pc.sel .poster{outline-color:var(--ink)}
+.srwin:not(.mini) .pc{min-height:calc(var(--pw)*1.5 + 62px)} /* one- and two-line names: the window keeps its height */
+.srwin .pc:active .poster{transform:scale(.975)}
+.srwin .pc>b{margin-top:9px;font:600 13px/1.3 var(--ui);color:var(--ink-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;transition:color .12s}
+.srwin .pc.sel>b{color:var(--ink)}
+.srwin .pc>small{display:block;margin-top:2px;font:500 12px/1.4 var(--ui);color:var(--mute);white-space:nowrap}
+.srwin .pc .srx{position:absolute;top:6px;right:6px;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:rgba(14,15,18,.82);color:var(--ink);opacity:0;transition:opacity .12s,transform .12s}
+.srwin .pc:hover .srx,.srwin .pc.sel .srx,.srwin .srx:focus-visible{opacity:1}.srwin .srx:active{transform:scale(.88)}
+.srwin .srx .ico{width:16px;height:16px;color:inherit}
+.srwin .all .poster{display:grid;place-items:center;background:rgba(255,255,255,.08);box-shadow:none}.srwin .all .poster:after{display:none}.srwin .all .ico{width:26px;height:26px;color:var(--ink-2)}
+.srwin .list .shr{display:grid;grid-auto-flow:column;grid-template-rows:repeat(3,62px);gap:6px 8px}
+.srwin .ln{display:flex;align-items:center;gap:12px;width:280px;height:62px;padding:0 14px 0 10px;border-radius:14px;cursor:pointer;transition:background .12s}
+.srwin .ln.sel{background:var(--pick)}
+.srwin .ln .tx{flex:1;min-width:0}
+.srwin .ln b{display:block;font:500 14px/1.3 var(--ui);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srwin .ln mark{background:none;color:var(--accent-hi)}
+.srwin .ln small{display:block;font:500 12px/1.4 var(--ui);color:var(--mute)}
+.srwin.in .shelf .mi{animation:srUp .32s var(--ease) backwards;animation-delay:calc(50ms + min(var(--i),9)*20ms)}
+/* before typing: recent shows, commands as short lines beside them */
+.srwin.mini .srinf,.srwin.none .shelf{display:none}
+.srwin.mini .list{flex:1;min-width:220px}
+.srwin.mini .list .shr{grid-auto-flow:row;grid-template-rows:none;grid-auto-rows:44px;gap:2px}
+.srwin.mini .ln{width:auto;height:44px;margin-left:-8px;padding:0 12px 0 6px}
+#pal.pc .mini .sic{width:32px;height:32px;background:none}#pal.pc .mini .sic .ico{width:16px;height:16px}
+.srwin:is(.none,.short) .srinf{min-height:0;padding-bottom:4px}.srwin.short .shelf{margin-top:18px}
+@keyframes srFade{from{opacity:0}}
+@keyframes srUp{from{opacity:0;transform:translateY(14px)}}
+@keyframes srTick{from{opacity:0;transform:scale(.3)}}
+@media (max-height:800px){#pal.pc{--fs:50px;--pw:112px;padding-top:72px}#pal.pc .pbox{padding-top:18px;padding-bottom:20px}.srinf{min-height:160px}.srwin.mini .list .shr{grid-auto-rows:38px}.srwin.mini .ln{height:38px}}
+@media (max-height:640px){#pal.pc{--fs:42px;--pw:92px;padding-top:56px}.srwin .list .shr{grid-template-rows:repeat(3,50px)}.srwin .ln{height:50px}}
+@media (min-width:1800px) and (min-height:1000px){#pal.pc{--fs:66px;--pw:146px;--pad:36px}#pal.pc .pbox{width:1200px}}
 
 /* ───────── Settings as tabs ───────── */
 .set2{padding:8px 44px 110px}
@@ -2691,7 +2731,6 @@ body.srch #pal{display:grid}
   .snav h4{display:none}
   .mgrid{grid-template-columns:minmax(0,1fr)}
   #sr .pal2{grid-template-columns:minmax(0,1fr)}
-  .pal2 .pview{display:none}
 }
 @media (max-width:700px){
   #nav{padding:0 14px;gap:2px}
@@ -6372,14 +6411,18 @@ button.yir-mom:active{transform:scale(.985)}
 :root[data-p-glass=off] #status:before{background:#121318;box-shadow:0 -1px 0 rgba(255,255,255,.06)}
 :root[data-p-glass=off] #totop{background:#2d2f38;box-shadow:0 4px 14px rgba(0,0,0,.48),inset 0 0 0 1px rgba(255,255,255,.18)}
 :root[data-p-glass=off] #toast{background:#22232c;box-shadow:0 8px 24px rgba(0,0,0,.55),var(--edge)}
-:root[data-p-glass=off] :where(.pop,#cm,#ddm,.subpop,.cal,#selbar,#nr .pop,#nr .pop.dq,.rbar,#tside,#pal .pbox){background:#1b1c23}
-:root[data-p-glass=off] :where(.overlay,#keys){background:rgba(8,9,11,.84)}
+/* What holds text is solid, whatever its own rule says: :is() counts as an ID, so it wins, and only the colour changes (the accent glow stays). */
+:root[data-p-glass=off] :is(.pop,#cm,#ddm,.subpop,.cal,#selbar,#nr .pop,.rbar,#tside){background-color:#1b1c23}
+:root[data-p-glass=off] #keys{background-color:#0c0d10}
+:root[data-p-glass=off] :where(#pal .pbox){background:#1b1c23}
+:root[data-p-glass=off] :where(.overlay){background:rgba(8,9,11,.84)}
 :root[data-p-glass=off] body.srch #app,:root[data-p-glass=off] body.srch #status{filter:brightness(.55)}
 :root[data-p-glass=off] .cv-grain{display:none!important}
 /* 2. Blurred backdrop off: drop live full-screen CSS blur + SVG grain, and paint a
    zero-blur show-accent radial wash on body so non-show pages keep warm colour depth
    at ~0 ms CPU/GPU cost (show pages keep their sharp banner art intact). */
 :root[data-p-blur=off] .cv-grain,:root[data-p-blur=off] .cv-blur{display:none!important}
+:root[data-p-blur=off] #srlit{display:none}
 :root[data-p-blur=off] body:not(.pg-fr):not(.pg-show) #canvas{display:none!important}
 :root[data-p-blur=off] .cv-art{will-change:auto}
 :root[data-p-blur=off]:not([data-art=off]) body:not(.pg-fr):not(.pg-show){background-image:radial-gradient(ellipse 90% 520px at 50% -80px,color-mix(in srgb,var(--accent) 22%,transparent),transparent 72%),radial-gradient(ellipse 55% 380px at 85% 40px,color-mix(in srgb,var(--accent) 11%,transparent),transparent 70%);background-repeat:no-repeat}
@@ -6397,5 +6440,5 @@ button.yir-mom:active{transform:scale(.985)}
 :root[data-p-hover=off] :where(.lib2 .card .prog,.home2.wide .hc .eprog,.sp2 .eprog:not(.dl),.home2.wide .upn .hbar) i,:root[data-p-hover=off] :where(.lib2 .card .prog,.home2.wide .hc .eprog,.sp2 .eprog:not(.dl)) i::after{box-shadow:none}
 /* 4. Interface animations off: no entrance waves, strip masks, or infinite idle pulses. */
 :root[data-p-anim=off] .lnav,:root[data-p-anim=off] .home2.wide .hstrip,:root[data-p-anim=off] .sp2 .eps.strip{-webkit-mask:none;mask:none}
-:root[data-p-anim=off] #app.nav-in *,:root[data-p-anim=off] .wall.fade .card,:root[data-p-anim=off] .wall.fade .prog i,:root[data-p-anim=off] .brrow.fade .card,:root[data-p-anim=off] .wall.fade .plbox,:root[data-p-anim=off] .wall.fade .plit{animation:none!important}
+:root[data-p-anim=off] #app.nav-in *,:root[data-p-anim=off] .wall.fade .card,:root[data-p-anim=off] .wall.fade .prog i,:root[data-p-anim=off] .brrow.fade .card,:root[data-p-anim=off] .wall.fade .plbox,:root[data-p-anim=off] .wall.fade .plit,:root[data-p-anim=off] .srwin *{animation:none!important}
 :root[data-p-anim=off] :where(.dot.ok,#nr .led,.sp2 .led,.live,.adot,.emptyx .eico,.score button.pick::after,.tabs .attn:before,.meta .live-t:before){animation:none!important}

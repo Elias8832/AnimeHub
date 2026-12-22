@@ -51,6 +51,7 @@ public class MainActivity extends Activity {
         NetCheck.ctx = getApplicationContext();
         Updater.ctx = getApplicationContext();
         SyncJobService.ctx = getApplicationContext();
+        Notifier.ctx = getApplicationContext();
         web = newWeb();
         if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
             WebView.setWebContentsDebuggingEnabled(true);  // test builds only: chrome://inspect
@@ -116,6 +117,7 @@ public class MainActivity extends Activity {
      * on Pair, so a link from anywhere else can't pair this app on its own.
      */
     String[] pending;
+    String[] pendingNotify;
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -125,7 +127,17 @@ public class MainActivity extends Activity {
 
     void pairLink(Intent intent) {
         Uri u = intent == null ? null : intent.getData();
-        if (u == null || !"animehub".equals(u.getScheme()) || !"pair".equals(u.getHost())) return;
+        if (u == null || !"animehub".equals(u.getScheme())) return;
+        if ("open".equals(u.getHost())) {
+            String route = u.getQueryParameter("route");
+            String act = u.getQueryParameter("action");
+            String ep = u.getQueryParameter("ep");
+            intent.setData(null);
+            pendingNotify = new String[]{route == null ? "home" : route, act == null ? "" : act, ep == null ? "" : ep};
+            if (onHubPage()) handOver();
+            return;
+        }
+        if (!"pair".equals(u.getHost())) return;
         String a = u.getQueryParameter("a"), c = u.getQueryParameter("c");
         intent.setData(null);
         if (a == null || c == null) return;
@@ -140,17 +152,33 @@ public class MainActivity extends Activity {
         return u != null && u.startsWith(h);
     }
 
-    /** Hand a pending pair link to the page, once its script is there. */
+    /** Hand a pending pair link or notification open to the page, once its script is there. */
     void handOver() {
-        if (pending == null || web == null || isDestroyed() || isFinishing()) return;
-        String js = "(function t(n){if(window.hubPairLink)hubPairLink(" + org.json.JSONObject.quote(pending[0]) + ","
-                + org.json.JSONObject.quote(pending[1]) + ");else if(n<100)setTimeout(function(){t(n+1)},100)})(0)";
-        pending = null;
-        web.evaluateJavascript(js, null);
+        if (web == null || isDestroyed() || isFinishing()) return;
+        if (pending != null) {
+            String js = "(function t(n){if(window.hubPairLink)hubPairLink(" + org.json.JSONObject.quote(pending[0]) + ","
+                    + org.json.JSONObject.quote(pending[1]) + ");else if(n<100)setTimeout(function(){t(n+1)},100)})(0)";
+            pending = null;
+            web.evaluateJavascript(js, null);
+        }
+        if (pendingNotify != null) {
+            String js = "(function t(n){if(window.hubNotifyOpen)hubNotifyOpen("
+                    + org.json.JSONObject.quote(pendingNotify[0]) + ","
+                    + org.json.JSONObject.quote(pendingNotify[1]) + ","
+                    + org.json.JSONObject.quote(pendingNotify[2])
+                    + ");else if(n<100)setTimeout(function(){t(n+1)},100)})(0)";
+            pendingNotify = null;
+            web.evaluateJavascript(js, null);
+        }
     }
 
     /** Termux allowed: read its ani-cli now and reload, so the page sees online episodes at once. */
     @Override public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        if (code == 3) {
+            if (web != null && !isDestroyed() && !isFinishing())
+                web.evaluateJavascript("window.hubNotifyBack && hubNotifyBack()", null);
+            return;
+        }
         if (results.length == 0 || results[0] != android.content.pm.PackageManager.PERMISSION_GRANTED) return;
         if (code == 2) {
             if (web != null && !isDestroyed() && !isFinishing())
@@ -259,8 +287,9 @@ public class MainActivity extends Activity {
         return host.equals(domain) || host.endsWith("." + domain);
     }
 
-    /** Back from Android's file-access screen: reload, so the page sees the answer. */
+    /** Back from Android's file-access or notification screen: refresh Settings. */
     boolean askedFiles;
+    boolean askedNotify;
 
     @Override protected void onResume() {
         super.onResume();
@@ -277,6 +306,10 @@ public class MainActivity extends Activity {
         if (askedFiles) {
             askedFiles = false;
             if (web != null) web.evaluateJavascript("window.hubFilesBack && hubFilesBack()", null);  // keeps the tour's page
+        }
+        if (askedNotify) {
+            askedNotify = false;
+            if (web != null) web.evaluateJavascript("window.hubNotifyBack && hubNotifyBack()", null);
         }
     }
 
@@ -325,6 +358,28 @@ public class MainActivity extends Activity {
                     }
                 } else {
                     requestPermissions(new String[]{"android.permission.READ_EXTERNAL_STORAGE"}, 2);
+                }
+            });
+        }
+
+        /** Ask for Android's notification permission (Android 13+), or open notification settings. */
+        @JavascriptInterface public void askNotify() {
+            runOnUiThread(() -> {
+                if (!onHubPage()) return;
+                if (android.os.Build.VERSION.SDK_INT >= 33
+                        && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                           != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 3);
+                } else {
+                    askedNotify = true;
+                    try {
+                        Intent i = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+                        startActivity(i);
+                    } catch (Exception e) {
+                        askedNotify = false;
+                        Log.e(TAG, "cannot open notification settings", e);
+                    }
                 }
             });
         }
