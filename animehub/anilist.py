@@ -521,10 +521,14 @@ def _about_shape(m):
             "related": _related_shape(m.get("relations"))}
 
 
+def about_key(media_id):
+    return "media-about:%s:%d" % (ABOUT_CACHE_VER, media_id)
+
+
 def media_about(media_id):
     """The About extras for one entry, cached a few days. A failed read
     falls back to the stored copy at any age; with none, it raises."""
-    key = "media-about:%s:%d" % (ABOUT_CACHE_VER, media_id)
+    key = about_key(media_id)
     row = database.cache_get_ts(key)
     if row and time.time() - row[1] < ABOUT_FRESH:
         return row[0]

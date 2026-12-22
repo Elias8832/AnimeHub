@@ -315,7 +315,7 @@ class BrowseTab(unittest.TestCase):
         self.assertIn("(o?.err && !o.data)", APP)
 
     def test_back_lands_where_you_were(self):
-        self.assertIn('if (from === "browse") navKeep();', APP)
+        self.assertIn('if (from === "browse" || from === "history" || (from === "library" && view !== from)) navKeep();', APP)
         self.assertIn('history.scrollRestoration = "manual"', APP)
 
     def test_browse_gaps_search_entities_show_extras_and_phone(self):
@@ -2321,6 +2321,52 @@ function runWith(code, defs, call, missing = []) {
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
+class JournalHistoryStrip(unittest.TestCase):
+    """Decision 125: the PC's History is one sideways row of scenes, day by day."""
+
+    def js(self, body):
+        return node_js(STUBS + "const code = %s;\n" % json.dumps("\n".join(map(fn_src, ("histDays", "epsLabel", "HistStrip")))) + """
+const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+const at = (day, h, m = 0) => new Date(2026, 9, day, h, m);
+const ev = (show, code, when, more = {}) => ({ show, title: show, code, at: when, kind: "watch", art: "/a.jpg", open: ["open", show], ...more });
+""" + body)
+
+    def test_a_show_is_there_once_a_day_and_its_episodes_count_up(self):
+        # It was there twice when another show ran in between, and read "S1E2 → S1E1" when played out of order.
+        out = self.js("""
+const days = runWith(code, { dayKey }, "histDays")([ev("a", "S1E1", at(7, 20)), ev("b", "E4", at(7, 19)), ev("a", "S1E2", at(7, 18), { kind: "finish" }), ev("a", "S1E3", at(6, 20))]);
+console.log(JSON.stringify(days.map((d) => [d.at.getDate(), d.shows.map((g) => [g.show, g.eps, g.list.length, g.fin, g.at.getHours()])])));""")
+        self.assertEqual(out, [[7, [["a", "E1–2", 2, True, 20], ["b", "E4", 1, False, 19]]], [6, [["a", "E3", 1, False, 20]]]])
+
+    def test_episode_labels(self):
+        cases = [["E5"], ["S1E4", "S1E3", "S1E1"], ["E8", "S1E1"], ["S2E3"], ["E9", "S2E8"], ["S2E1", "S1E12"],
+                 ["Movies · E1"], ["SP · E2", "SP · E1"], ["S1E10", "S1E9", "S1E9"], [""]]
+        out = self.js("""const f = runWith(code, {}, "epsLabel"); console.log(JSON.stringify(%s.map((c) => f(c))));""" % json.dumps(cases))
+        self.assertEqual(out, ["E5", "E1, 3–4", "E1, 8", "S2 E3", "S2 E8–9", "S1 E12, S2 E1", "Movie", "SP E1–2", "E9–10", ""])
+
+    def test_the_strip_escapes_titles_and_offers_what_is_left(self):
+        out = self.js("""
+const defs = { dayKey, S: { data: { spine: { entries: [{ local_show_id: "m", episodes: 1, format: "SPECIAL" }] } }, histMax: 2, histRange: "all" },
+  esc: (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"), dayLabel: () => "Monday", fmtTime: String, ico: (n) => `[${n}]`, here: () => "the PC" };
+const f = (l) => runWith(code, { ...defs, l }, "HistStrip(l)");
+const html = f([ev('<b>"x', "S1E1", at(7, 20), { stopped: 60, dur: 120 }), ev("m", "E1", at(7, 19)), ev("c", "E1", at(6, 19))]);
+console.log(JSON.stringify([html, f([])]));""")
+        full, empty = out
+        self.assertNotIn('<b>"x', full)
+        self.assertIn('style="width:50.0%"', full)  # where it stopped, only from what the player noted
+        self.assertIn('<span class="w">Special</span>', full)
+        self.assertIn("<span>1 more</span>", full)
+        self.assertEqual(full.count('<section class="jhd'), 1)
+        self.assertIn("Nothing watched yet.", empty)
+        self.assertNotIn('data-a="strip"', empty)
+
+    def test_it_keeps_its_place(self):
+        self.assertIn("histMount(); strips(); artDim();", APP)
+        self.assertIn("if (Math.abs(st.scrollLeft - (S.jhX || 0)) > 1) st.scrollLeft = S.jhX || 0;", APP)
+        self.assertIn('if (from === "browse" || from === "history" || (from === "library" && view !== from)) navKeep();', APP)
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
 class CodeReview313Frontend(unittest.TestCase):
     """TODO 313's web findings (W1-W4, X3, D1) stay fixed."""
 
@@ -2363,6 +2409,7 @@ const window = { IntersectionObserver: 1 }, $ = () => ({});
 class IntersectionObserver { constructor(f) { this.f = f; } observe() { setTimeout(() => this.f([{ isIntersecting: true }]), 1); } disconnect() { this.f = () => {}; } }
 const api = () => { calls++; return answer(); };
 let brIO = null;
+const brGrow = () => false; // nothing to add to: the page is drawn (test_light_load has the other way)
 const brPaint = () => { paints++; brWatch(); };
 (async () => {
   answer = () => new Promise(() => {}); // a slow page: one paint to say "Loading…", not one per frame
@@ -2487,7 +2534,7 @@ const A = {""" + act + """};
         # "This can only be changed on the PC" (TODO 305). They're left out there, as in the Android app.
         from animehub.server import REMOTE_BLOCKED_SETTINGS
         code = "".join(fn_src(n) for n in ("setSections", "playerGroup", "subsGroup", "skipGroup", "privacyGroup",
-                                           "updateRows", "toolsFold", "easyReadRows", "lengthRow", "upscaleRow"))
+                                           "updateRows", "toolsFold", "easyReadRows", "lengthRow", "upscaleRow", "discordRow"))
         code += re.search(r"const bgRows = [\s\S]*?\n(?=function )", APP).group(0)
         code += re.search(r"const wifiPhone = .*", APP).group(0) if "const wifiPhone" in APP else ""
         out = node_js(STUBS + """
@@ -2501,12 +2548,12 @@ const defs = { S: { settings: {}, ani: {}, data: {} },
 defs.mpick = (m, k, label, opts) => defs.pick(label, "spref", "mpv_" + k);
 defs.mpvSeg = (m, k) => defs.mpick(m, k);
 const run = (s) => { defs.S.settings = s; const r = runWith(%s, defs, "setSections(s)", []); return { keys: keys(Object.values(r).join("")), html: Object.values(r).join("") }; };
-const base = { mpv: { design: "on", looks: ["a"], keys: {} }, update: {}, stream: {}, tools: { mpv: "mpv" }, background_ok: true, library_root: "/x" };
+const base = { discord: { ok: true, on: false, state: "off" }, mpv: { design: "on", looks: ["a"], keys: {} }, update: {}, stream: {}, tools: { mpv: "mpv" }, background_ok: true, library_root: "/x" };
 const pc = run({ ...base }), wifi = run({ ...base, phone: true }), app = run({ ...base, phone: true, android: true });
 console.log(JSON.stringify({ pc: pc.keys, wifi: wifi.keys, app: app.keys, wifiBtns: (wifi.html.match(/data-a="(upcheck|toolsinstall)"/g) || []), pcBtns: (pc.html.match(/data-a="(upcheck|toolsinstall)"/g) || []) }));
 """.replace("runWith(%s", "runWith(" + json.dumps(code)).replace("const run = (s) => { defs.S.settings = s;", "const run = (s) => { defs.S.settings = s; defs.s = s;"))
         blocked = set(REMOTE_BLOCKED_SETTINGS)
-        self.assertTrue({"mpv_design", "measure_lengths", "upscale_banners", "keep_running", "vpn_warn", "update_check"} <= set(out["pc"]))  # the PC draws them
+        self.assertTrue({"mpv_design", "measure_lengths", "upscale_banners", "keep_running", "vpn_warn", "update_check", "discord_status"} <= set(out["pc"]))  # the PC draws them
         self.assertEqual(sorted(blocked & set(out["wifi"])), [])
         self.assertEqual(out["wifiBtns"], [])
         self.assertEqual(len(out["pcBtns"]), 2)

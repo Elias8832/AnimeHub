@@ -2,10 +2,11 @@
 and less is drawn. The page's own files travel gzipped and stay in the
 browser until they change; answers say HTTP/1.1, so a browser asks "has this
 changed?" at all (Chrome never did of a 1.0 server); day-cached files answer
-that with a bodiless 304; an idle page comes to rest (no shimmer or drift
+that with a bodiless 304; an idle page comes to rest (no shimmer
 that nobody can see). The page side is pinned as source."""
 
 import gzip
+import re
 import shutil
 import unittest
 import unittest.mock
@@ -143,12 +144,13 @@ class PagePins(unittest.TestCase):
         self.assertIn('t.parentElement.classList.remove("shoff");', APP)
         self.assertIn('t.parentElement.classList.remove("hasimg", "shoff");', APP)
 
-    def test_art_nobody_sees_holds_still(self):
-        self.assertIn("#canvas .rest{animation-play-state:paused}", CSS)
-        self.assertIn('el.classList.toggle("rest", getComputedStyle(el).opacity === "0");', APP)
-        # it moves again as its fade-in starts, and a layer that gets a picture is never left resting
-        self.assertIn('cv.addEventListener("transitionrun", (e) => { if (e.propertyName === "opacity") e.target.classList.remove("rest"); });', APP)
-        self.assertIn('off.classList.remove("out", "rest");', APP)
+    def test_the_art_holds_still(self):
+        """The sharp art used to drift: the whole window was drawn again for as
+        long as a show page was open. Its own layer keeps scrolling cheap."""
+        art = re.search(r"^\.cv-art\{[^}]*\}", CSS, re.M)[0]
+        self.assertNotIn("animation", art)
+        self.assertIn("will-change:transform", art)
+        self.assertNotIn("@keyframes drift", CSS)
 
     def test_strips_are_measured_together(self):
         body = APP.split("function strips(root = $(\"#app\")) {", 1)[1].split("\n}\n", 1)[0]
@@ -193,8 +195,120 @@ class TabSwitch(unittest.TestCase):
 
     def test_the_accent_on_a_touch_screen_asks_for_no_style(self):
         body = APP.split("function ambFade(to) {", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn('const from = !to || reduceMotion() || mq("(pointer:coarse)") ? "" : getComputedStyle(root).getPropertyValue("--amb").trim();', body)
+        self.assertIn('const from = !to || lean.on || reduceMotion() || mq("(pointer:coarse)") ? "" : getComputedStyle(root).getPropertyValue("--amb").trim();', body)
         self.assertEqual(body.count("getComputedStyle"), 1)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_a_slow_accent_fade_ends_early_and_marks_a_weak_pc(self):
+        code = APP[APP.index("const LEAN_MS = "):APP.index("/* AniList's colour first (works in every browser)")] \
+            + APP[APP.index("let ambStep = 0;"):APP.index("/* The phone's status bar (theme-color)")]
+        out = run_js("""
+          let clock = 0, cost = 0, tick = null, reads = 0;
+          const set = [];
+          const performance = { now: () => clock };
+          const document = { documentElement: { classList: { add: () => {} },
+            style: { setProperty: (k, v) => set.push(v), removeProperty: () => {} } } };
+          const getComputedStyle = () => { reads++; clock += cost; return { getPropertyValue: () => "red" }; };
+          const reduceMotion = () => false, mq = () => false;
+          const setInterval = (f) => { tick = f; return 1; }, clearInterval = () => { tick = null; };
+          """ + code + """
+          const fade = () => { set.length = 0; ambFade("blue"); while (tick) tick(); return set.length; };
+          const r = {};
+          cost = 5; r.fast = [fade(), fade()];
+          cost = 90; r.hiccup = fade(); cost = 5; r.after = [fade(), lean.on];
+          cost = 90; r.slow = [fade(), fade(), fade()]; r.marked = lean.on;
+          reads = 0; r.weak = [fade(), reads];
+          return r;
+        """)
+        self.assertEqual(out, {"fast": [5, 5], "hiccup": 2, "after": [5, False],
+                               "slow": [2, 2, 2], "marked": True, "weak": [1, 0]})
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_choppy_scrolling_marks_a_weak_pc(self):
+        code = APP[APP.index("const LEAN_MS = "):APP.index("/* AniList's colour first (works in every browser)")]
+        out = run_js("""
+          let clock = 0, next = null; const marks = [];
+          const performance = { now: () => clock };
+          const document = { documentElement: { classList: { add: (c) => marks.push(c) } } };
+          const requestAnimationFrame = (f) => { next = f; return 1; };
+          """ + code + """
+          const scroll = (times) => { scrollPace(); for (const ms of times) { clock += ms; const f = next; next = null; if (!f) return; f(clock); scrollPace(); } };
+          const rest = () => { clock += 1000; const f = next; next = null; if (f) f(clock); };
+          const r = {};
+          scroll(Array(200).fill(17)); r.fast = [lean.on, !!next];
+          rest(); r.asleep = !next;                       // nothing runs once the page stands still
+          scroll([17, 90, 60, 17, 80, 17, 70]); rest(); r.hiccup = lean.on;
+          scroll(Array(40).fill(17)); rest();
+          scroll(Array(20).fill(50)); r.slow = [lean.on, marks];
+          next = null; scrollPace(); r.done = !next;      // known: no more timing
+          return r;
+        """)
+        self.assertEqual(out, {"fast": [False, True], "asleep": True, "hiccup": False,
+                               "slow": [True, ["lean"]], "done": True})
+        # the picture is there at once, with no fade to run
+        self.assertIn(":root.lean .poster img:not(.ready){opacity:1;transform:none;visibility:hidden}", CSS)
+
+    def test_cards_off_the_screen_are_skipped_on_a_pc(self):
+        """Library and Browse alike. A card is drawn in full once first: the
+        browser keeps its real height, so Back lands on the same show."""
+        self.assertIn(":is(.lib2 .wall,.brwall) .card .pw{content-visibility:auto;", CSS)
+        rule = CSS.split("@supports (overflow-clip-margin:content-box 40px){@media not (pointer:coarse){", 1)[1].split("\n}}", 1)[0]
+        self.assertIn(".brwall)>.card{content-visibility:auto;contain-intrinsic-size:auto 151px auto 290px;overflow-clip-margin:content-box 40px}", rule)
+        self.assertIn(".brwall)>.card.full{content-visibility:visible}", rule)
+        wall = APP.split("function paintWall(", 1)[1].split("\n}\n", 1)[0]
+        self.assertEqual(wall.count("wallLearn(w"), 4)  # the first screenful, down to where you were, each batch, a short wall
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_back_to_the_library_builds_down_to_where_you_were(self):
+        """The wall is built in batches: with only the first one in, the page
+        was too short to scroll back to a place further down."""
+        code = APP[APP.index("function wallReach("):APP.index("function paintWall(")]
+        out = run_js("const innerHeight = 700;" + code + """
+          const w = { offsetHeight: 1800 }; // 36 cards: 50 px of page each
+          const at = (y, total = 500) => { S.wallTo = y; return wallReach(w, 36, total); };
+          return { top: at(0), near: at(100), far: at(10000), end: at(90000), short: at(10000, 30) };
+        """)
+        self.assertEqual(out["top"], 36)      # opening the tab stays quick
+        self.assertEqual(out["near"], 36)
+        self.assertGreater(out["far"] * 50, 10000 + 700)
+        self.assertLess(out["far"], 300)      # and no more than it takes
+        self.assertEqual(out["end"], 500)
+        self.assertEqual(out["short"], 36)
+        self.assertIn("S.wallTo = h.scroll || 0; S.navQuiet = !!quiet; render(stay); S.wallTo = 0;", APP)  # Back
+        go = APP.split("function nav(view, fn, quiet) {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('(view === "library" && tabScroll.list === libAt())', go)      # another list starts at its top
+        self.assertIn("S.wallTo = y; render(); S.wallTo = 0;", go)
+
+    def test_a_finished_entrance_lets_go_of_the_cards(self):
+        """"both" kept every card in a layer of its own for good."""
+        for rule in (".wall.fade .card:nth-child(-n+36){animation:rise ", ".wall.fade .card:nth-child(-n+36) .prog i{animation:growx ", ".brrow.fade .card{animation:rise "):
+            self.assertRegex(CSS.split(rule, 1)[1].split(";", 1)[0], r" backwards$")
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_browse_adds_the_next_page_without_drawing_the_first_again(self):
+        code = APP[APP.index("function brGrow() {"):APP.index("function brGridHTML(st) {")]
+        out = run_js("""
+          let html = [], ph = 7, more = { firstElementChild: {}, remove() { more = null; } }, learnt = null;
+          const wall = { dataset: { k: "all" }, getElementsByClassName: (c) => c === "brc" ? { length: html.length } : Array.from({ length: ph }, () => ({ remove() { ph--; } })),
+            insertAdjacentHTML: (_, s) => { html.push(...(s.match(/<c\\d+>/g) || [])); ph += (s.match(/P/g) || []).length; } };
+          const $ = (q) => q.endsWith("brwall") ? wall : more;
+          const brKey = (k) => k, brSpec = () => "all", brStatus = () => 0, brWatch = () => {}, BR_PH = "P", wallLearn = (w, n) => { learnt = n; };
+          const brCards = (c, st, from) => c.items.slice(from).map((i) => `<c${i}>`).join("");
+          """ + code + """
+          const c = { items: [0, 1, 2], busy: true, has_next: true };
+          S.view = "browse"; S.brc = { all: c };
+          const r = {};
+          r.empty = brGrow();                                             // the first page: drawn whole
+          html = ["<c0>", "<c1>", "<c2>"];
+          r.asked = [brGrow(), html.length, ph, more.firstElementChild.textContent];
+          c.items.push(3, 4); c.busy = false; c.has_next = false;
+          r.came = [brGrow(), html.join(""), ph, more, learnt];
+          more = { firstElementChild: {} }; wall.dataset.k = "top"; r.other = brGrow();   // another list on screen
+          wall.dataset.k = "all"; c.err = "busy"; r.failed = brGrow();                    // the message needs the page
+          return r;
+        """)
+        self.assertEqual(out, {"empty": False, "asked": [True, 3, 7, "Loading…"],
+                               "came": [True, "<c0><c1><c2><c3><c4>", 0, None, 3], "other": False, "failed": False})
 
     def test_recommendations_off_the_screen_are_skipped_on_touch(self):
         touch = CSS.split("@media (pointer:coarse){\n  html{transition:none}", 1)[1].split("\n}\n", 1)[0]
@@ -239,7 +353,7 @@ class TabSwitch(unittest.TestCase):
         self.assertIn("body.pg-sfr .cv-blur{filter:blur(28px) saturate(1.3) brightness(.55)}", CSS)
         self.assertIn("@media (pointer:coarse){:root:not([data-art=soft]) body.pg-sfr #canvas.cvc{--cvf:blur(28px) saturate(1.3) brightness(.55);--cvp:84px}}", CSS)
         # the picture is still set on the layer (Soft, the banner fix), and handed to the canvas
-        self.assertIn('if (url) { off.style.backgroundImage = cssUrl(url); off.classList.remove("out", "rest"); cvPicture(off, url); }', APP)
+        self.assertIn('if (url) { off.style.backgroundImage = cssUrl(url); off.classList.remove("out"); cvPicture(off, url); }', APP)
         self.assertIn('if (mq("(pointer:coarse)") && typeof ResizeObserver === "function") {', APP)
         # the CSS is read a frame after the look changed, never while a page builds
         look = APP.split("function cvLook() {", 1)[1].split("\n}\n", 1)[0]

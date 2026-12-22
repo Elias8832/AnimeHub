@@ -638,6 +638,35 @@ def check_folder_name(name):
     return name
 
 
+def mpv_conf_files():
+    """Where mpv looks for the user's mpv.conf, whether or not it's there."""
+    home = Path.home()
+    if os.environ.get("MPV_HOME"):
+        return [Path(os.environ["MPV_HOME"]) / "mpv.conf"]
+    if WINDOWS:
+        dirs = [Path(os.environ["APPDATA"]) / "mpv"] if os.environ.get("APPDATA") else []
+        exe = shutil.which("mpv")
+        if exe:  # a portable mpv keeps its config beside it
+            dirs.insert(0, Path(exe).resolve().parent / "portable_config")
+        dirs.append(Path(os.environ.get("SCOOP") or home / "scoop") / "apps" / "mpv" / "current" / "portable_config")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME")
+        dirs = [(Path(base) if base and os.path.isabs(base) else home / ".config") / "mpv", home / ".mpv"]
+    return [d / "mpv.conf" for d in dirs]
+
+
+def mpv_conf_sets(option):
+    """True when the user's mpv.conf sets `option` (a commented line doesn't count)."""
+    line = re.compile(r"^\s*(?:--)?%s\s*(?:=|$)" % re.escape(option), re.M)
+    for path in mpv_conf_files():
+        try:
+            if line.search(path.read_text(encoding="utf-8", errors="replace")):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def pictures_dir():
     """The user's pictures folder, which needn't exist yet. Its name changes
     with the language (Bilder, Images) and Windows can move it into OneDrive,

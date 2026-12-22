@@ -124,7 +124,10 @@ class View(unittest.TestCase):
     def test_opening_an_entry_fetches_in_the_background(self):
         pages.franchise_view(176301)
         self.assertEqual(self.bg["stream_resolve_async"], [(176301,)])
-        self.assertEqual(self.bg["refresh_entry_art"], [{"ids": {176301}}])
+        deadline = time.time() + 2
+        while "refresh_entry_art" not in self.bg and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(self.bg.get("refresh_entry_art"), [{"ids": {176301}}])
 
     def test_without_ani_cli_only_files(self):
         self.anicli.stop()

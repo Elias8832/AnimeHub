@@ -148,6 +148,7 @@ Anime/
 - Crunchyroll's and TheTVDB's image servers: the episode pictures themselves, at the links AniList and ani.zip give.
 - [MyAnimeList](https://myanimelist.net): your list, only if you connect it.
 - [AniSkip](https://aniskip.com): only if you turn it on, skipping times
+- Discord: only if you turn it on. The Discord app on your PC gets the show, episode, cover link and time left while you play, and shows them to your friends. 18+ shows and shows without an AniList match are never sent.
 - YouTube/Dailymotion: a show's trailer picture, if it has a trailer. Trailers and "watch on" links open in your browser only on your click.
 
 ### GitHub
