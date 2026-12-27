@@ -8,7 +8,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from . import android, anicli, database, library, metadata, settings, streaming, system, util
+from . import android, anicli, damage, database, library, metadata, settings, streaming, system, util
 from .config import config
 
 
@@ -121,9 +121,9 @@ def active_numbers(media_id):
                 if j["media_id"] == media_id and j["status"] in ("queued", "running")}
 
 
-def download_enqueue(media_id, tokens, auto=False):
-    """Queue episodes. auto=True: nobody clicked (autodl.py); additive in the
-    payload, and a new try takes the place of its failed row."""
+def not_ready():
+    """Android: what is missing before anything can be downloaded, as an answer
+    for the page. None when nothing is."""
     if system.ANDROID:
         if not android.files_ok():
             return {"error": NO_FILES, "dl_setup": "files"}
@@ -138,6 +138,42 @@ def download_enqueue(media_id, tokens, auto=False):
             return {"error": android.NO_DL_TOOLS, "dl_setup": "tools"}
         if st.get("checked") and not st.get("storage"):
             return {"error": android.NO_STORAGE, "dl_setup": "storage"}
+    return None
+
+
+def _start_worker():
+    """Caller must hold _dl_cv."""
+    if _dl_state["worker"] is None:
+        _dl_state["worker"] = threading.Thread(target=_dl_loop, daemon=True)
+        _dl_state["worker"].start()
+
+
+def enqueue_fixes(jobs):
+    """Queue new copies of damaged files (damage.fix). How many were added."""
+    added = 0
+    with _dl_cv:
+        busy = {j["fix"]["path"] for j in _downloads if j.get("fix") and j["status"] in ("queued", "running")}
+        for job in jobs:
+            path = job["fix"]["path"]
+            if path in busy:
+                continue
+            busy.add(path)
+            _downloads[:] = [j for j in _downloads if not ((j.get("fix") or {}).get("path") == path and j["status"] == "failed")]
+            _dl_state["seq"] += 1
+            _downloads.append({"id": _dl_state["seq"], **job, "status": "queued", "percent": 0, "error": None})
+            added += 1
+        if added:
+            _start_worker()
+        _dl_cv.notify_all()
+    return added
+
+
+def download_enqueue(media_id, tokens, auto=False):
+    """Queue episodes. auto=True: nobody clicked (autodl.py); additive in the
+    payload, and a new try takes the place of its failed row."""
+    err = not_ready()
+    if err:
+        return err
     try:
         link = streaming.stream_autolink(media_id)
     except anicli.AniCliError as e:
@@ -167,9 +203,8 @@ def download_enqueue(media_id, tokens, auto=False):
                                "status": "queued", "percent": 0, "error": None,
                                **({"auto": True} if auto else {})})
             added += 1
-        if added and _dl_state["worker"] is None:
-            _dl_state["worker"] = threading.Thread(target=_dl_loop, daemon=True)
-            _dl_state["worker"].start()
+        if added:
+            _start_worker()
         _dl_cv.notify_all()
     return {"ok": True, "queued": added, "dest": str(dest)}
 
@@ -252,6 +287,8 @@ def _remaining_for_show(media_id, exclude_job=None):
 def _settled(job, status):
     """Tell the automatic downloads how an episode ended. True: a failed one
     is tried again by itself."""
+    if job.get("fix"):
+        return False
     from . import autodl  # it imports this module
     return autodl.on_end(job, status)
 
@@ -319,6 +356,16 @@ def _dl_has_file(dest, token):
         return False
     except OSError:
         return False
+
+
+def _dl_file(dest, token, dub=False):
+    """The episode's video file in `dest`, or None."""
+    ends = f" Episode {token}" + (" (Dub)" if dub else "")
+    try:
+        return next((dest / n for n in sorted(os.listdir(dest)) if os.path.splitext(n)[0].endswith(ends)
+                     and os.path.splitext(n)[1].lower() in library.VIDEO_EXTS), None)
+    except OSError:
+        return None
 
 
 def _dl_mark_dub(dest, token):
@@ -390,6 +437,8 @@ def _dl_cleanup(dest, token, had_file, created):
 
 
 def _dl_run(job):
+    if job.get("fix"):
+        return _dl_run_fix(job)
     link = streaming.stream_link_get(job["media_id"])
     if not link:
         raise anicli.AniCliError(streaming.STREAM_UNAVAILABLE)
@@ -458,6 +507,57 @@ def friendly_download_error(msg, code="this episode"):
 
 
 MISSING = "pieces are missing"
+
+
+def _dl_run_fix(job):
+    """A new copy of a damaged file, fetched into a hidden folder beside it."""
+    link, token = damage.begin(job)
+    with _dl_cv:
+        job["token"] = token
+        if job.get("cancel"):
+            job["status"] = "cancelled"
+            return
+    dest = Path(job["dest"])
+    dest.mkdir(parents=True, exist_ok=True)
+    _dl_cleanup(dest, token, False, False)  # what a crash left
+    _dl_note(dict(media_id=job["media_id"], token=token, mode=job.get("mode"), show=job["show"],
+                  dest=str(dest), had_file=False, created=True, fix=job["fix"]))
+    try:
+        _dl_fetch(job, link, dest, False, True)
+    finally:
+        _dl_note(None)
+
+
+def _dl_fix_done(job, link, dest):
+    """The new copy is whole: swapped in, or thrown away with the reason."""
+    with _dl_cv:
+        job.pop("indeterminate", None)
+        job.update(percent=100, checking=True)  # additive: "checking" in the downloads list
+    new = _dl_file(dest, job["token"])
+    try:
+        why = damage.arrived(job, new) if new else "damaged"
+    except Exception as e:
+        util.log("checking the new copy failed: %s" % e)
+        why = "unsure"
+    _dl_cleanup(dest, job["token"], False, True)
+    with _dl_cv:
+        job.pop("checking", None)
+        if why == "other" and not job.get("cancel"):
+            job.update(mode="dub" if job["mode"] == "sub" else "sub", percent=0)
+            for k in ("size", "eta", "time"):
+                job.pop(k, None)
+        elif why == "cancelled" or (why and job.get("cancel")):
+            job["status"] = "cancelled"
+        elif why:
+            job.update(status="failed", error=damage.STAYS[why])
+        else:
+            job["status"] = "done"
+        rem = _remaining_for_show(job.get("media_id"), exclude_job=job)
+        snap = dict(job)
+    if snap["status"] == "running":
+        dest.mkdir(parents=True, exist_ok=True)
+        return _dl_fetch(job, link, dest, False, True)
+    _notify_download(snap, {"done": True, "failed": False}.get(snap["status"]), rem)
 
 
 def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None, fallbacks=None, again=False):
@@ -542,8 +642,14 @@ def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None,
         rc, tail, buf = 1, [MISSING], b""
     if not cancelled and rc == 0 and _dl_has_file(dest, job["token"]):
         _dl_sweep(dest, job["token"])
+        if job.get("fix"):
+            return _dl_fix_done(job, link, dest)
         if mode == "dub" and not had_file:
             _dl_mark_dub(dest, job["token"])
+        if not had_file:
+            got = _dl_file(dest, job["token"], mode == "dub")
+            if got:
+                damage.downloaded(got, mode)
         with _dl_cv:
             job.pop("indeterminate", None)
             job.update(status="done", percent=100)
@@ -662,4 +768,5 @@ def recover():
         _dl_state["seq"] += 1
         _downloads.append({"id": _dl_state["seq"], "media_id": was.get("media_id"), "token": str(was["token"]),
                            "mode": was.get("mode"), "show": was.get("show"), "show_id": f"aid:{was.get('media_id')}",
-                           "dest": was["dest"], "status": "failed", "percent": 0, "error": CLOSED})
+                           "dest": was["dest"], "status": "failed", "percent": 0, "error": CLOSED,
+                           **({"fix": was["fix"]} if isinstance(was.get("fix"), dict) else {})})

@@ -509,13 +509,25 @@ def migration_37(c):
         PRIMARY KEY(media_id, ep))""")
 
 
+def migration_38(c):
+    """Damaged episodes (damage.py). file_checks: what each file's own index
+    says, kept by path until its size or time changes. file_marks: what is
+    known about one very file (which version it is, why it stays, hidden), by
+    size and time, so a rename keeps it."""
+    c.execute("""CREATE TABLE IF NOT EXISTS file_checks(
+        path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime INTEGER NOT NULL, info TEXT NOT NULL)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS file_marks(
+        size INTEGER NOT NULL, mtime INTEGER NOT NULL, mode TEXT, how TEXT, note TEXT,
+        hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(size, mtime))""")
+
+
 MIGRATIONS = [migration_1, migration_2, migration_3, migration_4, migration_5, migration_6, migration_7,
               migration_8, migration_9, migration_10, migration_reserved, migration_reserved,
               migration_reserved, migration_reserved, migration_15, migration_16, migration_17,
               migration_18, migration_19, migration_20, migration_21, migration_22, migration_23, migration_24, migration_25,
               migration_26, migration_27, migration_28, migration_29, migration_30, migration_31, migration_32,
               migration_33, migration_34, migration_35, migration_36,
-              migration_37]
+              migration_37, migration_38]
 
 
 def snapshot_before(target_version):

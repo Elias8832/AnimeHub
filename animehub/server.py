@@ -24,7 +24,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import LOADED_AT, alpics, android, anicli, anilist, artsize, autodl, background, backup, catalog, database, discord, downloader, firewall, fonts, franchise, journal, lengths, library, mal, mapping, metadata, notify, pages, peersync, phoneplay, player, playlists, progress, recap, recommend, schedule, remote, settings, streaming, subtitles, sync, system, tools, upscale, update, util
+from . import LOADED_AT, alpics, android, anicli, anilist, artsize, autodl, background, backup, catalog, damage, database, discord, downloader, firewall, fonts, franchise, journal, lengths, library, mal, mapping, metadata, notify, pages, peersync, phoneplay, player, playlists, progress, recap, recommend, schedule, remote, settings, streaming, subtitles, sync, system, tools, upscale, update, util
 from .config import config, APP_BROWSERS, CONFIG_PATH, CONFIG_WARNINGS, WEB
 
 
@@ -845,6 +845,8 @@ class Handler(BaseHTTPRequestHandler):
                         payload["lists"] = lists
                     if peersync.stamp():  # additive (Decision 91): a sync changed this device
                         payload["synced"] = peersync.stamp()
+                    if damage.stamp():  # additive (Decision 137): the damaged files changed
+                        payload["damage"] = damage.stamp()
                     self.send_json(payload)
                     return
                 a = next(iter(player._active.values()))
@@ -1648,6 +1650,18 @@ class Handler(BaseHTTPRequestHandler):
                 self._bad("'dry_run' must be a boolean")
             else:
                 res = library.delete_episode_files(ids, dry_run=dry)
+                self.send_json(res, 200 if res.get("ok") else 400)
+        elif route == "/api/damage":
+            # Additive (Decision 137): damaged files, replaced only by the same version.
+            paths, op, mode = body.get("paths"), body.get("op"), body.get("mode")
+            if op not in ("fix", "hide", "show", "other"):
+                self._bad("'op' must be one of: fix, hide, show, other")
+            elif not isinstance(paths, list) or not paths or not all(isinstance(x, str) and x for x in paths):
+                self._bad("'paths' must be a non-empty list of library paths")
+            elif mode is not None and mode not in damage.MODES:
+                self._bad("'mode' must be \"sub\" or \"dub\"")
+            else:
+                res = damage.fix(paths, mode) if op == "fix" else damage.answer(paths, op)
                 self.send_json(res, 200 if res.get("ok") else 400)
         elif route == "/api/adopt-root":
             res = settings.adopt_root()
@@ -2547,6 +2561,7 @@ def main():
     threading.Thread(target=upscale.queue_all, daemon=True).start()
     # Episode lengths: measure the files the scans find.
     lengths.start()
+    damage.start()
     threading.Thread(target=background.refresh, daemon=True).start()
     # Discord status (Decision 126, opt-in).
     discord.refresh()

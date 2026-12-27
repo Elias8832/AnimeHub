@@ -36,6 +36,7 @@ const S = {{ lib: {{ tab: "ALL", src: "all", fmt: "all", air: "all", year: "all"
 {region("lists")}
 {region("lib")}
 {region("crumbs")}
+const dmgOpen = () => [];
 const srcLocked = () => false;
 Promise.resolve((() => {{ {body} }})()).then((r) => console.log(JSON.stringify(r)));
 """
@@ -904,6 +905,7 @@ class Polish(unittest.TestCase):
             const selKey = () => "fr:1";
             const cmOther = () => "";
             const dlWhere = () => "local";
+            const dmgOf = () => null;
             const cmRow = (a, v, icon, label, key = "", extra = "", attrs = "") => ({ a, v, icon, label, key, attrs });
         """ + cm_items.replace('.map((g) => g.join("")).join(\'<div class="sep"></div>\')', '.flat().filter((r) => typeof r === "object")') + """
             const ep = { watched: true, position: 945, duration: 1485 };
@@ -942,6 +944,7 @@ class Polish(unittest.TestCase):
             const selKey = () => "fr:1";
             const cmOther = () => "";
             const dlWhere = () => "local";
+            const dmgOf = () => null;
             const cmRow = (a, v, icon, label, key = "", extra = "", attrs = "") => ({ a, v, icon, label, key, attrs });
         """ + cm_items.replace('.map((g) => g.join("")).join(\'<div class="sep"></div>\')', '.flat().filter((r) => typeof r === "object")') + """
             const call = (ep, extra = {}) => cmItems({ id: "loc:1", ep, files: [{ label: "default" }], verId: "loc:1", online: false, onlineId: null, mode: "sub", other: "dub", local: true, dl: false, fix: false, ...extra });
