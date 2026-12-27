@@ -935,9 +935,20 @@ def clear_thumb_cache(ep_id):
         shutil.rmtree(path, ignore_errors=True)
 
 
+def _with_stills(episodes):
+    """The list for mpv, each episode with its picture as a file ("still"):
+    player-menus.lua can't load "thumb", an address of the web app."""
+    out = []
+    for x in episodes:
+        name = (x.get("thumb") or "").removeprefix("/epimg/")
+        file = config.EPIMGS / name if name and "/" not in name and name != x.get("thumb") else None
+        out.append({**x, "still": str(file) if file and file.is_file() else None})
+    return out
+
+
 def _send_info(proc, ep_id, sock_path):
     try:
-        episodes = episode_menu(ep_id)
+        episodes = _with_stills(episode_menu(ep_id))
         with _active_lock:
             entry = dict(_active.get(ep_id) or {})
         audio = audio_choice(ep_id, entry)
