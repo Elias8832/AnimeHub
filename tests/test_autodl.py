@@ -378,7 +378,8 @@ class NewEpisode(Base):
         real = downloader._dl_state["worker"]
         downloader._dl_state["worker"] = real or object()
         try:
-            downloader.download_enqueue(MID, ["12"])
+            with patch.object(downloader, "_dl_cv", threading.Condition()):  # a worker left by another suite sleeps on
+                downloader.download_enqueue(MID, ["12"])
         finally:
             downloader._dl_state["worker"] = real
         self.check(T0)

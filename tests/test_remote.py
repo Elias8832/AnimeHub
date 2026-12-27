@@ -34,7 +34,7 @@ def forget():
 
 # What a paired phone may use (test_every_route_is_sorted).
 OPEN_TO_PHONES = """
-/api/about /api/anilist /api/anilist/refresh /api/auth/status /api/bulk-watched /api/catalog
+/api/about /api/anilist /api/anilist/refresh /api/auth/status /api/autodl /api/bulk-watched /api/catalog
 /api/completion-seen /api/continue-hide /api/control /api/download /api/download/cancel /api/download/clear
 /api/downloads /api/entry /api/entry-remove /api/entry-watched /api/episode-numbers /api/fonts /api/franchise /api/journal
 /api/keep-local /api/library /api/match /api/match-candidates /api/next-prompt/dismiss /api/now /api/outbox
