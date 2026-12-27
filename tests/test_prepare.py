@@ -1,9 +1,10 @@
 """Online episodes made ready before the click (TODO 135, Decision 49): the
-VPN rule, the one slot, and a run through the real wait script."""
+VPN rule, its two places (Decision 140), and a run through the real wait script."""
 
 import os
 import shutil
 import stat
+import sys
 import tempfile
 import time
 import unittest
@@ -175,6 +176,7 @@ class Prepared(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(prefix="animehub-prepare-"))
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.addCleanup(prepare.discard)
+        prepare._failed.clear()
         self.args = self.dir / "mpv-args.txt"
         self.script = self.dir / "ani-cli"
         self.script.write_bytes(STAND_IN)
@@ -190,6 +192,7 @@ class Prepared(unittest.TestCase):
         for patcher in (mock.patch.object(anicli, "anicli_path", return_value=str(self.script)),
                         mock.patch.object(anicli, "anicli_check", return_value={"ok": True, "missing": []}),
                         mock.patch.object(settings, "vpn_status", return_value=VPN),
+                        mock.patch.object(system, "memory_free", return_value=None),
                         mock.patch.object(system, "find_program", return_value=str(self.mpv)),
                         mock.patch.dict(os.environ, {"HUB_TEST_FILE": "clip.mp4",
                                                      "HUB_TEST_ARGS": system.shell_path(self.args)}),
@@ -203,8 +206,8 @@ class Prepared(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def slot(self):
-        wait_for(lambda: prepare._slot is not None)
-        return prepare._slot
+        wait_for(lambda: prepare.NEXT.slot is not None)
+        return prepare.NEXT.slot
 
     def key(self, ep="stream:900:2"):
         return streaming._prepare_key(self.link, ep, "sub")
@@ -423,13 +426,13 @@ class Prepared(unittest.TestCase):
         slot = self.slot()
         streaming.prepare_episode("stream:900:2")
         time.sleep(0.1)
-        self.assertIs(prepare._slot, slot)
+        self.assertIs(prepare.NEXT.slot, slot)
 
     def test_another_episode_takes_the_slot(self):
         streaming.prepare_episode("stream:900:2")
         first = self.slot()
         streaming.prepare_episode("stream:900:3")
-        self.assertTrue(wait_for(lambda: prepare._slot is not None and prepare._slot is not first))
+        self.assertTrue(wait_for(lambda: prepare.NEXT.slot is not None and prepare.NEXT.slot is not first))
         self.assertTrue(wait_for(lambda: first["proc"].poll() is not None))
 
     def test_a_click_on_something_else_ends_it(self):
@@ -451,9 +454,228 @@ class Prepared(unittest.TestCase):
     def test_an_expired_run_ends(self):
         streaming.prepare_episode("stream:900:2")
         slot = self.slot()
-        prepare._expire(slot)
-        self.assertIsNone(prepare._slot)
+        prepare._expire(prepare.NEXT, slot)
+        self.assertIsNone(prepare.NEXT.slot)
         self.assertIsNotNone(slot["proc"].poll())
+
+
+    def test_pointing_at_an_episode_keeps_the_expected_one(self):
+        streaming.prepare_episode("stream:900:2")
+        expected = self.slot()
+        streaming.prepare_page("stream:900:3", point=True)
+        self.assertTrue(wait_for(lambda: prepare.POINT.slot))
+        pointed = prepare.POINT.slot
+        streaming.prepare_page("stream:900:2", point=True)  # already prepared: nothing new
+        time.sleep(0.1)
+        self.assertIs(prepare.NEXT.slot, expected)
+        self.assertIs(prepare.POINT.slot, pointed)
+        streaming.prepare_page("stream:900:1", point=True)  # the mouse moved on
+        self.assertTrue(wait_for(lambda: prepare.POINT.slot not in (None, pointed)))
+        self.assertTrue(wait_for(lambda: pointed["proc"].poll() is not None))
+        taken = prepare.take(self.key("stream:900:1"))
+        self.addCleanup(prepare.end, taken)
+        self.assertEqual(taken["key"], self.key("stream:900:1"))
+        self.assertIsNone(prepare.NEXT.slot)
+        self.assertTrue(wait_for(lambda: expected["proc"].poll() is not None))
+
+    def test_pointing_never_slows_an_online_episode_down(self):
+        with mock.patch.object(prepare, "request") as req:
+            with mock.patch.dict(player._active, {"stream:900:1": {}}):
+                streaming.prepare_page("stream:900:2", point=True)
+            req.assert_not_called()
+            with mock.patch.dict(player._active, {"file": {}}):  # from disk: the line is free
+                streaming.prepare_page("stream:900:2", point=True)
+        self.assertIs(req.call_args.kwargs["place"], prepare.POINT)
+
+    def fails(self, words):
+        self.script.write_text("#!/bin/sh\nprintf '%s\\n' '" + words + "' >&2\nexit 1\n")
+
+    def test_a_run_that_failed_frees_its_place_and_rests(self):
+        self.fails("No sources found")
+        with mock.patch.object(streaming, "stream_autolink") as match:
+            streaming.prepare_episode("stream:900:2")
+            self.assertTrue(wait_for(lambda: self.key() in prepare._failed))
+            self.assertFalse(prepare.NEXT.taken())
+            with mock.patch.object(prepare, "spawn", return_value=None) as spawn:
+                streaming.prepare_episode("stream:900:2")
+                time.sleep(0.1)
+                spawn.assert_not_called()  # pages are read often
+                prepare._failed[self.key()] -= prepare.FAILED_WAIT
+                streaming.prepare_episode("stream:900:2")
+                self.assertTrue(wait_for(lambda: spawn.called))
+        match.assert_not_called()
+
+    def test_an_outdated_link_is_renewed_and_prepared_again(self):
+        self.fails("Invalid anime selection")
+        old = dict(self.link)
+
+        def rematch(mid, rematch=False):
+            self.assertTrue(rematch)
+            self.link["title"] = "Test Show (new)"
+            self.script.write_bytes(STAND_IN.replace(b"Test Show", b"Test Show (new)"))
+        with mock.patch.object(streaming, "stream_autolink", side_effect=rematch) as match:
+            streaming.prepare_episode("stream:900:2")
+            self.assertTrue(wait_for(lambda: match.called and prepare.NEXT.slot))
+        self.assertEqual(prepare.NEXT.slot["key"], self.key())
+        self.assertNotEqual(self.key(), streaming._prepare_key(old, "stream:900:2", "sub"))
+        match.assert_called_once()
+
+    def test_a_link_that_stays_outdated_is_tried_once(self):
+        self.fails("Invalid anime selection")
+        with mock.patch.object(streaming, "stream_autolink", side_effect=anicli.AniCliError("no")) as match, \
+                mock.patch.object(streaming, "_stream_miss") as miss:
+            streaming.prepare_episode("stream:900:2")
+            self.assertTrue(wait_for(lambda: miss.called))
+            streaming.prepare_episode("stream:900:2")
+            time.sleep(0.2)
+        match.assert_called_once()
+        miss.assert_called_once_with(900, False)  # the show stays playable
+
+    def test_no_vpn_renews_nothing(self):
+        self.fails("Invalid anime selection")
+        with mock.patch.object(streaming, "stream_autolink") as match, \
+                mock.patch.object(settings, "site_ok", side_effect=[True, True, False]):
+            streaming.prepare_episode("stream:900:2")
+            self.assertTrue(wait_for(lambda: self.key() in prepare._failed))
+            time.sleep(0.2)
+        match.assert_not_called()
+
+
+    def kept(self, ep="stream:900:1", pos=600.0):
+        """An episode closed midway, waiting in its place."""
+        import subprocess
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], **system.detached())
+        sock = player.ipc_socket_path()
+        slot = {**prepare.adopt(proc, sock, self.dir / "log", 7), "key": self.key(ep), "kept": True, "pos": pos,
+                "ahead": streaming.player_flags(ep, sock), "ts": time.time()}
+        with mock.patch.object(prepare, "_ipc", return_value=(None, None)), \
+                mock.patch.object(system, "memory_free", return_value=None):
+            self.assertTrue(prepare.keep(slot))
+        return slot
+
+    def test_an_episode_closed_midway_waits_beside_the_others(self):
+        slot = self.kept()
+        streaming.prepare_episode("stream:900:1")  # it is ready: nothing to prepare
+        time.sleep(0.1)
+        self.assertFalse(prepare.NEXT.taken())
+        self.assertIsNone(prepare.take(self.key("stream:900:2")))  # another episode: it still waits
+        self.assertIsNone(slot["proc"].poll())
+        self.assertIs(prepare.take(self.key("stream:900:1")), slot)
+        self.addCleanup(prepare.end, slot)
+
+    def test_a_kept_episode_seeks_only_when_it_has_to(self):
+        slot = self.kept(pos=100.6)
+        for start, seeks in (("1:40", 0), ("5:00", 1)):
+            ok, sent = self.click(slot, [*slot["ahead"], f"--start={start}"])
+            self.assertTrue(ok)
+            self.assertEqual(sum(c[0] == "seek" for c in sent), seeks)
+            self.assertIn(["script-message", "anime-hub-back"], sent)
+        self.assertFalse(self.click(slot, [*slot["ahead"], "--fs"])[0])  # a setting changed since
+        self.assertTrue(self.click(slot, [*slot["ahead"], "--volume=40"])[0])
+
+    def test_a_volume_changed_since_keeps_the_prepared_run(self):
+        """Remember last volume: the episode before it ended louder or quieter."""
+        taken = self.ahead()
+        taken["ahead"].append("--volume=80")
+        ok, sent = self.click(taken, [*taken["ahead"][:-1], "--volume=35"])
+        self.assertTrue(ok)
+        self.assertEqual(sent[0], ["set_property", "volume", 35.0])
+
+    def test_starting_an_episode_drops_its_own_preparing(self):
+        streaming.prepare_episode("stream:900:2")
+        slot = self.slot()
+        kept = self.kept()
+        streaming.prepare_page("stream:900:3")
+        prepare.drop(self.key())
+        self.assertIsNotNone(slot["proc"].poll())
+        self.assertIsNone(kept["proc"].poll())
+
+    def test_low_memory_keeps_and_prepares_nothing(self):
+        slot = self.kept()
+        with mock.patch.object(system, "memory_free", return_value=prepare.MEMORY_LOW - 1), \
+                mock.patch.object(prepare, "spawn") as spawn:
+            self.assertFalse(prepare.keep(slot))
+            streaming.prepare_episode("stream:900:2")
+            time.sleep(0.1)
+            spawn.assert_not_called()
+
+    def test_a_kept_player_that_dies_frees_its_place(self):
+        slot = self.kept()
+        slot["proc"].kill()
+        self.assertTrue(wait_for(lambda: not prepare.KEPT.taken()))
+        self.assertNotIn(slot["key"], prepare._failed)  # prepared again at once
+
+    def test_pointing_at_a_file_reads_it_ahead(self):
+        f = self.dir / "E01.mkv"
+        f.write_bytes(b"x" * 1000)
+        with mock.patch("animehub.library.episode_by_id", return_value=({}, {"rel": "E01.mkv"})), \
+                mock.patch("animehub.library.abs_path", return_value=f), \
+                mock.patch.object(player.gpu, "look", return_value=False) as look:
+            streaming.prepare_page("abc", point=True)
+            f.unlink()
+            streaming.prepare_page("abc", point=True)  # gone meanwhile: nothing happens
+        look.assert_called_with(f)
+
+
+@unittest.skipIf(os.name == "nt", "ani-cli gets no curl stand-in on Windows (kept_env)")
+class KeptAnswers(unittest.TestCase):
+    """The curl stand-in: the same question within ten minutes is answered
+    from the first time (Decision 140)."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(dir=support.TMP))
+        real = self.dir / "curl_test"
+        real.write_text('#!/bin/sh\necho x >>"$COUNT"\nprintf "%b" "$REPLY"\nexit "${RC:-0}"\n')
+        real.chmod(0o755)
+        anicli.forget_kept()
+        self.addCleanup(anicli.forget_kept)
+        for p in (mock.patch.dict(os.environ, {"PATH": f"{self.dir}{os.pathsep}{os.environ['PATH']}",
+                                               "COUNT": str(self.dir / "count")}),
+                  mock.patch.object(anicli, "anicli_check", return_value={"curls": ["curl_test", "curl_not_here"]})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def ask(self, *args, reply="hello 200", rc=0, env=None):
+        import subprocess
+        r = subprocess.run(["curl_test", *args], capture_output=True, text=True, timeout=10,
+                           env={**os.environ, **(anicli.kept_env() if env is None else env), "REPLY": reply, "RC": str(rc)})
+        self.assertEqual(r.stdout, reply.replace("\\n", "\n"))
+        self.assertEqual(r.returncode, rc)
+        return len((self.dir / "count").read_text().split())
+
+    W = ("-w", " %{http_code}")
+
+    def test_the_same_question_is_asked_once(self):
+        self.assertEqual(self.ask(*self.W, "u?a=1", reply="line\\n\\n 200"), 1)
+        self.assertEqual(self.ask(*self.W, "u?a=1", reply="line\\n\\n 200"), 1)
+        self.assertEqual(self.ask(*self.W, "u?a=2"), 2)
+        self.assertTrue(anicli.has_kept())
+        anicli.forget_kept()
+        self.assertEqual(self.ask(*self.W, "u?a=2"), 3)
+
+    def test_only_good_plain_answers_are_kept(self):
+        for args, reply, rc in (((*self.W, "a"), "no 404", 0), ((*self.W, "b"), "half 200", 28),
+                                ((*self.W, "c"), "#EXTM3U\\nx 200", 0), (("d",), "plain 200", 0),
+                                ((*self.W, "-d", "x", "e"), "posted 200", 0)):
+            before = self.ask(*args, reply=reply, rc=rc)
+            self.assertEqual(self.ask(*args, reply=reply, rc=rc), before + 1, args)
+
+    def test_an_old_answer_is_asked_again(self):
+        self.ask(*self.W, "u")
+        env = anicli.kept_env()
+        for f in anicli._kept_dir().glob("*"):
+            os.utime(f, (time.time() - 700,) * 2)
+        self.assertEqual(self.ask(*self.W, "u", env=env), 2)
+
+    def test_without_the_folder_it_is_the_real_curl(self):
+        env = {"PATH": anicli.kept_env()["PATH"]}
+        self.assertEqual([self.ask(*self.W, "u", env=env) for _ in range(2)], [1, 2])
+        self.assertFalse((config.DATA / "anicli-bin" / "curl_not_here").exists())
+
+    def test_not_on_windows_or_android(self):
+        for name in ("WINDOWS", "ANDROID"):
+            with mock.patch.object(system, name, True):
+                self.assertEqual(anicli.kept_env(), {})
 
 
 class Fallback(unittest.TestCase):
@@ -479,6 +701,14 @@ class Fallback(unittest.TestCase):
                 self.assertIsNone(failure(1))
         self.assertTrue(again.call_args.kwargs["cold"])
         player._active.clear()
+
+
+class Memory(unittest.TestCase):
+    def test_free_memory_is_a_number_here(self):
+        if sys.platform == "darwin":
+            self.assertIsNone(system.memory_free())
+        else:
+            self.assertGreater(system.memory_free(), 10 * 1024 ** 2)
 
 
 class Next(unittest.TestCase):

@@ -740,7 +740,10 @@ class SettingsRouteTests(unittest.TestCase):
         """Home's banner asks over POST; the switch is a plain boolean."""
         with patch("animehub.streaming.prepare_page") as prep:
             self.assertEqual(self.post({"id": "stream:1:2"}, "/api/prepare"), (200, {"ok": True}))
-        prep.assert_called_once_with("stream:1:2")
+        prep.assert_called_once_with("stream:1:2", point=False)
+        with patch("animehub.streaming.prepare_page") as prep:
+            self.post({"id": "stream:1:2", "point": True}, "/api/prepare")
+        prep.assert_called_once_with("stream:1:2", point=True)
         self.assertEqual(self.post({"id": 5}, "/api/prepare")[0], 400)
         self.assertEqual(self.post({"prepare_online": "yes"})[0], 400)
         code, body = self.post({"prepare_online": True})

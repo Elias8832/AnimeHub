@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -644,6 +645,84 @@ def stream_prefs():
     q, m = settings.get_setting("stream_quality"), settings.get_setting("stream_mode")
     return {"quality": q if q in STREAM_QUALITIES else "best",
             "mode": m if m in STREAM_MODES else "sub"}
+
+
+# A stand-in for the curl builds ani-cli picks from (Decision 140). ani-cli asks
+# the site for the same search and the same episode list before every episode;
+# the stand-in hands out an answer it got in the last KEPT_MINUTES instead. It
+# knows nothing of the site: any plain request whose status ani-cli asks for
+# (-w ... %{http_code}) counts, if it answered 2xx. Never a stream's playlist.
+KEPT_MINUTES = 10
+ANICLI_CURL_SH = r"""#!/bin/sh
+# Written by Anime Hub (hub.py), regenerated on demand, edits are lost.
+self=$(cd "$(dirname "$0")" && pwd)
+name=${0##*/}
+real=
+IFS=:
+for d in $PATH; do
+    [ -n "$d" ] && [ -x "$d/$name" ] && [ "$(cd "$d" && pwd)" != "$self" ] && { real=$d/$name; break; }
+done
+unset IFS
+[ -n "$real" ] || { echo "$name: command not found" >&2; exit 127; }
+status=
+for a in "$@"; do
+    case $a in
+        *%{http_code}) status=1 ;;
+        -o | -O | --output | -d | --data | -X | --request | -F | -T | -K) exec "$real" "$@" ;;
+    esac
+done
+[ -n "$HUB_ANICLI_KEEP" ] && [ -n "$status" ] && mkdir -p "$HUB_ANICLI_KEEP" 2>/dev/null || exec "$real" "$@"
+asked=$(printf '%s\n' "$name" "$@")
+file=$HUB_ANICLI_KEEP/$(printf '%s' "$asked" | cksum | tr ' ' -)
+if [ -n "$(find "$file" -mmin "-$HUB_ANICLI_KEEP_MIN" 2>/dev/null)" ] && [ "$(cat "$file.asked" 2>/dev/null)" = "$asked" ]; then
+    cat "$file" && exit 0
+fi
+tmp=$file.$$
+"$real" "$@" >"$tmp"
+rc=$?
+cat "$tmp"
+if [ "$rc" = 0 ] && ! grep -q '#EXTM3U' "$tmp"; then
+    case $(tail -c 4 "$tmp") in
+        " 2"[0-9][0-9]) printf '%s\n' "$asked" >"$file.asked" && mv -f "$tmp" "$file" ;;
+    esac
+fi
+rm -f "$tmp"
+exit "$rc"
+"""
+
+
+def _kept_dir():
+    return config.DATA / "anicli-kept"
+
+
+def kept_env():
+    """Environment for a run that may use what the site answered a moment ago.
+    Not on Windows (a stand-in would cost Git Bash more than it saves) or
+    Android (Termux runs ani-cli)."""
+    curls = [] if system.WINDOWS or system.ANDROID else (anicli_check() or {}).get("curls") or []
+    curls = [c for c in curls if re.fullmatch(r"[\w.-]+", c) and system.find_program(c)]
+    if not curls:
+        return {}
+    folder = config.DATA / "anicli-bin"
+    try:
+        for c in curls:
+            _helper(folder / c, ANICLI_CURL_SH)
+        for f in _kept_dir().glob("*"):
+            if time.time() - f.stat().st_mtime > KEPT_MINUTES * 60:
+                f.unlink(missing_ok=True)
+    except OSError:
+        return {}
+    return {"PATH": str(folder) + os.pathsep + os.environ.get("PATH", ""),
+            "HUB_ANICLI_KEEP": str(_kept_dir()), "HUB_ANICLI_KEEP_MIN": str(KEPT_MINUTES)}
+
+
+def has_kept():
+    return any(_kept_dir().glob("*")) if _kept_dir().is_dir() else False
+
+
+def forget_kept():
+    """The site was asked afresh, or a run failed: kept answers may be old."""
+    shutil.rmtree(_kept_dir(), ignore_errors=True)
 
 
 def anicli_menu_helper():
