@@ -123,7 +123,7 @@ def _ours(value):
 
 
 _ENV_KEY_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
-_READONLY_SCRIPTS = frozenset({"anicli-menu.sh", "anicli-mpv-phone.sh"})
+_READONLY_SCRIPTS = frozenset({"anicli-menu.sh", "anicli-mpv-phone.sh", "ffmpeg"})
 
 
 def job_script(args, env, want_stdout, run=None):
@@ -297,6 +297,10 @@ def _dl_run_lines(log, stop):
             # Termux may write there (termux-setup-storage), and the log starts empty.
             '{ : >"$L"; } 2>/dev/null || { echo "@@NOSTORAGE"; cd /; rm -rf "$T"; exit 0; }',
             'command -v yt-dlp >/dev/null || command -v ffmpeg >/dev/null || { echo "@@NOTOOLS"; rm -f "$L"; cd /; rm -rf "$T"; exit 0; }',
+            # The hub's stand-in for ffmpeg (ANICLI_FFMPEG_SH), only where there is a real one.
+            'if [ -n "$HUB_ANICLI_FFMPEG" ] && command -v ffmpeg >/dev/null; then',
+            '  mkdir "$T/bin" && cp "$HUB_ANICLI_FFMPEG" "$T/bin/ffmpeg" && chmod +x "$T/bin/ffmpeg" && PATH="$T/bin:$PATH"',
+            'fi',
             # Keep the CPU awake while the screen is off so Android doesn't stall the download.
             'WL=0; command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock 2>/dev/null && WL=1',
             '_dl_unlock() { [ "$WL" = 1 ] && termux-wake-unlock 2>/dev/null || true; }',

@@ -45,6 +45,10 @@ if [ "$dl" = 1 ]; then
       printf 'ERROR: HTTP Error 403: Forbidden\n' >&2
       exit 0
       ;;
+    apart)
+      ffmpeg -loglevel error -stats -i https://site.invalid/v.m3u8 -i https://site.invalid/a.m3u8 -c copy "$ANI_CLI_DOWNLOAD_DIR/Sousou no Frieren Episode $ep.mp4"
+      exit
+      ;;
     empty)
       : >"$ANI_CLI_DOWNLOAD_DIR/Sousou no Frieren Episode $ep.mp4"
       exit 0
@@ -95,7 +99,7 @@ class FakeTermux:
         # Termux's own tools, not this machine's PATH (which may hold a real ani-cli)
         self.tools = self.root / "tools"
         self.tools.mkdir()
-        for tool in ("sh", "bash", "base64", "mktemp", "cat", "rm", "chmod", "mv", "env", "awk", "grep", "sed", "sleep", "kill"):
+        for tool in ("sh", "bash", "base64", "mktemp", "cat", "rm", "chmod", "mv", "env", "awk", "grep", "sed", "sleep", "kill", "mkdir", "cp", "dirname"):
             found = shutil.which(tool)
             if found:
                 (self.tools / tool).symlink_to(found)
@@ -856,6 +860,22 @@ class PhoneDownloads(Base):
         t.join(20)
         self.assertEqual(job["status"], "done", job)
         self.assertNotIn("indeterminate", job)
+
+    def test_sound_apart_from_the_picture_comes_through_yt_dlp(self):
+        """TODO 348: ffmpeg goes past pieces it can't get, 10 of 14 episodes on Elias's phone."""
+        (self.termux.tmp / "dl-mode").write_text("apart")
+        for name in ("yt-dlp", "ffmpeg"):
+            (self.termux.bin / name).write_text(
+                '#!/bin/sh\nprintf "%s %%s\\n" "$*" >>"$TMPDIR/calls"\n'
+                'for a; do [ "$p" = -o ] && o=$a; p=$a; done\necho x >"${o:-$p}"\n' % name)
+        job = self.job()
+        self.start(job).join(20)
+        self.assertEqual(job["status"], "done", job)
+        calls = (self.termux.tmp / "calls").read_text().splitlines()
+        self.assertEqual([c.split()[0] for c in calls], ["yt-dlp", "yt-dlp", "ffmpeg"], calls)
+        self.assertNotIn("https:", calls[2])
+        self.assertEqual(os.listdir(self.dest), ["Sousou no Frieren Episode 1.mp4"])
+        self.assertEqual([p.name for p in self.termux.tmp.glob("animehub.*")], [])
 
     def test_cancel_stops_ani_cli_and_what_it_started(self):
         (self.termux.tmp / "dl-mode").write_text("hang")

@@ -1,5 +1,6 @@
 """The ani-cli bridge: locating, spawning and probing ani-cli."""
 
+import hashlib
 import json
 import os
 import re
@@ -151,6 +152,57 @@ case "$prompt" in
 esac
 exit 1
 """
+
+# ani-cli hands an episode whose sound comes apart from its picture to ffmpeg,
+# and ffmpeg goes past every piece it can't get: a 2 s hiccup cost the rest of
+# an episode, the times after a hole slid together, and it ended with 0 (TODO
+# 348, 10 of 14 episodes). This stands in for ffmpeg during a download: yt-dlp
+# asks for a piece again until it has it, the real ffmpeg only joins the two.
+# Anything else goes to the real ffmpeg, with the skipped pieces said out loud
+# (ani-cli mutes them) for the hub to see.
+ANICLI_FFMPEG_SH = r"""#!/bin/sh
+self=$(cd "$(dirname "$0")" && pwd)
+real=
+IFS=:
+for d in $PATH; do
+    [ -n "$d" ] && [ -x "$d/ffmpeg" ] && [ "$(cd "$d" && pwd)" != "$self" ] && { real=$d/ffmpeg; break; }
+done
+unset IFS
+[ -n "$real" ] || { echo "ffmpeg: command not found" >&2; exit 127; }
+n=0 net=0 pic= snd= ref= hdr= prev= out=
+for a in "$@"; do
+    case $prev in
+        -i) n=$((n + 1)); if [ "$n" = 1 ]; then pic=$a; else snd=$a; fi
+            case $a in http://*|https://*) net=$((net + 1)) ;; esac ;;
+        -referer) ref=$a ;;
+        -headers) hdr=$a ;;
+    esac
+    prev=$a out=$a
+done
+[ "$net" = 0 ] && exec "$real" "$@"
+fetch() {
+    yt-dlp ${ref:+--referer "$ref"} ${hdr:+--add-header "$hdr"} --no-playlist --fixup never -N 16 \
+        --no-skip-unavailable-fragments --retries 15 --fragment-retries 15 \
+        --retry-sleep exp=1:20 --retry-sleep fragment:exp=1:20 \
+        -f "$1" -o "$(printf '%s' "$2" | sed 's/%/%%/g')" $4 "$3"
+}
+if [ "$n" = 2 ] && [ "$net" = 2 ] && [ ! -e "$out" ] && command -v yt-dlp >/dev/null; then
+    base=${out%.*}
+    if fetch "ba/b" "$base.sound.part" "$snd" --no-progress && fetch "bv*/b" "$base.picture.part" "$pic" &&
+        "$real" -loglevel error -i "$base.picture.part" -i "$base.sound.part" -map 0:v:0 -map 1:a:0 -c copy "$out" </dev/null; then
+        rm -f "$base.sound.part" "$base.picture.part"
+        exit 0
+    fi
+    rm -f "$out" "$base.sound.part"* "$base.picture.part"*
+fi
+prev=
+for a in "$@"; do
+    shift
+    [ "$prev" = -loglevel ] && [ "$a" = error ] && set -- "$@" level+warning || set -- "$@" "$a"
+    prev=$a
+done
+exec "$real" "$@"
+"""
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 # ani-cli's die() prints its message in bold red.
 ANICLI_DIE_RE = re.compile(r"\x1b\[1;31m(.*?)\x1b\[0m")
@@ -162,6 +214,9 @@ DL_ETA_RE = re.compile(r"\bETA\s+(\d+(?::\d+)+)")
 # ffmpeg -loglevel error -stats fallback (when ani-cli muxes separate audio or runs without yt-dlp).
 FFMPEG_SIZE_RE = re.compile(r"\bsize=\s*(\d+(?:\.\d+)?)\s*(Ki?B|Mi?B|Gi?B|kB|mB|gB|B)\b", re.I)
 FFMPEG_TIME_RE = re.compile(r"\btime=(\d+):(\d+):(\d+)")
+# A piece of the episode ffmpeg went on without: skipped, or cut off half way.
+FFMPEG_HOLE_RE = re.compile(r"failed too many times, skipping|Stream ends prematurely", re.I)
+FFMPEG_LEVEL_RE = re.compile(r"\[(warning|error|fatal|panic)\] ")
 STREAM_QUALITIES = ("best", "1080", "720", "480", "360", "worst")
 STREAM_MODES = ("sub", "dub")
 # Airing shows gain episodes; the show page re-asks ani-cli after this long.
@@ -195,6 +250,7 @@ def error_dict(exc_or_msg, text=None, needs_upgrade=False):
 # Settings and the tour offer the official script (Decision 47).
 MIN_VERSION = (5, 2)
 ANICLI_URL = "https://github.com/pystardust/ani-cli/releases/latest/download/ani-cli"
+ANICLI_DOWNLOADS = "https://github.com/pystardust/ani-cli/releases/download/"
 ANICLI_RELEASES_API = "https://api.github.com/repos/pystardust/ani-cli/releases/latest"
 ANICLI_MAX = 2_000_000
 ANICLI_API_MAX = 262_144
@@ -327,6 +383,29 @@ def update_due(now=None):
     return (now if now is not None else time.time()) - last >= ANICLI_UPDATE_EVERY
 
 
+def _latest_release():
+    """GitHub's latest pystardust/ani-cli release, as its API tells it."""
+    req = Request(ANICLI_RELEASES_API,
+                  headers={"User-Agent": f"anime-hub/{VERSION}", "Accept": "application/vnd.github+json"})
+    with urlopen(req, timeout=15) as r:
+        return json.loads(r.read(ANICLI_API_MAX + 1))
+
+
+def _script_source():
+    """(url, sha256) of the latest release's script. No sha256 when GitHub's
+    API doesn't answer (it turns busy VPN servers away): the download is
+    then only looked at, as before."""
+    try:
+        for a in _latest_release()["assets"]:
+            sha = re.fullmatch(r"sha256:([0-9a-f]{64})", str(a.get("digest") or ""))
+            url = str(a.get("browser_download_url") or "")
+            if a.get("name") == "ani-cli" and sha and url.startswith(ANICLI_DOWNLOADS):
+                return url, sha[1]
+    except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return ANICLI_URL, None
+
+
 def check_update():
     """POST /api/anicli-check, and the daily loop: ask GitHub's latest
     pystardust/ani-cli release and remember it when newer than installed."""
@@ -335,10 +414,7 @@ def check_update():
     if not anicli_path():
         return {"ok": True, "found": None, "current": None, "latest": None}
     try:
-        req = Request(ANICLI_RELEASES_API,
-                      headers={"User-Agent": f"anime-hub/{VERSION}", "Accept": "application/vnd.github+json"})
-        with urlopen(req, timeout=15) as r:
-            data = json.loads(r.read(ANICLI_API_MAX + 1))
+        data = _latest_release()
     except (OSError, HTTPException, ValueError):
         return {"error": "Could not reach GitHub."}
     if not isinstance(data, dict):
@@ -493,20 +569,23 @@ def anicli_status():
 
 def fetch_anicli():
     """POST /api/anicli-get: the official script into the data folder, only
-    on the user's click. Refused unless it reads as an ani-cli the bridge
-    can drive; a failure leaves what was there."""
+    on the user's click. Refused unless it matches GitHub's sha256 and reads
+    as an ani-cli the bridge can drive; a failure leaves what was there."""
     if system.WINDOWS:
         return {"error": "On Windows, update ani-cli with Scoop."}
     if system.ANDROID:
         return {"error": "On Android, update ani-cli in Termux: pkg upgrade -y"}
     if _vpn_missing():
         return {"error": ANICLI_NO_VPN}
+    url, sha = _script_source()
     try:
-        req = Request(ANICLI_URL, headers={"User-Agent": "anime-hub/1.0"})
+        req = Request(url, headers={"User-Agent": "anime-hub/1.0"})
         with urlopen(req, timeout=20) as r:
             raw = r.read(ANICLI_MAX + 1)
     except OSError:
         return {"error": "Could not reach GitHub."}
+    if sha and hashlib.sha256(raw).hexdigest() != sha:
+        return {"error": "The download didn't match GitHub's checksum, so nothing changed. Try again."}
     text = raw.decode(errors="replace")
     if len(raw) > ANICLI_MAX or not raw.startswith(b"#!") or "version_number=" not in text \
             or any(not re.search(pat, text) for pat, _ in ANICLI_NEEDS):
@@ -568,16 +647,24 @@ def stream_prefs():
 
 
 def anicli_menu_helper():
-    path = config.DATA / "anicli-menu.sh"
+    return _helper(config.DATA / "anicli-menu.sh", ANICLI_MENU_SH)
+
+
+def anicli_ffmpeg_helper():
+    """The stand-in for ffmpeg during a download, alone in its folder (a PATH entry)."""
+    return _helper(config.DATA / "download-bin" / "ffmpeg", ANICLI_FFMPEG_SH)
+
+
+def _helper(path, text):
     # Bytes, not text: on Windows text mode would write CRLF line ends,
     # which bash (Git Bash runs ani-cli there) can't run.
-    script = ANICLI_MENU_SH.encode()
+    script = text.encode()
     try:
         current = path.read_bytes()
     except OSError:
         current = None
     if current != script:
-        config.DATA.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
         tmp.write_bytes(script)
         tmp.chmod(0o755)

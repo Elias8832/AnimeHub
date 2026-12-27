@@ -4,6 +4,7 @@ paired phones in and keeping them off the PC's own settings, and the
 remote's buttons reaching mpv."""
 import http.client
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -29,6 +30,22 @@ def forget():
     remote.settings.set_setting("phone_remote", "0")
     with database.db() as c:
         c.execute("DELETE FROM remote_devices")
+
+
+# What a paired phone may use (test_every_route_is_sorted).
+OPEN_TO_PHONES = """
+/api/about /api/anilist /api/anilist/refresh /api/auth/status /api/autodl /api/bulk-watched /api/catalog
+/api/completion-seen /api/continue-hide /api/control /api/download /api/download/cancel /api/download/clear
+/api/downloads /api/entry /api/entry-remove /api/entry-watched /api/episode-numbers /api/fonts /api/franchise /api/journal
+/api/keep-local /api/library /api/match /api/match-candidates /api/next-prompt/dismiss /api/now /api/outbox
+/api/outbox/flush /api/phone/episodes /api/phone/filesub /api/phone/play /api/phone/progress
+/api/phone/relay/ /api/phone/skips /api/phone/sub/ /api/phone/video /api/play /api/playlists /api/prepare
+/api/recap /api/recommendations /api/refresh /api/remote/pair /api/reset /api/rewatch /api/schedule
+/api/season-match /api/settings /api/stream/ /api/stream/link /api/stream/mode /api/stream/refresh
+/api/storage /api/stream/search /api/stream/source /api/subtitles /api/subtitles/ /api/subtitles/update /api/sync/apply
+/api/sync/facts /api/sync/wait /api/termux-check /api/termux-dl-check /api/termux-dl-install /api/title-search
+/api/watched /api/year-in-review
+"""
 
 
 class QrCode(unittest.TestCase):
@@ -108,6 +125,15 @@ class Pairing(unittest.TestCase):
                   "/api/subtitles/profile", "/api/player/profile", "/api/reconcile", "/api/reconcile/apply",
                   "/api/outbox/cancel"):
             self.assertFalse(remote.allowed(r, 1), r)
+
+    def test_every_route_is_sorted(self):
+        """remote.BLOCKED names what a phone may not use, so a new route is
+        open to paired phones by itself. This makes that a choice: put it in
+        BLOCKED, or here when a phone may use it."""
+        source = (support.ROOT / "animehub" / "server.py").read_text(encoding="utf-8")
+        routes = set(re.findall(r'"(/(?:api|auth|notify-action)/[a-z0-9/-]*)"', source)) - {"/api/"}
+        self.assertGreater(len(routes), 100)
+        self.assertEqual({r for r in routes if remote.allowed(r.rstrip("/"), 1)}, set(OPEN_TO_PHONES.split()))
 
     def test_home_address_beats_vpn_and_tailscale(self):
         for found, want in ((["10.8.0.5", "100.101.102.103", "192.168.1.50"], "192.168.1.50"),

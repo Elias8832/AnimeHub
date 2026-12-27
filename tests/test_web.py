@@ -335,7 +335,7 @@ class BrowseTab(unittest.TestCase):
         self.assertIn("(o?.err && !o.data)", APP)
 
     def test_back_lands_where_you_were(self):
-        self.assertIn('if (from === "browse" || from === "history" || (from === "library" && view !== from)) navKeep();', APP)
+        self.assertIn('if (from !== "library" || view !== from) navKeep();', APP)
         self.assertIn('history.scrollRestoration = "manual"', APP)
 
     def test_browse_gaps_search_entities_show_extras_and_phone(self):
@@ -2427,7 +2427,7 @@ console.log(JSON.stringify({ css: fontFace(evil), plain: fontFace({ id: "My Font
         code = APP[APP.index("const OV = [];"):APP.index("/* Swipe down to close")]
         out = node_js("""
 let backs = 0;
-const history = { pushState() {}, back() { backs++; } };
+const history = { pushState() {}, replaceState() {}, back() { backs++; } }, scrollY = 0;
 const navSnap = () => ({}), location = { href: "" };
 const setTimeout = (f) => f();
 """ + code + """
@@ -2440,6 +2440,40 @@ console.log(JSON.stringify({ mid, end: { backs, names: OV.map((o) => o.name) } }
         self.assertEqual(out["end"], {"backs": 1, "names": []})
         # a playlist opened from the playlist menu takes the menu's entry, like pushNav
         self.assertIn("const inOv = !!history.state?.ov; if (inOv) OV.length = 0;", APP)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_app_offers_aniskip_once(self):
+        """TODO 348: AniSkip is off until asked for and the PC's switch doesn't
+        reach the phone, so the Android app asks at the first play there."""
+        code = (APP[APP.index("const skipOffer = "):APP.index("function SkOfferDlg()")]
+                + APP[APP.index("async function play(id, version = 0"):APP.index("  if (S.settings?.android) return pcPlay(")] + "}\n"
+                + "const A = {" + APP[APP.index("  skoffer: async (on) => {"):APP.index("  skpno: () =>")] + "};")
+        out = node_js("""
+const S = { settings: null, modal: null }, log = [];
+const recapOn = () => false, awayDevice = () => true, playWhere = () => "phone", aniskipAsk = () => S.settings.aniskip;
+const openModal = (m) => { S.modal = m; }, closeModal = () => { S.modal = null; }, toast = () => log.push("toast");
+const vpnGate = (go, skp) => { log.push("vpn " + skp); go(true); };
+const phonePlay = (id, v, f, m, skipOk) => log.push(id + " " + skipOk);
+let down = false;
+const setPost = async (b) => { if (down) throw Error("down"); return Object.assign(S.settings, b); };
+""" + code + """
+const run = async (set, id, on) => {
+  S.settings = { android: true, aniskip: false, aniskip_asked: false, skip: { op: "prompt", ed: "off" }, ...set }; S.modal = null; log.length = 0;
+  await play(id); const asked = S.modal?.t || null; if (asked === "skoffer") await A.skoffer(on);
+  const first = [asked, ...log]; log.length = 0; if (S.modal) return first; await play("b"); return [...first, "then", S.modal?.t || null, ...log];
+};
+(async () => {
+  const r = { yes: await run({}, "a", true), no: await run({}, "a", false), online: await run({}, "stream:1:1", true) };
+  down = true; r.down = await run({}, "a", true); down = false;
+  r.off = await run({ skip: { op: "off", ed: "off" } }, "a"); r.browser = await run({ android: false }, "a"); r.old = await run({ aniskip_asked: undefined }, "a");
+  console.log(JSON.stringify(r));
+})();""")
+        self.assertEqual(out["yes"], ["skoffer", "a true", "then", "skp"])
+        self.assertEqual(out["no"], ["skoffer", "a false", "then", None, "b undefined"])
+        self.assertEqual(out["online"][:3], ["skoffer", "vpn false", "stream:1:1 true"])  # the VPN question doesn't ask it again
+        self.assertEqual(out["down"], ["skoffer", "toast", "a false", "then", "skoffer"])
+        for k in ("off", "browser", "old"):
+            self.assertEqual(out[k], [None, "a undefined", "then", None, "b undefined"], k)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_a_late_settings_answer_never_undoes_a_newer_one(self):
@@ -2635,7 +2669,7 @@ console.log(JSON.stringify(["1mo", "1y"].map((histRange) => {
     def test_it_keeps_its_place(self):
         self.assertIn("histMount(); strips(); artDim();", APP)
         self.assertIn("if (Math.abs(st.scrollLeft - (S.jhX || 0)) > 1) st.scrollLeft = S.jhX || 0;", APP)
-        self.assertIn('if (from === "browse" || from === "history" || (from === "library" && view !== from)) navKeep();', APP)
+        self.assertIn('if (from !== "library" || view !== from) navKeep();', APP)
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")

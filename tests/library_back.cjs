@@ -7,6 +7,7 @@ const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "../web/app.js"), "utf8");
 const cut = (a, b) => { const i = source.indexOf(a), j = source.indexOf(b, i); assert.ok(i >= 0 && j > i, a); return source.slice(i, j); };
+const go = cut("function nav(view, fn, quiet) {", "function openShow(");
 const layers = cut("const OV = [];", "function ovDrop(");
 const hist = cut("let navSeeded = false;", "/* ---------- boot ---------- */");
 
@@ -25,11 +26,12 @@ function page() {
     S, history, location: { pathname: "/", search: "", href: "/" }, scrollY: 0, VIEWS: ["home", "library", "history", "stats", "settings", "week"],
     addEventListener: (name, fn) => { if (name === "popstate") popped = fn; },
     setTimeout: (fn) => fn(), $: () => ({ classList: { remove() {}, add() {} } }),
-    render() {}, clearSearch() {}, saveLib() {}, scrollTo() {}, plCurrent: () => null, plSlide() {}, frKnown() {}, frLoad() {}, backLand() {}, unstyle() {},
+    render() {}, clearSearch() {}, saveLib() {}, scrollTo(x, y) { ctx.scrollY = y; }, plCurrent: () => null, plSlide() {}, frKnown() {}, frLoad() {}, backLand() {}, unstyle() {},
     backs: new Map(), frOpenTok: 0, backSwiped: false,
+    TAB_AT: { home: 0, library: 1, browse: 2 }, tabScroll: {}, libAt: () => S.lib.tab, backSave() {}, isPhone: () => false, dip: (f) => f(), tabSlide() {}, calmIn() {}, fIdx: 0,
   });
-  vm.runInContext(`${layers}\n${hist}\nthis.api = { ovOpen, ovClosed, navKeep, pushNav };`, ctx);
-  return { S, history, ...ctx.api };
+  vm.runInContext(`${layers}\n${hist}\n${go}\nthis.api = { ovOpen, ovClosed, navKeep, pushNav, nav };`, ctx);
+  return { S, history, ctx, ...ctx.api };
 }
 
 test("a list picked in the phone's list menu is where back from a show lands", () => {
@@ -41,4 +43,30 @@ test("a list picked in the phone's list menu is where back from a show lands", (
   p.history.back();                               // back
   assert.equal(p.S.view, "library");
   assert.equal(p.S.lib.tab, "PLANNING");
+});
+
+/* TODO 348: Related, further down a show's page, opens another show; back landed at the top. */
+test("back lands where you were on every page", () => {
+  for (const from of ["home", "fr", "show", "settings", "week"]) {
+    const p = page();
+    p.S.view = from; p.S.fr = { eid: 1 }; p.S.showId = "a"; p.pushNav();
+    p.ctx.scrollY = 1676;                          // down the page
+    p.nav("fr", () => { p.S.fr = { eid: 2 }; });   // another show opens, at its top
+    assert.equal(p.ctx.scrollY, 0);
+    p.history.back();
+    assert.equal(p.S.view, from);
+    if (from === "fr") assert.equal(p.S.fr.eid, 1);
+    assert.equal(p.ctx.scrollY, 1676, from);
+  }
+});
+
+test("a show opened from search goes back to where the page under it was", () => {
+  const p = page();
+  p.S.view = "fr"; p.S.fr = { eid: 1 }; p.pushNav();
+  p.ctx.scrollY = 1200;
+  p.ovOpen("sr", () => {});                        // search opens over the page
+  p.nav("fr", () => { p.S.fr = { eid: 2 }; });     // a result opens
+  p.history.back();
+  assert.equal(p.S.fr.eid, 1);
+  assert.equal(p.ctx.scrollY, 1200);
 });
