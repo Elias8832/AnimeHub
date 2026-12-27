@@ -256,8 +256,19 @@ class NaturalEndTests(LifecycleBase):
             player._send_info(object(), "ep1", "sock")  # a replaced session stays quiet
         self.assertEqual(ipc.call_count, 1)
         sent = json.loads(ipc.call_args[0][1][2])
-        self.assertEqual((sent["title"], sent["current"], sent["episodes"]), ("Show", "ep1", episodes))
-        self.assertEqual(player._active["ep1"]["menu"], {"ep1": episodes[0]})
+        self.assertEqual((sent["title"], sent["current"], sent["episodes"]), ("Show", "ep1", [{**episodes[0], "still": None}]))
+        self.assertEqual(player._active["ep1"]["menu"], {"ep1": {**episodes[0], "still": None}})
+
+    def test_the_players_list_gets_pictures_as_files(self):
+        """mpv can't load "/epimg/...": it gets the file, and nothing where
+        there is none (or where hide_spoilers took the picture out)."""
+        config.EPIMGS.mkdir(parents=True, exist_ok=True)
+        (config.EPIMGS / "9.1.still.jpg").write_bytes(b"x")
+        self.addCleanup((config.EPIMGS / "9.1.still.jpg").unlink)
+        got = player._with_stills([{"id": n, "thumb": t} for n, t in enumerate(
+            ("/epimg/9.1.still.jpg", "/epimg/9.2.gone.jpg", None, "/epimg/../config.json", "https://x/y.jpg"))])
+        self.assertEqual([x["still"] for x in got], [str(config.EPIMGS / "9.1.still.jpg"), None, None, None, None])
+        self.assertEqual(got[0]["thumb"], "/epimg/9.1.still.jpg")
 
     def test_screenshot_folder_reaches_mpv_with_forward_slashes(self):
         """mpv makes a missing parent only between "/": with backslashes,

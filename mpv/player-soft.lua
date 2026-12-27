@@ -13,11 +13,10 @@ local SIDE = 40                   -- left and right edge of the bar
 local ZONE_Y = 606                -- below this the mouse is on the controls
 local HIDE_AFTER = 2              -- seconds without the mouse moving
 local UI, TITLE = "Hanken Grotesk", "Barlow Condensed"
-local MENU_ROWS = 9
 
 local info = {}                   -- what the hub said about this episode
 local segments = {}               -- { {kind, start, stop} }
-local ui = { w = 1280, scale = 1, opacity = 0, hit = {}, menu = nil,
+local ui = { w = 1280, scale = 1, opacity = 0, hit = {},
     mouse = { x = 0, y = 0, hover = false }, raw_mouse = nil, mouse_active = false, had_hover = false }
 local back, front, hover_layer
 local thumb = nil                 -- thumbfast's size, when the user has it
@@ -260,7 +259,7 @@ local function escape(s)
     return (tostring(s or ""):gsub("\\", "\\\239\187\191"):gsub("{", "\\{"):gsub("}", "\\}"):gsub("[\r\n]+", " "))
 end
 
-local hud_mute, hud_show_msg -- defined in the hotkey HUD section below
+local hud_mute -- defined in the hotkey HUD section below
 
 local function clock(t)
     if type(t) ~= "number" then return "--:--" end
@@ -550,27 +549,7 @@ local function part_name(t)
     return name ~= "Episode" and name or nil
 end
 
--- The menus -------------------------------------------------------------
-
-local LANGS = { ja = "Japanese", jpn = "Japanese", en = "English", eng = "English", de = "German", ger = "German",
-    deu = "German", es = "Spanish", spa = "Spanish", fr = "French", fre = "French", fra = "French",
-    it = "Italian", ita = "Italian", pt = "Portuguese", por = "Portuguese", ru = "Russian", rus = "Russian",
-    ar = "Arabic", ara = "Arabic", zh = "Chinese", chi = "Chinese", zho = "Chinese", ko = "Korean", kor = "Korean" }
-
-local function track_rows(kind)
-    local rows = {}
-    for _, t in ipairs(mp.get_property_native("track-list") or {}) do
-        if t.type == kind then
-            local label = t.lang and LANGS[t.lang:lower()] or t.lang or ("Track " .. t.id)
-            if t.title and t.title ~= "" then label = t.lang and (label .. " · " .. t.title) or t.title end
-            rows[#rows + 1] = { label = label, on = t.selected, run = function()
-                if hud_mute then hud_mute(kind == "sub" and "subs" or "audio", 0.35) end
-                mp.set_property_number(kind == "sub" and "sid" or "aid", t.id)
-            end }
-        end
-    end
-    return rows
-end
+-- The menus (player-menus.lua) --------------------------------------------
 
 local function fit(s, chars)
     if #s <= chars then return s end
@@ -579,416 +558,34 @@ local function fit(s, chars)
     return s:sub(1, cut) .. "…"
 end
 
--- The panel, the lists and the right-click menu ---------------------------
-
 local function inside(x, y, w, h)
     local m = ui.mouse
     return m.hover ~= false and m.x >= x and m.x <= x + w and m.y >= y and m.y <= y + h
 end
 
-local hits -- where the menus being drawn leave their click areas
+local set_bindings, redraw, hud_show_msg -- defined below
 
-local function add_hit(x, y, w, h, f)
-    f.x, f.y, f.w, f.h, f.keep = x, y, w, h, f.stay or false
-    hits[#hits + 1] = f
-end
-
-local function fill(ev, path, color, a, tags) ev[#ev + 1] = shape(path, color, a or 0, tags) end
-local function write(ev, x, y, an, size, color, s, bold) ev[#ev + 1] = text(x, y, an, size, color, s, UI, bold) end
-
-local function small_icon(ev, name, cx, cy, color, size)
-    ev[#ev + 1] = string.format("{\\an7\\pos(%.2f,%.2f)\\bord0\\shad0\\1c&H%s&\\1a&H%s&\\p1}%s{\\p0}",
-        snap(cx - size / 2), snap(cy - size / 2), color, alpha(0), icon_shape(name, size))
-end
-
-local WHITE, SOFTTEXT, DIM = "F1F3F3", "C6C9C9", "928C8C"
-
-local function badge(ev, x, y, key)
-    local w = math.max(22, 10 + #key * 8)
-    fill(ev, rr(x - w, y - 11, w, 22, 7), "FFFFFF", 0xE0)
-    write(ev, x - w / 2, y, 5, 13, SOFTTEXT, key)
-end
-
-local TABS = { panel = { "Playback", "Video", "Audio", "Subtitles" }, list = { "Episodes", "Chapters" } }
-
-local function open_at(kind, tab, anchor)
-    local m = ui.menu
-    if m and m.tab == tab then
-        ui.menu = nil
-    elseif m and m.kind == kind then
-        -- Another button of the same panel: it stays where it is.
-        ui.menu = { kind = kind, tab = tab, top = 0, anchor = m.anchor, body = m.body, pill = m.pill }
-    else
-        ui.menu = { kind = kind, tab = tab, top = 0, anchor = anchor }
-    end
-end
-
-local function picks(title, prop, list)
-    local current, items = mp.get_property(prop), {}
-    for _, p in ipairs(list) do
-        items[#items + 1] = { text = p[1], on = current == p[2] or (tonumber(current) and tonumber(current) == tonumber(p[2])),
-            run = function()
-                if prop == "speed" and hud_mute then hud_mute("speed", 0.35) end
-                if prop == "video-aspect-override" and hud_mute then hud_mute("aspect", 0.35) end
-                mp.set_property(prop, p[2])
-            end }
-    end
-    return { picks = items, title = title }
-end
-
-local function shift(prop, limit)
-    local v = mp.get_property_number(prop, 0)
-    return { slider = true, title = "Delay", value = v, limit = limit, step = 0.05, shown = string.format("%+.2f", v),
-        set = function(n)
-            if prop == "sub-delay" and hud_mute then hud_mute("sub-delay", 0.35) end
-            mp.set_property_number(prop, math.max(-limit, math.min(limit, math.floor(n * 20 + 0.5) / 20)))
-        end }
-end
-
-local function sleep_row()
-    local minutes, items = ui.sleep_minutes or 0, {}
-    for _, m in ipairs({ 0, 30, 60, 90 }) do
-        items[#items + 1] = { text = m == 0 and "Off" or (m .. "m"), on = minutes == m, run = function()
-            ui.sleep_minutes, ui.sleep_end = m, m > 0 and mp.get_time() + m * 60 or nil
-            ui.sleep_asked = (ui.sleep_asked or 0) + 1
-            -- The hub keeps the time, so it survives the next episode. A new
-            -- number each pick: the same minutes picked twice still count.
-            mp.set_property_native("user-data/anime-hub/sleep", m + ui.sleep_asked / 1000)
-        end }
-    end
-    local left = ui.sleep_end and math.ceil((ui.sleep_end - mp.get_time()) / 60)
-    return { picks = items, title = left and left > 0 and ("Sleep " .. left .. "m left") or "Sleep timer" }
-end
-
-local function options(rows, kind)
-    for _, r in ipairs(track_rows(kind)) do
-        rows[#rows + 1] = { label = r.label, on = r.on, run = r.run, stay = true }
-    end
-end
-
--- Sub or dub (TODO 153): the hub says what this episode can switch to
--- (info.audio); a pick goes to it through user-data, like the sleep timer,
--- and the note at the top (skip-credits.lua) shows it loading.
-local SWITCH_TEXT = { dub = "Loading the English dub…", sub = "Loading the Japanese audio…" }
-
-local function version_row()
-    local a = info.audio
-    if type(a) ~= "table" or type(a.options) ~= "table" or #a.options < 2 then return nil end
-    local items = {}
-    for _, m in ipairs(a.options) do
-        items[#items + 1] = { text = m == "dub" and "Dub" or "Sub", on = (ui.audio_want or a.current) == m, run = function()
-            ui.audio_asked = (ui.audio_asked or 0) + 1
-            ui.audio_want = m ~= a.current and m or nil
-            mp.set_property_native("user-data/anime-hub/audio", m .. " " .. ui.audio_asked)
-            if m ~= a.current then
-                -- It stops at once: the other language takes over from this spot.
-                if not ui.audio_paused and not mp.get_property_native("pause") then
-                    ui.audio_paused = true
-                    mp.set_property_native("pause", true)
-                end
-                mp.commandv("script-message", "anime-hub-switch", utils.format_json({ state = "loading", text = SWITCH_TEXT[m] }))
-            end
-        end }
-    end
-    local title = ui.audio_want and "Loading…" or (a.current == "dub" and "English dub" or "Japanese · subtitles")
-    return { picks = items, title = title }
-end
-
--- The key Settings → mpv → Keys gave an action, as the menu shows it.
-local KEY_SHOWN = { MBTN_MID = "Middle click", MBTN_BACK = "Back button", MBTN_FORWARD = "Forward button", SPACE = "Space", ENTER = "Enter", TAB = "Tab", BS = "Bksp", DEL = "Del", INS = "Ins",
-    HOME = "Home", END = "End", PGUP = "PgUp", PGDWN = "PgDn", UP = "↑", DOWN = "↓", LEFT = "←", RIGHT = "→",
-    ESC = "Esc", SHARP = "#" }
-local function key_of(action, default)
-    local all = type(info.prefs) == "table" and type(info.prefs.keys) == "table" and info.prefs.keys.all
-    local key = type(all) == "table" and all[action]
-    if type(key) ~= "string" then return default end
-    if key == "" then return nil end
-    local mods, base = key:match("^(.-)([^+]+)$")
-    if key:sub(-1) == "+" then mods, base = key:sub(1, -2), "+" end
-    return (mods or "") .. (KEY_SHOWN[base] or base)
-end
-
-local CONTENT = {
-    Playback = function()
-        local ahead = mp.get_property_number("demuxer-cache-duration")
-        return { picks("Speed", "speed", { { "0.75×", "0.75" }, { "1×", "1" }, { "1.25×", "1.25" }, { "1.5×", "1.5" }, { "2×", "2" } }), sleep_row(),
-            { head = "Loaded ahead: " .. (ahead and clock(ahead) or "--:--") } }
+local HERE = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*[/\\])") or ""
+local menus = dofile(HERE .. "player-menus.lua")({
+    glass = HERE .. "player-glass.glsl",
+    width = function() return ui.w end,
+    scale = function() return ui.scale end,
+    mouse = function() return ui.mouse end,
+    info = function() return info end,
+    accent = accent,
+    clock = clock,
+    -- Where each menu's button is, and the line the cards stand on.
+    anchor = function(kind) return ({ list = 55, subs = ui.w - 205, audio = ui.w - 155, tune = ui.w - 105 })[kind] end,
+    button_y = function() return ROW_Y end,
+    side = SIDE,
+    bottom = function() return BAR_Y - 16 end,
+    hush = function(kind, secs) if hud_mute then hud_mute(kind, secs) end end,
+    say = function(kind, message) if hud_show_msg then hud_show_msg(kind, message) end end,
+    changed = function() -- a menu opened or closed
+        set_bindings()
+        redraw()
     end,
-    Video = function()
-        return { picks("Shape", "video-aspect-override", { { "Auto", "-1" }, { "16:9", "16:9" }, { "4:3", "4:3" }, { "21:9", "2.35" } }),
-            picks("Fill screen", "panscan", { { "Off", "0" }, { "On", "1" } }),
-            { label = "Take a screenshot", key = key_of("screenshot", "s"), stay = true, run = function()
-                mp.commandv("screenshot")
-                if hud_show_msg then hud_show_msg("shot", "Screenshot saved") end
-            end } }
-    end,
-    Audio = function()
-        local rows = { { head = "Language" } }
-        local version = version_row()
-        if version then table.insert(rows, 1, version) end
-        options(rows, "audio")
-        rows[#rows + 1] = shift("audio-delay", 2)
-        return rows
-    end,
-    Subtitles = function()
-        local rows = { { head = "Language" }, { label = "None", on = not mp.get_property_native("sid"), stay = true,
-            run = function()
-                if hud_mute then hud_mute("subs", 0.35) end
-                mp.set_property("sid", "no")
-            end } }
-        options(rows, "sub")
-        rows[#rows + 1] = shift("sub-delay", 10)
-        local er = ui.easy_read or (type(info.easy_read) == "table" and info.easy_read) or { on = false, anchors = "bigger" }
-        local function send_er(patch)
-            local next_er = { on = er.on == true, anchors = er.anchors or "bigger" }
-            for k, v in pairs(patch) do next_er[k] = v end
-            ui.easy_read = next_er
-            ui.easy_asked = (ui.easy_asked or 0) + 1
-            local msg = utils.format_json({ on = next_er.on, anchors = next_er.anchors, seq = ui.easy_asked })
-            mp.commandv("script-message", "anime-hub-easyread", msg)
-            mp.set_property_native("user-data/anime-hub/easyread", msg)
-        end
-        rows[#rows + 1] = { title = "Easy-read", picks = {
-            { text = "Off", on = not er.on, run = function() send_er({ on = false }) end },
-            { text = "On", on = er.on == true, run = function() send_er({ on = true }) end },
-        } }
-        if er.on then
-            local items = {}
-            for _, pair in ipairs({ { "Off", "off" }, { "Bigger", "bigger" }, { "Bold", "bold" }, { "Both", "both" } }) do
-                local label, val = pair[1], pair[2]
-                items[#items + 1] = { text = label, on = (er.anchors or "bigger") == val, run = function() send_er({ anchors = val }) end }
-            end
-            rows[#rows + 1] = { picks = items, title = "Word starts" }
-        end
-        return rows
-    end,
-    Episodes = function()
-        local rows = {}
-        for _, e in ipairs(info.episodes or {}) do
-            local name = "Episode " .. tostring(e.number)
-            if type(e.title) == "string" and e.title ~= "" then name = tostring(e.number) .. "  " .. e.title end
-            rows[#rows + 1] = { label = name, on = e.id == info.current, faded = e.watched and e.id ~= info.current,
-                note = e.online and "online" or nil,
-                run = e.id ~= info.current and function() mp.commandv("script-message", "anime-hub-go", e.id) end or nil }
-        end
-        if #rows == 0 then rows[1] = { head = "No episode list for this one" } end
-        return rows
-    end,
-    Chapters = function()
-        local rows, now = {}, mp.get_property_number("chapter", -1)
-        for i, c in ipairs(mp.get_property_native("chapter-list") or {}) do
-            if c.title ~= "Episode" then
-                local name = type(c.title) == "string" and c.title ~= "" and c.title or ("Chapter " .. i)
-                rows[#rows + 1] = { label = name, note = clock(c.time), on = i - 1 == now, stay = true,
-                    run = function()
-                        if hud_mute then hud_mute("seek", 0.45); hud_mute("chapter", 0.45) end
-                        mp.commandv("seek", tostring(c.time), "absolute+exact")
-                    end }
-            end
-        end
-        if #rows == 0 then rows[1] = { head = "No chapters in this episode" } end
-        return rows
-    end,
-}
-
-local function row_height(r) return r.head and 26 or (r.picks or r.slider) and 36 or 30 end
-
-local function rows_height(rows, from)
-    local h = 0
-    for i = from or 1, #rows do h = h + row_height(rows[i]) end
-    return h
-end
-
-local function row_back(ev, m, i, x, y, w, h)
-    if m.kbd and m.focus == i then fill(ev, rr(x, y, w, h, 8), "FFFFFF", 0xE8) end
-end
-
-local function draw_picks(ev, r, x, y, w, m, i)
-    row_back(ev, m, i, x, y + 1, w, 34)
-    write(ev, x + 10, y + 18, 4, 15, SOFTTEXT, escape(r.title))
-    local widths, sum = {}, 0
-    for n, p in ipairs(r.picks) do
-        widths[n] = math.max(32, 12 + #p.text * 7.2)
-        sum = sum + widths[n]
-    end
-    local cx = x + w - sum - 4
-    fill(ev, rr(cx, y + 5, sum, 26, 8), "FFFFFF", 0xF0)
-    for n, p in ipairs(r.picks) do
-        local each = widths[n]
-        local on = inside(cx, y + 5, each, 26)
-        if p.on or on then fill(ev, rr(cx + 1, y + 6, each - 2, 24, 7), "FFFFFF", p.on and 0xC8 or 0xE4) end
-        write(ev, cx + each / 2, y + 18, 5, 14, (p.on or on) and WHITE or SOFTTEXT, p.text, p.on)
-        add_hit(cx, y + 5, each, 26, { run = p.run, stay = true })
-        cx = cx + each
-    end
-end
-
-local function draw_slider(ev, r, x, y, w, m, i)
-    row_back(ev, m, i, x, y + 1, w, 34)
-    write(ev, x + 10, y + 18, 4, 15, SOFTTEXT, r.title)
-    local right = x + w - 6
-    write(ev, right - 44, y + 18, 5, 13, r.value == 0 and DIM or WHITE, r.shown)
-    add_hit(right - 66, y + 6, 44, 24, { stay = true, run = function() r.set(0) end })
-    local plus, minus = right - 11, x + 78
-    for _, b in ipairs({ { minus, -1, "−" }, { plus, 1, "+" } }) do
-        local on = inside(b[1] - 11, y + 7, 22, 22)
-        if on then fill(ev, rr(b[1] - 11, y + 7, 22, 22, 7), "FFFFFF", 0xE0) end
-        write(ev, b[1], y + 17, 5, 17, on and WHITE or SOFTTEXT, b[3])
-        add_hit(b[1] - 11, y + 7, 22, 22, { stay = true, run = function() r.set(r.value + b[2] * r.step) end })
-    end
-    local sx, sw = minus + 16, right - 70 - 2 - (minus + 16)
-    local mid, pos = sx + sw / 2, sx + sw * (r.value + r.limit) / (2 * r.limit)
-    fill(ev, rr(sx, y + 16, sw, 4, 2), "FFFFFF", 0xD0)
-    local from, to = math.min(mid, pos), math.max(mid, pos)
-    if to - from > 1 then fill(ev, rr(from, y + 16, to - from, 4, 2), accent(), 0) end
-    local k = inside(sx - 6, y + 6, sw + 12, 24) and 7 or 5
-    fill(ev, rr(pos - k, y + 18 - k, k * 2, k * 2, k), "FFFFFF", 0)
-    local function move(mx) r.set((math.max(0, math.min(1, (mx - sx) / sw)) * 2 - 1) * r.limit) end
-    add_hit(sx - 6, y + 6, sw + 12, 24, { drag = move, stay = true, wheel = function(by) r.set(r.value + by * r.step) end })
-end
-
-local function draw_option(ev, r, x, y, w, m, i)
-    local under = r.run and inside(x, y, w, 29)
-    if r.on or under or r.open or (m.kbd and m.focus == i) then
-        fill(ev, rr(x, y, w, 29, 8), "FFFFFF", r.on and 0xD8 or 0xE8)
-    end
-    if r.icon then small_icon(ev, r.icon, x + 16, y + 14, r.on and WHITE or SOFTTEXT, 16) end
-    write(ev, x + (r.icon and 34 or 10), y + 14, 4, 15, (r.on or under) and WHITE or (r.faded and DIM or SOFTTEXT),
-        escape(fit(r.label, r.note and 32 or 40)), r.on)
-    if r.key then
-        badge(ev, x + w - 6, y + 14, r.key)
-    elseif r.sub then
-        write(ev, x + w - 12, y + 13, 6, 16, DIM, "›")
-    elseif r.note then
-        write(ev, x + w - 10, y + 14, 6, 13, DIM, escape(r.note))
-    end
-    if r.run then add_hit(x, y, w, 29, { run = r.run, stay = r.stay }) end
-end
-
-local function draw_rows(ev, rows, m, x, y, w, stop)
-    m.live = rows
-    for i = (m.top or 0) + 1, #rows do
-        local r, h = rows[i], row_height(rows[i])
-        if y + h > stop + 1 then return true end
-        if r.head then
-            write(ev, x + 10, y + 15, 4, 13, DIM, escape(r.head))
-        elseif r.picks then
-            draw_picks(ev, r, x, y, w, m, i)
-        elseif r.slider then
-            draw_slider(ev, r, x, y, w, m, i)
-        else
-            draw_option(ev, r, x, y, w, m, i)
-        end
-        y = y + h
-    end
-    return false
-end
-
-local function card(ev, x, y, w, h, r)
-    fill(ev, rr(x, y, w, h, r), "1B1716", 20, "\\bord1\\3c&HFFFFFF&\\3a&H" .. alpha(225) .. "&")
-end
-
-local function fit_focus(m)
-    if not (m.live and m.focus and m.room) then return end
-    if m.focus <= (m.top or 0) then m.top = m.focus - 1 end
-    local used = 0
-    for i = (m.top or 0) + 1, m.focus do used = used + row_height(m.live[i]) end
-    while used > m.room and m.top < m.focus - 1 do
-        m.top = m.top + 1
-        used = used - row_height(m.live[m.top])
-    end
-end
-
-local function draw_context(ev, m)
-    local rows = m.rows()
-    local w, h = 240, rows_height(rows) + 12
-    local x, y = math.max(8, math.min(ui.w - w - 8, m.x)), math.max(8, math.min(RES_Y - h - 8, m.y))
-    m.box = { x, y, w, h }
-    card(ev, x, y, w, h, 14)
-    local on_child = m.child and m.child.box and inside((table.unpack or unpack)(m.child.box))
-    local cy = y + 6
-    for i, r in ipairs(rows) do
-        r.y = cy
-        if not on_child and not m.kbd and i ~= m.open and inside(x + 6, cy, w - 12, row_height(r)) then
-            m.open = r.sub and i or nil
-            m.child = r.sub and { top = 0 } or nil
-        end
-        r.open = m.open == i
-        cy = cy + row_height(r)
-    end
-    draw_rows(ev, rows, m, x + 6, y + 6, w - 12, y + h)
-    local parent = m.open and rows[m.open]
-    if parent and parent.sub then
-        local c, sub = m.child, parent.sub()
-        local cw, ch = 300, rows_height(sub) + 12
-        local cx = x + w + 4
-        if cx + cw > ui.w - 8 then cx = x - cw - 4 end
-        local top = math.max(8, math.min(RES_Y - ch - 8, parent.y - 6))
-        c.box = { cx, top, cw, ch }
-        card(ev, cx, top, cw, ch, 14)
-        draw_rows(ev, sub, c, cx + 6, top + 6, cw - 12, top + ch)
-    end
-end
-
-local function draw_menu(ev, hit)
-    local m = ui.menu
-    if not m then return end
-    hits = hit
-    if m.kind == "context" then return draw_context(ev, m) end
-    local tabs, rows = TABS[m.kind], CONTENT[m.tab]()
-    local w = m.kind == "list" and 360 or 330
-    local x = math.max(12, math.min(ui.w - w - 12, (m.anchor or ui.w) - w / 2))
-    local bottom = BAR_Y - 16
-    local room = math.min(bottom - 100 - 40 - 12, 396)
-    if not m.body then
-        -- One height for every tab, so the tabs never move under the mouse.
-        m.body = 120
-        for _, name in ipairs(tabs) do m.body = math.max(m.body, rows_height(CONTENT[name]())) end
-    end
-    local body = math.min(room, m.body)
-    if not m.placed then
-        m.placed = true
-        for i, r in ipairs(rows) do
-            if r.on and m.kind == "list" then
-                m.focus = i
-                m.top = math.max(0, i - 4)
-            end
-        end
-    end
-    m.room = body
-    m.top = math.max(0, math.min(m.top, #rows - 1))
-    while m.top > 0 and rows_height(rows, m.top) <= body do m.top = m.top - 1 end
-    local h = 40 + body + 12
-    local y = bottom - h
-    m.box = { x, y, w, h }
-    card(ev, x, y, w, h, 16)
-    local tw = (w - 12) / #tabs
-    for i, name in ipairs(tabs) do
-        local tx = x + 6 + (i - 1) * tw
-        if name == m.tab then
-            -- The same glide as Deck's tabs: straight there, no bounce.
-            if not m.pill or math.abs(tx - m.pill) < 0.5 then
-                m.pill = tx
-            else
-                m.pill = m.pill + (tx - m.pill) * 0.34
-                unsettled = true
-            end
-            fill(ev, rr(m.pill, y + 6, tw, 28, 9), "FFFFFF", 0xDB)
-        end
-    end
-    for i, name in ipairs(tabs) do
-        local tx, on = x + 6 + (i - 1) * tw, name == m.tab
-        write(ev, tx + tw / 2, y + 20, 5, 14, (on or inside(tx, y + 6, tw, 28)) and WHITE or DIM, name, on)
-        add_hit(tx, y + 6, tw, 28, { stay = true, run = function() m.tab, m.top, m.focus, m.placed = name, 0, nil, false end })
-    end
-    m.more = draw_rows(ev, rows, m, x + 6, y + 40, w - 16, y + 40 + body)
-    local all = rows_height(rows)
-    if all > body + 1 then -- a scroll thumb, so a long list says it is long
-        local before = all - rows_height(rows, m.top + 1)
-        local th = math.max(24, body * body / all)
-        fill(ev, rr(x + w - 7, y + 40 + (body - th) * before / math.max(1, all - body), 3, th, 1.5), "FFFFFF", 0xB0)
-    end
-end
+})
 
 local function over(x, y, w, h)
     local m = ui.mouse
@@ -999,7 +596,7 @@ local function near(cx)
     -- How close the mouse is along the button row, 0 to 1: neighbours swell a
     -- little too, like a dock.
     local m = ui.mouse
-    if ui.menu or m.hover == false or math.abs(m.y - ROW_Y) > 34 then return 0 end
+    if menus.open() or m.hover == false or math.abs(m.y - ROW_Y) > 34 then return 0 end
     return math.max(0, 1 - math.abs(m.x - cx) / 74) ^ 1.5
 end
 
@@ -1009,7 +606,7 @@ local function clicked(name, x)
 end
 
 local function tooltip(ev, label, cx, heat)
-    if heat < 0.03 or #floats > 0 or ui.menu then return end -- a "+10" is rising through that spot
+    if heat < 0.03 or #floats > 0 or menus.open() then return end -- a "+10" is rising through that spot
     local bw = 24 + #label * 8.2
     local y = ROW_Y - 62 - 8 * heat
     local x = math.max(bw / 2 + 8, math.min(ui.w - bw / 2 - 8, cx))
@@ -1019,7 +616,8 @@ local function tooltip(ev, label, cx, heat)
 end
 
 local function button(ev, hit, name, cx, run, draw)
-    local on = over(cx - 25, ROW_Y - 25, 50, 50)
+    -- A button whose menu is open stays lit.
+    local on = over(cx - 25, ROW_Y - 25, 50, 50) or menus.lit(name)
     local heat = spring("hover:" .. name, on and 1 or 0)
     local lift = spring("near:" .. name, near(cx), 0.3)
     local tap = spring("tap:" .. name, 0, 0.26)
@@ -1097,7 +695,7 @@ local function draw_front()
     local muted = mp.get_property_bool("mute")
     local x = 32 + 23
     if (info.episodes and #info.episodes > 0) or mp.get_property_number("chapter-list/count", 0) > 0 then
-        button(ev, hit, "list", x, function() open_at("list", "Episodes", 212) end)
+        button(ev, hit, "list", x, function() menus.toggle("list") end)
         x = x + 50
     end
     local sound = mp.get_property_number("volume", 100)
@@ -1172,19 +770,17 @@ local function draw_front()
     local rx = w - 32 - 23
     local full = mp.get_property_bool("fullscreen")
     button(ev, hit, "full", rx, function() mp.commandv("cycle", "fullscreen") end)
-    button(ev, hit, "tune", rx - 50, function() open_at("panel", "Playback", rx - 100) end)
-    button(ev, hit, "audio", rx - 100, function() open_at("panel", "Audio", rx - 100) end)
-    button(ev, hit, "subs", rx - 150, function() open_at("panel", "Subtitles", rx - 100) end)
+    button(ev, hit, "tune", rx - 50, function() menus.toggle("tune") end)
+    button(ev, hit, "audio", rx - 100, function() menus.toggle("audio") end)
+    button(ev, hit, "subs", rx - 150, function() menus.toggle("subs") end)
     for _, show in ipairs(tips) do show() end
     draw_effects(ev)
 
-    draw_menu(ev, hit)
     ui.hit = hit
     front.res_x, front.res_y, front.data = w, RES_Y, table.concat(ev, "\n")
     front:update()
 end
 
-local redraw -- defined below
 local tick, last_draw = nil, 0
 local FRAME = 0.008 -- no more than 120 redraws a second
 
@@ -1284,6 +880,7 @@ redraw = function()
     last_draw = mp.get_time()
     draw_front()
     draw_hover()
+    menus.draw()
     keep_moving()
     if ui.tab_sync then ui.tab_sync() end
 end
@@ -1477,7 +1074,7 @@ local function tab_go(on)
 end
 
 local function tab_sync()
-    tab_go(tab.label and not ui.menu and 1 or 0)
+    tab_go(tab.label and not menus.open() and 1 or 0)
     if not tab_timer then tab_tick() end
 end
 
@@ -1507,11 +1104,9 @@ local function rescale_mouse()
 end
 
 local function must_stay()
-    return ui.menu or ui.drag_to or ui.slide or ui.menu_drag or mp.get_property_bool("pause")
+    return menus.open() or ui.drag_to or ui.slide or mp.get_property_bool("pause")
         or (ui.mouse_active and ui.mouse.hover ~= false and ui.mouse.y >= ZONE_Y - tab_lift())
 end
-
-local set_bindings -- defined below
 
 ui.tab_sync = tab_sync
 ui.tab_redraw = function() if ui.opacity > 0 then redraw() end end
@@ -1611,28 +1206,10 @@ local function on_press()
         return
     end
     local mx, my = ui.mouse.x, ui.mouse.y
-    local m = ui.menu
-    local function in_box(b) return b and mx >= b[1] and mx <= b[1] + b[3] and my >= b[2] and my <= b[2] + b[4] end
-    if m and (in_box(m.box) or (m.child and in_box(m.child.box))) then
-        for n = #ui.hit, 1, -1 do
-            local h = ui.hit[n]
-            if h.keep ~= nil and mx >= h.x and mx <= h.x + h.w and my >= h.y and my <= h.y + h.h then
-                if h.drag then
-                    ui.menu_drag = h.drag
-                    h.drag(mx)
-                else
-                    h.run()
-                end
-                if not h.keep and ui.menu == m then ui.menu = nil end
-                mp.add_timeout(0.05, redraw)
-                return
-            end
-        end
-        return
-    end
+    if menus.press() then return end
     local b = ui.bar
     if b and my >= BAR_Y - 12 and my <= BAR_Y + BAR_H + 12 and mx >= b.x0 and mx <= b.x1 then
-        ui.menu = nil
+        menus.close()
         seek_to(mx)
         ui.dragging = true
         redraw()
@@ -1646,15 +1223,15 @@ local function on_press()
     end
     for i = #ui.hit, 1, -1 do
         local h = ui.hit[i]
-        if h.keep == nil and mx >= h.x and mx <= h.x + h.w and my >= h.y and my <= h.y + h.h then
-            local had = ui.menu
+        if mx >= h.x and mx <= h.x + h.w and my >= h.y and my <= h.y + h.h then
+            local had = menus.open() and menus.id()
             h.run()
-            if had and ui.menu == had then ui.menu = nil end
+            if had and menus.id() == had then menus.close() end
             redraw()
             return
         end
     end
-    ui.menu = nil
+    menus.close()
     redraw()
 end
 
@@ -1667,7 +1244,8 @@ local function on_click(event)
     end
     if event.event == "up" or event.event == "press" then
         if ui.dragging then seek_to(ui.mouse.x, true) end
-        ui.dragging, ui.drag_to, ui.slide, ui.menu_drag = false, nil, false, nil
+        menus.release()
+        ui.dragging, ui.drag_to, ui.slide = false, nil, false
         redraw()
     end
 end
@@ -1675,115 +1253,18 @@ end
 local function on_wheel(step)
     ui.mouse_active = true
     poke()
-    for n = #ui.hit, 1, -1 do
-        local h = ui.hit[n]
-        if h.wheel and inside(h.x, h.y, h.w, h.h) then
-            h.wheel(step)
-            redraw()
-            return
-        end
-    end
-    if ui.menu and ui.menu.kind ~= "context" then
-        if step < 0 and not ui.menu.more then return end
-        ui.menu.top = math.max(0, ui.menu.top - step)
-        redraw()
-    elseif ui.menu then
-        return
-    elseif ui.mouse.y >= ZONE_Y then
+    if menus.wheel(step) then return end
+    if ui.mouse.y >= ZONE_Y then
         if hud_mute then hud_mute("volume", 0.35) end
         mp.commandv("add", "volume", tostring(step * 5))
     end
 end
 
--- The keyboard, while a menu is open.
-local function holder()
-    local m = ui.menu
-    return m and m.in_child and m.child or m
-end
-
-local function can_focus(r) return r.run or r.picks or r.slider end
-
-local function move_focus(by)
-    local m = holder()
-    local rows = m and m.live
-    if not rows then return end
-    m.kbd = true
-    local i = m.focus or (by > 0 and 0 or #rows + 1)
-    repeat
-        i = i + by
-    until i < 1 or i > #rows or can_focus(rows[i])
-    if i >= 1 and i <= #rows then m.focus = i end
-    fit_focus(m)
-end
-
-local function switch_tab(by)
-    local m = ui.menu
-    for i, name in ipairs(TABS[m.kind] or {}) do
-        if name == m.tab then
-            m.tab = TABS[m.kind][(i - 1 + by) % #TABS[m.kind] + 1]
-            m.top, m.focus, m.placed = 0, nil, false
-            return
-        end
-    end
-end
-
-local function side(by)
-    local m, c = ui.menu, holder()
-    local r = c and c.live and c.focus and c.live[c.focus]
-    c.kbd = true
-    if r and r.picks then
-        for i, p in ipairs(r.picks) do
-            if p.on and r.picks[i + by] then
-                r.picks[i + by].run()
-                break
-            end
-        end
-    elseif r and r.slider then
-        r.set(r.value + by * r.step)
-    elseif m.kind == "context" then
-        if by > 0 and r and r.sub then
-            m.open, m.child, m.in_child = c.focus, { top = 0, kbd = true }, true
-        elseif by < 0 and m.in_child then
-            m.in_child, m.open, m.child = false, nil, nil
-        end
-    else
-        switch_tab(by)
-    end
-end
-
-local MENU_KEYS = {
-    { "UP", function() move_focus(-1) end },
-    { "DOWN", function() move_focus(1) end },
-    { "LEFT", function() side(-1) end },
-    { "RIGHT", function() side(1) end },
-    { "TAB", function() if ui.menu.kind ~= "context" then switch_tab(1) end end },
-    { "ENTER", function()
-        local m, c = ui.menu, holder()
-        local r = c and c.live and c.focus and c.live[c.focus]
-        if not r then return end
-        if r.sub then return side(1) end
-        if r.run then
-            r.run()
-            if ui.menu == m and not r.stay then ui.menu = nil end
-            set_bindings()
-        end
-    end },
-    { "ESC", function()
-        local m = ui.menu
-        if m.in_child then
-            m.in_child, m.open, m.child = false, nil, nil
-        else
-            ui.menu = nil
-        end
-        set_bindings()
-    end },
-}
-
 local bound = false
 set_bindings = function()
     -- Only while the mouse is on the controls (or a menu is open), so a click
     -- on the picture still does what the user's input.conf says.
-    local on = (ui.opacity > 0 and (ui.menu ~= nil or ui.dragging or ui.slide
+    local on = (ui.opacity > 0 and (menus.open() or ui.dragging or ui.slide
         or (ui.mouse.hover ~= false and ui.mouse.y >= ZONE_Y - tab_lift()))) or tab_over() and true or false
     if on ~= bound then
     bound = on
@@ -1801,11 +1282,7 @@ set_bindings = function()
         mp.add_forced_key_binding("WHEEL_UP", "hub-ui-up", function() on_wheel(1) end)
         mp.add_forced_key_binding("WHEEL_DOWN", "hub-ui-down", function() on_wheel(-1) end)
         mp.add_forced_key_binding("MBTN_RIGHT", "hub-ui-right", function()
-            if ui.menu then
-                ui.menu = nil
-                set_bindings()
-                redraw()
-            end
+            menus.close()
         end)
     else
         for _, name in ipairs({ "hub-ui-click", "hub-ui-double", "hub-ui-up", "hub-ui-down", "hub-ui-right" }) do
@@ -1813,19 +1290,15 @@ set_bindings = function()
         end
     end
     end
-    local keys = ui.menu ~= nil
+    -- The keyboard belongs to a menu while one is open.
+    local keys = menus.open()
     if keys ~= ui.keys_bound then
         ui.keys_bound = keys
-        for _, k in ipairs(MENU_KEYS) do
+        for _, k in ipairs(menus.KEYS) do
             if keys then
-                mp.add_forced_key_binding(k[1], "hub-ui-key-" .. k[1], function()
-                    if ui.menu then
-                        k[2]()
-                        redraw()
-                    end
-                end, { repeatable = true })
+                mp.add_forced_key_binding(k, "hub-ui-key-" .. k, function() menus.key(k) end, { repeatable = true })
             else
-                mp.remove_key_binding("hub-ui-key-" .. k[1])
+                mp.remove_key_binding("hub-ui-key-" .. k)
             end
         end
     end
@@ -1856,14 +1329,10 @@ mp.observe_property("mouse-pos", "native", function(_, m)
     end
     if ui.dragging then seek_to(x) end
     if ui.slide then set_level(x) end
-    if ui.menu_drag then ui.menu_drag(x) end
     set_bindings()
     if hover and moved then tab_wake() end
     if not tab_timer then tab_draw() end
-    if moved and ui.menu then
-        ui.menu.kbd, ui.menu.in_child = false, false
-        if ui.menu.child then ui.menu.child.kbd = false end
-    end
+    if moved then menus.move() end
     if moved then redraw() end
 end)
 
@@ -1902,57 +1371,17 @@ for _, name in ipairs({ "volume", "mute", "track-list", "chapter-list", "duratio
     mp.observe_property(name, "native", function() redraw() end)
 end
 
--- The right-click menu (Settings → Player → Right click, in player-mouse.lua).
-local function context_rows()
-    local function list(tab) return function() ui.menu = { kind = "list", tab = tab, top = 0 } end end
-    local function opens(i) return function() ui.menu.open, ui.menu.child = i, { top = 0 } end end
-    local paused = mp.get_property_bool("pause")
-    return {
-        { icon = paused and "play" or "pause", label = paused and "Play" or "Pause", key = key_of("pause", "Space"), run = function() mp.commandv("cycle", "pause") end },
-        { icon = "subs", label = "Subtitles", sub = CONTENT.Subtitles, run = opens(2), stay = true },
-        { icon = "audio", label = "Audio", sub = CONTENT.Audio, run = opens(3), stay = true },
-        { icon = "tune", label = "Speed and sleep", sub = CONTENT.Playback, run = opens(4), stay = true },
-        { icon = "film", label = "Video", sub = CONTENT.Video, run = opens(5), stay = true },
-        { icon = "list", label = "Episodes", run = list("Episodes") },
-        { icon = "list", label = "Chapters", run = list("Chapters") },
-        { icon = "next", label = "Finish episode", key = "Enter", run = function() mp.commandv("script-message", "anime-hub-finish") end },
-        { icon = "full", label = "Fullscreen", key = key_of("fullscreen", "f"), run = function() mp.commandv("cycle", "fullscreen") end },
-    }
-end
-
--- The menu opens on "anime-hub-menu": from player-mouse.lua when a click
--- is set to Menu ("mouse": where the mouse is) or from a key (mid-picture).
+-- The right-click menu opens on "anime-hub-menu": from player-mouse.lua when
+-- a click is set to Menu ("mouse": where the mouse is) or from a key.
 mp.register_script_message("anime-hub-menu", function(at)
     poke()
-    if ui.menu then ui.menu = nil
-    elseif at == "mouse" then
-        ui.menu = { kind = "context", x = ui.mouse.x, y = ui.mouse.y, rows = context_rows, top = 0 }
-    else
-        ui.menu = { kind = "context", x = ui.w / 2 - 120, y = RES_Y / 2 - 160, rows = context_rows, top = 0, kbd = true, focus = 1 }
-    end
-    set_bindings()
-    redraw()
-end)
-
-mp.register_script_message("anime-hub-switch", function(raw)
-    local data = utils.parse_json(raw or "")
-    if type(data) == "table" and data.state ~= "loading" then
-        ui.audio_want = nil
-        if ui.audio_paused then  -- no switch after all: carry on
-            ui.audio_paused = nil
-            mp.set_property_native("pause", false)
-        end
-        redraw()
-    end
+    menus.context(at)
 end)
 
 mp.register_script_message("anime-hub-info", function(raw)
     local data = utils.parse_json(raw or "")
     if type(data) == "table" then
         info = data
-        if type(data.sleep) == "table" and type(data.sleep.left) == "number" then
-            ui.sleep_minutes, ui.sleep_end = data.sleep.minutes, mp.get_time() + data.sleep.left
-        end
         redraw()
     end
 end)
@@ -1988,7 +1417,6 @@ end)
 mp.register_script_message("anime-hub-easyread", function(raw)
     local data = utils.parse_json(raw or "")
     if type(data) == "table" then
-        ui.easy_read = { on = data.on == true, anchors = data.anchors or (ui.easy_read and ui.easy_read.anchors) or "bigger" }
         if hud_mute then hud_mute("sub-vis", 0.35) end
         if ui.opacity > 0 then redraw() end
     end
@@ -2000,7 +1428,8 @@ end)
 
 mp.register_event("start-file", function()
     clear_thumb()
-    info, segments, ui.menu = {}, {}, nil
+    info, segments = {}, {}
+    menus.reset()
     if hud_reset then hud_reset() end
 end)
 
@@ -2099,9 +1528,8 @@ end
 local function track_label(kind)
     for _, t in ipairs(mp.get_property_native("track-list") or {}) do
         if t.type == kind and t.selected then
-            local label = t.lang and LANGS[t.lang:lower()] or t.lang or ("Track " .. t.id)
-            if t.title and t.title ~= "" then label = t.lang and (label .. " · " .. t.title) or t.title end
-            return fit(label, 28)
+            local label, more = menus.track_name(t)
+            return fit(more and (label .. " · " .. more) or label, 28)
         end
     end
     return nil
@@ -2520,7 +1948,7 @@ mp.observe_property("sub-visibility", "bool", function(_, v)
     -- Easy-read on from Settings arrives in info, not as a live message; it
     -- hides and restores native subs itself and sends its own HUD for `v` —
     -- but not for picture subtitles (PGS/VobSub), which it leaves alone.
-    local er = ui.easy_read or (type(info.easy_read) == "table" and info.easy_read)
+    local er = menus.easy() or (type(info.easy_read) == "table" and info.easy_read)
     local codec = mp.get_property("current-tracks/sub/codec")
     local picture = codec == "hdmv_pgs_subtitle" or codec == "dvd_subtitle" or codec == "dvb_subtitle" or codec == "xsub"
     if (er and er.on and not picture) or hud_is_muted("sub-vis") or hud_is_muted("subs") then return end
