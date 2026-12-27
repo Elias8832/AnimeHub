@@ -1877,7 +1877,7 @@ console.log(JSON.stringify({ anims, idleSwap: swaps[swaps.length - 1], text: tx.
     def test_button_change_animates_and_cleans_up(self):
         """btnFx: only what changed moves, nothing moves on phones, and a repaint keeps what is leaving."""
         fx = APP[APP.index("const fxOut ="):APP.index("/* The summary at the top")]
-        self.assertIn('if (!root || !fxOn() || !root.closest(".sp2")) return paint();', fx)
+        self.assertIn('if (!root || !fxOn() || !root.closest(".sp2,.setmain")) return paint();', fx)
         self.assertIn("if (!icNew && !txNew)", fx)
         self.assertIn('b.querySelectorAll(":scope>.fxo").forEach((n) => n.remove());', fx)
         self.assertIn('n.classList.contains("fxo")', APP[APP.index("const liveOnly"):APP.index("function morphAttrs")])
@@ -2868,6 +2868,38 @@ const A = {""" + act + """};
         self.assertTrue(over, "no z-index for the sheet over the deck")
         self.assertTrue(deck < int(over.group(1)) < 55)  # under #pp.on (55), #keys (58), #toast (60)
         self.assertLess(CSS.index("#cm{z-index:48;"), over.start())  # same phone block, after the sheet's own rule
+
+    def test_update_is_one_row_on_the_pc(self):
+        """A found build stands in the Version row: Check now is only its icon there. Phones keep two rows."""
+        code = fn_src("updateRows") + "\n" + re.search(r"const actBtn = .*", APP).group(0) + "\n" + re.search(r"const upName = .*", APP).group(0)
+        out = node_js(STUBS + """
+let phone = false;
+const defs = { S: {}, pick: () => "", onoff: () => "", srow: (t, d, c, k, p) => `<row>${t}|${d}|${c}|${p || ""}</row>`, pkdo: (x) => x, esc: (x) => String(x ?? ""), ico: (k) => `<${k}>`,
+  aniState: () => ({}), wifiPhone: () => false, swarn: (x) => `!${x}!`, rowProg: (on) => (on ? "line" : ""), isPhone: () => phone };
+const run = (up) => runWith(%s, defs, "updateRows({ update: " + JSON.stringify({ version: "0.6", kind: "git", head: "abc", git_build: 650, ...up }) + " })").split("</row>").slice(0, -3);
+const found = { label: "Build 657", url: "x" }, one = { found, installable: true };
+const pc = [{}, one, { ...one, job: { state: "working" } }, { ...one, job: { state: "failed", error: "No." } }, { ...one, job: { state: "done" } }, { found }].map(run);
+phone = true;
+console.log(JSON.stringify({ pc, phone: run(one).length }));""".replace("%s", json.dumps(code)))
+        self.assertEqual([len(r) for r in out["pc"]], [1] * 6)
+        idle, new, busy, failed, done, manual = (r[0] for r in out["pc"])
+        self.assertIn("<refresh><span>Check now</span>", idle)
+        self.assertIn("Build 657 is out", new)
+        self.assertIn("AnimeHub v0.6 · build 650 (abc)", new)
+        self.assertIn('aria-label="Check again"', new)
+        self.assertNotIn("Check now", new)
+        self.assertIn("<span>Install</span>", new)
+        self.assertIn("Getting it with git…", busy)
+        self.assertIn("|line", busy)
+        self.assertNotIn("upcheck", busy + done)  # nothing to look for while it installs
+        self.assertIn("!Build 657 failed!", failed)
+        self.assertIn("|No.|", failed)
+        self.assertIn("Try again", failed)
+        self.assertIn("Restart now", done)
+        self.assertIn("git pull", manual)
+        self.assertNotIn("upinstall", manual)
+        self.assertEqual(out["phone"], 2)
+        self.assertIn('btnState(b, "done");', fn_src("upCheck"))  # a found build turns the ring into a tick too
 
     def test_wifi_phone_settings_leave_out_what_the_hub_refuses(self):
         # X3-3: a paired Wi-Fi phone drew the PC's mpv/update/background/VPN-guard controls; each tap answered
