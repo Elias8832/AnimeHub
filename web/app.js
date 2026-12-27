@@ -550,6 +550,26 @@ const isStream = (s) => s?.kind === "stream";
 const streamEp = (ep) => ep.id.startsWith("stream:");
 const sourcePrefOf = (mid) => (mid ? S.data?.source_prefs?.[String(mid)] || null : null);
 const preferOnline = (mid) => sourcePrefOf(mid)?.source === "online";
+/* New episodes that download by themselves (Decision 133): the show's state, and it in words. */
+/* A season that just ended keeps the switch while its last episodes are missing (Decision 133):
+   the finale, or its dub, reaches the site later. The hub checks the same rule (autodl.switch). */
+function autoDlEnding(e) {
+  const d = e.end_date || {}, n = e.episodes || 0;
+  if (e.status !== "FINISHED" || !(d.year && d.month && d.day) || Date.now() - new Date(d.year, d.month - 1, d.day) > 61 * 864e5) return false;
+  const seen = Math.max((S.entry?.mid === e.id && S.entry.f?.progress) || 0, ...e.slots.filter((x) => x.watched).map((x) => +x.number || 0));
+  const disk = new Set(e.slots.filter((x) => x.local).map((x) => x.number));
+  return seen > 0 && n - seen <= 3 && Array.from({ length: Math.max(0, n - seen) }, (_, i) => seen + 1 + i).some((x) => !disk.has(x));
+}
+const autoDlOf = (mid) => (mid ? S.data?.auto_dl?.[String(mid)] || null : null);
+/* The hub's rule for asking the site unasked (settings.site_ok), as the page knows it. */
+const autoDlHeld = () => !!S.data?.vpn?.known && !S.data.vpn.active && S.settings?.vpn_warn !== false;
+const autoDlWarn = (a) => ["vpn", "space", "library", "failed"].includes(a.state) || (a.state === "idle" && autoDlHeld());
+function autoDlText(a) {
+  const ep = a.ep ? `E${a.ep}` : "An episode";
+  return { busy: `${ep} is downloading`, wait: `${ep} isn't online yet`, vpn: `${ep} waits for a VPN`,
+    space: `${ep} waits: the disk is almost full`, library: `${ep} waits: the library folder isn't there`,
+    site: `${ep} didn't load, trying again soon`, retry: `${ep} failed, trying again later`, failed: `Couldn't download ${ep}` }[a.state] || (autoDlHeld() ? "New episodes wait for a VPN" : "Downloads new episodes");
+}
 const notifyPrefOf = (mid) => (mid ? S.data?.notify_prefs?.[String(mid)] || null : null);
 function notifyDefaultCovers(entry) {
   const st = String(entry?.status || S.data?.spine?.entries?.[String(entry?.id)]?.status || "").toUpperCase();
@@ -5005,7 +5025,7 @@ function Fran() {
   return `<div class="sp2 frpage">${backBtn()}
   <div class="fold">
   <div class="hero${framed ? " framed" : ""}"><div class="hl2">
-    <div class="meta">${e.format_label ? `<span class="fmt">${esc(e.format_label)}</span>` : ""}${factLine(facts, e, count)}${e.id ? `<span class="sep">·</span><a class="alk" href="${alUrl(e.id)}" data-a="ext" data-v="${alUrl(e.id)}" title="Open on AniList">AniList${e.score ? " " + e.score : ""}</a>` : ""}<span class="live-t" id="airline">${esc(airing)}</span>${playing}</div>
+    <div class="meta">${e.format_label ? `<span class="fmt">${esc(e.format_label)}</span>` : ""}${factLine(facts, e, count)}${e.id ? `<span class="sep">·</span><a class="alk" href="${alUrl(e.id)}" data-a="ext" data-v="${alUrl(e.id)}" title="Open on AniList">AniList${e.score ? " " + e.score : ""}</a>` : ""}<span class="live-t" id="airline">${esc(airing)}</span>${autoDlOf(e.id) ? `<span class="adl${autoDlWarn(autoDlOf(e.id)) ? " warn" : ""}">${ico("download")}${esc(autoDlText(autoDlOf(e.id)))}</span>` : ""}${playing}</div>
     <h1 class="${title.length > 26 ? "long" : title.length > 14 ? "mid" : ""}">${esc(title)}</h1>
     ${descBox(e.overview)}
     <div class="stats2" id="entrystats"></div>
@@ -5208,11 +5228,14 @@ function frMore(x0, y0, targetEl = null) {
   const rw = frRw(e), seen = e.slots.filter((x) => playableSlot(e, x)), allW = seen.length > 0 && seen.every((x) => x.watched);
   const subN = e.slots.reduce((n, x) => n + (x.custom_subs?.length || 0), 0);
   const nRow = !wifiPhone(S.settings) && e.id ? notifyRow(e.id, e) : "";
+  const aDl = autoDlOf(e.id), aRow = S.settings?.android || !e.id || !(aDl || (ready && (["RELEASING", "NOT_YET_RELEASED", "HIATUS"].includes(e.status) || autoDlEnding(e)))) ? ""
+    : cmRow("autodl", String(e.id), "download", wifiPhone() ? "Download new episodes on PC" : "Download new episodes", "", aDl ? '<span class="v">On</span>' : autoDlHeld() ? '<span class="v warn">no vpn</span>' : "", `data-on="${!aDl}"`);
   const main = [
     rw ? cmRow("rwend", "aid:" + e.id, "undo", "End rewatch", "", "", 'data-warn="1"')
       : allW && (frTarget(e)?.kind !== "rewatch" || frTarget(e).wait) ? cmRow("rwstart", "aid:" + e.id, "refresh", "Start rewatch") : "",
     cmRow("pladd", "", "list", "Add to playlist", "L", "", `data-r="aid:${e.id}" data-t="${esc(title)}" data-p="${esc(art || "")}" data-c="${esc(col)}"`),
     nRow,
+    aRow,
     e.slots.some((x) => playableSlot(e, x)) ? cmRow("selmode", "", "checkc", picking ? "Stop selecting" : "Select episodes", "S") : "",
     !S.settings?.phone && e.slots.length ? cmRow("subsea", String(e.id), "cc", "Custom subtitles", "", subN ? `<span class="v">${subN}</span>` : "") : "",
     folders.length ? cmRow("folder", folders[0].show_id, "folder", "Open the folder", "F") : "",
@@ -8271,6 +8294,15 @@ function dlCheckSoon() {
   S.dlCheckedOnce = true;
   A.dlrecheck(true);
 }
+/* The shows whose new episodes download by themselves. pollNow keeps
+   their state current. */
+function autoDlGroup(s) {
+  const rows = Object.entries(S.data?.auto_dl || {});
+  const btn = (id, on, l) => `<button class="btn" data-a="autodl" data-v="${id}" data-on="${on}">${l}</button>`;
+  return `<div class="group adlset"><h3>Automatic downloads</h3><p class="sub">${rows.length ? "New episodes of these shows go into your library folder." : "Pick <b>Download new episodes</b> in an airing show's ⋮ menu."}</p>
+    ${rows.map(([id, a]) => srow(esc(a.title), a.state === "idle" && !autoDlHeld() ? "Waiting for the next episode." : esc((a.state === "site" && a.msg) || autoDlText(a) + "."), pkdo((a.state === "failed" ? btn(id, true, "Try again") : "") + btn(id, false, "Turn off")))).join("")}
+    ${rows.length && s.background_ok && !wifiPhone(s) ? srow("Also when the window is closed", "Keeps the server running in the tray.", onoff("keep_running", "Also when the window is closed", s.keep_running)) : ""}</div>`;
+}
 const PRELOAD = { low: "150 MB", medium: "512 MB", high: "1 GB", max: "2 GB" };
 function streamGroup(s) {
   const st = s.stream || {}, off = !s.tools?.["ani-cli"], a = aniState(s);
@@ -8303,7 +8335,7 @@ function streamGroup(s) {
     ${!off && !st.outdated && st.needs?.includes("curl-impersonate") ? srow('curl-impersonate <span style="margin-left:6px;color:var(--warn);font-weight:500">Missing</span>', "Without it, the streaming site blocks ani-cli. Install it, then restart Anime Hub.", pkdo(IMP_BTN)) : ""}
     ${srow("Quality", "For watching and downloading.", pick("Quality", "spref", "stream_quality", (st.qualities || []).map((q) => [q, QLABEL[q] || q + "p"]), st.quality, { off }))}
     ${srow("Load the next episode early", "Gets the next online episode ready while you watch. Only with a VPN, unless you switched off asking in Privacy & VPN.", onoff("prepare_online", "Load the next episode early", s.prepare_online !== false, off))}
-    ${srow("Preload while watching", pcTxt(`Keeps more of the episode in memory, so jumping around and seek previews are instant.${PRELOAD[s.mpv?.cache] ? ` Uses up to ${PRELOAD[s.mpv.cache]}.` : ""}`, "Keeps more of the episode loaded in memory so skipping around and hover previews are instant. Cleared when you close the player."), mpick(s.mpv || {}, "cache", "Preload while watching", [["own", "My config"], ...[["low", "~5–10 min"], ["medium", "~20–30 min"], ["high", "~45–60 min"], ["max", "~1.5–2 hours"]].map(([k, l]) => pcTxt([k, l, "", "", PRELOAD[k]], [k, `${l} · up to ${PRELOAD[k]}`])), ["unlimited", "Unlimited"]]))}${off ? "" : getRow}</div>`;
+    ${srow("Preload while watching", pcTxt(`Keeps more of the episode in memory, so jumping around and seek previews are instant.${PRELOAD[s.mpv?.cache] ? ` Uses up to ${PRELOAD[s.mpv.cache]}.` : ""}`, "Keeps more of the episode loaded in memory so skipping around and hover previews are instant. Cleared when you close the player."), mpick(s.mpv || {}, "cache", "Preload while watching", [["own", "My config"], ...[["low", "~5–10 min"], ["medium", "~20–30 min"], ["high", "~45–60 min"], ["max", "~1.5–2 hours"]].map(([k, l]) => pcTxt([k, l, "", "", PRELOAD[k]], [k, `${l} · up to ${PRELOAD[k]}`])), ["unlimited", "Unlimited"]]))}${off ? "" : getRow}</div>${off ? "" : autoDlGroup(s)}`;
 }
 /* Library folder picker (Decision 32): one inline folder browser shared by
    Settings and the tour's first step (ctx). It renders from S.dir and paints
@@ -8792,7 +8824,7 @@ const SETTINGS_INDEX = [
   ["Smooth controls while playing", "player", "mpv smooth lag laggy video sync display refresh"], ["Loaded part on the seek bar", "player", "mpv buffer cache loaded preload seek bar"], ["Seek bar preview", "player", "mpv thumbnail preview seek bar hover online stream thumbfast"], ["Skip length", "player", "mpv skip buttons jump seconds forward back length arrow keys"], ["Click (fullscreen)", "player", "mpv mouse click pause picture fullscreen"], ["Click (windowed)", "player", "mpv mouse click pause picture windowed non fullscreen"], ["Double-click", "player", "mpv mouse double click fullscreen"], ["Scroll wheel", "player", "mpv mouse scroll wheel volume seek"], ["Right click", "player", "mpv mouse right click menu context pause fullscreen"], ["Right double-click", "player", "mpv mouse right double click menu pause fullscreen"], ["Play / pause", "player", "mpv keys hotkeys shortcuts keyboard bind keybind input space mouse button middle side"], ["Back 10 s", "player", "mpv keys jump seek 10 seconds j l second key"], ["Forward 1 min", "player", "mpv keys jump seek minute up down"], ["Next chapter", "player", "mpv keys chapter page up down"], ["Next frame", "player", "mpv keys frame step period comma"], ["Normal speed", "player", "mpv keys speed reset backspace"], ["Subtitles on / off", "player", "mpv keys subtitles visibility hide show captions c v"], ["Easy-read on / off", "player", "mpv keys easy read readable bionic subtitles toggle hotkey shortcut"], ["Back to the start", "player", "mpv keys jump percent number 1 2 3 4 5 6 7 8 9 point home 0 start"], ["Skip opening or ending", "player", "mpv keys skip intro opening ending credits s netflix"], ["Next episode", "player", "mpv keys next previous episode shift n p"], ["Finish episode", "player", "mpv keys finish episode watched enter"], ["Who wins", "player", "mpv input.conf priority config settings override clash conflict"],
   ["Sub or dub", "subs", "sub dub audio language online japanese english"], ["Sub/Dub on downloaded shows", "subs", "sub dub local disk online switch downloaded source play"], ["Remember audio and subtitles", "subs", "audio subtitle subs track language dual remember", "remember_tracks"], ["Preferred audio", "subs", "mpv audio language alang japanese english german default track"], ["Preferred subtitles", "subs", "mpv subtitle language slang english german japanese spanish french off default track"], ["Hide [SDH] cues", "subs", "mpv subtitle sdh closed caption music sighs hearing impaired filter strip"], ["Profile", "subs", "mpv subtitle profile preset default save anime hub easy read yellow contrast boxed"], ["Styled subtitles", "subs", "mpv subtitle styled ass keep scale restyle replace override strip plain signs songs"], ["Easy-read subtitles", "subs", "mpv subtitle easy read readable bionic adhd focus first letter bigger bold word starts lexend atkinson letter spacing contrast"], ["Word starts", "subs", "easy read bionic bigger first letter bold word starts"], ["Softer word tails", "subs", "easy read dim fade softer word tails"], ["Readability font", "subs", "easy read lexend atkinson hyperlegible dyslexia font"], ["Letter spacing", "subs", "easy read letter spacing tracking crowding"], ["Calm contrast", "subs", "easy read warm contrast box glare"], ["Font", "subs", "mpv subtitle font typeface family lexend atkinson"], ["Size", "subs", "mpv subtitle size scale exact px slider bigger smaller extra"], ["Bold", "subs", "mpv subtitle bold weight thick"], ["Colour", "subs", "mpv subtitle colour color custom hex white warm yellow cyan green grey"], ["Outline", "subs", "mpv subtitle outline border thick thin none"], ["Outline colour", "subs", "mpv subtitle outline border colour color custom hex black charcoal blue white"], ["Edge softness", "subs", "mpv subtitle blur edge soft sharp gaussian"], ["Line spacing", "subs", "mpv subtitle line spacing gap tight relaxed wide"], ["Background", "subs", "mpv subtitle background box shadow drop dim solid"], ["Position", "subs", "mpv subtitle position height bottom raised high top margin"],
   ["Skip openings", "skipping", "skip opening op intro chapter mpv"], ["Skip endings", "skipping", "skip ending credits ed outro chapter mpv"], ["Mark them on the seek bar", "skipping", "mpv timeline chapters marks opening ending seek bar", "mpv_marks"], ["Skip times from AniSkip", "skipping", "aniskip skip times opening ending privacy", "aniskip"],
-  ["Quality", "online", "quality resolution 1080 720 stream download"], ["Load the next episode early", "online", "prepare next episode speed faster ready", "prepare_online"], ["Preload while watching", "online", "mpv cache buffer preload ram memory unlimited online stream seek preview back"], ["ani-cli", "online", "ani-cli update version install streaming"],
+  ["Quality", "online", "quality resolution 1080 720 stream download"], ["Load the next episode early", "online", "prepare next episode speed faster ready", "prepare_online"], ["Automatic downloads", "online", "auto download new episodes airing by itself"], ["Preload while watching", "online", "mpv cache buffer preload ram memory unlimited online stream seek preview back"], ["ani-cli", "online", "ani-cli update version install streaming"],
   ["Accent colour", "appearance", "colour color accent theme follow"], ["Text font", "appearance", "font fonts typeface text letters serif"], ["Title font", "appearance", "font fonts typeface title heading"], ["Your fonts", "appearance", "font fonts import add installed system pc upload ttf otf woff own remove"], ["Zoom", "appearance", "zoom size scale bigger smaller"],
   ["Top bar", "appearance", "top bar nav search settings button style island capsule tabs"], ["Background art", "appearance", "background art blur wallpaper image"], ["Film grain", "appearance", "grain noise texture"], ["Motion", "appearance", "motion animation animations calm reduce always windows effects"],
   ["Graphics mode", "performance", "performance graphics mode auto quality balanced fast custom slow vm lag fps gpu software lean"], ["Frosted glass", "performance", "performance frosted glass blur backdrop filter transparent bars menus vm"], ["Blurred backdrop", "performance", "performance blurred backdrop background haze gradient art slow gpu"], ["Card hover effects", "performance", "performance card hover zoom lift sheen colour shift grid scroll"], ["Interface animations", "performance", "performance animations transitions waves pulses calm motion"], ["Hardware decoding", "performance", "mpv hwdec gpu graphics card stutter slow pc choppy performance video"],
@@ -12692,6 +12724,9 @@ function patchShow(build = Det) {
      chips; only it moves — #airline keeps the text entryDraw put there. */
   const pa = cur.querySelector(".hero .meta .playing"), pb = fresh.querySelector(".hero .meta .playing");
   if (pa && pb) pa.replaceWith(pb); else if (pa) pa.remove(); else if (pb) cur.querySelector(".hero .meta")?.prepend(pb);
+  /* What an automatic download waits for follows the poll too (Decision 133). */
+  const da = cur.querySelector(".hero .meta .adl"), db = fresh.querySelector(".hero .meta .adl");
+  if (da && db) { if (da.outerHTML !== db.outerHTML) da.replaceWith(db); } else if (da) da.remove(); else if (db) cur.querySelector("#airline")?.after(db);
   /* Episode tiles: the art-bearing .epimg child is watch-independent, so the
      node itself survives — only the class and the state children follow the
      watch state. Swapping the art node out would blank the tile until the
@@ -12910,6 +12945,11 @@ async function pollNow() {
       else if (vpnMoved && now.vpn.active && S.modal?.t === "skp" && !S.modal.pc) vpnThen(A.skpgo);
       /* A show page waiting on one ("More episodes are out", TODO 183) asks again: the hub now loads them. */
       else if (vpnMoved && now.vpn.active && S.view === "fr" && S.fr && (S.fr.page?.vpn_held || []).includes(S.fr.eid)) frLoad(S.fr.eid);
+    }
+    if (S.data && now.auto_dl) { // what an automatic download waits for, as it changes (Decision 133)
+      const sig = JSON.stringify([now.auto_dl, autoDlHeld()]), moved = pollNow.adl !== undefined && sig !== pollNow.adl;
+      pollNow.adl = sig; S.data.auto_dl = now.auto_dl;
+      if (moved && S.view === "settings") { if ($(".adlset")) render(true); } else if (moved) pagePatch();
     }
     if (now.notice && now.notice.ts !== lastNotice) { lastNotice = now.notice.ts; toast(now.notice.msg); }
     loadToast(now); homePlayTick(now);
@@ -14928,6 +14968,17 @@ const A = {
     if (!r || r.error) return toast(r?.error || "Could not save.", "err");
     if (S.data) S.data.notify_prefs = r.prefs || {};
     toast(mode === "on" ? "You'll be notified when episodes air." : mode === "mute" ? "Airing notifications muted for this show." : "Back to default airing notifications.");
+  },
+  autodl: async (v, t) => {
+    const on = t?.dataset?.on === "true";
+    const r = await api("/api/autodl", { media_id: +v, on }).catch(() => ({ error: "Could not reach the hub." }));
+    if (r?.shows && S.data) S.data.auto_dl = r.shows;
+    if (!r || r.error) return toast(r?.error || "Could not save.", "err");
+    const now = r.now || [], pc = wifiPhone() ? " to the PC" : "", vpn = autoDlHeld() ? " once a VPN is on" : "";
+    render(true);
+    const eps = now.length ? `E${now[0]}${now.length > 1 ? `–E${now[now.length - 1]}` : ""}` : "";
+    toast(!on ? "New episodes no longer download by themselves." : r.over ? `${eps} will download${pc}${vpn}. Then this turns itself off.` : !r.next ? "Trying again."
+      : eps ? `${eps} and every new episode will download${pc}${vpn}.` : `New episodes will download${pc}${vpn}, from E${r.next} on.`);
   },
   setclear: () => { setClear(); render(true); $("#setq")?.focus(); },
   /* From a found setting to its place in its section, flashed (TODO 316). */
