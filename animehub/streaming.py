@@ -10,8 +10,8 @@ import time
 import unicodedata
 from urllib.error import HTTPError
 
-from . import anicli, anilist, database, library, mapping, metadata, player, prepare, settings, system, upscale, util
-from .config import config, SKIP_CREDITS_LUA
+from . import anicli, anilist, database, gpu, library, mapping, metadata, player, prepare, settings, system, upscale, util
+from .config import config, KEEP_READY_LUA, SKIP_CREDITS_LUA
 
 
 STREAM_COLS = "media_id, query, title, idx, mode, episodes, episodes_ts, meta, updated_at, matched_by"
@@ -474,6 +474,7 @@ def _store_link(media_id, query, title, idx, mode, episodes, matched_by, display
                   (media_id, query, title, idx or 1, mode, json.dumps(episodes), time.time(),
                    json.dumps(meta), util.utc_stamp(), matched_by))
     _stream_miss(media_id, False)
+    anicli.forget_kept()
 
 
 def stream_autolink(media_id, rematch=False):
@@ -568,6 +569,8 @@ def stream_refresh(media_id):
     meta = link["meta"]
     if not meta.get("poster"):
         meta = stream_meta(media_id, meta.get("title") or link["title"] or link["query"])
+    if episodes != link["episodes"]:
+        anicli.forget_kept()  # an episode list from before this one came out
     with database.db() as c:
         c.execute("UPDATE stream_links SET episodes=?, episodes_ts=?, meta=? WHERE media_id=?",
                   (json.dumps(episodes), time.time(), json.dumps(meta), media_id))
@@ -929,30 +932,60 @@ def player_flags(ep_id, sock, from_start=False, handoff=None, start=None):
         flags.append(script)
     return (flags + player.easy_read_args(system.space_free_path)
             + player.design_args(system.space_free_path)
-            + player.mouse_args(system.space_free_path))
+            + player.mouse_args(system.space_free_path)
+            + gpu.args(system.space_free_path)
+            + keep_args())
 
 
-def prepare_episode(ep_id, delay=0.0):
+def keep_args():
+    """The script that keeps an episode closed midway ready (Decision 141)."""
+    script = system.space_free_path(KEEP_READY_LUA) if KEEP_READY_LUA.exists() and settings.automation_enabled("prepare_online") else None
+    return [f"--script={script}"] if script else []
+
+
+def prepare_episode(ep_id, delay=0.0, place=prepare.NEXT, renewed=False):
     """Get an online episode ready to start, its mpv started ahead with the
     flags a click would give it now (prepare.spawn). Quietly nothing when it
-    can't be, or may not: the click starts it the normal way then."""
+    can't be, or may not: the click starts it the normal way then. A result
+    ani-cli stopped listing is re-matched once, as a click would."""
     mid = stream_media_id(ep_id) if ep_id.startswith("stream:") else None
     link = stream_link_get(mid) if mid else None
     if not link or not settings.automation_enabled("prepare_online") or not settings.site_ok():
         return
     token = ep_id.split(":", 2)[2]
+
+    def failed(text):
+        msg = anicli.anicli_message(text)
+        util.log("preparing %s failed: %s" % (ep_id, msg or "no message"))
+        if renewed or "invalid anime selection" not in msg.lower() or not settings.site_ok():
+            return
+        try:
+            stream_autolink(mid, rematch=True)
+        except anicli.AniCliError:
+            _stream_miss(mid, False)  # only a click may call a linked show unavailable
+            return
+        if not place.taken():  # something else was asked for meanwhile
+            prepare_episode(ep_id, 0.0, place, renewed=True)
+
     if token in link["episodes"] and anicli.anicli_path():
         sock = player.ipc_socket_path()
         prepare.request(_prepare_key(link, ep_id, link["mode"]), link, token, link["mode"], sock,
-                        player.mpv_env(sock), delay, ahead=player_flags(ep_id, sock))
+                        player.mpv_env(sock), delay, ahead=player_flags(ep_id, sock), place=place, on_fail=failed)
 
 
-def prepare_page(ep_id):
+def prepare_page(ep_id, point=False):
     """A page shows this episode as the next one. While something plays,
-    the next episode's run (player.watch_process) keeps the one slot."""
+    the next episode's run (player.watch_process) keeps its place.
+    `point`: the mouse rests on the episode; that has a place of its own,
+    but never takes bandwidth from an online episode on screen."""
     with player._active_lock:
-        busy = bool(player._active)
-    if not busy:
+        busy, online = bool(player._active), any(x.startswith("stream:") for x in player._active)
+    if point:
+        if not ep_id.startswith("stream:"):
+            player.warm(ep_id)
+        elif not online:
+            prepare_episode(ep_id, place=prepare.POINT)
+    elif not busy:
         prepare_episode(ep_id, prepare.PAGE_DELAY)
 
 
@@ -969,6 +1002,8 @@ def prepare_after(ep_id):
 def _archive_prep_stderr(prep, title, code, play_mode):
     """Keep a prepared run's stderr in anicli-stderr.log when it wrote
     anything, before prepare.clean deletes its temp folder."""
+    if prep.get("shared_log"):
+        return  # it started the normal way: its words are there already
     try:
         data = prep["err"].read_bytes()
     except OSError:
@@ -1033,6 +1068,7 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
     if handoff:
         prep = handoff.pop("slot", None) if not cold else None
     else:
+        player.await_closing()
         prep = None if cold else prepare.take(_prepare_key(link, ep_id, play_mode))
     sock = prep["sock"] if prep else player.ipc_socket_path()
     flags = player_flags(ep_id, sock, from_start, handoff, start=start)
@@ -1041,13 +1077,16 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
         c.execute("INSERT INTO episodes(id,show_id,label) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE"
                   " SET show_id=excluded.show_id, label=excluded.label", (ep_id, s["id"], label))
     errlog = config.DATA / "anicli-stderr.log"
+    # Answers the site gave a moment ago (anicli.kept_env); cold asks afresh.
+    kept = {} if cold else anicli.kept_env()
+    had_kept = bool(kept) and anicli.has_kept()
 
     def spawn_cold():
         user_flags = os.environ.get("ANI_CLI_PLAYER_FLAGS", "").strip()
         use_fallback = anicli.can_fallback() and bool(mpv_script_flag())
         extra = anicli.fallback_env(sock) if use_fallback else {}
         env = anicli.anicli_env(link, ANI_CLI_PLAYER="mpv", ANI_CLI_PLAYER_FLAGS=" ".join([*flags, user_flags]).strip(),
-                                ANI_CLI_MODE=play_mode, **player.mpv_env(sock), **extra)
+                                ANI_CLI_MODE=play_mode, **player.mpv_env(sock), **extra, **kept)
         err, off = None, 0
         try:
             err = open(errlog, "ab")
@@ -1089,7 +1128,7 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
                     prepare.end(prep)
                 return {"ok": False, "aborted": True}
             if prep:
-                proc, errlog, offset = prep["proc"], prep["err"], 0
+                proc, errlog, offset = prep["proc"], prep["err"], prep.get("offset", 0)
             else:
                 try:
                     proc, offset = spawn_cold()
@@ -1148,19 +1187,30 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
             r = start_stream(ep_id, mode, sub_once, rematched=True, from_start=from_start, handoff=handoff,
                              start=start, expected_gen=my_gen)
             return r.get("error")
-        if prep:  # its link may have gone stale: the normal way decides
+        if prep or had_kept:  # its link, or a kept answer, may have gone stale: asking afresh decides
+            anicli.forget_kept()
             r = start_stream(ep_id, mode, sub_once, rematched, from_start, cold=True, handoff=handoff,
                              start=start, expected_gen=my_gen)
             return r.get("error")
         return friendly_stream_error(msg, code)
 
+    def keep(position):
+        now = player_flags(ep_id, sock)
+        if not prepare.same_settings(now, [f for f in flags if f != "--fullscreen"]):
+            return False  # a setting was changed meanwhile: it starts afresh
+        slot = prep or prepare.adopt(proc, sock, errlog, offset)
+        return bool(slot) and prepare.keep({**slot, "key": _prepare_key(link, ep_id, play_mode), "ahead": now,
+                                            "ts": time.time(), "pos": position, "kept": True})
+
     def watch():
+        kept = False
         try:
-            player.watch_process(proc, ep_id, sock, startup=anicli.STREAM_STARTUP_TIMEOUT, failure=failure)
+            kept = player.watch_process(proc, ep_id, sock, startup=anicli.STREAM_STARTUP_TIMEOUT, failure=failure, keep=keep)
         finally:
-            if prep:
+            if prep and kept is not True:
                 _archive_prep_stderr(prep, s["title"], code, play_mode)
                 prepare.clean(prep)
 
     threading.Thread(target=watch, daemon=True).start()
+    prepare.drop(_prepare_key(link, ep_id, play_mode))
     return {"ok": True, "stream": True}

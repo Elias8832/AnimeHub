@@ -20,6 +20,8 @@ WEB = APP_DIR / "web"
 MPV = APP_DIR / "mpv"
 SKIP_CREDITS_LUA = MPV / "skip-credits.lua"
 SUB_EASYREAD_LUA = MPV / "sub-easyread.lua"
+QUICK_START_LUA = MPV / "quick-start.lua"
+KEEP_READY_LUA = MPV / "keep-ready.lua"
 # The player's looks (Decision 52): id → its script. A look is a whole script,
 # so one can differ from another as much as it likes.
 PLAYER_LOOKS = {"soft": MPV / "player-soft.lua", "deck": MPV / "player-deck.lua"}

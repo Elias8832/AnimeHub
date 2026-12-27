@@ -4,6 +4,15 @@
 -- unless Who wins says "These settings"; "own" binds nothing.
 local utils = require "mp.utils"
 
+local function quit()
+    -- An online episode stays ready for a while (keep-ready.lua).
+    if mp.get_property_bool("user-data/anime-hub/keeps") then
+        mp.commandv("script-message", "anime-hub-close")
+    else
+        mp.commandv("quit")
+    end
+end
+
 -- Settings → Player → Who wins: "settings" binds forced, over input.conf.
 local priority = "config"
 local step = "10" -- Settings → Player → Skip length, in seconds
@@ -102,7 +111,7 @@ local ACTIONS = {
     vol_up = { "add", "volume", "2" }, vol_down = { "add", "volume", "-2" }, mute = { "cycle", "mute" },
     fullscreen = { "cycle", "fullscreen" }, subs = { "cycle", "sub" }, audio = { "cycle", "audio" },
     speed_up = { "multiply", "speed", "1.1" }, speed_down = { "multiply", "speed", "0.9090909" },
-    screenshot = { "screenshot" }, menu = { "script-message", "anime-hub-menu" }, quit = { "quit" },
+    screenshot = { "screenshot" }, menu = { "script-message", "anime-hub-menu" }, quit = quit,
     -- TODO 296: the rest of mpv's own keys, and fixed 5 s / 10 s jumps beside Skip.
     frame_next = { "frame-step" }, frame_back = { "frame-back-step" }, speed_reset = { "set", "speed", "1" },
     back_1 = { "seek", "-1", "relative+exact" }, forward_1 = { "seek", "1", "relative+exact" },
@@ -300,7 +309,7 @@ local function update()
     if over() ~= bound then
         bound = over()
         if bound then
-            mp.add_forced_key_binding("MBTN_LEFT", "hub-close", function() mp.commandv("quit") end)
+            mp.add_forced_key_binding("MBTN_LEFT", "hub-close", quit)
         else
             mp.remove_key_binding("hub-close")
         end

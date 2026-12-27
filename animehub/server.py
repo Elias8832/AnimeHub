@@ -1249,9 +1249,10 @@ class Handler(BaseHTTPRequestHandler):
                 recap.mark_done(body["media_id"])
                 self.send_json({"ok": True})
         elif route == "/api/prepare":
-            # Additive: Home's Continue banner gets its online episode ready.
+            # Additive: Home's Continue banner gets its online episode ready;
+            # `point`: the episode the mouse rests on (Decision 140).
             if self._fields(body, strings=("id",)):
-                streaming.prepare_page(body["id"])
+                streaming.prepare_page(body["id"], point=body.get("point") is True)
                 self.send_json({"ok": True})
         elif route == "/api/settings":
             # TODO 15: automation toggles + tour dismissal (Decision 5).

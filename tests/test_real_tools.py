@@ -938,13 +938,14 @@ class RealMpv(unittest.TestCase):
         """A prepared run whose mpv started ahead (TODO 214), and a way to ask it."""
         self.online(media_id)
         for patcher in (mock.patch.object(settings, "site_ok", return_value=True),
+                        mock.patch.object(system, "memory_free", return_value=None),
                         mock.patch.dict(settings.AUTOMATION_DEFAULTS, {"prepare_online": True})):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(prepare.discard)
         streaming.stream_refresh(media_id)  # its episode list: preparing only takes an episode it lists
         streaming.prepare_episode(f"stream:{media_id}:2")
-        slot = wait_for(lambda: prepare._slot, 10)
+        slot = wait_for(lambda: prepare.NEXT.slot, 10)
         self.assertTrue(slot, "nothing was prepared")
 
         def ask(name):
@@ -980,6 +981,85 @@ class RealMpv(unittest.TestCase):
         slot, _ = self.ahead(900004)
         (slot["dir"] / "go.stop").touch()
         self.assertTrue(wait_for(lambda: slot["proc"].poll() is not None, 10), "mpv kept running")
+
+    def closed_midway(self, media_id, how):
+        """An online episode of two minutes, closed at 0:40: its process, once it is kept."""
+        clip = Path(support.TMP) / "long.mkv"
+        if not clip.exists():
+            subprocess.run([self.ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=120",
+                            "-f", "lavfi", "-i", "sine=frequency=440:duration=120", "-c:v", "libx264", "-preset", "ultrafast",
+                            "-c:a", "aac", str(clip)], check=True)
+        self.online(media_id)
+        for patcher in (mock.patch.object(settings, "site_ok", return_value=True),
+                        mock.patch.object(system, "memory_free", return_value=None),
+                        mock.patch.dict(os.environ, {"HUB_TEST_FILE": system.shell_path(clip)}),
+                        mock.patch.dict(settings.AUTOMATION_DEFAULTS, {"prepare_online": True})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(prepare.discard)
+        ep = f"stream:{media_id}:2"
+        self.assertEqual(streaming.start_stream(ep, from_start=True).get("error"), None)
+        a = self.playing(ep)
+        self.press("seek_to", 40)
+        self.see("time-pos", 40, near=3)
+        how(a["sock"])
+        self.assertTrue(wait_for(lambda: not self.session(), 8), "the session didn't end")
+        return ep, a
+
+    def test_an_episode_closed_midway_comes_back_at_once(self):
+        """Closing hides mpv with all it loaded; the click shows the same one
+        where it was (Decision 141), and it can be closed that way again."""
+        ask = lambda name: (player.mpv_ipc(a["sock"], ["get_property", name]) or {}).get("data")
+        ep, a = self.closed_midway(900005, lambda sock: player.control("stop"))
+        slot = wait_for(lambda: prepare.KEPT.slot, 5)
+        self.assertTrue(slot, "it wasn't kept")
+        self.assertIsNone(a["proc"].poll())
+        self.assertEqual((ask("pause"), [v["name"] for v in ask("vo")]), (True, ["null"]))
+        with database.db() as c:
+            at = c.execute("SELECT position FROM episodes WHERE id=?", (ep,)).fetchone()[0]
+        self.assertAlmostEqual(at, ask("time-pos"), delta=0.2)
+        for key in ("q", "CLOSE_WIN"):
+            self.assertEqual(streaming.start_stream(ep).get("error"), None)
+            b = self.playing(ep)
+            self.assertIs(b["proc"], a["proc"])
+            self.assertIsNone(prepare.KEPT.slot)
+            self.assertFalse(ask("pause"))
+            self.assertEqual([v["name"] for v in ask("vo")], ["null", "gpu"])  # mpv.conf's own again
+            self.assertAlmostEqual(ask("time-pos"), at, delta=4)
+            time.sleep(1.5)
+            self.assertIsNotNone(self.session(), "it was taken for closed again")
+            player.mpv_ipc(a["sock"], ["keypress", key])
+            self.assertTrue(wait_for(lambda: prepare.KEPT.slot, 8), f"{key} didn't keep it")
+            self.assertIsNone(self.session())
+            at = ask("time-pos")
+        prepare._expire(prepare.KEPT, prepare.KEPT.slot)
+        self.assertIsNotNone(a["proc"].poll())
+
+    def test_a_click_right_after_closing_takes_it_too(self):
+        """Faster than the hub notices the closing."""
+        ep, a = self.closed_midway(900006, lambda sock: player.control("stop"))
+        self.assertTrue(wait_for(lambda: prepare.KEPT.slot, 8))
+        for _ in range(3):
+            self.assertEqual(streaming.start_stream(ep).get("error"), None)
+            self.assertIs(self.playing(ep)["proc"], a["proc"])
+            player.mpv_ipc(a["sock"], ["keypress", "q"])
+            time.sleep(0.15)
+        self.assertEqual(streaming.start_stream(ep).get("error"), None)
+        self.assertIs(self.playing(ep)["proc"], a["proc"])
+
+    def test_a_quit_key_switched_off_stays_off(self):
+        settings.set_setting("mpv_keys", json.dumps({"quit": ""}))
+        self.addCleanup(settings.set_setting, "mpv_keys", "{}")
+        _, a = self.closed_midway(900008, lambda sock: (
+            time.sleep(1), player.mpv_ipc(sock, ["keypress", "q"]), time.sleep(1),
+            self.assertFalse(system.ipc_kept(sock).exists()), player.mpv_ipc(sock, ["keypress", "CLOSE_WIN"])))
+        self.assertTrue(wait_for(lambda: prepare.KEPT.slot, 8))
+
+    def test_a_kept_player_ends_without_the_hub(self):
+        """Nobody answers (the hub is gone): it quits by itself."""
+        with mock.patch.object(prepare, "_ipc", return_value=(None, None)), mock.patch.object(prepare, "end"):
+            _, a = self.closed_midway(900007, lambda sock: player.control("stop"))
+            self.assertTrue(wait_for(lambda: a["proc"].poll() is not None, 12), "it stayed for good")
 
     def test_a_download_for_a_title_windows_refuses(self):
         self.online(900002, "Kaguya-sama: Love is War?")

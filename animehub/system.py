@@ -417,6 +417,29 @@ def ipc_tried(address):
     return marker.with_name(marker.name + ".tried")
 
 
+def ipc_kept(address):
+    """Where keep-ready.lua says it hid instead of quitting (Decision 141)."""
+    marker = ipc_marker(address)
+    return marker.with_name(marker.name + ".kept")
+
+
+def memory_free():
+    """Bytes programs can still get without swapping, or None (unknown)."""
+    try:
+        if WINDOWS:
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong),
+                            *((n, ctypes.c_ulonglong) for n in ("total", "free", "a", "b", "c", "d", "e"))]
+            s = Status(length=ctypes.sizeof(Status))
+            return s.free if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)) else None
+        with open("/proc/meminfo", encoding="ascii") as f:
+            return next((int(line.split()[1]) * 1024 for line in f if line.startswith("MemAvailable:")), None)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def ipc_marker(address):
     """The skip-credits lua's "finished by the hotkey" marker file: beside
     the socket on POSIX; a pipe can't have a file beside it, so on Windows
