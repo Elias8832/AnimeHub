@@ -393,7 +393,7 @@ class FrontendPins(unittest.TestCase):
         """Marking a season turned Play into Rewatch by swapping the button
         in, which replayed its entrance animation (Elias, 2026-10-22)."""
         self.assertIn("if (!m && k && cur && cur.nodeName === nb.nodeName && !newKeys.has(morphKey(cur))) m = cur;", APP)
-        self.assertIn("as.forEach((a, k) => (bs[k] ? morphNode(a, bs[k]) : a.remove()));", APP)
+        self.assertIn("as.forEach((a, k) => (bs[k] ? btnFx(a, () => morphNode(a, bs[k])) : a.remove()));", APP)
 
     def test_show_pages_open_from_memory(self):
         self.assertIn("&peek=1", APP)

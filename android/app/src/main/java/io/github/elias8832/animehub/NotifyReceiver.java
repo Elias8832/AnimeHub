@@ -24,6 +24,8 @@ public class NotifyReceiver extends BroadcastReceiver {
         try {
             JSONObject o = new JSONObject(raw);
             int id = o.optInt("id", intent.getIntExtra("id", 1));
+            Notifier.ctx = context.getApplicationContext();
+            if (!Notifier.claimAiring(id)) return;
             String title = o.optString("title", "Anime Hub");
             String body = o.optString("body", "New episode is out");
             String route = o.optString("route", "home");

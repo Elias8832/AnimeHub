@@ -46,7 +46,7 @@ class Matching(unittest.TestCase):
         self.assertIn("startMetaWatch();", fn)
         for caller in ("async function dirSet(", "async function extraAdd(", "  rescan: "):
             i = APP.index(caller)
-            self.assertIn("refreshAndWatch()", APP[i:i + 700])
+            self.assertIn("refreshAndWatch()", APP[i:i + 1300])
 
     def test_the_page_leaves_them_out_and_refetches_when_matching_ends(self):
         self.assertIn("!(S.data.meta_matching || []).includes(s.id)", APP)

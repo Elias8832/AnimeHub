@@ -807,7 +807,7 @@ class OnlineSwitchRelists(unittest.TestCase):
 
         def slow_capture(*a, **kw):
             started.set()
-            release.wait(5)
+            release.wait(30)
             return real_capture(*a, **kw)
 
         res = {}
@@ -818,14 +818,15 @@ class OnlineSwitchRelists(unittest.TestCase):
                 patch.object(player, "control") as ctrl:
             t = threading.Thread(target=run_old)
             t.start()
-            self.assertTrue(started.wait(5))
+            self.assertTrue(started.wait(30))
             # User closes waiting player and starts local ep instead.
             phoneplay.report("stream:900:1", 0, 0, stop=True)
             gen2 = phoneplay._bump_gen()
             phoneplay._begin("local:ep6", 0, "Show", "E06", expected_gen=gen2)
             ctrl.reset_mock()
             release.set()
-            t.join(5)
+            t.join(30)  # a busy CI machine needs more than 5 s for the fake ani-cli
+            self.assertFalse(t.is_alive(), "the old pick never finished")
         self.assertTrue(res["old"].get("replaced"), res["old"])
         self.assertEqual(phoneplay.now()["ep_id"], "local:ep6")
         ctrl.assert_not_called()

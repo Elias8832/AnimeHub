@@ -361,6 +361,17 @@ class NewEpisode(Base):
         self.check(T0 + 86400)
         self.assertEqual(autodl.payload(), {})
 
+    def test_every_episode_of_a_cancelled_batch_stays_cancelled(self):
+        """Cancel all tells the notifications once per show, but each episode counts here."""
+        self.listed += ["12", "13"]
+        self.air(13)
+        self.check(T0)
+        self.assertEqual(self.jobs(), [("12", "queued"), ("13", "queued")])
+        downloader.download_cancel_many([j["id"] for j in downloader._downloads])
+        self.assertEqual({n: autodl._eps(MID)[n]["state"] for n in (12, 13)}, {12: "skipped", 13: "skipped"})
+        self.check(T0 + 7 * 86400)
+        self.assertEqual({s for _, s in self.jobs()}, {"cancelled"})
+
     def test_your_own_download_is_not_doubled(self):
         self.listed.append("12")
         self.known = list(self.listed)

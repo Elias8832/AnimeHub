@@ -362,6 +362,18 @@ class RealDisk(unittest.TestCase):
         self.assertEqual([s["title"] for s in library.scan_library()], ["Frieren"])  # no folder in the library changed
 
     @unittest.skipUnless(system.WINDOWS, "Windows")
+    def test_windows_takes_a_toast(self):
+        """TODO 339: the real PowerShell and WinRT accept our toast, and Windows
+        knows the app that sends it (an unknown one is dropped without an error)."""
+        import winreg
+        from animehub import notify
+        xml = notify._build_windows_toast_xml('Fate & "Zero" <test>', "Episode 1 is out", "http://127.0.0.1:8787/",
+                                              str(notify._DEFAULT_ICON), [("Play", "http://127.0.0.1:8787/")])
+        self.assertEqual(notify._show_windows_toast(shutil.which("powershell.exe"), xml), "")
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Software\\Classes\\AppUserModelId\\" + notify.WINDOWS_APP_ID) as key:
+            self.assertEqual(winreg.QueryValueEx(key, "DisplayName")[0], "Anime Hub")
+
+    @unittest.skipUnless(system.WINDOWS, "Windows")
     def test_the_stored_path_is_read(self):
         """Decision 87: Windows' own PATH from the registry holds System32."""
         dirs = [os.path.normcase(d.rstrip("\\")) for d in system.stored_path_dirs()]

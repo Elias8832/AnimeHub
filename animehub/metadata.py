@@ -273,17 +273,24 @@ def _card_key(mid):
 def instant_media_candidates(title):
     """The search box's first answer (Decision 68), straight from the local
     title list, no AniList: shows AniList filled in before come whole, the
-    rest as stand-ins ("stub") with the list's title, format and year. None
-    while the list isn't here yet."""
+    rest as stand-ins ("stub") with the list's title, format and year. Each
+    says how far it is from what was typed ("slips"; under 0: the very title,
+    in any language). None while the list isn't here yet."""
     hits = _title_hits(title)
     if hits is None:
         return None
-    top = hits[:10]
-    stored, now = database.cache_get_ts_many(_card_key(row[0]) for row, _ in top), time.time()
-    out = []
-    for row, _ in top:
+    stored, now = database.cache_get_ts_many(_card_key(row[0]) for row, _ in hits), time.time()
+    cards = []
+    for row, score in hits:
         got = stored.get(_card_key(row[0]))
-        out.append(got[0] if got and now - got[1] < EPISODE_META_TTL else titles.card(row))
+        card = got[0] if got and now - got[1] < EPISODE_META_TTL else titles.card(row)
+        cards.append((score, {**card, "slips": score}))
+    gap = next((c for _, c in cards if c.get("stub")), None)
+    if not gap:  # searched before: the same order as the second answer, which the page then never asks for
+        return [c for _, c in sorted(cards, key=lambda x: (x[0], -(x[1].get("popularity") or 0)))][:10]
+    out = [c for _, c in cards[:10]]
+    if gap not in out:
+        out[-1] = gap  # a stand-in on the page is what makes it ask AniList for the rest
     return out
 
 
@@ -310,8 +317,8 @@ def local_media_candidates(title):
             if m.get("id") in cards:
                 cards[m["id"]] = m
                 database.cache_put(_card_key(m["id"]), m)
-    found = [c for c in cards.values() if c]
-    found.sort(key=lambda m: (score[m["id"]], -(m.get("popularity") or 0)))
+    found = [{**c, "slips": score[mid]} for mid, c in cards.items() if c]
+    found.sort(key=lambda m: (m["slips"], -(m.get("popularity") or 0)))
     return found[:10]
 
 
