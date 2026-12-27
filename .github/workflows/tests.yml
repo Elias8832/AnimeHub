@@ -87,7 +87,7 @@ jobs:
 
   linux:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30 # Ubuntu's download server is sometimes so slow that mpv and FFmpeg take 15 on their own
     strategy:
       fail-fast: false
       matrix:
