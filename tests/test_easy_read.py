@@ -744,12 +744,11 @@ class EasyReadFrontendTests(unittest.TestCase):
         self.assertIn(".er-fold{", CSS)
         self.assertIn(".er-fold.open{", CSS)
         self.assertIn("#pp.er-contrast video::cue{", CSS)
-        for lua_name in ("player-soft.lua", "player-deck.lua"):
-            src = (ROOT / "mpv" / lua_name).read_text(encoding="utf-8")
-            self.assertIn('title = "Easy-read"', src)
-            self.assertIn('title = "Word starts"', src)
-            self.assertIn("anime-hub-easyread", src)
-            self.assertIn("user-data/anime-hub/easyread", src)
+        src = (ROOT / "mpv" / "player-menus.lua").read_text(encoding="utf-8")  # both looks' menus
+        self.assertIn('label = "Easy-read"', src)
+        self.assertIn('title = "Word starts"', src)
+        self.assertIn("anime-hub-easyread", src)
+        self.assertIn("user-data/anime-hub/easyread", src)
 
     @unittest.skipUnless(NODE, "node not installed")
     def test_js_easy_read_collapsible_menu_and_summary(self):

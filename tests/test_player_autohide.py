@@ -249,7 +249,7 @@ package.preload["mp.utils"] = function()
             end
             return nil
         end,
-        file_info = function() return nil end,
+        file_info = function() return scenario == "menu_glass" and {} or nil end,
     }
 end
 
@@ -904,7 +904,7 @@ elseif scenario == "hud_mpv_only_actions" then
         emit_msg("anime-hub-menu")
         advance(0.1)
         for _ = 2, row do key("DOWN") end
-        key("RIGHT")                                  -- into the submenu
+        key("RIGHT")                                  -- into the submenu, on its first or picked row
         for _ = 1, slider_downs do key("DOWN") end
         local was = props[prop]
         bindings[next_key_name("RIGHT")]()
@@ -920,10 +920,10 @@ elseif scenario == "hud_mpv_only_actions" then
             if bname:sub(-(#name + 5)) == "-key-" .. name then return bname end
         end
     end
-    -- Subtitles submenu rows: None, then the Delay slider.
-    local delay_changed, delay_data = via_menu(2, 2, "sub-delay")
+    -- Subtitles submenu rows: Off, then Delay.
+    local delay_changed, delay_data = via_menu(2, 1, "sub-delay")
     -- Video submenu: the Shape picker first (Auto → 16:9).
-    local aspect_changed, aspect_data = via_menu(5, 1, "video-aspect-override", 16 / 9)
+    local aspect_changed, aspect_data = via_menu(5, 0, "video-aspect-override", 16 / 9)
     emit_result({
         delay_changed = delay_changed,
         delay_menu_quiet = delay_data:find("Sub delay", 1, true) == nil,
@@ -1040,7 +1040,7 @@ elseif scenario == "chapters_menu_hides_synthetic_episode" then
     local function by_z(z)
         for _, ov in ipairs(overlays) do if ov.z == z and not ov.hidden then return ov end end
     end
-    local main_ov = by_z(0)
+    local main_ov = by_z(12)
     set_prop("osd-dimensions", { w = 1280, h = 720 })
     set_prop("chapter-list", {
         { time = 0, title = "Prologue" },
@@ -1055,9 +1055,9 @@ elseif scenario == "chapters_menu_hides_synthetic_episode" then
     advance(0.05)
     local down = bindings["deck-key-DOWN"] or bindings["hub-ui-key-DOWN"]
     local enter = bindings["deck-key-ENTER"] or bindings["hub-ui-key-ENTER"]
-    for _ = 1, 6 do down() end
+    for _ = 1, 5 do down() end -- no episode list here, so Chapters comes after Picture
     enter()
-    advance(0.05)
+    advance(0.6)
     local data = (main_ov.data or "") .. "\n"
     emit_result({
         has_prologue = data:find("}Prologue\n", 1, true) ~= nil,
@@ -1065,6 +1065,236 @@ elseif scenario == "chapters_menu_hides_synthetic_episode" then
         has_ending = data:find("}Ending\n", 1, true) ~= nil,
         has_episode = data:find("}Episode\n", 1, true) ~= nil,
     })
+elseif scenario:sub(1, 5) == "menu_" then
+    -- player-menus.lua, through either look: its card is the overlay at z 12.
+    local ov
+    for _, o in ipairs(overlays) do if o.z == 12 then ov = o end end
+    local W, deck = 1280, script_path:find("deck", 1, true) ~= nil
+    set_prop("osd-dimensions", { w = W, h = 720 })
+    emit_event("start-file")
+    emit_event("file-loaded")
+    local eps = {}
+    for i = 1, 14 do eps[i] = { id = "e" .. i, number = i, title = i ~= 11 and "Name " .. i or nil, watched = i < 9, online = false } end
+    json_values["menu_info"] = { title = "Show", episode = "Season 1 · Episode 9", current = "e9", episodes = eps, accent = "#8fc7b5" }
+    emit_msg("anime-hub-info", "menu_info")
+    set_prop("track-list", {
+        { type = "audio", id = 1, selected = true, lang = "und" },
+        { type = "sub", id = 1, selected = true, external = true, title = "0xhnc6h4e9vh6avn.vtt", ["external-filename"] = "https://x/0xhnc6h4e9vh6avn.vtt?a=1" },
+        { type = "sub", id = 2, external = true, lang = "en", title = "E01.en.vtt", ["external-filename"] = "/tv/E01.en.vtt" },
+        { type = "sub", id = 3, lang = "ger", title = "Signs" },
+    })
+    set_prop("sid", 1)
+    local function move(x, y) set_prop("mouse-pos", { x = x, y = y, hover = true }) advance(0.03) end
+    local function click(x, y)
+        move(x - 2, y)
+        move(x, y)
+        local fn = bindings["hub-ui-click"] or bindings["deck-click"]
+        if not fn then return false end
+        fn({ event = "down" })
+        advance(0.05)
+        fn({ event = "up" })
+        advance(0.6)
+        return true
+    end
+    local X = deck and { list = W - 74, tune = W - 114, audio = W - 154, subs = W - 194 } or { list = 55, tune = W - 105, audio = W - 155, subs = W - 205 }
+    local BY = deck and 698 or 670
+    local function shows(s) return ov.visible and ov.data:find(s, 1, true) ~= nil end
+    local function at(s) -- where a text stands
+        for line in (ov.data .. "\n"):gmatch("(.-)\n") do
+            if line:sub(-#s - 1) == "}" .. s then
+                local x, y = line:match("\\pos%(([%d.]+),([%d.]+)%)")
+                return tonumber(x), tonumber(y)
+            end
+        end
+        error("not in the menu: " .. s)
+    end
+    local function press(s) local x, y = at(s) return click(x + 4, y) end
+    local function key(k) (bindings["hub-ui-key-" .. k] or bindings["deck-key-" .. k])() advance(0.4) end
+    local function up(k) return (bindings["hub-ui-key-" .. k] or bindings["deck-key-" .. k]) ~= nil end
+    advance(1)
+    if scenario == "menu_buttons" then
+        click(X.subs, BY)
+        local r = { opened = shows("}Off"), keys = up("ESC"), file_name = shows("vtt"), nameless = shows("}Subtitle file"),
+            english = shows("}English"), german = shows("}German"), signs = shows("}Signs") }
+        press("German")
+        r.sid, r.stays = props.sid, ov.visible
+        click(X.audio, BY)
+        r.audio = shows("}Track 1") and not shows("}German")
+        click(X.audio, BY)
+        r.closed, r.keys_gone = not ov.visible, not up("ESC")
+        click(X.tune, BY)
+        r.tune = shows("}SPEED")
+        click(W / 2, 200) -- on the picture: it only closes
+        r.outside_closed = not ov.visible
+        emit_result(r)
+    elseif scenario == "menu_fast_clicks" then
+        -- Clicking while it opens or closes never leaves it stuck.
+        move(X.subs, BY)
+        local fn = bindings["hub-ui-click"] or bindings["deck-click"]
+        for i = 1, 20 do
+            fn({ event = "down" })
+            advance(0.01 * (i % 5))
+            fn({ event = "up" })
+            advance(0.013 * (i % 7))
+        end
+        advance(1)
+        emit_result({ visible = ov.visible, keys = up("ESC") })
+    elseif scenario == "menu_list" then
+        click(X.list, BY)
+        local r = { here = shows("}Name 9"), first = shows("}Name 1\n"), nameless = shows("}Episode 11") }
+        r.named_x, r.unnamed_x = (at("Name 12")), (at("Episode 11"))
+        press("Name 12")
+        for _, m in ipairs(sent_messages) do if m[2] == "anime-hub-go" then r.went = m[3] end end
+        r.closed = not ov.visible
+        r.tabs = false
+        set_prop("chapter-list", { { time = 0, title = "Prologue" }, { time = 90, title = "Part A" } })
+        click(X.list, BY)
+        r.tabs = shows("}Chapters")
+        press("Chapters")
+        r.chapters = shows("}Prologue")
+        press("Part A")
+        r.seek = seeks[#seeks]
+        r.stays = ov.visible
+        emit_result(r)
+    elseif scenario == "menu_values" then
+        -- mpv 0.42 says -2 for "as the file says", older ones -1.
+        local r = {}
+        local function picked(s) -- semibold is the picked one
+            for line in (ov.data .. "\n"):gmatch("(.-)\n") do if line:sub(-#s - 1) == "}" .. s then return line:find("SemiBold", 1, true) ~= nil end end
+        end
+        props["video-aspect-override"] = -2
+        click(X.tune, BY)
+        r.auto = picked("Auto")
+        press("4:3")
+        r.set = props["video-aspect-override"]
+        set_prop("video-aspect-override", 1.3333)
+        advance(0.3)
+        r.four_three = picked("4:3") and not picked("Auto")
+        press("1.5×")
+        r.speed = props.speed
+        press("Fill screen")
+        r.fill = props.panscan
+        press("60m")
+        r.sleep = props["user-data/anime-hub/sleep"]
+        click(X.subs, BY)
+        local _, y = at("Delay")
+        local x = at("0 s")
+        local fn = bindings["hub-ui-click"] or bindings["deck-click"]
+        move(x + 47, y)
+        fn({ event = "down" })
+        r.once = props["sub-delay"]
+        advance(1)
+        fn({ event = "up" })
+        r.held = props["sub-delay"]
+        advance(1)
+        r.stopped = props["sub-delay"] == r.held
+        click(x, y)
+        r.zero = props["sub-delay"]
+        ;(bindings["hub-ui-up"] or bindings["deck-up"])()
+        r.wheel = props["sub-delay"]
+        -- Esc while + is still held: it stops counting there.
+        move(x + 47, y)
+        fn({ event = "down" })
+        advance(0.6)
+        key("ESC")
+        local there = props["sub-delay"]
+        advance(1)
+        r.let_go = there > r.wheel and props["sub-delay"] == there
+        emit_result(r)
+    elseif scenario == "menu_context" then
+        local r = {}
+        move(400, 100)
+        emit_msg("anime-hub-menu", "mouse")
+        advance(0.4)
+        r.head = shows("}SEASON 1 · EPISODE 9") and shows("}Name 9")
+        r.value, r.sub_closed = shows("}Subtitle file"), not shows("}Easy-read")
+        local x, y = at("Subtitles")
+        move(x, y)
+        advance(0.4)
+        r.sub_open = shows("}Easy-read")
+        -- Over to the submenu across another row: it stays open.
+        for i = 1, 12 do move(x + i * 22, y + i * 5) end
+        advance(0.4)
+        r.sub_kept = shows("}Easy-read")
+        press("German")
+        r.sid = props.sid
+        move(at("Finish episode"))
+        advance(0.4)
+        r.sub_gone = not shows("}Easy-read")
+        key("ESC")
+        r.closed = not ov.visible
+        emit_msg("anime-hub-menu") -- from a key: arrows work at once
+        advance(0.4)
+        key("DOWN")
+        key("ENTER")
+        r.key_sub = shows("}Easy-read")
+        key("ESC")
+        r.key_back = ov.visible and not shows("}Easy-read")
+        key("UP")
+        key("ENTER")
+        r.pause = commands[#commands]
+        r.key_closed = not ov.visible
+        emit_result(r)
+    elseif scenario == "menu_size" then
+        -- The app's size on every screen: 1 unit is one of the app's pixels.
+        local r = {}
+        for i, s in ipairs({ { 1440, 1.25 }, { 1080, 1 }, { 720, 1.25 }, { 2160, 1 } }) do
+            set_prop("display-hidpi-scale", s[2])
+            set_prop("osd-dimensions", { w = s[1] * 16 / 9, h = s[1] })
+            local k = s[1] / 720
+            set_prop("mouse-pos", { x = 400 * k, y = 100 * k, hover = true })
+            advance(0.03)
+            emit_msg("anime-hub-menu", "mouse")
+            advance(0.4)
+            r["unit" .. i] = s[1] / ov.res_y
+            local x, y = at("Finish episode") -- a click lands where it is drawn
+            set_prop("mouse-pos", { x = x * s[1] / ov.res_y + 5, y = y * s[1] / ov.res_y, hover = true })
+            advance(0.05)
+            local before = #commands
+            local fn = bindings["hub-ui-click"] or bindings["deck-click"]
+            fn({ event = "down" }) advance(0.05) fn({ event = "up" }) advance(0.6)
+            r["hit" .. i] = #commands > before and not ov.visible
+        end
+        emit_result(r)
+    elseif scenario == "menu_glass" then
+        -- The blur sits under the card, counted from the video, not the window.
+        local r = {}
+        set_prop("current-vo", "gpu-next")
+        set_prop("glsl-shader-opts", { mine = "1" })
+        set_prop("osd-dimensions", { w = W, h = 720, ml = 160, mr = 160, mt = 0, mb = 0 })
+        move(400, 100)
+        emit_msg("anime-hub-menu", "mouse")
+        advance(0.5)
+        local o = props["glsl-shader-opts"]
+        r.x, r.y, r.w, r.mine = tonumber(o.ah_x), tonumber(o.ah_y), tonumber(o.ah_w), o.mine
+        for _, c in ipairs(commands) do if c:find("^change%-list glsl%-shaders append .*player%-glass") then r.on = true end end
+        key("ESC")
+        advance(0.4)
+        r.off = commands[#commands]:find("^change%-list glsl%-shaders remove .*player%-glass") ~= nil
+        emit_result(r)
+    elseif scenario == "menu_edges" then
+        -- In every corner and window shape the card stays inside, and above
+        -- the controls, which would shine through it.
+        local worst = 0
+        for _, w in ipairs({ 2560 * 720 / 1440, 1720, 960, 405 }) do
+            W = w
+            set_prop("osd-dimensions", { w = w, h = 720 })
+            for _, p in ipairs({ { 3, 3 }, { w - 3, 3 }, { 3, 560 }, { w - 3, 560 } }) do
+                move(p[1], p[2])
+                emit_msg("anime-hub-menu", "mouse")
+                advance(0.5)
+                for line in (ov.data .. "\n"):gmatch("(.-)\n") do
+                    if line:find("\\1c&H211C1C&", 1, true) then
+                        for x, y in line:match("\\p1}(.*)"):gmatch("([%d.-]+) ([%d.-]+)") do
+                            worst = math.max(worst, -tonumber(x), tonumber(x) - w, -tonumber(y), tonumber(y) - (deck and 664 or 606))
+                        end
+                    end
+                end
+                key("ESC")
+            end
+        end
+        emit_result({ worst = worst })
+    end
 elseif scenario == "deck_narrow_window_keeps_seek_bar_usable" then
     local function by_z(z)
         for _, ov in ipairs(overlays) do if ov.z == z and not ov.hidden then return ov end end
@@ -1532,6 +1762,68 @@ class PlayerAutoHideTests(unittest.TestCase):
                 self.assertTrue(res["has_opening"])
                 self.assertTrue(res["has_ending"])
                 self.assertFalse(res["has_episode"])
+
+    def in_both(self, scenario):
+        for script in ("player-soft.lua", "player-deck.lua"):
+            with self.subTest(script):
+                yield self.run_scenario(script, scenario)
+
+    def test_menu_opens_from_its_button_and_names_tracks(self):
+        for res in self.in_both("menu_buttons"):
+            for k in ("opened", "keys", "nameless", "english", "german", "signs", "stays", "audio", "closed", "keys_gone", "tune", "outside_closed"):
+                self.assertTrue(res[k], k)
+            self.assertFalse(res["file_name"])  # a file's name is no language
+            self.assertEqual(res["sid"], 3)
+
+    def test_menu_survives_fast_clicks(self):
+        for res in self.in_both("menu_fast_clicks"):
+            self.assertEqual((res["visible"], res["keys"]), (False, False))
+
+    def test_menu_lists_episodes_and_chapters(self):
+        for res in self.in_both("menu_list"):
+            self.assertTrue(res["here"])
+            self.assertFalse(res["first"])  # it opens on the one playing
+            self.assertTrue(res["nameless"])
+            self.assertEqual((res["went"], res["closed"]), ("e12", True))
+            self.assertTrue(res["tabs"] and res["chapters"] and res["stays"])
+            self.assertEqual(res["seek"], "90")
+
+    def test_menu_values_show_and_set_what_mpv_has(self):
+        for res in self.in_both("menu_values"):
+            self.assertTrue(res["auto"] and res["four_three"])
+            self.assertEqual((res["set"], res["speed"], res["fill"]), ("4:3", 1.5, "1"))
+            self.assertAlmostEqual(res["sleep"], 60, delta=0.01)
+            self.assertAlmostEqual(res["once"], 0.05)
+            self.assertGreater(res["held"], 0.3)
+            self.assertTrue(res["stopped"])
+            self.assertEqual(res["zero"], 0)
+            self.assertAlmostEqual(res["wheel"], 0.05)
+            self.assertTrue(res["let_go"])
+
+    def test_right_click_card_and_its_submenus(self):
+        for res in self.in_both("menu_context"):
+            for k in ("head", "value", "sub_closed", "sub_open", "sub_kept", "sub_gone", "closed", "key_sub", "key_back", "key_closed"):
+                self.assertTrue(res[k], k)
+            self.assertEqual((res["sid"], res["pause"]), (3, "cycle pause"))
+
+    def test_the_menus_have_the_apps_size_on_every_screen(self):
+        for res in self.in_both("menu_size"):
+            for i, unit in enumerate((1.25, 1, 1, 1.8), 1):  # small windows and unscaled TVs have limits
+                self.assertAlmostEqual(res[f"unit{i}"], unit, delta=0.01)
+                self.assertTrue(res[f"hit{i}"], i)
+
+    def test_the_blur_follows_the_video_past_black_bars(self):
+        for res in self.in_both("menu_glass"):
+            self.assertEqual((res["x"], res["y"], res["w"], res["mine"]), (240, 100, 272, "1"))
+            self.assertTrue(res["on"] and res["off"])
+
+    def test_an_episode_without_a_title_lines_up_with_the_others(self):
+        for res in self.in_both("menu_list"):
+            self.assertEqual(res["named_x"], res["unnamed_x"])
+
+    def test_right_click_card_stays_inside_the_window(self):
+        for res in self.in_both("menu_edges"):
+            self.assertLessEqual(res["worst"], 0)
 
     def test_narrow_dock_window_keeps_seek_bar_usable(self):
         res = self.run_scenario("player-deck.lua", "deck_narrow_window_keeps_seek_bar_usable")

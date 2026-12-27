@@ -21,7 +21,7 @@ ZIP = REPO / "desktop" / "target" / "AnimeHub-windows-x64.zip"
 NEEDED = ("AnimeHub.exe", "README.txt", "Add to Start menu.cmd", "python/python.exe", "python/vcruntime140.dll",
           "app/bundled/LICENSE-python.txt", "app/bundled/cacert.pem", "app/bundled/LICENSE-certifi.txt",
           "app/hub.py", "app/animehub/server.py", "app/web/index.html", "app/LICENSE",
-          "app/mpv/skip-credits.lua", "app/mpv/player-soft.lua", "app/mpv/player-deck.lua", "app/mpv/player-mouse.lua",
+          "app/mpv/skip-credits.lua", "app/mpv/player-soft.lua", "app/mpv/player-deck.lua", "app/mpv/player-menus.lua", "app/mpv/player-glass.glsl", "app/mpv/player-mouse.lua",
           "app/mpv/player-thumb.lua", "app/mpv/sub-easyread.lua", "app/mpv/quick-start.lua", "app/mpv/keep-ready.lua", "app/mpv/LICENSE-thumbfast.txt",
           "app/web/icons/LICENSE-lucide.txt", "app/web/vendor/LICENSE-hls.js.txt", "app/web/vendor/hls.min.js")
 # Every bundled font and its license, as the repo has them (a new font is checked without editing this list).
