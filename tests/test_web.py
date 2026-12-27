@@ -1840,6 +1840,40 @@ const btnState = (b, st, l) => { seen.push(st + (l ? ":" + l : "")); if (st === 
 })();"""], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout)
         self.assertEqual(out, [{"ok": 1}, True, ["busy:Deleting…", "done:Deleted"], {"error": "no"}, ["busy:Deleting…", "err", "idle"], "gone"])
 
+    def test_button_return_to_idle_keeps_width_and_no_wrap(self):
+        """btnState(idle): swap icon and roll label back before dropping minWidth/data-st so shorter done labels never squeeze the original words."""
+        src = APP[APP.index("const LOOPS ="):APP.index("async function btnRun(")]
+        out = json.loads(subprocess.run(["node", "-e", """
+const EZ = "ease", fxOn = () => true, fxOut = () => {}, drawIn = () => {}, ico = (k) => `<svg class="ico i-${k}"></svg>`;
+const widths = { "Check now": 125, "Checking…": 122, "Checked": 109 };
+const anims = [], swaps = [];
+const tx = { textContent: "Check now", offsetLeft: 36, animate() {} };
+const ic = { outerHTML: '<svg class="ico i-refresh"></svg>', getAttribute: () => "ico i-refresh", getBoundingClientRect: () => ({ left: 12, top: 9, width: 16, height: 16 }), replaceWith() {} };
+const b = {
+  isConnected: true, dataset: {}, style: { minWidth: "" },
+  classList: { remove() {}, add() {} },
+  setAttribute() {}, append() {},
+  getBoundingClientRect: () => ({ left: 0, top: 0, width: b.offsetWidth, height: 34 }),
+  get offsetWidth() { return Math.max(widths[tx.textContent] || 100, parseInt(this.style.minWidth, 10) || 0); },
+  querySelector: (q) => q.includes(">span") ? tx : ic,
+  querySelectorAll: () => [],
+  animate(frames) { anims.push(frames); },
+};
+globalThis.document = {
+  createElement: (tag) => tag === "template"
+    ? { set innerHTML(h) { this.content = { firstElementChild: { animate() {} } }; } }
+    : { className: "", style: {}, setAttribute() {}, append() {} },
+};
+""" + src.replace("function icoSwap(b, html, draw) {", "function icoSwap(b, html, draw) { swaps.push({ st: b.dataset.st || '', mw: b.style.minWidth, html });") + """
+btnState(b, "busy", "Checking…");
+btnState(b, "done", "Checked");
+btnState(b, "idle");
+console.log(JSON.stringify({ anims, idleSwap: swaps[swaps.length - 1], text: tx.textContent, st: b.dataset.st || "", mw: b.style.minWidth }));
+"""], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout)
+        self.assertEqual(out, {"anims": [], "idleSwap": {"st": "done", "mw": "125px", "html": '<svg class="ico i-refresh"></svg>'}, "text": "Check now", "st": "", "mw": ""})
+        self.assertIn(".btn[data-st]{justify-content:flex-start;white-space:nowrap}", CSS)
+        self.assertIn(".set2 .btn{gap:8px;height:34px;padding:0 12px;border-radius:10px;background:none;box-shadow:none;backdrop-filter:none;font:500 15.5px var(--ui);color:var(--ink);white-space:nowrap}", CSS)
+
     def test_button_change_animates_and_cleans_up(self):
         """btnFx: only what changed moves, nothing moves on phones, and a repaint keeps what is leaving."""
         fx = APP[APP.index("const fxOut ="):APP.index("/* The summary at the top")]
