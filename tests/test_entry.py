@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests import support
-from animehub import anilist, database, library, mapping, progress, server
+from animehub import anilist, database, library, mapping, progress, server, sync
 from animehub.config import config
 
 
@@ -257,6 +257,37 @@ class EntrySaveUnitTests(unittest.TestCase):
         self.assertFalse(out["is_favourite"])
 
 
+class EntryRemove(unittest.TestCase):
+    """Decision 136: the list row is looked up first; one that isn't there is
+    done, one AniList keeps is an error, and the cached list drops it."""
+
+    def remove(self, *answers):
+        with patch.object(anilist, "service", return_value="anilist"), \
+             patch.object(anilist, "forget_entry_state"), \
+             patch.object(anilist, "list_cache_drop") as drop, \
+             patch.object(anilist, "anilist_mutation", side_effect=answers) as ask:
+            out = anilist.anilist_entry_remove(11061)
+        return out, [c.args[1] for c in ask.call_args_list], drop.called
+
+    def test_remove(self):
+        row = {"Media": {"mediaListEntry": {"id": 77}}}
+        self.assertEqual(self.remove(row, {"DeleteMediaListEntry": {"deleted": True}}),
+                         ({"ok": True}, [{"id": 11061}, {"id": 77}], True))
+        self.assertEqual(self.remove({"Media": {"mediaListEntry": None}}), ({"ok": True}, [{"id": 11061}], True))
+        for answers in ((row, {"DeleteMediaListEntry": {"deleted": False}}), (None,)):
+            out, _, dropped = self.remove(*answers)
+            self.assertIn("error", out)
+            self.assertFalse(dropped)
+
+    def test_the_cached_list_lets_go_of_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "list.json"
+            with patch.object(anilist, "anilist_cache_stale", return_value={"entries": [{"id": 1}, {"id": 2}]}), \
+                 patch.object(anilist, "cache_path", return_value=f):
+                anilist.list_cache_drop(1)
+            self.assertEqual(json.loads(f.read_text(encoding="utf-8"))["entries"], [{"id": 2}])
+
+
 class EntryRouteTests(unittest.TestCase):
     """/api/entry over HTTP: local curation fallback without a token, 401
     shape with auth errors, validation errors."""
@@ -293,9 +324,9 @@ class EntryRouteTests(unittest.TestCase):
             p.stop()
         cls.directory.cleanup()
 
-    def post(self, body):
+    def post(self, body, route="/api/entry"):
         req = urllib.request.Request(
-            f"http://127.0.0.1:{self.bound}/api/entry",
+            f"http://127.0.0.1:{self.bound}{route}",
             data=json.dumps(body).encode(), method="POST",
             headers={"Content-Type": "application/json",
                      "Host": "127.0.0.1:8787"})
@@ -313,6 +344,29 @@ class EntryRouteTests(unittest.TestCase):
                 return res.status, json.loads(res.read() or b"null")
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"null")
+
+    def test_remove_from_the_list(self):
+        """Decision 136: Remove from AniList, from the Library's menu."""
+        def remove(body):
+            return self.post(body, "/api/entry-remove")
+        self.assertEqual(remove({"media_id": 11061})[0], 400)  # no account
+        with patch.object(anilist, "account_present", return_value=True), \
+             patch.object(anilist, "account_id", return_value="5"):
+            self.assertEqual(remove({"media_id": "x"})[0], 400)
+            self.assertEqual(remove({"media_id": 0})[0], 400)
+            with database.db() as c:
+                c.execute("DELETE FROM outbox")
+            sync.outbox_enqueue(11061, patch={"progress": 3})
+            with patch.object(anilist, "anilist_entry_remove",
+                              side_effect=anilist.AniListTransientError("down")):
+                code, body = remove({"media_id": 11061})
+            self.assertEqual(code, 502)
+            self.assertIn("error", body)
+            self.assertEqual(sync.outbox_count(), 1)  # nothing removed: the waiting save stays
+            with patch.object(anilist, "anilist_entry_remove", return_value={"ok": True}) as gone:
+                self.assertEqual(remove({"media_id": 11061}), (200, {"ok": True, "dropped": 1}))
+            gone.assert_called_once_with(11061)
+            self.assertEqual(sync.outbox_count(), 0)  # it would put the show back
 
     def test_local_fallback_stores_curation_without_a_token(self):
         code, body = self.post({"media_id": 11061,

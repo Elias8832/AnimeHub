@@ -687,5 +687,18 @@ def entry_save(media_id, patch):
     return fresh
 
 
+def entry_remove(media_id):
+    """Take a show off the MyAnimeList list (Decision 136). Errors raise,
+    like entry_save; one that isn't on the list is already done."""
+    mal = mal_id_of(media_id)
+    if not mal:
+        raise ValueError("This show isn't on MyAnimeList")
+    try:
+        api("DELETE", "/anime/%d/my_list_status" % mal)
+    except ValueError as e:
+        if "no such entry" not in str(e):
+            raise
+
+
 # The panel's read-only parts, kept from the stored read after a save.
 EXTRA_KEYS = ("format", "episodes", "popularity", "favourites", "studios", "next_episode")

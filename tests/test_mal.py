@@ -74,6 +74,10 @@ class FakeMal:
                 ls["is_rewatching"] = ls["is_rewatching"] in (True, "true")
             self.status[mid] = ls
             return self.answer(ls)
+        if path.startswith("/anime/") and path.endswith("/my_list_status") and method == "DELETE":
+            if self.status.pop(int(path.split("/")[2]), None) is None:
+                raise self.error(404, {"error": "not_found"})
+            return self.answer([])
         if path.startswith("/anime/"):
             mid = int(path.split("/")[2])
             out = {"id": mid, "num_episodes": 12}
@@ -667,6 +671,18 @@ class Edits(Base):
 
     def test_favourites_are_not_offered(self):
         self.assertIn("error", anilist.anilist_favourite_set(101, True))
+
+    def test_removing_takes_it_off_the_list_once(self):
+        """Decision 136: Remove from MyAnimeList; one already gone is done, a
+        hub that can't reach MyAnimeList says so."""
+        self.assertEqual(anilist.anilist_entry_remove(101), {"ok": True})
+        self.assertNotIn(1, self.mal.status)
+        self.assertEqual(anilist.anilist_entry_remove(101), {"ok": True})
+        self.mal.status[1] = {"status": "watching"}
+        self.mal.fail = 503
+        with self.assertRaises(anilist.AniListTransientError):
+            anilist.anilist_entry_remove(101)
+        self.assertIn(1, self.mal.status)
 
     def test_the_outbox_sends_through_mal(self):
         with database.db() as c:

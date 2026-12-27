@@ -107,6 +107,7 @@ class Tab(unittest.TestCase):
         shows = [{"id": "a", "meta": None}, {"id": "b", "meta": None, "kept_local": True},
                  {"id": "c", "meta": {"anilist_id": 9}}]
         out = run_js(f"""
+            S.settings = {{ phone: true }}; // no Storage tab there: tests/library_menu.cjs
             const allShows = () => S.data.shows;
             const showById = (id) => allShows().find((x) => x.id === id) || null;
             S.data = {{ shows: {__import__("json").dumps(shows)}, spine: {{ entries: [], untracked: ["a", "b", "c"] }} }};

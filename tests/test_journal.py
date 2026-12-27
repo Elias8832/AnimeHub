@@ -177,6 +177,24 @@ class YearReviewTests(unittest.TestCase):
             p.stop()
         self.tmp.cleanup()
 
+    def test_journal_lists_what_year_in_review_counts_beyond_the_log(self):
+        # TODO 344: the Journal said 167 episodes in 2026, Year in review 1,010.
+        log = {"user": "me", "uid": 1, "complete": True, "ts": time.time(), "media": {}, "items": [
+            {"id": 1, "at": _ts("2026-08-05T20:00:00"), "status": "watched episode", "from": 1, "to": 6, "mid": 101},
+            {"id": 2, "at": _ts("2026-08-06T21:00:00"), "status": "completed", "from": None, "to": None, "mid": 101}]}
+        entries = [{"id": 101, "title": "A", "status": "COMPLETED", "episodes": 12, "progress": 12, "completed_at": "2026-08-06"},
+                   {"id": 102, "title": "B", "status": "COMPLETED", "episodes": 24, "progress": 24, "completed_at": "2025-03-02"},
+                   {"id": 103, "title": "C", "status": "PLANNING", "episodes": 13, "progress": 0}]
+        journal._write(log)
+        config.ANILIST_CACHE.write_text(json.dumps({"user": {"name": "me"}, "entries": entries, "_ts": time.time()}))
+        with mock.patch.object(journal.anilist, "service", return_value="anilist"), \
+             mock.patch.object(journal.anilist, "load_anilist_username", return_value="me"), \
+             mock.patch.object(journal, "_start"):
+            out = journal.journal()
+            years = {y: journal.year_review(y)["episodes"] for y in (2025, 2026)}
+        self.assertEqual(sorted((x["mid"], x["day"], x["eps"]) for x in out["listed"]), [(101, "2026-08-06", 6), (102, "2025-03-02", 24)])
+        self.assertEqual(years, {2025: 24, 2026: 6 + 6})  # the log's 6, and the 6 it never named
+
     def test_anilist_merges_activity_binges_list_dates_and_skips_bulk_import(self):
         # Activity starts in August: 1 partial watch + 1 straight-to-Completed binge
         log = {

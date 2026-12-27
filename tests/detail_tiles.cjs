@@ -149,3 +149,29 @@ test("a watched episode paused halfway renders as in-progress, not dimmed watche
   assert.doesNotMatch(done, /class="eprog"/);
   assert.equal(ep.last_played, "2026-11-24 16:00:00");
 });
+
+function frContext() {
+  const c = context();
+  vm.runInContext(block("const playableSlot =", "\n/* A slot of the open page") + block("/* Active rewatch run for a franchise", "/* The entry a folder"), c);
+  return c;
+}
+test("episode ranges never claim an episode that isn't there (TODO 344)", () => {
+  const c = frContext(), to = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+  assert.equal(c.epSpan([3]), "E03");
+  assert.equal(c.epSpan(to(1, 7), 25), "E01–E07");
+  assert.equal(c.epSpan([1, 2, ...to(4, 12)], 12), "11 of 12");
+  assert.equal(c.epSpan([3, 9]), "2 episodes");
+  assert.equal(c.epCount([3]), "E03");
+  assert.equal(c.epCount([3, 9]), "2 episodes");
+});
+
+test("the show page's big button waits for the next episode (TODO 344)", () => {
+  const c = frContext(); c.S.data = { stream_ready: true, spine: { entries: [] } };
+  c.airsIn = (n) => n.at - Date.now() / 1000;
+  const slots = to12(11), at = Math.floor(Date.now() / 1000) + 9999;
+  const e = { id: 7, status: "RELEASING", episodes: 12, next_airing: { episode: 12, at }, online: { available: true }, slots };
+  assert.equal(c.frTarget(e).wait.n, 12);
+  assert.equal(c.frTarget({ ...e, slots: [...slots, { number: 12, online: { id: "x" } }] }).kind, "play"); // it's out: play it
+  assert.equal(c.frTarget({ ...e, status: "FINISHED", next_airing: null }).wait, null); // over: Rewatch
+});
+const to12 = (n) => Array.from({ length: n }, (_, i) => ({ number: i + 1, watched: true, online: { id: "o" + i } }));

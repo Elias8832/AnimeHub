@@ -198,7 +198,7 @@ def _start(name):
 def journal(since=0):
     """GET /api/journal: {state none/loading/ready, complete, syncing, items,
     media}. `items` are the activities from `since` (unix seconds) on,
-    newest first; `media` holds each one's show once."""
+    newest first; `listed` what your list counts beyond them; `media` holds each one's show once."""
     if anilist.service() == "mal":
         return {"state": "none", "items": [], "media": {}}
     name = anilist.load_anilist_username()
@@ -212,9 +212,10 @@ def journal(since=0):
     if not log or log.get("user") != name:
         return {"state": "loading", "items": [], "media": {}, "complete": False, "syncing": True}
     items = [x for x in log["items"] if (x.get("at") or 0) >= since]
-    mids = {str(x["mid"]) for x in items}
+    listed = _listed(name, log)  # additive (TODO 344)
+    mids = {str(x["mid"]) for x in items + listed}
     return {"state": "ready", "complete": done, "syncing": _running,
-            "items": items, "media": {k: v for k, v in log["media"].items() if k in mids}}
+            "items": items, "listed": listed, "media": {k: v for k, v in log["media"].items() if k in mids}}
 
 
 # ---------- Year in review (TODO 311, Decision 117) ----------
@@ -432,11 +433,31 @@ def _build_local_review(year, avail_years):
     }
 
 
-def year_review(year=None, today=None):
+def _listed(name, log):
+    """The episodes Year in review counts beyond the activity log (shows finished
+    without logging each episode), every year's: [{mid, day, eps}]. The Journal's
+    Year and All time add them, so both pages say the same (TODO 344)."""
+    global _listed_memo
+    cache = anilist.anilist_cache_stale() or {}
+    key = (name, log.get("ts"), len(log.get("items") or []), cache.get("_ts"), len(cache.get("entries") or []), dt.date.today())
+    if _listed_memo and _listed_memo[0] == key:
+        return _listed_memo[1]
+    out = []
+    for y in year_review().get("available_years") or []:
+        year_review(y, listed=out)
+    _listed_memo = (key, out)
+    return out
+
+
+_listed_memo = None
+
+
+def year_review(year=None, today=None, listed=None):
     """GET /api/year-in-review: your year in anime (TODO 311, Decision 117).
     Combines AniList activity (including completed binges) with list completion
     dates (skipping bulk-import days), or MAL list dates + local history, or
-    local history alone when no account is connected."""
+    local history alone when no account is connected. `listed`: a list that
+    also gets the episodes no activity names ({mid, day, eps}, see _listed)."""
     now = today or dt.date.today()
     svc = anilist.service()
     al_user = anilist.load_anilist_username() if svc == "anilist" else None
@@ -551,6 +572,12 @@ def year_review(year=None, today=None):
             tot = int(m.get("episodes") or (entries_by_id.get(mid) or {}).get("progress") or 0)
             last_ep[mid] = max(last_ep.get(mid, 0), tot)
 
+    def beyond(mid, d, n):
+        months[d.month] += n
+        month_top[d.month][mid] += n
+        if listed is not None:
+            listed.append({"mid": mid, "day": d.isoformat(), "eps": n})
+
     for i in items_y:
         mid = i.get("mid")
         if not mid:
@@ -585,8 +612,7 @@ def year_review(year=None, today=None):
             if rem > 0:
                 has_list_completions = True
                 first_watch_eps[mid] += rem
-                months[d.month] += rem
-                month_top[d.month][mid] += rem
+                beyond(mid, d, rem)
                 last_ep[mid] = tot
         elif st == "rewatched":
             tot = int(m.get("episodes") or (entries_by_id.get(mid) or {}).get("episodes") or 0)
@@ -596,8 +622,7 @@ def year_review(year=None, today=None):
             dated_shows.append((d, mid))
             if rem > 0:
                 rewatch_eps[mid] += rem
-                months[d.month] += rem
-                month_top[d.month][mid] += rem
+                beyond(mid, d, rem)
             last_rw_ep[mid] = 0
 
     # 2. Merge list entries (skip bulk-import dates, never double-count activity)
@@ -627,16 +652,14 @@ def year_review(year=None, today=None):
                 if rem > 0:
                     has_list_completions = True
                     first_watch_eps[mid] += rem
-                    months[d.month] += rem
-                    month_top[d.month][mid] += rem
+                    beyond(mid, d, rem)
         elif st in ("CURRENT", "PAUSED") and isinstance(sa, str) and sa.startswith(prefix) and not first_watch_eps.get(mid):
             d = _parse_iso_date(sa)
             prog = int(e.get("progress") or 0)
             if d and prog > 0:
                 has_list_completions = True
                 first_watch_eps[mid] += prog
-                months[d.month] += prog
-                month_top[d.month][mid] += prog
+                beyond(mid, d, prog)
                 all_dates.append(d)
                 dated_shows.append((d, mid))
 
