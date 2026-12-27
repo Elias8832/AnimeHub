@@ -343,9 +343,14 @@ def _build_local_review(year, avail_years):
     total_secs = 0.0
     med = {}
     dates = []
+    folder = {s["anilist_id"]: sid for sid, s in shows.items() if s.get("anilist_id")}
+
+    def show_key(ref):
+        """One show, one key: what was streamed ("aid:N") counts with its folder when there is one."""
+        return folder.get(int(ref[4:]), ref) if ref.startswith("aid:") and ref[4:].isdigit() else ref
 
     for eid, sid, dur, d in rows:
-        key = str(sid or eid)
+        key = show_key(str(sid or eid))
         dates.append(d)
         per_show[key] += 1
         months[d.month] += 1
@@ -354,10 +359,12 @@ def _build_local_review(year, avail_years):
         day_top[d][key] += 1
         total_secs += dur
         if key not in med:
-            sm = shows.get(sid) or {}
+            sm = shows.get(key) or {}
             aid = sm.get("anilist_id")
+            if aid is None and key.startswith("aid:") and key[4:].isdigit():
+                aid = int(key[4:])  # an online show has no folder row: its entry is in its id
             md = media_rows.get(aid) or {}
-            title = sm.get("title") or (md.get("title") or {}).get("english") or (md.get("title") or {}).get("romaji") or str(sid or "Unknown")
+            title = sm.get("title") or (md.get("title") or {}).get("english") or (md.get("title") or {}).get("romaji") or (str(sid) if sid and aid is None else "Unknown show")
             med[key] = {
                 "id": key, "title": title, "format": sm.get("format") or md.get("format"),
                 "episodes": md.get("episodes"), "duration": md.get("duration"),
@@ -380,8 +387,7 @@ def _build_local_review(year, avail_years):
                 if ref.startswith("sid:"):
                     k = ref[4:]
                 elif ref.startswith("aid:"):
-                    aid = int(ref[4:]) if ref[4:].isdigit() else None
-                    k = next((s["show_id"] for s in shows.values() if s.get("anilist_id") == aid), None)
+                    k = show_key(ref)
                 else:
                     k = None
                 if k and k in med:
@@ -407,7 +413,7 @@ def _build_local_review(year, avail_years):
     since = earliest.isoformat() if earliest > dt.date(year, 1, 15) else None
     hours = round(total_secs / 3600) if total_secs >= 1800 else None
     first_row = min(rows, key=lambda r: (r[3], str(r[1] or r[0])))
-    first = {"id": str(first_row[1] or first_row[0]), "date": first_row[3].isoformat()}
+    first = {"id": show_key(str(first_row[1] or first_row[0])), "date": first_row[3].isoformat()}
     finished_groups = [{"id": k, "count": 1, "episodes": per_show.get(k, 0), "items": [k]} for k in completed_ids]
 
     used = set(top_keys) | set(completed_ids) | {m["top"] for m in months_out if m["top"]} | {first["id"]}

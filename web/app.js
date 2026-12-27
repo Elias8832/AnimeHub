@@ -24,6 +24,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 
 /* Inline SVG icons: unicode glyphs (▶ ⋮ ✓ ♥) render as emoji or fall back unpredictably on Linux. [paths, filled?] */
 const ICONS = {
+  shieldx: ['<path d="M12 3 5 6v5c0 4.4 3 8.1 7 10 4-1.9 7-5.6 7-10V6l-7-3z"/><path d="M12 8v4.5M12 15.8h.01"/>'],
   play: ['<path d="M7 4.8v14.4a.8.8 0 0 0 1.2.7l12-7.2a.8.8 0 0 0 0-1.4l-12-7.2A.8.8 0 0 0 7 4.8z"/>', 1],
   dots: ['<circle cx="12" cy="5.5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="18.5" r="1.7"/>', 1],
   star: ['<path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/>', 1],
@@ -36,7 +37,7 @@ const ICONS = {
   edit: ['<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>'],
   chevr: ['<path d="m9 6 6 6-6 6"/>'],
   ext: ['<path d="M7 17 17 7m0 0H9m8 0v8"/>'],
-  download: ['<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/>'],
+  download: ['<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5"/><path d="M5 19.5h14"/>'],
   close: ['<path d="M6 6l12 12M18 6 6 18"/>'],
   list: ['<path d="M4 6h16M4 12h16M4 18h9"/>'],
   pin: ['<path d="M9.5 3.5h5l-.9 5.2 3.4 3.3v1.8H7v-1.8l3.4-3.3zM12 13.8V20.5"/>'],
@@ -84,10 +85,82 @@ const ICONS = {
   moon: ['<path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/>'],
   unlock: ['<rect x="5.5" y="10.5" width="13" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 6.6-1.6"/>'],
   fit: ['<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M8 9.5v5M16 9.5v5"/>'],
+  user: ['<circle cx="12" cy="8" r="4"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/>'],
+  copy: ['<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 5.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h.5"/>'],
   bell: ['<path d="M6.5 10a5.5 5.5 0 0 1 11 0c0 4.5 2 6 2 6H4.5s2-1.5 2-6"/><path d="M10 19a2.2 2.2 0 0 0 4 0"/>'],
   belloff: ['<path d="M9.5 4.8A5.5 5.5 0 0 1 17.5 10c0 2.5.6 4.1 1.2 5"/><path d="M6.5 10.4c0 4.2-2 5.6-2 5.6h10.7"/><path d="M10 19a2.2 2.2 0 0 0 4 0"/><path d="M3.5 3.5l17 17"/>'],
 };
-const ico = (n, c = "") => `<svg class="ico${ICONS[n][1] ? " ico-f" : ""}${c ? " " + c : ""}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n][0]}</svg>`;
+/* Small icons on a PC: solid, drawn on a 16-unit grid and shown at exactly 16 px,
+   so their edges land on whole pixels (Heroicons 16 "micro", MIT,
+   web/icons/LICENSE-heroicons.txt; the missing ones drawn on the same grid).
+   The classes inside name the parts that move (style.css "icons that move").
+   Touch screens keep ICONS; so does anything from 20 px up (icoL). */
+const ICON16 = {
+  bell: '<path class="bbody" d="M12 5a4 4 0 0 0-8 0v2.379a1.5 1.5 0 0 1-.44 1.06L2.294 9.707A1 1 0 0 0 2 10.414V11a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-.586a1 1 0 0 0-.293-.707L12.44 8.44A1.5 1.5 0 0 1 12 7.38V5Z"/><path class="clap" d="M6 13h4a2 2 0 0 1-4 0Z"/>',
+  belloff: '<path class="bbody" d="M4 7.379v-.904L9.525 12H3a1 1 0 0 1-1-1v-.586a1 1 0 0 1 .293-.707L3.56 8.44A1.5 1.5 0 0 0 4 7.38ZM14 11a.997.997 0 0 1-.096.429L4.92 2.446A4 4 0 0 1 12 5v2.379c0 .398.158.779.44 1.06l1.267 1.268a1 1 0 0 1 .293.707V11Z"/><path class="clap" d="M6 13h4a2 2 0 0 1-4 0Z"/><path d="M2.22 2.22a.75.75 0 0 1 1.06 0l10.5 10.5a.75.75 0 1 1-1.06 1.06L2.22 3.28a.75.75 0 0 1 0-1.06Z"/>',
+  shieldx: '<path fill-rule="evenodd" d="M7.5 1.709a.75.75 0 0 1 1 0 8.963 8.963 0 0 0 4.84 2.217.75.75 0 0 1 .654.72 10.499 10.499 0 0 1-5.647 9.672.75.75 0 0 1-.694-.001 10.499 10.499 0 0 1-5.647-9.672.75.75 0 0 1 .654-.719A8.963 8.963 0 0 0 7.5 1.71ZM8 4.5a.75.75 0 0 0-.75.75v3a.75.75 0 0 0 1.5 0v-3A.75.75 0 0 0 8 4.5Zm0 7.25a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z"/>',
+  keyb: '<path fill-rule="evenodd" d="M3 3.5A2 2 0 0 0 1 5.5v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5a2 2 0 0 0-2-2H3Zm1 2a.75.75 0 0 0 0 1.5.75.75 0 0 0 0-1.5Zm2.75 0a.75.75 0 0 0 0 1.5.75.75 0 0 0 0-1.5Zm2.75 0a.75.75 0 0 0 0 1.5.75.75 0 0 0 0-1.5Zm2.5 0a.75.75 0 0 0 0 1.5.75.75 0 0 0 0-1.5Z M5 9a.75.75 0 0 0 0 1.5h6a.75.75 0 0 0 0-1.5H5Z"/>',
+  play: '<path d="M3 3.732a1.5 1.5 0 0 1 2.305-1.265l6.706 4.267a1.5 1.5 0 0 1 0 2.531l-6.706 4.268A1.5 1.5 0 0 1 3 12.267V3.732Z"/>',
+  pause: '<path d="M4.5 2a.5.5 0 0 0-.5.5v11a.5.5 0 0 0 .5.5h1a.5.5 0 0 0 .5-.5v-11a.5.5 0 0 0-.5-.5h-1ZM10.5 2a.5.5 0 0 0-.5.5v11a.5.5 0 0 0 .5.5h1a.5.5 0 0 0 .5-.5v-11a.5.5 0 0 0-.5-.5h-1Z"/>',
+  dots: '<circle cx="8" cy="3.5" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="8" cy="12.5" r="1.5"/>',
+  star: '<path fill-rule="evenodd" d="M8 1.75a.75.75 0 0 1 .692.462l1.41 3.393 3.664.293a.75.75 0 0 1 .428 1.317l-2.791 2.39.853 3.575a.75.75 0 0 1-1.12.814L7.998 12.08l-3.135 1.915a.75.75 0 0 1-1.12-.814l.852-3.574-2.79-2.39a.75.75 0 0 1 .427-1.318l3.663-.293 1.41-3.393A.75.75 0 0 1 8 1.75Z"/>',
+  check: '<path class="ln" d="m3.75 8.75 2.75 2.75 5.5-7.25"/>',
+  checkc: '<path fill-rule="evenodd" d="M8 15A7 7 0 1 0 8 1a7 7 0 0 0 0 14Zm3.844-8.791a.75.75 0 0 0-1.188-.918l-3.7 4.79-1.649-1.833a.75.75 0 1 0-1.114 1.004l2.25 2.5a.75.75 0 0 0 1.15-.043l4.25-5.5Z"/>',
+  heart: '<path d="M2 6.342a3.375 3.375 0 0 1 6-2.088 3.375 3.375 0 0 1 5.997 2.26c-.063 2.134-1.618 3.76-2.955 4.784a14.437 14.437 0 0 1-2.676 1.61c-.02.01-.038.017-.05.022l-.014.006-.004.002h-.002a.75.75 0 0 1-.592.001h-.002l-.004-.003-.015-.006a5.528 5.528 0 0 1-.232-.107 14.395 14.395 0 0 1-2.535-1.557C3.564 10.22 1.999 8.558 1.999 6.38L2 6.342Z"/>',
+  back: '<path fill-rule="evenodd" d="M14 8a.75.75 0 0 1-.75.75H4.56l3.22 3.22a.75.75 0 1 1-1.06 1.06l-4.5-4.5a.75.75 0 0 1 0-1.06l4.5-4.5a.75.75 0 0 1 1.06 1.06L4.56 7.25h8.69A.75.75 0 0 1 14 8Z"/>',
+  arrowr: '<path fill-rule="evenodd" d="M2 8a.75.75 0 0 1 .75-.75h8.69L8.22 4.03a.75.75 0 0 1 1.06-1.06l4.5 4.5a.75.75 0 0 1 0 1.06l-4.5 4.5a.75.75 0 0 1-1.06-1.06l3.22-3.22H2.75A.75.75 0 0 1 2 8Z"/>',
+  chevl: '<path fill-rule="evenodd" d="M9.78 4.22a.75.75 0 0 1 0 1.06L7.06 8l2.72 2.72a.75.75 0 1 1-1.06 1.06L5.47 8.53a.75.75 0 0 1 0-1.06l3.25-3.25a.75.75 0 0 1 1.06 0Z"/>',
+  chevr: '<path fill-rule="evenodd" d="M6.22 4.22a.75.75 0 0 1 1.06 0l3.25 3.25a.75.75 0 0 1 0 1.06l-3.25 3.25a.75.75 0 0 1-1.06-1.06L8.94 8 6.22 5.28a.75.75 0 0 1 0-1.06Z"/>',
+  chevd: '<path fill-rule="evenodd" d="M4.22 6.22a.75.75 0 0 1 1.06 0L8 8.94l2.72-2.72a.75.75 0 1 1 1.06 1.06l-3.25 3.25a.75.75 0 0 1-1.06 0L4.22 7.28a.75.75 0 0 1 0-1.06Z"/>',
+  edit: '<path fill-rule="evenodd" d="M11.013 2.513a1.75 1.75 0 0 1 2.475 2.474L6.226 12.25a2.751 2.751 0 0 1-.892.596l-2.047.848a.75.75 0 0 1-.98-.98l.848-2.047a2.75 2.75 0 0 1 .596-.892l7.262-7.261Z"/>',
+  ext: '<path fill-rule="evenodd" d="M4.22 11.78a.75.75 0 0 1 0-1.06L9.44 5.5H5.75a.75.75 0 0 1 0-1.5h5.5a.75.75 0 0 1 .75.75v5.5a.75.75 0 0 1-1.5 0V6.56l-5.22 5.22a.75.75 0 0 1-1.06 0Z"/>',
+  download: '<path class="arrow" d="M8.75 2.75a.75.75 0 0 0-1.5 0v5.69L5.03 6.22a.75.75 0 0 0-1.06 1.06l3.5 3.5a.75.75 0 0 0 1.06 0l3.5-3.5a.75.75 0 0 0-1.06-1.06L8.75 8.44V2.75Z"/><path class="tray" d="M3.5 9.75a.75.75 0 0 0-1.5 0v1.5A2.75 2.75 0 0 0 4.75 14h6.5A2.75 2.75 0 0 0 14 11.25v-1.5a.75.75 0 0 0-1.5 0v1.5c0 .69-.56 1.25-1.25 1.25h-6.5c-.69 0-1.25-.56-1.25-1.25v-1.5Z"/>',
+  close: '<path d="M5.28 4.22a.75.75 0 0 0-1.06 1.06L6.94 8l-2.72 2.72a.75.75 0 1 0 1.06 1.06L8 9.06l2.72 2.72a.75.75 0 1 0 1.06-1.06L9.06 8l2.72-2.72a.75.75 0 0 0-1.06-1.06L8 6.94 5.28 4.22Z"/>',
+  list: '<rect class="l1" x="2" y="3" width="12" height="1.5" rx="0.75"/><rect class="l2" x="2" y="7.25" width="12" height="1.5" rx="0.75"/><rect class="l3" x="2" y="11.5" width="6.5" height="1.5" rx="0.75"/>',
+  pin: '<path d="M5.75 1.5a.75.75 0 0 0 0 1.5H6v3.2L4.2 8.23a.75.75 0 0 0-.2.5v.52c0 .41.34.75.75.75h2.5v4.25a.75.75 0 0 0 1.5 0V10h2.5a.75.75 0 0 0 .75-.75v-.52a.75.75 0 0 0-.2-.5L10 6.2V3h.25a.75.75 0 0 0 0-1.5z"/>',
+  trash: '<circle class="bit" cx="6" cy="3.5" r="1.25"/><circle class="bit b2" cx="8.75" cy="3.5" r="1.25"/><path class="bin" fill-rule="evenodd" d="M3 5h10l-.865 8.65A1.5 1.5 0 0 1 10.642 15H5.357a1.5 1.5 0 0 1-1.492-1.35L3 5Zm3.05 1a.75.75 0 0 0-.712.787l.275 5.5a.75.75 0 0 0 1.498-.075l-.275-5.5A.75.75 0 0 0 6.05 6Zm3.9 0a.75.75 0 0 0-.786.711l-.275 5.5a.75.75 0 0 0 1.498.076l.275-5.5A.75.75 0 0 0 9.95 6Z"/><path class="lid" fill-rule="evenodd" d="M5 3.25V4H2.75a.75.75 0 0 0 0 1.5h10.5a.75.75 0 0 0 0-1.5H11v-.75A2.25 2.25 0 0 0 8.75 1h-1.5A2.25 2.25 0 0 0 5 3.25Zm2.25-.75a.75.75 0 0 0-.75.75V4h3v-.75a.75.75 0 0 0-.75-.75h-1.5Z"/>',
+  plus: '<path d="M8.75 3.75a.75.75 0 0 0-1.5 0v3.5h-3.5a.75.75 0 0 0 0 1.5h3.5v3.5a.75.75 0 0 0 1.5 0v-3.5h3.5a.75.75 0 0 0 0-1.5h-3.5v-3.5Z"/>',
+  user: '<circle class="uh" cx="8" cy="5" r="3"/><path class="ub" d="M12.735 14c.618 0 1.093-.561.872-1.139a6.002 6.002 0 0 0-11.215 0c-.22.578.254 1.139.872 1.139h9.47Z"/>',
+  copy: '<path class="sh1" d="M3.5 1.5h5a2 2 0 0 1 2 2V4h-4A2.5 2.5 0 0 0 4 6.5v4h-.5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2Z"/><rect class="sh2" x="5.5" y="5.5" width="9" height="9" rx="2"/>',
+  minus: '<path d="M3.75 7.25a.75.75 0 0 0 0 1.5h8.5a.75.75 0 0 0 0-1.5h-8.5Z"/>',
+  clock: '<circle class="ln" cx="8" cy="8" r="6.25"/><path class="ln hand" d="M8 4.75V8l2.25 1.25"/>',
+  tv: '<path fill-rule="evenodd" d="M3.25 2.5A2.25 2.25 0 0 0 1 4.75v5A2.25 2.25 0 0 0 3.25 12h9.5A2.25 2.25 0 0 0 15 9.75v-5a2.25 2.25 0 0 0-2.25-2.25h-9.5Zm0 1.5a.75.75 0 0 0-.75.75v5c0 .41.34.75.75.75h9.5a.75.75 0 0 0 .75-.75v-5a.75.75 0 0 0-.75-.75h-9.5Z"/><rect x="5" y="13" width="6" height="1.5" rx=".75"/>',
+  phone: '<path d="M7.25 11.5a.75.75 0 0 0 0 1.5h1.5a.75.75 0 0 0 0-1.5h-1.5Z"/><path fill-rule="evenodd" d="M6 1a2.5 2.5 0 0 0-2.5 2.5v9A2.5 2.5 0 0 0 6 15h4a2.5 2.5 0 0 0 2.5-2.5v-9A2.5 2.5 0 0 0 10 1H6Zm4 1.5h-.5V3a.5.5 0 0 1-.5.5H7a.5.5 0 0 1-.5-.5v-.5H6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1Z"/>',
+  search: '<path fill-rule="evenodd" d="M9.965 11.026a5 5 0 1 1 1.06-1.06l2.755 2.754a.75.75 0 1 1-1.06 1.06l-2.755-2.754ZM10.5 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z"/>',
+  compass: '<circle class="ln" cx="8" cy="8" r="6.25"/><path class="needle" d="M10.8 4.7a.4.4 0 0 1 .5.5L9.9 9.3a1 1 0 0 1-.6.6l-4.1 1.4a.4.4 0 0 1-.5-.5l1.4-4.1a1 1 0 0 1 .6-.6l4.1-1.4Z"/>',
+  refresh: '<path fill-rule="evenodd" d="M13.836 2.477a.75.75 0 0 1 .75.75v3.182a.75.75 0 0 1-.75.75h-3.182a.75.75 0 0 1 0-1.5h1.37l-.84-.841a4.5 4.5 0 0 0-7.08.932.75.75 0 0 1-1.3-.75 6 6 0 0 1 9.44-1.242l.842.84V3.227a.75.75 0 0 1 .75-.75Zm-.911 7.5A.75.75 0 0 1 13.199 11a6 6 0 0 1-9.44 1.241l-.84-.84v1.371a.75.75 0 0 1-1.5 0V9.591a.75.75 0 0 1 .75-.75H5.35a.75.75 0 0 1 0 1.5H3.98l.841.841a4.5 4.5 0 0 0 7.08-.932.75.75 0 0 1 1.025-.273Z"/>',
+  undo: '<path fill-rule="evenodd" d="M12.5 9.75A2.75 2.75 0 0 0 9.75 7H4.56l2.22 2.22a.75.75 0 1 1-1.06 1.06l-3.5-3.5a.75.75 0 0 1 0-1.06l3.5-3.5a.75.75 0 0 1 1.06 1.06L4.56 5.5h5.19a4.25 4.25 0 0 1 0 8.5h-1a.75.75 0 0 1 0-1.5h1a2.75 2.75 0 0 0 2.75-2.75Z"/>',
+  folder: '<path class="fback" d="M2 3.5A1.5 1.5 0 0 1 3.5 2h2.879a1.5 1.5 0 0 1 1.06.44l1.122 1.12A1.5 1.5 0 0 0 9.62 4H12.5A1.5 1.5 0 0 1 14 5.5v1.401a2.986 2.986 0 0 0-1.5-.401h-9c-.546 0-1.059.146-1.5.401V3.5Z"/><path class="ffront" d="M2 9.5v3A1.5 1.5 0 0 0 3.5 14h9a1.5 1.5 0 0 0 1.5-1.5v-3A1.5 1.5 0 0 0 12.5 8h-9A1.5 1.5 0 0 0 2 9.5Z"/>',
+  folderplus: '<path fill-rule="evenodd" d="M3.5 2A1.5 1.5 0 0 0 2 3.5v9A1.5 1.5 0 0 0 3.5 14h9a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 12.5 4H9.621a1.5 1.5 0 0 1-1.06-.44L7.439 2.44A1.5 1.5 0 0 0 6.38 2H3.5ZM8 6a.75.75 0 0 1 .75.75v1.5h1.5a.75.75 0 0 1 0 1.5h-1.5v1.5a.75.75 0 0 1-1.5 0v-1.5h-1.5a.75.75 0 0 1 0-1.5h1.5v-1.5A.75.75 0 0 1 8 6Z"/>',
+  up: '<path fill-rule="evenodd" d="M8 14a.75.75 0 0 1-.75-.75V4.56L4.03 7.78a.75.75 0 0 1-1.06-1.06l4.5-4.5a.75.75 0 0 1 1.06 0l4.5 4.5a.75.75 0 0 1-1.06 1.06L8.75 4.56v8.69A.75.75 0 0 1 8 14Z"/>',
+  down: '<path fill-rule="evenodd" d="M8 2a.75.75 0 0 1 .75.75v8.69l3.22-3.22a.75.75 0 1 1 1.06 1.06l-4.5 4.5a.75.75 0 0 1-1.06 0l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.22 3.22V2.75A.75.75 0 0 1 8 2Z"/>',
+  layout: '<rect class="l1" x="2" y="2" width="12" height="3.5" rx="1.25"/><rect class="l2" x="2" y="7" width="4" height="7" rx="1.25"/><rect class="l3" x="7.5" y="7" width="6.5" height="7" rx="1.25"/>',
+  banner: '<rect x="1.5" y="3" width="13" height="7" rx="1.5"/><rect class="l3" x="4" y="12" width="8" height="1.5" rx="0.75"/>',
+  cover: '<rect x="1.5" y="3" width="6" height="10" rx="1.5"/><rect class="l1" x="9" y="4" width="5.5" height="1.5" rx="0.75"/><rect class="l2" x="9" y="7.25" width="4" height="1.5" rx="0.75"/><rect class="l3" x="9" y="10.5" width="5" height="1.5" rx="0.75"/>',
+  shield: '<path fill-rule="evenodd" d="M8.5 1.709a.75.75 0 0 0-1 0 8.963 8.963 0 0 1-4.84 2.217.75.75 0 0 0-.654.72 10.499 10.499 0 0 0 5.647 9.672.75.75 0 0 0 .694-.001 10.499 10.499 0 0 0 5.647-9.672.75.75 0 0 0-.654-.719A8.963 8.963 0 0 1 8.5 1.71Zm2.34 5.504a.75.75 0 0 0-1.18-.926L7.394 9.17l-1.156-.99a.75.75 0 1 0-.976 1.138l1.75 1.5a.75.75 0 0 0 1.078-.106l2.75-3.5Z"/>',
+  next: '<path d="M3 3.9a1 1 0 0 1 1.55-.83l6.2 4.1a1 1 0 0 1 0 1.66l-6.2 4.1A1 1 0 0 1 3 12.1V3.9Z"/><rect x="12" y="3" width="1.5" height="10" rx="0.75"/>',
+  stop: '<rect width="10" height="10" x="3" y="3" rx="1.5"/>',
+  vol: '<path d="M7.557 2.066A.75.75 0 0 1 8 2.75v10.5a.75.75 0 0 1-1.248.56L3.59 11H2a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h1.59l3.162-2.81a.75.75 0 0 1 .805-.124ZM12.95 3.05a.75.75 0 1 0-1.06 1.06 5.5 5.5 0 0 1 0 7.78.75.75 0 1 0 1.06 1.06 7 7 0 0 0 0-9.9Z"/><path class="w2" d="M10.828 5.172a.75.75 0 1 0-1.06 1.06 2.5 2.5 0 0 1 0 3.536.75.75 0 1 0 1.06 1.06 4 4 0 0 0 0-5.656Z"/>',
+  home: '<path d="M8.543 2.232a.75.75 0 0 0-1.085 0l-5.25 5.5A.75.75 0 0 0 2.75 9H4v4a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-1a1 1 0 1 1 2 0v1a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1V9h1.25a.75.75 0 0 0 .543-1.268l-5.25-5.5Z"/>',
+  grid: '<rect class="q1" x="2" y="2" width="5" height="5" rx="1.5"/><rect class="q2" x="9" y="2" width="5" height="5" rx="1.5"/><rect class="q3" x="2" y="9" width="5" height="5" rx="1.5"/><rect class="q4" x="9" y="9" width="5" height="5" rx="1.5"/>',
+  filter: '<rect class="l1" x="2" y="3.25" width="12" height="1.5" rx="0.75"/><rect class="l2" x="4" y="7.25" width="8" height="1.5" rx="0.75"/><rect class="l3" x="6" y="11.25" width="4" height="1.5" rx="0.75"/>',
+  sort: '<path class="su" d="M2.22 5.53a.75.75 0 0 1 0-1.06l2.25-2.25a.75.75 0 0 1 1.06 0l2.25 2.25a.75.75 0 0 1-1.06 1.06l-.97-.97v5.69a.75.75 0 0 1-1.5 0V4.56l-.97.97a.75.75 0 0 1-1.06 0Z"/><path class="sd" d="M13.78 10.47a.75.75 0 0 1 0 1.06l-2.25 2.25a.75.75 0 0 1-1.06 0l-2.25-2.25a.75.75 0 1 1 1.06-1.06l.97.97V5.75a.75.75 0 0 1 1.5 0v5.69l.97-.97a.75.75 0 0 1 1.06 0Z"/>',
+  sliders: '<rect x="2" y="4" width="12" height="1.5" rx="0.75"/><rect x="2" y="10.5" width="12" height="1.5" rx="0.75"/><circle class="k1" cx="10.5" cy="4.75" r="2.25"/><circle class="k2" cx="5.5" cy="11.25" r="2.25"/>',
+  cal: '<path fill-rule="evenodd" d="M4 1.75a.75.75 0 0 1 1.5 0V3h5V1.75a.75.75 0 0 1 1.5 0V3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2V1.75ZM4.5 6a1 1 0 0 0-1 1v4.5a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-7Z"/><rect class="cday" x="5" y="8" width="2.5" height="2.5" rx="0.75"/>',
+  cc: '<path fill-rule="evenodd" d="M3.5 3A2.5 2.5 0 0 0 1 5.5v5A2.5 2.5 0 0 0 3.5 13h9a2.5 2.5 0 0 0 2.5-2.5v-5A2.5 2.5 0 0 0 12.5 3h-9Zm.75 3h7.5a.75.75 0 0 1 0 1.5h-7.5a.75.75 0 0 1 0-1.5Zm0 2.75h2a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5Zm4.75 0h2.75a.75.75 0 0 1 0 1.5H9a.75.75 0 0 1 0-1.5Z"/>',
+  speed: '<path class="ln" d="M3.4 12.25a6.25 6.25 0 1 1 9.2 0"/><path class="ln hand" d="m8 8.5 2.25-2.75"/>',
+  lock: '<path class="ln shk" d="M5.25 7.5v-3a2.75 2.75 0 0 1 5.5 0v3"/><rect x="3" y="7" width="10" height="8" rx="1.5"/>',
+  unlock: '<path class="ln shk" d="M5.25 7.5v-3a2.75 2.75 0 0 1 5.2-1.25"/><rect x="3" y="7" width="10" height="8" rx="1.5"/>',
+  layers: '<path class="l1" d="M7.628 1.099a.75.75 0 0 1 .744 0l5.25 3a.75.75 0 0 1 0 1.302l-5.25 3a.75.75 0 0 1-.744 0l-5.25-3a.75.75 0 0 1 0-1.302l5.25-3Z"/><path class="l2" d="m2.57 7.24-.192.11a.75.75 0 0 0 0 1.302l5.25 3a.75.75 0 0 0 .744 0l5.25-3a.75.75 0 0 0 0-1.303l-.192-.11-4.314 2.465a2.25 2.25 0 0 1-2.232 0L2.57 7.239Z"/><path class="l3" d="m2.378 10.6.192-.11 4.314 2.464a2.25 2.25 0 0 0 2.232 0l4.314-2.465.192.11a.75.75 0 0 1 0 1.303l-5.25 3a.75.75 0 0 1-.744 0l-5.25-3a.75.75 0 0 1 0-1.303Z"/>',
+  disk: '<path d="M3.665 3.588A2 2 0 0 1 5.622 2h4.754a2 2 0 0 1 1.958 1.588l1.098 5.218a3.487 3.487 0 0 0-1.433-.306H4c-.51 0-.995.11-1.433.306l1.099-5.218Z"/><path fill-rule="evenodd" d="M4 10a2 2 0 1 0 0 4h8a2 2 0 1 0 0-4H4Zm8 2.75a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5ZM9.75 12a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Z"/>',
+  radio: '<path d="M9 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"/><path class="w1" fill-rule="evenodd" d="M9.68 5.26a.75.75 0 0 1 1.06 0 3.875 3.875 0 0 1 0 5.48.75.75 0 1 1-1.06-1.06 2.375 2.375 0 0 0 0-3.36.75.75 0 0 1 0-1.06Zm-3.36 0a.75.75 0 0 1 0 1.06 2.375 2.375 0 0 0 0 3.36.75.75 0 1 1-1.06 1.06 3.875 3.875 0 0 1 0-5.48.75.75 0 0 1 1.06 0Z"/><path class="w2" fill-rule="evenodd" d="M11.89 3.05a.75.75 0 0 1 1.06 0 7 7 0 0 1 0 9.9.75.75 0 1 1-1.06-1.06 5.5 5.5 0 0 0 0-7.78.75.75 0 0 1 0-1.06Zm-7.78 0a.75.75 0 0 1 0 1.06 5.5 5.5 0 0 0 0 7.78.75.75 0 1 1-1.06 1.06 7 7 0 0 1 0-9.9.75.75 0 0 1 1.06 0Z"/>',
+  tag: '<path fill-rule="evenodd" d="M4.5 2A2.5 2.5 0 0 0 2 4.5v2.879a2.5 2.5 0 0 0 .732 1.767l4.5 4.5a2.5 2.5 0 0 0 3.536 0l2.878-2.878a2.5 2.5 0 0 0 0-3.536l-4.5-4.5A2.5 2.5 0 0 0 7.38 2H4.5ZM5 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z"/>',
+  gear: '<path fill-rule="evenodd" d="M6.455 1.45A.5.5 0 0 1 6.952 1h2.096a.5.5 0 0 1 .497.45l.186 1.858a4.996 4.996 0 0 1 1.466.848l1.703-.769a.5.5 0 0 1 .639.206l1.047 1.814a.5.5 0 0 1-.14.656l-1.517 1.09a5.026 5.026 0 0 1 0 1.694l1.516 1.09a.5.5 0 0 1 .141.656l-1.047 1.814a.5.5 0 0 1-.639.206l-1.703-.768c-.433.36-.928.649-1.466.847l-.186 1.858a.5.5 0 0 1-.497.45H6.952a.5.5 0 0 1-.497-.45l-.186-1.858a4.993 4.993 0 0 1-1.466-.848l-1.703.769a.5.5 0 0 1-.639-.206l-1.047-1.814a.5.5 0 0 1 .14-.656l1.517-1.09a5.033 5.033 0 0 1 0-1.694l-1.516-1.09a.5.5 0 0 1-.141-.656L2.46 3.593a.5.5 0 0 1 .639-.206l1.703.769c.433-.36.928-.65 1.466-.848l.186-1.858Zm-.177 7.567-.022-.037a2 2 0 0 1 3.466-1.997l.022.037a2 2 0 0 1-3.466 1.997Z"/>',
+  moon: '<path d="M14.438 10.148c.19-.425-.321-.787-.748-.601A5.5 5.5 0 0 1 6.453 2.31c.186-.427-.176-.938-.6-.748a6.501 6.501 0 1 0 8.585 8.586Z"/>',
+};
+const ico16 = globalThis.matchMedia?.("(min-width:701px) and (not (pointer:coarse))") || { matches: false };
+const icoL = (n, c = "") => `<svg class="ico${ICONS[n][1] ? " ico-f" : ""}${c ? " " + c : ""}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n][0]}</svg>`;
+const ico = (n, c = "") => ico16.matches && ICON16[n] ? `<svg class="ico i16 i-${n}${c ? " " + c : ""}" viewBox="0 0 16 16" aria-hidden="true">${ICON16[n]}</svg>` : icoL(n, c);
 /* Lucide icons (ISC licence, web/icons/LICENSE-lucide.txt, v1.61.0): a playlist's
    icon (Decision 64), picked for anime — genres, moods, seasons, animals. */
 const LUCIDE = {
@@ -759,8 +832,13 @@ function toast(m, kind, sub) {
   t.innerHTML = `<span class="ti">${k === "busy" ? '<i class="tsp"></i>' : ico(k === "err" ? "close" : "check")}</span><span class="tm">${sub ? "<b></b><small></small>" : ""}</span>`;
   if (sub) { t.querySelector(".tm b").textContent = m; t.querySelector(".tm small").textContent = sub; }
   else t.querySelector(".tm").textContent = m;
+  if (fxOn()) { // its icon answers: the tick draws in, a second message nudges the one already there
+    if (k === "ok") drawIn(t.querySelector(".ti .ico"), t.classList.contains("on") ? 40 : 160, 280);
+    if (t.classList.contains("on")) t.animate([{ transform: "scale(.965)" }, { transform: "none" }], { duration: 260, easing: EZ });
+    t.querySelector(".ti").classList.add(k === "err" ? "tino" : "tiok");
+  }
   t.classList.add("on");
-  clearTimeout(toast.h);
+  clearTimeout(toast.h); toast.ms = 0;
   if (k !== "busy") toast.h = setTimeout(() => t.classList.remove("on"), 2800);
 }
 function toastDone() { const t = $("#toast"); if (t.dataset.k === "busy") t.classList.remove("on"); }
@@ -870,6 +948,7 @@ function keepWatching(skipId) {
   return out;
 }
 /* The caption is only what's left and where (TODO 236): the episode's name was cut off at this width. */
+const longTip = (t) => (String(t).length > 28 ? ` title="${esc(t)}"` : ""); // a title the card may cut off can be read in full
 function contCard({ s, t }, k) {
   const ep = t.ep, p = ep.duration ? Math.min(100, (ep.position / ep.duration) * 100) : 0, part = resumable(ep);
   const art = safeThumb(t.sea, ep) || s.banner || s.poster;
@@ -878,7 +957,7 @@ function contCard({ s, t }, k) {
     <div class="epa">${art ? `<span class="epimg" style="background-image:${esc(cssUrl(art))};background-position:${safeThumb(t.sea, ep) ? "50% 50%" : "50% 30%"}"></span>` : ""}
     <span class="enum">${esc(epCode(t.sea, ep))}</span>${part ? `<i class="eprog"><i style="width:${p}%"></i></i>` : ""}
     <span class="eplay" data-a="play" data-v="${esc(ep.id)}" title="${esc(KIND_WORD[t.kind])}">${ico("play")}</span></div>
-    <h3>${esc(s.title)}</h3><small>${esc(meta)}</small></div>`;
+    <h3${longTip(s.title)}>${esc(s.title)}</h3><small>${esc(meta)}</small></div>`;
 }
 /* Airing shows with episodes out that you haven't seen, newest first: they sit
    first in Continue watching ("2 new"), so This week only counts down (TODO 236).
@@ -895,13 +974,13 @@ function newEps(skipId, now) {
     .filter((x) => !(skipId && [x.e.local_show_id, x.e.stream_show_id].some((id) => id && keyOfId(id) === keyOfId(skipId))))
     .sort((a, b) => (b.last?.t ?? 0) - (a.last?.t ?? 0));
 }
-function newCard({ e, behind, prog }, k) {
+function newCard({ e, last, behind, prog }, k, now = Date.now()) {
   const n = (prog ?? e.progress ?? 0) + 1, ep = airPlayEp(e, n), s = ep && findEpContext(ep.id)?.s;
   const art = (e.local_show_id && showById(e.local_show_id)?.banner) || e.banner || e.poster;
   return `<div class="hc hcnew" style="--i:${k}${art ? `;--art:${esc(cssUrl(art))}` : ""}" data-a="${s ? "open" : "entry"}" data-v="${esc(s ? s.id : e.id)}"${s ? ` data-cw="${esc(s.id)}"${ep ? ` data-cwep="${esc(ep.id)}"` : ""}` : ""} tabindex="0">
     <div class="epa">${art ? `<span class="epimg" style="background-image:${esc(cssUrl(art))};background-position:50% 30%"></span>` : ""}
     <span class="newtag">${behind} new</span><span class="enum">E${n}</span>${ep ? `<span class="eplay" data-a="play" data-v="${esc(ep.id)}" title="Play">${ico("play")}</span>` : ""}</div>
-    <h3>${esc(e.title)}</h3><small>${ep ? (streamEp(ep) ? "online" : "disk") : ""}</small></div>`;
+    <h3${longTip(e.title)}>${esc(e.title)}</h3><small>${[last?.t && last.ep === n ? `out ${airDay(last.t, now)}` : "", ep ? (streamEp(ep) ? "online" : "disk") : `not on ${here()} yet`].filter(Boolean).join(" · ")}</small></div>`;
 }
 /* This week (polish 2026-11-08, Elias picked B): the next airing as a wide
    banner with a live countdown, the rest beside it. Episodes already out sit in
@@ -989,8 +1068,8 @@ const cdText = (t, now = Date.now(), pre = "") => (t - now > 0 ? pre + fmtIn((t 
 /* One airing show as a wide card with its art: the next episode and a live countdown. */
 function twBanner({ e, next }, now, k = 0) {
   const art = (e.local_show_id && showById(e.local_show_id)?.banner) || e.banner || e.poster, ofN = e.episodes ? ` of ${e.episodes}` : "";
-  return `<div class="twb${k ? " side" : ""}" data-a="entry" data-v="${esc(e.id)}" style="--i:${k};--h:${hueOf(e.title)}${art ? `;--art:${esc(cssUrl(art))}` : ""}">${art ? '<i class="twa"></i>' : ""}<div class="twcd"><b data-cd="${next.t}">${esc(cdText(next.t, now))}</b><small>${esc(airDay(next.t, now))} · ${hhmm(next.t)}</small></div>
-    <div class="twc"><div class="eye"><span>next episode</span></div><h3>${esc(e.title)}</h3><div class="sub">Episode ${esc(next.ep)}${ofN}</div></div></div>`;
+  return `<div class="twb${k ? " side" : ""}" data-a="entry" data-v="${esc(e.id)}" tabindex="0" style="--i:${k};--h:${hueOf(e.title)}${art ? `;--art:${esc(cssUrl(art))}` : ""}">${art ? '<i class="twa"></i>' : ""}<div class="twcd"><b data-cd="${next.t}">${esc(cdText(next.t, now))}</b><small>${esc(airDay(next.t, now))} · ${hhmm(next.t)}</small></div>
+    <div class="twc"><div class="eye"><span>next episode</span></div><h3${longTip(e.title)}>${esc(e.title)}</h3><div class="sub">Episode ${esc(next.ep)}${ofN}</div></div></div>`;
 }
 function weekHTML(list, now = Date.now()) {
   const all = list.map((e) => airState(e, now)).filter((x) => x.next).sort((a, b) => a.next.t - b.next.t);
@@ -1009,11 +1088,11 @@ function Home() {
   const d = S.data, up = nextUpInfo();
   const L = keepWatching(up && up.s.id);
   const touched = new Set((d.history || []).map((e) => e.show_id));
-  const fresh = d.shows.filter((s) => !touched.has(s.id) && s.poster && epTotal(s) > 0).slice(0, 7);
-  const airing = aniMode() ? d.spine.entries.filter((e) => e.airing === "RELEASING" && e.next_episode && inProg(e.status))
-    .sort((a, b) => (airsIn(a.next_episode) ?? Infinity) - (airsIn(b.next_episode) ?? Infinity)) : [];
   // the PC (not the portrait tablet): no page heading, new episodes first in Continue watching (TODO 236)
   const wide = !isTabletP(), mut = (t) => (wide ? "" : `<span class="mut">${t}</span>`);
+  const fresh = d.shows.filter((s) => !touched.has(s.id) && s.poster && epTotal(s) > 0).slice(0, wide ? 24 : 7);
+  const airing = aniMode() ? d.spine.entries.filter((e) => e.airing === "RELEASING" && e.next_episode && inProg(e.status))
+    .sort((a, b) => (airsIn(a.next_episode) ?? Infinity) - (airsIn(b.next_episode) ?? Infinity)) : [];
   let hello = "";
   if (!wide) {
     const next = airing[0], inprog = L.length + (up ? 1 : 0);
@@ -1025,7 +1104,7 @@ function Home() {
   if (!wide) body += homePair(L, airing);
   else {
     const out = newEps(up?.s.id, Date.now()), outIds = new Set(out.flatMap((x) => [x.e.local_show_id, x.e.stream_show_id].filter(Boolean).map(keyOfId)));
-    const tiles = [...out.map(newCard), ...L.filter((x) => !outIds.has(showKey(x.s))).map((x, k) => contCard(x, out.length + k))];
+    const tiles = [...out.map((x, k) => newCard(x, k)), ...L.filter((x) => !outIds.has(showKey(x.s))).map((x, k) => contCard(x, out.length + k))];
     if (tiles.length) body += `<section class="hsec"><div class="sh"><h2>Continue watching</h2><span class="fill"></span>${arrows}</div><div class="strip hstrip">${tiles.join("")}</div></section>`;
     if (aniMode() && d.spine.entries.some(airWatched) && typeof loadSched === "function" && schedDue()) loadSched(); // air times of what's already out (finales too, TODO 323)
     body += weekHTML(airing);
@@ -1034,24 +1113,44 @@ function Home() {
   body += plHomeHTML(); // pinned playlists (Decision 64)
   if (recs.length) body += `<section class="hsec"><div class="sh"><h2>Recommended for you</h2>${mut("from AniList, based on what you rated highly")}<span class="fill"></span>${arrows}</div><div class="strip hstrip recs">${recs.map(recCard).join("")}</div></section>`;
   else if (recsWaiting()) body += recsGhost();
+  else if (fresh.length && wide) body += readyHTML(fresh, arrows);
   else if (fresh.length) body += `<section class="hsec"><div class="sh"><h2>Ready to start</h2>${mut("on disk, not started")}<span class="fill"></span><button class="link-btn" data-a="go" data-v="library">All shows${ico("arrowr")}</button></div><div class="rdy">${fresh.map((s, k) =>
     `<button class="rc" style="--i:${k}" data-a="open" data-v="${esc(s.id)}"><span class="pw">${poster(s.title, s.poster)}</span><b>${esc(s.title)}</b><small>${epTotal(s)} episode${epTotal(s) === 1 ? "" : "s"} · disk</small></button>`).join("")}</div></section>`;
-  if (!up && !L.length) {
-    body = `<div class="emptyx"><div class="eico">${ico("tv")}</div>${d.shows.length
+  if (wide && !body.includes("Continue watching") && !up) body = emptyHome(d) + body;
+  else if (!wide && !up && !L.length) {
+    body = `<div class="emptyx"><div class="eico">${icoL("tv")}</div>${d.shows.length
       ? `<b>Nothing watched yet</b><span>Your library is waiting.</span><button class="btn pri" data-a="go" data-v="library">Browse library</button>`
       : d.stream_ready || S.settings?.android ? `<b>Nothing watched yet</b><span>Search for a show to start watching${S.settings?.android ? "." : " — or add your anime folder in Settings → Library."}</span>`
       : `<b>Your library is empty</b><span>Choose your anime folder in Settings → Library.</span>`}</div>` + body;
   }
   return `<div class="home2${wide ? " wide" : ""}">${hello}${typeof aniBanner === "function" ? aniBanner() : ""}${up ? heroHTML(up, wide) : ""}${body}</div>`;
 }
+/* Ready to start on the PC: the page's own grid (Decision 96) and as many shows as there are, not seven small
+   posters with the right half empty. Five or fewer come as wide pictures, so a short row still fills it. */
+function readyHTML(list, arrows) {
+  const wideArt = list.length <= 5, eps = (s) => `${epTotal(s)} episode${epTotal(s) === 1 ? "" : "s"} · disk`;
+  const card = (s, k) => { const art = wideArt ? s.banner || s.poster : s.poster, at = `style="--i:${k};--art:${esc(cssUrl(wideArt ? art : pic(art)))}"`;
+    return wideArt ? `<div class="hc" ${at} data-a="open" data-v="${esc(s.id)}" tabindex="0"><div class="epa"><span class="epimg" style="background-image:${esc(cssUrl(art))};background-position:50% 30%"></span></div><h3>${esc(s.title)}</h3><small>${eps(s)}</small></div>`
+      : `<div class="rec rdyc" id="rdy-${esc(s.id)}" ${at}><button class="rcv" data-a="open" data-v="${esc(s.id)}" aria-label="${esc(s.title)}"><span class="pw">${poster(s.title, s.poster)}</span></button><b>${esc(s.title)}</b><small>${eps(s)}</small></div>`; };
+  return `<section class="hsec"><div class="sh"><h2>Ready to start</h2><span class="fill"></span><button class="link-btn" data-a="go" data-v="library">All shows${ico("arrowr")}</button>${arrows}</div><div class="strip hstrip${wideArt ? "" : " recs"}">${list.map(card).join("")}</div></section>`;
+}
+/* Nothing watched yet (PC): one line and the button that gets you further. */
+function emptyHome(d) {
+  const [t, sub, btn] = d.shows.length ? ["Nothing watched yet", "What you play shows up here.", `<button class="btn pri" data-a="go" data-v="library">${ico("play")}<span>Pick a show</span></button>`]
+    : ["Your library is empty", d.stream_ready ? "Add your anime folder, or find a show to watch online." : "Choose the folder your anime is in.",
+      `<button class="btn pri" data-a="gofolder">${ico("folder")}<span>Choose folder</span></button>${d.stream_ready ? `<button class="btn" data-a="go" data-v="browse">${ico("search")}<span>Find a show</span></button>` : ""}`];
+  return `<div class="emptyx"><div class="eico">${icoL("tv")}</div><b>${t}</b><span>${sub}</span><div class="ebtn">${btn}</div></div>`;
+}
 /* TODO 65: AniList's recommendations of your best-rated shows, minus what's on
    your lists (the hub ranks them); a poster opens its page, + Planning adds it. */
 function recsFor() {
   if (!recsOn()) return [];
   if ((!S.recs || Date.now() - S.recs.at > 10 * 60e3) && !loadRecs.t) loadRecs();
-  const listed = new Set(S.data.spine.entries.filter((e) => e.status).map((e) => e.id));
-  return (S.recs?.items || []).filter((r) => !listed.has(r.id) && !S.recsAdded?.has(r.id)).slice(0, 30);
+  const listed = new Set(S.data.spine.entries.filter((e) => e.status).map((e) => e.id)), no = recsNo();
+  return (S.recs?.items || []).filter((r) => !listed.has(r.id) && !S.recsAdded?.has(r.id) && !no.includes(r.id)).slice(0, 30);
 }
+/* "Not interested" (PC): kept in this browser, newest first. */
+const recsNo = () => S.recsNo ||= isPhone() ? [] : lsGet("recsNo", []);
 /* Right after connecting, the spine is still the disk's while the lists load:
    Recommended asks anyway, so its loading row shows from the start (TODO 320). */
 const recsOn = () => aniMode() || !!S.ani?.connected;
@@ -1060,13 +1159,13 @@ const recsOn = () => aniMode() || !!S.ani?.connected;
 const recsWaiting = () => recsOn() && S.recs?.state === "loading" && !S.recs.items?.length;
 function recsGhost() {
   return `<section class="hsec recw" aria-busy="true"><div class="sh"><h2>Recommended for you</h2><span class="rwait"><i class="spin"></i>loading</span></div>
-    <div class="strip hstrip recs" aria-hidden="true">${[0, 1, 2, 3, 4, 5, 6].map((k) => `<div class="rec ghost" style="--i:${k}"><span class="pw"><i class="gp"></i></span><b><i></i></b><small><i></i></small></div>`).join("")}</div></section>`;
+    <div class="strip hstrip recs" aria-hidden="true">${Array.from({ length: isPhone() || isTabletP() ? 7 : 16 }, (_, k) => `<div class="rec ghost" style="--i:${k}"><span class="pw"><i class="gp"></i></span><b><i></i></b><small><i></i></small></div>`).join("")}</div></section>`;
 }
 function recCard(r, k = 0) {
   const disk = (S.data.shows || []).some((s) => s.meta?.anilist_id === r.id);
   const facts = [fmtName(r.format), r.year].filter(Boolean).join(" · ");
-  return `<div class="rec" style="--i:${k}${r.poster ? `;--art:${esc(cssUrl(pic(r.poster)))}` : ""}"><button class="rcv" data-a="recopen" data-v="${r.id}" aria-label="${esc(r.title)}"><span class="pw">${poster(r.title, r.poster)}</span>${disk ? '<span class="tg src">on disk</span>' : ""}</button>
-    <button class="radd" data-a="recadd" data-v="${r.id}" title="Add to Planning">${ico("plus")}Planning</button>
+  return `<div class="rec" id="rec-${r.id}" style="--i:${k}${r.poster ? `;--art:${esc(cssUrl(pic(r.poster)))}` : ""}"><button class="rcv" data-a="recopen" data-v="${r.id}" aria-label="${esc(r.title)}"><span class="pw">${poster(r.title, r.poster)}</span>${disk ? '<span class="tg src">on disk</span>' : ""}</button>
+    <button class="radd" data-a="recadd" data-v="${r.id}" title="Add to Planning">${ico("plus")}<span>Planning</span></button>${isPhone() || isTabletP() ? "" : `<button class="rnot" data-a="recnot" data-v="${r.id}" title="Not interested" aria-label="Not interested in ${esc(r.title)}">${ico("close")}</button>`}
     <b>${esc(r.title)}</b><small>${r.because ? `because you liked <em>${esc(r.because.title)}</em>` : esc(facts)}</small></div>`;
 }
 let recsBusy = false;
@@ -1081,8 +1180,8 @@ function loadRecs() {
     const was = S.recs?.state, had = S.recs?.items?.length || 0, wait = r.state === "loading";
     S.recs = { at: wait ? 0 : Date.now(), state: r.state, items: r.items || [] };
     if (wait && !loadRecs.t) loadRecs.t = setTimeout(() => { loadRecs.t = null; if (S.view === "home") loadRecs(); }, 3000);
-    if (S.view === "home" && (r.items?.length || had || was !== r.state)) render();
-  }).catch(() => { recsBusy = false; S.recs = { at: Date.now(), state: "failed", items: S.recs?.items || [] }; if (S.view === "home") render(); });
+    if (S.view === "home" && (r.items?.length || had || was !== r.state)) render(!isPhone()); // the PC in place: a rebuild sent every row back to its start
+  }).catch(() => { recsBusy = false; S.recs = { at: Date.now(), state: "failed", items: S.recs?.items || [] }; if (S.view === "home") render(!isPhone()); });
 }
 /* @home:end */
 
@@ -1144,14 +1243,14 @@ function brLoad(more) {
   const sp = brSpec(), key = brKey(sp), c = (S.brc[key] ||= { items: [], page: 0, has_next: true, busy: false, err: null });
   if (c.busy || (!more && (c.page || c.err)) || (more && (!c.has_next || c.err))) return c; // a failure waits for Try again (or its countdown)
   c.busy = true; c.err = null;
-  api(brQS(sp, c.page + 1)).then((r) => {
+  c.ask = api(brQS(sp, c.page + 1)).then((r) => {
     if (r.error) throw r;
     if (r.person) c.person = r.person;
     if (r.studio) c.studio = r.studio;
     const have = new Set(c.items.map((x) => x.id));
     c.items.push(...(r.items || []).filter((x) => !have.has(x.id))); c.page = r.page; c.has_next = !!r.has_next;
   }).catch((e) => brFail(c, e))
-    .finally(() => { c.busy = false; if (S.view === "browse" && !(more && S.brc[brKey(brSpec())] === c && brGrow())) brPaint(); });
+    .finally(() => { c.busy = false; if (S.view === "browse" && !c.again && !(more && S.brc[brKey(brSpec())] === c && brGrow())) brPaint(); });
   return c;
 }
 function brLoadOver() {
@@ -1161,9 +1260,26 @@ function brLoadOver() {
   const wait = o?.data && Date.now() < (o.err ? o.due || o.failed + 10 * 60e3 : o.at + 10 * 60e3);
   if (o?.busy || (o?.err && !o.data) || wait) return;
   S.brOver = { ...(o || {}), busy: true, err: null };
-  api("/api/catalog").then((r) => { if (r.error) throw r; S.brOver = { data: r, at: Date.now() }; })
+  S.brOver.ask = api("/api/catalog").then((r) => { if (r.error) throw r; S.brOver = { data: r, at: Date.now(), again: S.brOver?.again }; })
     .catch((e) => { S.brOver = { ...(S.brOver || {}), busy: false, failed: Date.now() }; brFail(S.brOver, e); })
-    .finally(() => { if (S.brOver) S.brOver.busy = false; if (S.view === "browse") brPaint(); });
+    .finally(() => { if (S.brOver) S.brOver.busy = false; if (S.view === "browse" && !S.brOver?.again) brPaint(); });
+}
+/* Try now, or its countdown at zero: the failure stays on screen while it asks (its button works), then the list
+   comes in, or the button shakes and the next wait counts down. at(): the list or the overview; load() asks. */
+async function brAgain(at, load) {
+  const o = at(), b = $("#brmain .brerr .btn"), box = b?.closest(".brerr"), was = o?.err;
+  if (!o || o.again || o.busy) return;
+  if (!box || !fxOn()) { o.err = null; load(); return brPaint(); }
+  Object.assign(o, { again: true, err: null }); box._own = true; // repaints leave it alone meanwhile
+  const cd = box.querySelector(".brcd"); if (cd) cd.classList.add("wait");
+  load();
+  await btnRun(b, () => at().ask, { busy: "Asking…", ok: () => !at().err, hold: 380 });
+  const n = at(); n.again = false;
+  if (n.err) { n.again = true; await waitMs(1500); n.again = false; }
+  box._own = false;
+  if (S.view !== "browse" || !box.isConnected) return;
+  brPaint();
+  if (!n.err) $$("#brmain>*").forEach((x) => brLand(x));
 }
 /* A list AniList couldn't give heals itself (Decision 77): when the hub names a wait (AniList's Retry-After or the
    rate gate every hub on the computer shares, TODO 279) the page counts it down and asks again. */
@@ -1174,10 +1290,11 @@ function brFail(o, e) {
 let brTimer = 0;
 const brTickOn = () => { brTimer ||= setInterval(brTick, 1000); };
 const brLeft = (due) => Math.max(1, Math.ceil((due - Date.now()) / 1000));
-const brWhen = (o) => `<span class="brcd" data-due="${o.due}">trying again in ${brLeft(o.due)} s</span>`;
+const brWhen = (o, cap) => `<span class="brcd${cap ? " cap" : ""}" data-due="${o.due}">trying again in ${brLeft(o.due)} s</span>`;
 function brTick() {
   const over = S.br.list === "over", o = S.brOver, c = over ? null : S.brc[brKey(brSpec())];
   const w = over ? (o?.err && !o.data ? o : null) : c?.err ? c : null; // the failure on screen
+  if (w?.again || (over ? o : c)?.again) return; // it is asking
   if (S.view !== "browse" || !w?.due) { clearInterval(brTimer); brTimer = 0; return; } // the next paint starts it again
   if (Date.now() < w.due) { for (const el of $$(".brw .brcd")) el.textContent = `trying again in ${brLeft(+el.dataset.due)} s`; return; }
   if (over) BR_A.bretryo(); else if (c.items.length) BR_A.bmore(); else BR_A.bretry();
@@ -1200,11 +1317,12 @@ const BR_PH = '<div class="brphc" aria-hidden="true"><i></i><b></b><u></u></div>
 /* The Library's own card: the average as the chip by the title, your list in the line under it (no pills on the art,
    Elias). + Planning shows on hover, like Home's Recommended row. */
 function brCard(x, i, o = {}) {
-  const st = o.st.get(x.id), add = aniMode() && !st;
-  const facts = [o.person && x.character ? x.character : "", st ? statusLabel(st) : "", fmtName(x.format), o.noYear ? "" : x.year].filter(Boolean).join(" · ");
+  const st = o.st.get(x.id), add = aniMode() && !st, mark = st ? `<b class="brst">${esc(statusLabel(st))}</b>` : "";
+  const facts = [o.person && x.character ? esc(x.character) : "", mark, esc(fmtName(x.format)), o.noYear ? "" : x.year].filter(Boolean).join(" · ");
+  const what = !isPhone() && [st ? statusLabel(st) : "", (x.genres || []).slice(0, 3).join(", ")].filter(Boolean).join(" · "); // PC: rest on a card and its facts turn into what kind of show it is. An attribute, not a node: a wall has hundreds of cards
   return `<div class="card brc" role="button" tabindex="0" style="--i:${Math.min(i, 24)}" data-a="bopen" data-v="${x.id}" data-poster="${esc(x.poster || "")}" data-color="${esc(x.color || "")}" aria-label="${esc(x.title)}">
-    <div class="pw">${poster(x.title, x.poster)}${o.rank ? `<b class="brrn">${o.rank}</b>` : ""}${add ? `<button class="radd" data-a="badd" data-v="${x.id}" title="Add to Planning">${ico("plus")}Planning</button>` : ""}</div>
-    <h3><span class="ttl">${esc(x.title)}</span>${x.average ? `<span class="kb" title="AniList average">${x.average}</span>` : ""}</h3><div class="m">${esc(facts)}</div></div>`;
+    <div class="pw">${poster(x.title, x.poster)}${o.rank ? `<b class="brrn">${o.rank}</b>` : ""}${add ? `<button class="radd" data-a="badd" data-v="${x.id}" title="Add to Planning">${ico("plus")}<span>Planning</span></button>` : ""}</div>
+    <h3><span class="ttl"${x.title.length > 34 ? ` title="${esc(x.title)}"` : ""}>${esc(x.title)}</span>${x.average ? `<span class="kb" title="AniList average">${x.average}</span>` : ""}</h3><div class="m"${what && x.genres?.length ? ` data-g="${esc(what)}"` : ""}>${facts}</div></div>`;
 }
 /* The side list's filters: the Library's own folds (fdrop), pick lists and two-handle ranges. */
 function brDrop(k, label, opts, multi, now) {
@@ -1248,26 +1366,28 @@ function brRail() {
   const sea = brSeasonList() && S.br.sea, on = ent ? "" : !sea ? S.br.list : ["season", "next"].find((k) => seas[k] && seas[k].season === sea.season && seas[k].year === sea.year) || S.br.list;
   const it = ([k, l]) => `<button class="${on === k ? "on" : ""}" style="--i:${n++}" data-a="blist" data-v="${k}">${esc(l)}${seas[k] ? `<span class="n">${esc(seas[k].label)}</span>` : ""}</button>`;
   const qv = ent ? "" : (S.br.q || "");
-  const qbox = `<label class="brq" style="--i:${n++}">${ico("search")}<input id="brq" type="search" autocomplete="off" spellcheck="false" placeholder="Search catalog" aria-label="Search AniList catalog" value="${esc(qv)}">${qv ? `<button class="brqx" data-a="bqclear" aria-label="Clear search">${ico("close")}</button>` : ""}</label>`;
-  return `<aside class="lnav brnav"><div class="lhello" style="--i:${n++}"><h1 class="hd">Browse</h1><div class="sum"><span>from AniList</span></div></div>${qbox}
+  const asking = qv && S.brc[brKey(brSpec())]?.busy;
+  const qbox = `<label class="brq" style="--i:${n++}">${asking ? '<i class="spin"></i>' : ico("search")}<input id="brq" type="search" autocomplete="off" spellcheck="false" placeholder="Search catalog" aria-label="Search AniList catalog" value="${esc(qv)}"><button class="brqgo" data-a="bqgo" title="Search" aria-label="Search">↵</button>${qv ? `<button class="brqx" data-a="bqclear" aria-label="Clear search">${ico("close")}</button>` : ""}</label>`;
+  return `<aside class="lnav brnav" data-glide="brnav"><div class="lhello" style="--i:${n++}"><h1 class="hd">Browse</h1><div class="sum"><span>from AniList</span></div></div>${qbox}
     <h4 style="--i:${n++}">Lists</h4>${BR_LISTS.map(it).join("")}
     ${ent ? "" : `<h4 style="--i:${n++}" class="brfh">Filter${brOn() ? `<button class="brclr" data-a="bclear">Clear</button>` : ""}</h4><div class="lflt" style="--i:${n++}">${brFilters()}</div>`}</aside>`;
 }
+const brHeroAdd = (x, add) => add || S.brAdded?.has(x.id) ? `<div class="cta"><button class="btn pri big bhadd${S.brAdded?.has(x.id) ? " done" : ""}" data-a="badd" data-v="${x.id}">${S.brAdded?.has(x.id) ? ico("check") + "<span>Planning</span>" : ico("plus") + "<span>Planning</span>"}</button></div>` : "";
 function brHero(x, st) {
-  const add = aniMode() && !st.get(x.id), size = x.title.length > 24 ? " tl3" : x.title.length > 12 ? " tl2" : "";
+  const on = st.get(x.id), add = aniMode() && !on, ph = isPhone(), size = x.title.length > 24 ? " tl3" : x.title.length > 12 ? " tl2" : "";
   const facts = [x.average ? `★ ${x.average}` : "", fmtName(x.format), x.year, x.studio, x.genres.slice(0, 3).join(", ")].filter(Boolean).map((s) => `<span>${esc(s)}</span>`).join('<i class="sep"></i>');
-  return `<div class="upn brhero${size}" data-a="bopen" data-v="${x.id}" data-k="hero" style="--h:${hueOf(x.title)};--art:${esc(cssUrl(x.banner || x.poster))}"><i class="upa"></i><div class="upc">
-    <div class="eye"><i class="mdot"></i>trending now · #1${st.get(x.id) ? ` · <span class="ok">${esc(statusLabel(st.get(x.id)).toLowerCase())}</span>` : ""}</div>
+  return `<div class="upn brhero${size}" role="button" tabindex="0" aria-label="${esc(x.title)}" data-a="bopen" data-v="${x.id}" data-k="hero" style="--h:${hueOf(x.title)};--art:${esc(cssUrl(x.banner || x.poster))}"><i class="upa"></i><div class="upc">
+    <div class="eye"><i class="mdot"></i>trending now · #1${ph && on ? ` · <span class="ok">${esc(statusLabel(on).toLowerCase())}</span>` : ""}</div>
     <h1>${esc(x.title)}</h1><div class="facts">${facts}</div>
-    ${add || S.brAdded?.has(x.id) ? `<div class="cta"><button class="btn pri big bhadd${S.brAdded?.has(x.id) ? " done" : ""}" data-a="badd" data-v="${x.id}">${S.brAdded?.has(x.id) ? ico("check") + "<span>Planning</span>" : ico("plus") + "<span>Planning</span>"}</button></div>` : ""}</div></div>`; // no Open show (Elias): the whole banner opens it
+    ${ph ? brHeroAdd(x, add) : add ? `<div class="cta"><button class="btn pri big bhadd" data-a="badd" data-v="${x.id}">${ico("plus")}<span>Planning</span></button></div>` : on ? `<div class="cta"><span class="bron">${ico("check")}${esc(statusLabel(on))}</span></div>` : ""}</div>${ph ? "" : `<i class="brgo" aria-hidden="true">${ico("arrowr")}</i>`}</div>`; // no Open show button (Elias): the whole banner opens it, the arrow says so
 }
 function brErr(o, a = "bretry") {
   if (o.due) brTickOn();
-  return `<div class="emptyx brerr"><div class="eico">${ico("refresh")}</div><b>${o.why === "busy" ? "AniList is busy" : "Couldn't reach AniList"}</b>${o.due ? brWhen(o) : `<span>${esc(o.err)}</span>`}<button class="btn" data-a="${a}">Try now</button></div>`;
+  return `<div class="emptyx brerr"><div class="eico">${icoL("refresh")}</div><b>${o.why === "busy" ? "AniList is busy" : "Couldn't reach AniList"}</b>${o.due ? brWhen(o, true) : `<span>${esc(isPhone() ? o.err : String(o.err).replace(/^(?:Couldn't|Could not) reach AniList\W+(\w)/i, (m, c) => c.toUpperCase()))}</span>`}<button class="btn" data-a="${a}">${isPhone() ? "Try now" : `${ico("refresh")}<span>Try now</span>`}</button></div>`;
 }
 function brOverHTML(st) {
   const o = S.brOver;
-  if (!o?.data) return o?.err ? brErr(o, "bretryo") : `<div class="brwait"><i class="brph"></i><div class="brrow">${BR_PH.repeat(9)}</div></div>`;
+  if (!o?.data || o.again) return o?.err || o?.again ? brErr(o, "bretryo") : `<div class="brwait"><i class="brph"></i>${isPhone() ? "" : '<i class="brphh"></i>'}<div class="brrow">${BR_PH.repeat(12)}</div></div>`;
   const R = o.data.rows, seas = o.data.seasons, hero = (R.trending || []).find((x) => x.banner);
   /* See all: Trending now and This season are lists; Top rated is All anime, best rated first. */
   const see = { trending: "trending", season: "season", top: "all:score" };
@@ -1313,9 +1433,11 @@ function brGrow() {
   if (S.view !== "browse" || !c || c.err || !w || !more || w.dataset.k !== key) return false;
   const have = w.getElementsByClassName("brc").length;
   if (!have || have > c.items.length) return false;
+  const seen = !c.busy && fxOn() && w.lastElementChild.getBoundingClientRect().top < innerHeight + 400; // you caught up with it: the ghosts turn into shows
   for (const ph of [...w.getElementsByClassName("brphc")]) ph.remove();
   w.insertAdjacentHTML("beforeend", (have < c.items.length ? brCards(c, brStatus(), have) : "") + (c.busy ? BR_PH.repeat(7) : ""));
   wallLearn(w, have);
+  if (seen) [...w.children].slice(have, have + 24).forEach((n) => brLand(n));
   if (c.has_next) more.firstElementChild.textContent = c.busy ? "Loading…" : "Show more"; else more.remove();
   brWatch();
   return true;
@@ -1338,10 +1460,10 @@ function brGridHTML(st) {
   const qclr = q ? `<button class="brqchip" data-a="bqclear" title="Clear search">“${esc(q)}”${ico("close")}</button>` : "";
   const head = ph && !ent && !q && !fx.length ? "" : `<div class="filters brhd${sea ? " sea" : ""}">${steps || (ph && !ent ? "" : `<h2 class="lh">${esc(title)}</h2>`)}${q && (ph || sea) ? qclr : ""}${fx.length ? `<span class="brfx">${fx.map(esc).join(" · ")}</span>` : ""}<span class="fill"></span>${sort}</div>`;
   let body;
-  if (!c.items.length && c.err) body = brErr(c);
-  else if (!c.items.length && !c.busy && c.page) body = `<div class="emptyx brnone"><div class="eico">${ico("search")}</div><b>Nothing matches</b><span>${ent ? "No anime listed on AniList." : "No show on AniList has all of these."}</span>${ent ? "" : `<button class="btn" data-a="bclear">Clear filters</button>`}</div>`;
+  if (c.again || (!c.items.length && c.err)) body = brErr(c);
+  else if (!c.items.length && !c.busy && c.page) body = `<div class="emptyx brnone"><div class="eico">${icoL("search")}</div><b>Nothing matches</b><span>${ent ? "No anime listed on AniList." : q && !fx.length ? "No show on AniList goes by that name." : "No show on AniList has all of these."}</span>${ent || !brOn() ? "" : `<button class="btn" data-a="bclear">${!q ? "Clear filters" : fx.length ? "Clear search and filters" : "Clear search"}</button>`}</div>`;
   else body = `<div class="wall brwall" data-k="${esc(brKey(brSpec()))}">${brCards(c, st)}${c.busy ? BR_PH.repeat(c.items.length ? 7 : 21) : ""}</div>
-    ${c.has_next && c.items.length ? `<div class="brmore"><button class="btn" data-a="bmore">${c.busy ? "Loading…" : "Show more"}</button></div>` : ""}${c.err && c.items.length ? `<p class="brnote">${c.due ? (brTickOn(), `AniList is busy — ${brWhen(c)}`) : esc(c.err)} <button class="link-btn" data-a="bmore">Try now</button></p>` : ""}`;
+    ${c.has_next && c.items.length ? `<div class="brmore"><button class="btn" data-a="bmore">${c.busy ? "Loading…" : "Show more"}</button></div>` : ""}${c.err && c.items.length ? `<p class="brnote">${c.due ? (brTickOn(), `AniList is busy, ${brWhen(c)}`) : esc(c.err)} <button class="link-btn" data-a="bmore">Try now</button></p>` : ""}`;
   return (ent ? brEntityHead(ent, c) : "") + head + body;
 }
 function brMainHTML() {
@@ -1362,7 +1484,8 @@ function Browse() {
     head = `<div class="hello"><h1 class="hd">Browse</h1></div><div class="tabs" data-glide="brtabs">${BR_LISTS.map(([k, l]) => `<button class="${!ent && S.br.list === k ? "on" : ""}" data-a="blist" data-v="${k}">${esc(l)}</button>`).join("")}</div>
       ${ent ? "" : `<div class="filters brflt">${brFilters()}${brOn() ? `<button class="btn clr" data-a="bclear">${ico("close")}Clear</button>` : ""}</div>`}`;
   }
-  return `<div class="lib2 brw${ph ? " brphone" : ""}">${head}<div class="libg">${rail ? brRail() : ""}<div class="lmain" id="brmain">${brMainHTML()}</div></div></div>`;
+  const main = brMainHTML(); // first: it asks for the list, and the side list's search shows that it does
+  return `<div class="lib2 brw${ph ? " brphone" : ""}">${head}<div class="libg">${rail ? brRail() : ""}<div class="lmain" id="brmain">${main}</div></div></div>`;
 }
 /* Phone Browse bottom bar + list/sort/filter sheets (mirrors Library's phone UX, TODO 260). */
 function brBar() {
@@ -1429,6 +1552,7 @@ function brFltSheet() {
 function brPaint(fade) {
   if (S.view !== "browse") return;
   const fk = $(".brw .fdrop.open")?.dataset.k; // a fold you're picking in stays open
+  const ghosts = !fade && fxOn() && !!$("#brmain .brphc"), title = $("#brmain .brhd .lh")?.textContent;
   render(true);
   if (fk) {
     const d = $(`.brw .fdrop[data-k="${fk}"]`);
@@ -1436,8 +1560,13 @@ function brPaint(fade) {
   }
   wallLearn($("#brmain .brwall"));
   if (fade) for (const w of $$("#brmain .brwall, #brmain .brrow")) { w.classList.toggle("fade", false); void w.offsetWidth; w.classList.add("fade"); }
+  /* What was asked for lands where its ghosts stood: it only fades in, the places are the same. */
+  else if (ghosts && !$("#brmain .brwait")) for (const n of $$("#brmain>*, #brmain .brwall>.brc:nth-child(-n+36)")) if (!n.matches(".brhd,.brwall:has(.brc)")) brLand(n);
+  const h = fade && fxOn() && $("#brmain .brhd .lh:not(.step-r,.step-l)");
+  if (h && h.textContent !== title) h.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 240, easing: EZ });
   brWatch();
 }
+const brLand = (n, k = 0) => n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, delay: k * 12, easing: "ease-out", fill: "backwards" });
 /* More as you scroll: the next page when the end comes near. */
 let brIO = null;
 function brWatch() {
@@ -1521,8 +1650,9 @@ function brSeaFiltered(k) {
 const BR_A = {
   blist: (v) => { const [l, s] = v.split(":"); brGo(l, true, s || ""); }, // "all:score": All anime, best rated first
   bopen: (v) => openFranchise(+v),
-  bretry: () => { delete S.brc[brKey(brSpec())]; brPaint(); },
-  bretryo: () => { S.brOver = null; brPaint(); },
+  bretry: () => { const c = S.brc[brKey(brSpec())]; if (c) brAgain(() => c, () => brLoad()); },
+  bretryo: () => brAgain(() => S.brOver, brLoadOver),
+  bqgo: () => brAsk($("#brq")),
   bmore: () => { const c = S.brc[brKey(brSpec())]; if (c) c.err = null; brLoad(true); brPaint(); },
   bstep: (v) => { S.br.stepDir = +v; S.br.stepAt = performance.now(); S.br.sea = brStep(brSea(), +v); brPaint(true); navKeep(); },
   bsort: (v) => { const def = brEntity() ? "popularity" : (S.br.q || "").trim() ? "relevance" : (BR_SORT0[S.br.list] || "popularity"); S.br.sort = v === def ? "" : v; brSave(); brPaint(true); navKeep(); },
@@ -1544,9 +1674,24 @@ const BR_A = {
     else { f[k] = String(f[k]) === v ? "" : v; fdropClose(); }
     brFiltered(k);
   },
-  badd: (v, t) => {
+  badd: async (v, t) => {
     const id = +v;
-    if (S.brAdded?.has(id) || t.disabled) return;
+    if (S.brAdded?.has(id) || t.disabled || t.dataset.st) return;
+    if (!isPhone()) {
+      const own = t.closest(".brc,.brhero"), name = own.getAttribute("aria-label");
+      own._own = true; // a repaint while it works leaves the button alone
+      const r = await btnRun(t, () => entrySave(id, { status: "PLANNING" }).catch(() => null), { busy: "Adding…", done: "Added", ok: (x) => !!x && !x.error });
+      if (!r || r.error) { setTimeout(() => { own._own = false; }, 1900); return toast(r?.error || "Could not add it — try again", "err"); }
+      (S.brAdded ||= new Set()).add(id);
+      if (fxOn() && t.isConnected) await fxOut(t, [{ opacity: 1 }, { opacity: 0 }], 160);
+      own._own = false;
+      brPaint();
+      /* every copy of it on the page says so now, in the line under the poster (no pills on the art, Elias) */
+      if (fxOn()) for (const m of $$(`#brmain [data-v="${id}"] :is(.brst,.bron)`)) m.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 280, easing: EZ });
+      if (fxOn()) drawIn($(`#brmain .brhero[data-v="${id}"] .bron .ico`), 80);
+      toast(name, undefined, "Added to Planning");
+      return refreshData();
+    }
     t.disabled = true; t.classList.add("busy");
     entrySave(id, { status: "PLANNING" }).then((r) => {
       if (!r || r.error) throw 0;
@@ -1556,16 +1701,23 @@ const BR_A = {
   },
 };
 document.addEventListener("keydown", (e) => {
-  if ((e.key === "Enter" || e.key === " ") && e.target.classList?.contains("brc")) { e.preventDefault(); A.bopen(e.target.dataset.v); }
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".brc,.brhero")) { e.preventDefault(); A.bopen(e.target.dataset.v); }
   if (e.key === "Enter" && e.target.id === "brq") {
     e.preventDefault();
-    const val = e.target.value.trim();
-    S.br.q = val; S.br.entity = null;
-    if (val && S.br.list === "over") S.br.list = "all";
-    if (val && !S.br.sort) S.br.sort = "";
-    brPaint(true); pushNav();
+    brAsk(e.target);
   }
 });
+function brAsk(inp) {
+  const val = inp.value.trim();
+  inp.closest(".brq")?.classList.remove("typed");
+  S.br.q = val; S.br.entity = null;
+  if (val && S.br.list === "over") S.br.list = "all";
+  if (val && !S.br.sort) S.br.sort = "";
+  if (inp.isConnected) scrollTo(0, 0);
+  brPaint(true); pushNav();
+}
+/* Words not asked for yet: the field offers ↵ in place of × (AniList is asked on Enter, not on every letter). */
+document.addEventListener("input", (e) => { if (e.target.id === "brq") e.target.closest(".brq").classList.toggle("typed", !!e.target.value.trim() && e.target.value.trim() !== (S.br.q || "").trim()); });
 document.addEventListener("search", (e) => {
   if (e.target.id === "brq" && !e.target.value.trim() && S.br.q) BR_A.bqclear();
 });
@@ -1724,7 +1876,7 @@ function plArt(it) {
 const plPos = (i, k, n) => { const r = (i - k + n) % n; return r < 3 ? String(r) : "hide"; };
 function plStack(p) {
   const shows = p.items.slice(0, PL_STACK_MAX), n = shows.length;
-  if (!n) return `<div class="plstack empty n0"><div class="plcard" data-pos="0"><span class="plnone2">${plIcon(p) || `<span class="plico">${ico("list")}</span>`}</span></div></div>`;
+  if (!n) return `<div class="plstack empty n0"><div class="plcard" data-pos="0"><span class="plnone2">${plIcon(p) || `<span class="plico">${icoL("list")}</span>`}</span></div></div>`;
   const k = Math.min((S.plFlip ||= {})[p.id] || 0, n - 1);
   const card = (it, i) => {
     const art = plArt(it);
@@ -1738,7 +1890,7 @@ function plBox(p, i, act = "plgo") {
     ${plStack(p)}
     <div class="plcap"><h3>${plIcon(p) || (p.color ? '<i class="pldot"></i>' : "")}<span class="pln">${esc(p.name)}</span>${p.pinned && act === "plgo" ? `<span class="plpin" title="Pinned to Home">${ico("pin")}</span>` : ""}<span class="plgo">${ico("chevr")}</span></h3><div class="m">${facts}</div></div></div>`;
 }
-const plNewBox = () => `<button class="plbox plnewbox" data-a="plnew"><span class="plstack"><span class="plnew"><span class="plplus">${ico("plus")}</span><span>New playlist</span></span></span><span class="plcap"><h3><span class="pln">&nbsp;</span></h3></span></button>`;
+const plNewBox = () => `<button class="plbox plnewbox" data-a="plnew"><span class="plstack"><span class="plnew"><span class="plplus">${icoL("plus")}</span><span>New playlist</span></span></span><span class="plcap"><h3><span class="pln">&nbsp;</span></h3></span></button>`;
 /* "Add a show" inside a playlist: your library's shows by name, minus the ones already on it. */
 function plAddCands(q, p) {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -1785,10 +1937,10 @@ function plItemCard(it, i, all, next = -1, view = "list") {
   /* Posters: ⋯ follows the facts line's text, so it never floats on its own (Elias, 2026-11-12). */
   /* Posters (mockup B, Elias 2026-11-11: each playlist picks): a big outlined
      place number behind each poster, like a top-10 row. */
-  if (view === "posters") return `<div class="plit plpost${i === next ? " cur" : ""}${st.fin ? " fin" : ""}" data-ref="${esc(it.ref)}" data-poster="${esc(art || "")}" data-color="${esc(st.entry?.color || "")}" style="--i:${Math.min(i, 24)}">
+  if (view === "posters") return `<div id="pli-${esc(it.ref)}" class="plit plpost${i === next ? " cur" : ""}${st.fin ? " fin" : ""}" data-ref="${esc(it.ref)}" data-poster="${esc(art || "")}" data-color="${esc(st.entry?.color || "")}" style="--i:${Math.min(i, 24)}">
     <button class="plpc" data-a="plopen" data-v="${esc(it.ref)}" title="Open ${esc(it.title)}"><span class="plbig${i >= 9 ? " two" : ""}" aria-hidden="true">${i + 1}</span><span class="plpi">${poster(it.title, art)}${st.tot ? `<i class="plbar"><i style="width:${pct}%"></i></i>` : ""}</span></button>
     <div class="plpcap"><b>${st.entry?.favourite ? `<span class="fav" title="Favourite">${ico("heart")}</span>` : ""}${esc(st.entry?.title || st.show?.title || it.title)}</b><span class="plpf"><small>${esc([prog, st.status ? statusLabel(st.status) : ""].filter(Boolean).join(" · "))}</small>${more}</span></div>${arrows}</div>`;
-  return `<div class="plit plrow${i === next ? " cur" : ""}${st.fin ? " fin" : ""}" data-ref="${esc(it.ref)}" data-poster="${esc(art || "")}" data-color="${esc(st.entry?.color || "")}" style="--i:${Math.min(i, 24)}">
+  return `<div id="pli-${esc(it.ref)}" class="plit plrow${i === next ? " cur" : ""}${st.fin ? " fin" : ""}" data-ref="${esc(it.ref)}" data-poster="${esc(art || "")}" data-color="${esc(st.entry?.color || "")}" style="--i:${Math.min(i, 24)}">
     <button class="plr" data-a="plopen" data-v="${esc(it.ref)}" title="Open ${esc(it.title)}"><span class="plno">${i + 1}</span><span class="plth">${poster(it.title, art)}</span>
     <span class="plt"><b>${st.entry?.favourite ? `<span class="fav" title="Favourite">${ico("heart")}</span>` : ""}${esc(st.entry?.title || st.show?.title || it.title)}</b>${st.more ? `<small>${esc(st.more)}</small>` : ""}</span>
     <span class="plp">${st.tot ? `<i class="plbar"><i style="width:${pct}%"></i></i>` : ""}<small>${esc(prog)}</small></span>
@@ -1814,6 +1966,8 @@ function plHead(p) {
      what's next (label, show, its episode, the buttons). */
   const fin = p.items.filter((it) => plState(it).fin).length;
   const facts = [plCount(n), fin ? (fin === n ? "all finished" : `${fin} finished`) : ""].filter(Boolean).join(" · ");
+  const cn = (k, v) => `<span class="plcnt" data-k="${k}">${v}</span>`; // the numbers roll when the list changes (plFx)
+  const factsH = [`${cn("n", n)} show${n === 1 ? "" : "s"}`, fin ? (fin === n ? "all finished" : `${cn("f", fin)} finished`) : ""].filter(Boolean).join(" · ");
   let next = "";
   if (!n) next = `<div class="plup"><div class="cta"><button class="btn pri big" data-a="plfocus">${ico("plus")}Add a show</button></div></div>`;
   else if (nx) {
@@ -1837,17 +1991,23 @@ function plHead(p) {
     <div class="plbtns"><button class="btn${p.pinned ? " on" : ""}" data-a="plpin" aria-pressed="${!!p.pinned}">${ico("pin")}${p.pinned ? "On Home" : "Pin to Home"}</button>${n ? `<button class="btn ic" data-a="pllayout" aria-label="Layout" title="List or posters">${ico("layout")}</button>` : ""}<button class="btn ic" data-a="plmenu" data-v="${p.id}" aria-label="More for this playlist">${ico("dots")}</button></div></div>`;
   }
   const body = `<div class="plhc"><button class="plcrumb" data-a="plback">${ico("chevl")}Playlists</button>
-    <h1${p.name.length > 22 ? ' class="long"' : ""}>${plIcon(p)}${esc(p.name)}</h1>${p.note ? `<p class="plnote2">${esc(p.note)}</p>` : ""}<div class="plfacts">${n ? esc(facts) : "no shows yet"}</div>${next}</div>`;
+    <h1${p.name.length > 22 ? ' class="long"' : ""}>${plIcon(p)}${esc(p.name)}</h1>${p.note ? `<p class="plnote2">${esc(p.note)}</p>` : ""}<div class="plfacts">${n ? factsH : "No shows yet"}</div>${next}</div>`;
   /* Each playlist picks its top (Elias, 2026-11-11, Layout button): the banner
      (mockup B) or a cover beside the name (mockup A); only the cover opens the show there. */
   const top = p.head === "cover"
     ? `<div class="plcover2" style="--plc:${esc(plColor(p))}"><span class="plcov${art ? "" : " noart"}"${go ? ` data-a="plopen" data-v="${esc(go)}" title="Open ${esc((nx?.it || p.items[0]).title)}"` : ""}>${art ? `<i style="--art:${esc(cssUrl(art))}"></i>` : (plIcon(p) || `<span class="plico">${ico("list")}</span>`)}</span>${body}`
-    : `<div class="plhero${art ? "" : " noart"}" style="--plc:${esc(plColor(p))}"${go ? ` data-a="plopen" data-v="${esc(go)}"` : ""}>${art ? `<i class="pla" style="--art:${esc(cssUrl(art))}"></i>` : ""}${body}`;
+    : `<div class="plhero${art ? "" : " noart"}" style="--plc:${esc(plColor(p))}"${go ? ` data-a="plopen" data-v="${esc(go)}"` : ""}>${art ? `<i class="pla" style="--art:${esc(cssUrl(art))}"></i>` : `<span class="plbgi" aria-hidden="true">${p.icon && LUCIDE[p.icon] ? lu(p.icon) : icoL("list")}</span>`}${body}`;
   return `${top}
     <div class="pltools"><button class="btn ic${p.pinned ? " on" : ""}" data-a="plpin" aria-pressed="${!!p.pinned}" aria-label="${p.pinned ? "Take off Home" : "Pin to Home"}" title="${p.pinned ? "On Home · click to take it off" : "Pin to Home"}">${ico("pin")}</button><button class="btn ic" data-a="plmenu" data-v="${p.id}" aria-label="More for this playlist" title="Edit, delete">${ico("dots")}</button></div></div>
   ${n ? `<div class="plsec"><h2>In this order</h2>${n > 1 ? `<span class="pltip">drag a ${p.view === "posters" ? "poster" : "row"} to move it</span>` : ""}<span class="fill"></span>
-    <button class="btn" data-a="plfocus">${ico("plus")}Add a show</button><button class="btn ic" data-a="pllayout" aria-label="Layout" title="Layout: banner or cover, list or posters">${ico("layout")}</button></div>` : ""}
+    <button class="btn" data-a="plfocus">${ico("plus")}Add a show</button><button class="btn ic" data-a="pllayout" aria-label="Layout" title="Layout: banner or cover, list or posters">${ico("layout")}</button></div>` : plStart(p)}
   ${n && p.view !== "posters" ? `<div class="plhd" aria-hidden="true"><span>#</span><span>Show</span><span>Progress</span><span>List</span></div>` : ""}`;
+}
+/* An empty playlist offers a few of your shows right on the page (PC): one click
+   puts the first one on, and the page becomes the list. */
+function plStart(p) {
+  const rows = plFindGroups("", p, 8)[0]?.rows || [];
+  return rows.length ? `<div class="plsec plstart"><h2>Start with one of these</h2></div><div class="plsug">${rows.map((x) => `<button class="plsg" data-a="plfirst" data-v="${esc(x.ref)}" data-t="${esc(x.title)}" data-p="${esc(x.poster || "")}" title="Add ${esc(x.title)}"><span class="plsgp">${poster(x.title, x.poster)}<span class="plsga">${ico("plus")}</span></span><b>${esc(x.title)}</b></button>`).join("")}</div>` : "";
 }
 /* Add shows to this playlist (Elias picked mockup A of the add-box overhaul,
    2026-11-10, after Spotify's; then asked for it as a popup behind the Add a
@@ -1855,7 +2015,7 @@ function plHead(p) {
    Watching and Planning lists; typing searches the library. Each row has its
    own Add and the dialog stays open, so several go on in one go; a show added
    here keeps its row ("Added", click again to take it off). */
-function plFindGroups(q, p) {
+function plFindGroups(q, p, max = 4) {
   const just = (S.plJust2 ||= new Set()), rest = { ...p, items: p.items.filter((x) => !just.has(x.ref)) };
   if (q.trim()) { const rows = plAddCands(q, rest); return rows.length ? [{ cap: "", rows }] : []; }
   const on = new Set(rest.items.map((x) => x.ref)), ents = S.data.spine?.entries || [];
@@ -1864,14 +2024,14 @@ function plFindGroups(q, p) {
   const seen = new Set(), rank = (e) => (e.status === "CURRENT" || e.status === "REPEATING" ? 0 : 1);
   let rows = ents.filter((e) => ["CURRENT", "REPEATING", "PLANNING"].includes(e.status)).sort((a, b) => rank(a) - rank(b)).map(mk).filter((x) => !on.has(x.ref) && !seen.has(x.ref) && seen.add(x.ref));
   if (!ents.length) rows = (S.data.shows || []).map((x) => ({ ref: plShowRef(x), title: x.title, poster: x.poster || null, sub: x.collection || "" })).filter((x) => !on.has(x.ref));
-  return rows.length ? [{ cap: "Suggestions", rows: rows.slice(0, 4) }] : [];
+  return rows.length ? [{ cap: "Suggestions", rows: rows.slice(0, max) }] : [];
 }
 function plFindRow(x, i, p) {
   const st = plState(x), added = (S.plJust2 || new Set()).has(x.ref) && plHolds(p, x.ref); // taken off elsewhere: Add again
   const prog = st.tot ? `${st.done} / ${st.tot}` : st.done ? `${st.done} seen` : "";
   const sub = [st.status ? statusLabel(st.status) : "", prog].filter(Boolean).join(" · ") || x.sub;
   return `<button class="plfr${added ? " added" : ""}${i === 0 && (S.plq || "").trim() ? " sel" : ""}" data-a="plfadd" data-v="${esc(x.ref)}" data-t="${esc(x.title)}" data-p="${esc(x.poster || "")}" aria-pressed="${added}"><span class="plth">${poster(x.title, x.poster)}</span>
-    <span class="plt"><b>${esc(x.title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</span><span class="plfa" title="${added ? "Added · click to take it off" : "Add"}">${added ? dotTxt("Added") : "Add<b>›</b>"}</span></button>`;
+    <span class="plt"><b>${esc(x.title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</span><span class="plfa" title="${added ? "Added · click to take it off" : "Add"}">${isPhone() ? (added ? dotTxt("Added") : "Add<b>›</b>") : `<span>${added ? "Added" : "Add"}</span>${ico(added ? "check" : "plus")}`}</span></button>`;
 }
 function plFindList(p) {
   const q = S.plq || "", groups = plFindGroups(q, p);
@@ -1879,7 +2039,8 @@ function plFindList(p) {
   let i = 0;
   return groups.map((g) => `${g.cap ? `<div class="plfcap">${g.cap}</div>` : ""}${g.rows.map((x) => plFindRow(x, i++, p)).join("")}`).join("");
 }
-const plFindHTML = (p) => dlHead("Add shows", `to ${esc(p.name)}`, null, "", p.color) + `<div class="dlb plfind" style="--plc:${esc(plColor(p))}">
+const plFindSum = (p) => `to ${esc(p.name)}${isPhone() ? "" : ` · <span class="plcnt" data-k="n">${p.items.length}</span> show${p.items.length === 1 ? "" : "s"}`}`;
+const plFindHTML = (p) => dlHead("Add shows", plFindSum(p), null, "", p.color) + `<div class="dlb plfind" style="--plc:${esc(plColor(p))}">
   <label class="plfq">${ico("search")}<input id="plq" type="search" autocomplete="off" spellcheck="false" placeholder="Search your library" aria-label="Find a show for this playlist" value="${esc(S.plq || "")}"></label>
   <div class="plres" id="plres">${plFindList(p)}</div></div>` + dlFoot("", `<button class="btn" data-a="close">Done${kb("Esc")}</button>`);
 const PlFindDlg = () => { const p = plCurrent(); return p ? plFindHTML(p) : ""; };
@@ -1921,7 +2082,7 @@ function plWall() {
 }
 function plResPaint() {
   const box = $("#plres"), p = plCurrent();
-  if (box && p) box.innerHTML = plFindList(p);
+  if (box && p) isPhone() ? (box.innerHTML = plFindList(p)) : morphHTML(box, plFindList(p)); // rows that stay keep their picture
 }
 /* Flip a stack by one card. Forward: the front card drops away and the next
    rises; back: the previous card comes up from below. Only data-pos changes,
@@ -1973,14 +2134,213 @@ function toastUndo(m, undo, sub) {
   t.classList.add("act");
   t.insertAdjacentHTML("beforeend", '<button class="tact" data-a="undo">Undo</button>');
   S.undo = undo;
-  clearTimeout(toast.h);
-  toast.h = setTimeout(() => { t.classList.remove("on"); S.undo = null; }, 6000);
+  t.insertAdjacentHTML("beforeend", '<i class="tleft" aria-hidden="true"></i>'); // the time left to undo, draining; the pointer on the popup holds it
+  toastLeft(6000);
 }
+function toastLeft(ms) {
+  const t = $("#toast");
+  clearTimeout(toast.h); toast.ms = ms; toast.at = Date.now();
+  toast.h = setTimeout(() => { t.classList.remove("on"); S.undo = null; }, ms);
+}
+$("#toast").addEventListener("pointerenter", () => { if (toast.ms && S.undo) { clearTimeout(toast.h); toast.ms = Math.max(900, toast.ms - (Date.now() - toast.at)); $("#toast").classList.add("held"); } });
+$("#toast").addEventListener("pointerleave", () => { $("#toast").classList.remove("held"); if (toast.ms && S.undo) toastLeft(toast.ms); });
 async function plRemove(p, ref) {
-  const at = p.items.findIndex((x) => x.ref === ref), item = p.items[at];
-  if (!item || !(await plPost({ op: "remove", id: p.id, ref }))) return;
-  if (S.view === "library") render(true);
-  toastUndo(item.title, async () => { if (await plPost({ op: "add", id: p.id, item, at })) render(true); }, `Removed from ${p.name}`);
+  const at = p.items.findIndex((x) => x.ref === ref), item = p.items[at], row = plOn() && plCurrent() === p ? document.getElementById("pli-" + ref) : null;
+  if (!item) return;
+  const out = plGoing(row), r = await plPost({ op: "remove", id: p.id, ref });
+  if (!r) return out(false);
+  await out(true);
+  if (S.view === "library") plFx(() => render(true), { gone: ref });
+  toastUndo(item.title, async () => { if (await plPost({ op: "add", id: p.id, item, at })) plFx(() => render(true), { lit: ref }); }, `Removed from ${p.name}`);
+}
+/* ---- Playlists answer (PC). What a change does to the page, all in one place:
+   plGoing  a row or box you remove: it dims while the hub saves, then slides off,
+            or shakes and stays;
+   plFx     the repaint: the others close the gap or make room (cardFlow), place
+            numbers and counts roll, the banner fades to its next show, and what
+            came back lights up once;
+   plStep0  a playlist grows out of its card and goes back into it. */
+const plOn = () => fxOn() && S.view === "library" && S.lib.tab === "PLAYLISTS" && !!$("#wall");
+function plGoing(n) {
+  if (!n || !fxOn()) return async () => {};
+  const t0 = Date.now(), box = n.classList.contains("plbox"), gone = [n, box && document.getElementById("lspl-" + n.dataset.pl)].filter(Boolean);
+  gone.forEach((x) => x.classList.add("going"));
+  return async (ok) => {
+    await waitMs(Math.max(0, 110 - (Date.now() - t0)));
+    if (!n.isConnected) return;
+    if (!ok) { gone.forEach((x) => x.classList.remove("going")); n.animate([20, 40, 60, 80].reduce((f, o, i) => [...f, { translate: [-5, 4, -3, 2][i] + "px", offset: o / 100 }], [{ translate: "0px" }]).concat({ translate: "0px" }), { duration: 360, easing: "ease-in-out" }); return; }
+    const t = { duration: 170, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" }, row = n.classList.contains("plrow");
+    await Promise.all(gone.map((x, i) => x.animate(i ? [{ gridTemplateRows: "1fr", opacity: 1 }, { gridTemplateRows: "0fr", opacity: 0 }] : [{}, { opacity: 0, translate: row ? "36px 0" : "0 0", scale: row ? "1" : ".93" }], t).finished.catch(() => {})));
+  };
+}
+function plFx(paint, o = {}) {
+  if (!plOn()) return paint();
+  const app = $("#app"), txt = (n) => (n.querySelector(".o") ? n.lastElementChild : n).textContent, id = (n) => n.dataset.ref || n.dataset.pl;
+  const nums = () => new Map([...$$("#app .lnav .lsubw[data-pl] .n").map((n) => ["r" + n.closest(".lsubw").dataset.pl, n]), ...$$("#app .plfacts .plcnt, #modal .dls .plcnt").map((n) => [(n.closest("#modal") ? "m" : "f") + n.dataset.k, n]),
+    ...$$('#app .lnav>[data-v="PLAYLISTS"]>.n').map((n) => ["all", n]), ...$$("#app .lsolo .lh>.n").map((n) => ["head", n])]);
+  const places = () => new Map($$("#wall>.plit:not(.fxo)").map((n) => [id(n), n.querySelector(".plno,.plbig")]));
+  const was = new Map([...nums()].map(([k, n]) => [k, txt(n)])), pos = new Map([...places()].map(([k, n]) => [k, n.textContent])), rail = new Set($$("#app .lsubw[data-pl]").map(id)), boxes = new Set($$("#wall>*").map(id));
+  const pins = new Set($$("#wall .plpin").map((n) => id(n.closest(".plbox"))));
+  const pic = () => $("#app .lmain .plhero>.pla, #app .lmain .plcov>i"), p0 = pic(), old = p0?.cloneNode(), next0 = $("#app .plup b")?.textContent;
+  cardFlow($("#wall"), () => {
+    const n = o.gone ? document.getElementById("pli-" + o.gone) : o.goneList && $(`#wall>.plbox[data-pl="${o.goneList}"]`);
+    if (n) { if (n.classList.contains("going")) n.style.display = "none"; n.remove(); } // it already left (plGoing): no second leaving
+    if (o.goneList) document.getElementById("lspl-" + o.goneList)?.remove();
+    paint();
+  }, true);
+  for (const [k, n] of nums()) { const a = was.get(k), b = txt(n); if (a != null && a !== b) { n.textContent = a; txtRoll(n, b, +b > +a ? 1 : -1); } }
+  for (const [k, n] of places()) { const a = pos.get(k); if (a && a !== n.textContent) plNum(n, +n.textContent > +a ? 1 : -1); }
+  const p1 = pic(), t = { easing: EZ, fill: "backwards" };
+  if (old && p1 && old.style.getPropertyValue("--art") !== p1.style.getPropertyValue("--art")) { old.classList.add("fxo", "plold"); p1.after(old); fxOut(old, [{ opacity: 1 }, { opacity: 0 }], 360, 60); }
+  if (next0 && $("#app .plup b") && next0 !== $("#app .plup b").textContent) $$("#app .plupt>:not(small)").forEach((n, i) => n.animate([{ opacity: 0, translate: "0 7px" }, { opacity: 1, translate: "0 0" }], { ...t, duration: 280, delay: 60 + i * 30 }));
+  if (rail.size) for (const n of $$("#app .lsubw[data-pl]:not(.grow)")) if (!rail.has(id(n))) n.animate([{ gridTemplateRows: "0fr", opacity: 0 }, { gridTemplateRows: "1fr", opacity: 1 }], { ...t, duration: 280 });
+  for (const n of $$("#wall .plpin")) if (boxes.has(id(n.closest(".plbox"))) && !pins.has(id(n.closest(".plbox")))) n.animate([{ opacity: 0, transform: "translateY(-7px)" }, { opacity: 1, transform: "translateY(1px)", offset: .7 }, { opacity: 1, transform: "none" }], { ...t, duration: 300 });
+  const lit = o.lit != null && [...$("#wall").children].find((n) => id(n) === String(o.lit) && !n.classList.contains("fxo"));
+  if (!lit) return;
+  lit.classList.add("pllit"); setTimeout(() => lit.classList.remove("pllit"), 1500);
+  if (o.from) plFly(lit.querySelector(".plth,.plpi"), o.from);
+  else if (!S.modal) { const r = lit.getBoundingClientRect(); plSee(r); }
+}
+/* Scroll just enough to see it whole between the bars. */
+const plSee = (r) => { const top = 96, bot = innerHeight - 64, d = r.bottom > bot ? r.bottom - bot : r.top < top ? r.top - top : 0; if (d) scrollBy({ top: d, behavior: reduceMotion() ? "instant" : "smooth" }); };
+/* A place number that changed comes in the way it went. */
+const plNum = (n, up) => fxOn() && n.animate([{ opacity: .15, transform: `translateY(${7 * up}px)` }, { opacity: 1, transform: "none" }], { duration: 200, easing: EZ });
+/* A picture that was at `from` (a rect) a moment ago glides to where it is now. */
+function plFly(n, from, duration = 300) {
+  if (!n || !from?.width) return;
+  const z = zoomGet() / 100, r = n.getBoundingClientRect();
+  n.animate([{ transformOrigin: "0 0", zIndex: 5, transform: `translate(${(from.left - r.left) / z}px,${(from.top - r.top) / z}px) scale(${from.width / r.width},${from.height / r.height})` }, { transformOrigin: "0 0", zIndex: 5, transform: "none" }], { duration, easing: EZ, fill: "backwards" });
+}
+/* What the opening art looked like: its place, a copy, and how its picture is cut, so the
+   next art can start with exactly the same picture in the same spot. */
+function plShot(n) {
+  if (!n) return null;
+  const r = n.getBoundingClientRect(), cs = getComputedStyle(n), card = n.classList.contains("plcard"), im = card && n.querySelector("img"), bg = n.querySelector(":scope>i");
+  if (!r.width || r.bottom < 0 || r.top > innerHeight) return null;
+  const copy = n.cloneNode(true);
+  copy.querySelectorAll(".fname,.plhc,.pltools").forEach((x) => x.remove());
+  for (const a of ["data-a", "title", "data-pos"]) copy.removeAttribute(a);
+  const url = im ? im.currentSrc || im.src : /url\(["']?(.*?)["']?\)/.exec(bg?.style.getPropertyValue("--art") || "")?.[1];
+  const box = { width: n.offsetWidth, height: n.offsetHeight }; // unscaled
+  return { r, copy, box, rad: parseFloat(cs.borderRadius) || 0, url: url && new URL(url, location.href).href, img: im, fy: card ? (n.classList.contains("wide") ? .4 : .25) : .3 };
+}
+const plArtEl = () => $("#app .lmain .plhero, #app .lmain .plcover2>.plcov");
+const plCardEl = (id) => $(`#wall .plbox[data-pl="${id}"] .plcard[data-pos="0"]`);
+/* Where the small picture sits inside the big one: {k, x, y, w, h}, k the big one's scale at that moment. */
+function plMatch(a, b, nat) {
+  const z = zoomGet() / 100, aw = a.r.width / z, ah = a.r.height / z, bw = b.box.width, bh = b.box.height, same = a.url && a.url === b.url && nat?.w;
+  const cut = (w, h, fy) => { const s = Math.max(w / nat.w, h / nat.h); return { s, x: (nat.w * s - w) / 2 / s, y: (nat.h * s - h) * fy / s }; };
+  const ca = same && cut(aw, ah, a.fy), cb = same && cut(bw, bh, b.fy);
+  const k = Math.max(same ? ca.s / cb.s : 0, aw / bw, ah / bh, same ? 0 : Math.min(1, aw / bw * 2)), w = aw / k, h = ah / k, fit = (v, m) => Math.max(0, Math.min(m, v));
+  const x = fit(same ? (ca.x - cb.x) * cb.s : (a.r.left - b.r.left) / z, bw - w), y = fit(same ? (ca.y - cb.y) * cb.s : (a.r.top - b.r.top) / z, bh - h);
+  return { k, x, y, w, h, tx: (a.r.left - b.r.left) / z - k * x, ty: (a.r.top - b.r.top) / z - k * y, rad: a.rad * (a.r.width / z / a.box.width) / k };
+}
+const plNat = (a, b) => { const im = a.img || b.img; return im?.naturalWidth ? { w: im.naturalWidth, h: im.naturalHeight } : null; };
+/* The way from the small picture's place to the big one's own, as frames: what shows is a rectangle
+   that grows evenly (a clip), its picture scaling along; the shadow comes out at the very end. */
+function plWay(m, W, H, rad) {
+  const mix = (a, b, p) => a + (b - a) * p, n = 12;
+  return Array.from({ length: n + 1 }, (_, i) => {
+    const p = i / n, k = mix(m.k, 1, p), w = Math.min(W, mix(m.w * m.k, W, p) / k), h = Math.min(H, mix(m.h * m.k, H, p) / k);
+    const x = Math.min(W - w, mix(m.x, 0, p)), y = Math.min(H - h, mix(m.y, 0, p)), out = p > .75 ? (p - .75) * 4 * 60 : 0;
+    const X = mix(m.tx + m.k * m.x, 0, p) - k * x, Y = mix(m.ty + m.k * m.y, 0, p) - k * y;
+    return { transformOrigin: "0 0", transform: `translate(${X}px,${Y}px) scale(${k})`, clipPath: `inset(${y - out}px ${W - x - w - out}px ${H - y - h - out * 1.5}px ${x - out}px round ${mix(m.rad, rad, p)}px)` };
+  });
+}
+/* The banner's art without its shade, on top of it: fading out, the shade settles in evenly. */
+function plPlain(host) {
+  const bg = host.querySelector(":scope>.pla");
+  if (!bg) return null;
+  const n = document.createElement("i"); n.className = "fxo plplain"; n.style.cssText = bg.style.cssText; bg.after(n);
+  return n;
+}
+/* The art at `el` grows out of what plShot saw. */
+function plGrow(a, el) {
+  const b = plShot(el);
+  if (!a || !b) return false;
+  const m = plMatch(a, b, plNat(a, b)), same = a.url && a.url === b.url, plain = same && plPlain(el);
+  el.animate(plWay(m, b.box.width, b.box.height, b.rad), { duration: 300, easing: EZ, fill: "backwards" });
+  if (plain) { fxOut(plain, [{ opacity: 1 }, { opacity: 0 }], 220); return true; }
+  if (same) { // the banner becomes the cover: its shade lifts off
+    if (a.copy.classList.contains("plhero")) { const d = document.createElement("i"); d.className = "fxo plshade"; el.append(d); fxOut(d, [{ opacity: 1 }, { opacity: 0 }], 220); }
+    return true;
+  }
+  const c = a.copy; c.classList.add("fxo", "plold"); c.inert = true; c.setAttribute("aria-hidden", "true");
+  c.style.cssText += `;position:absolute;inset:auto;left:${m.x}px;top:${m.y}px;width:${m.w}px;height:${m.h}px;margin:0;border-radius:0;transform:none;box-shadow:none;filter:none`;
+  (el.querySelector(":scope>i") || el.firstElementChild)?.after(c);
+  fxOut(c, [{ opacity: 1 }, { opacity: 0 }], 150);
+  return true;
+}
+/* Back: a copy of the open playlist's art folds into its card and is gone. */
+function plFold(a, card) {
+  const b = plShot(card);
+  if (!a || !b || b.r.top < 40 || b.r.bottom > innerHeight - 20) return false;
+  const m = plMatch(b, a, plNat(b, a)), z = zoomGet() / 100, W = a.box.width, H = a.box.height, c = a.copy;
+  c.classList.add("fxo", "plfold"); c.inert = true; c.setAttribute("aria-hidden", "true");
+  c.style.cssText += `;position:fixed;left:${a.r.left / z}px;top:${a.r.top / z}px;width:${W}px;height:${H}px;margin:0;z-index:40;pointer-events:none`;
+  document.body.append(c);
+  if (a.url && a.url === b.url) plPlain(c)?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, fill: "backwards" });
+  c.animate(plWay(m, W, H, a.rad).reverse(), { duration: 280, easing: EZ, fill: "forwards" });
+  fxOut(c, [{ opacity: 1 }, { opacity: 0 }], 110, 190);
+  return true;
+}
+/* Another look for the open playlist: each picture glides to its new place and size,
+   the words follow; another top grows out of the old one and the shows ride along. */
+function plLook(k, paint) {
+  if (!plOn() || k === "dim") return paint();
+  const see = (r) => r.bottom > 0 && r.top < innerHeight, pics = () => $$("#wall>.plit").map((n) => [n.dataset.ref, n.querySelector(".plth,.plpi"), n]);
+  const was = new Map(pics().map(([ref, n]) => [ref, n.getBoundingClientRect()]).filter(([, r]) => see(r))), top = k === "head" ? plShot(plArtEl()) : null, sec = $("#app .plsec"), y0 = sec?.getBoundingClientRect().top;
+  paint();
+  const t = { easing: EZ, fill: "backwards" }, z = zoomGet() / 100;
+  if (k === "head") {
+    plGrow(top, plArtEl());
+    $$("#app .plhc,#app .pltools").forEach((n) => n.animate([{ opacity: 0 }, { opacity: 1 }], { ...t, duration: 220, delay: 90 }));
+    const dy = (y0 - ($("#app .plsec")?.getBoundingClientRect().top ?? y0)) / z;
+    if (dy) $$("#app .plsec,#app .plhd,#wall").forEach((n) => n.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { ...t, duration: 300 }));
+    return;
+  }
+  for (const [ref, n, it] of pics()) {
+    if (!see(it.getBoundingClientRect())) { if (it.getBoundingClientRect().top > innerHeight) break; continue; }
+    if (was.has(ref)) plFly(n, was.get(ref), 320);
+    it.querySelectorAll(was.has(ref) ? ".plno,.plt,.plp,.pls,.plbig,.plpcap" : ".plr,.plpc,.plpcap").forEach((x) => x.animate([{ opacity: 0 }, { opacity: 1 }], { ...t, duration: 220, delay: 110 }));
+  }
+  $("#app .plhd")?.animate([{ opacity: 0 }, { opacity: 1 }], { ...t, duration: 220, delay: 90 });
+}
+/* A step between the overview and an open playlist: plStep0 before the page changes, what it
+   returns after it changed and scrolled. */
+function plStep0(to) {
+  const from = plCurrent();
+  if (!plOn() || !!from === !!to) return () => { if (!!from !== !!to) plSlide(to ? "plin" : "plout"); };
+  const a = plShot(from ? plArtEl() : plCardEl(to));
+  return () => {
+    const m = $("#app .lmain");
+    if (!m) return;
+    m.classList.remove("plin", "plout", "plgrown", "plback"); m.classList.add(to ? "plgrown" : "plback"); // first: the cards must stand where they'll stay when they're measured
+    if (!!plCurrent() !== !!to || !(to ? plGrow(a, plArtEl()) : plFold(a, plCardEl(from.id)))) { m.classList.remove("plgrown", "plback"); return plSlide(to ? "plin" : "plout"); }
+    clearTimeout(plSlide.t); plSlide.t = setTimeout(() => { $("#wall")?.classList.remove("fade"); m.classList.remove("plgrown", "plback"); }, 900); // together: another entrance would start over
+  };
+}
+/* Moves are drawn at once and saved one after another; only the last answer counts. */
+let plMoveQ = Promise.resolve(), plMoveN = 0;
+function plSaveMove(body) {
+  const n = ++plMoveN;
+  return plMoveQ = plMoveQ.then(async () => {
+    const r = await api("/api/playlists", body).catch(() => ({ error: "Could not reach the hub." }));
+    if (r.error) { toast(r.error, "err"); await refreshData(); plFx(() => render(true)); } else if (n === plMoveN) S.data.playlists = r.playlists;
+  });
+}
+/* Move a show (or a playlist, on the overview) to a place without the mouse. */
+function plMoveTo(key, to) {
+  const p = plCurrent(), all = p ? p.items : S.data.playlists, from = all.findIndex((x) => (p ? x.ref : String(x.id)) === String(key));
+  to = Math.max(0, Math.min(all.length - 1, to));
+  if (from < 0 || from === to) return;
+  const had = document.activeElement?.closest?.("#wall>*"), sel = had && (document.activeElement === had ? "" : "." + document.activeElement.classList[0]);
+  if (p) p.items = plReorder(p.items, from, to); else S.data.playlists = plReorder(all, from, to);
+  plFx(() => render(true));
+  const n = p ? document.getElementById("pli-" + key) : $(`#wall>.plbox[data-pl="${key}"]`);
+  if (had && n) (sel ? n.querySelector(sel) : n)?.focus({ preventScroll: true }); // moving a node drops its focus
+  if (n) { const r = n.getBoundingClientRect(); plSee(r); }
+  plSaveMove(p ? { op: "move", id: p.id, ref: key, by: to - from } : { op: "move_list", id: +key, by: to - from });
 }
 const plPost = (body) => api("/api/playlists", body).then((r) => {
   if (r.error) { toast(r.error, "err"); return null; }
@@ -2021,57 +2381,75 @@ function plDragStart(d) {
   d.list = d.it.classList.contains("plbox");
   d.n = wall.querySelectorAll(d.list ? ".plbox[data-pl]" : ".plit").length; // the New playlist box stays last
   d.slots = [...wall.children].slice(0, d.n).map((x) => { const b = x.getBoundingClientRect(); return { left: b.left - w.left, top: b.top - w.top, width: b.width, height: b.height }; });
-  d.it.classList.add("lift");
+  d.to = d.from;
+  d.hole = document.createElement("i"); d.hole.className = "plhole fxo" + (d.list ? " box" : d.it.classList.contains("plpost") ? " post" : ""); wall.append(d.hole); plHoleAt(d); // where it would land
+  d.it.classList.remove("land"); d.it.classList.add("lift");
   document.documentElement.classList.add("pldragging");
   getSelection()?.removeAllRanges();
   try { wall.setPointerCapture(d.id); } catch {}
-  const edge = () => { // scroll while held near the top or bottom
+  const top = ($("#nav")?.getBoundingClientRect().bottom || 0) + 50, bot = ($("#status")?.getBoundingClientRect().top || innerHeight) - 50;
+  const edge = () => { // scroll while held near the top or bottom of what's in sight (between the bars)
     if (!plDrag?.on) return;
-    const m = 70, v = d.py < m ? -(m - d.py) / 4 : d.py > innerHeight - m ? (d.py - innerHeight + m) / 4 : 0;
+    const v = Math.max(-26, Math.min(26, d.py < top ? -(top - d.py) / 4 : d.py > bot ? (d.py - bot) / 4 : 0));
     if (v) { scrollBy(0, v); plDragMove(d); }
     d.raf = requestAnimationFrame(edge);
   };
   d.raf = requestAnimationFrame(edge);
 }
-function plDragMove(d) {
-  const kids = [...d.wall.children], w = d.wall.getBoundingClientRect();
-  const to = plSlotAt(d.slots, d.px - w.left, d.py - w.top), at = kids.indexOf(d.it);
-  if (to >= 0 && to !== at) {
-    const others = kids.filter((x) => x !== d.it), before = new Map(others.map((x) => [x, x.getBoundingClientRect()]));
-    d.wall.insertBefore(d.it, others[to] || null);
-    if (!reduceMotion()) for (const x of others) {
-      const a = before.get(x), b = x.getBoundingClientRect();
-      if (a.left !== b.left || a.top !== b.top) x.animate([{ transform: `translate(${(a.left - b.left) / d.z}px,${(a.top - b.top) / d.z}px)` }, { transform: "none" }], { duration: 200, easing: "cubic-bezier(.2,.7,.2,1)" });
-    }
+function plHoleAt(d) {
+  const s = d.slots[d.to], z = d.z;
+  d.hole.style.cssText = `width:${s.width / z}px;height:${s.height / z}px;transform:translate(${s.left / z}px,${s.top / z}px)`;
+}
+/* Put the held card at place `to`; the others slide there and their numbers follow. */
+function plDragTo(d, to) {
+  const others = [...d.wall.children].filter((x) => x !== d.it), before = new Map(others.map((x) => [x, x.getBoundingClientRect()]));
+  d.wall.insertBefore(d.it, others[to] || null); d.to = to;
+  if (!reduceMotion()) for (const x of others) {
+    if (x === d.hole) continue;
+    const a = before.get(x), b = x.getBoundingClientRect();
+    if (Math.abs(a.left - b.left) + Math.abs(a.top - b.top) > .5) { x._flow?.cancel(); x._flow = x.animate([{ transform: `translate(${(a.left - b.left) / d.z}px,${(a.top - b.top) / d.z}px)` }, { transform: "none" }], { duration: 220, easing: EZ }); }
   }
-  d.it.style.transform = "none";
-  const r = d.it.getBoundingClientRect();
-  d.it.style.transform = `translate(${(d.px - d.dx - r.left) / d.z}px,${(d.py - d.dy - r.top) / d.z}px)`;
+  if (!d.list) [...d.wall.children].slice(0, d.n).forEach((x, i) => { const n = x.querySelector(".plno,.plbig"), was = +n?.textContent; if (n && was !== i + 1) { n.textContent = i + 1; n.classList.toggle("two", i >= 9 && n.classList.contains("plbig")); plNum(n, i + 1 > was ? 1 : -1); } });
+}
+/* Where the held card is, from its own place now (read from the slots, so a card that grew when picked
+   up doesn't drift). A row stays in its column: it only gives a little sideways. */
+function plHeld(d, w) {
+  const s = d.slots[d.to], x = d.px - d.dx - w.left - s.left, row = d.it.classList.contains("plrow");
+  return `translate(${(row ? Math.max(-8, Math.min(8, x * .05)) : x) / d.z}px,${(d.py - d.dy - w.top - s.top) / d.z}px)`;
+}
+function plDragMove(d) {
+  const w = d.wall.getBoundingClientRect(), to = plSlotAt(d.slots, d.px - w.left, d.py - w.top);
+  if (to >= 0 && to !== d.to) { plDragTo(d, to); plHoleAt(d); }
+  d.it.style.transform = plHeld(d, w);
 }
 async function plDragEnd(keep) {
   const d = plDrag;
   if (!d.on) { plDrag = null; return; }
   cancelAnimationFrame(d.raf);
-  const wall = d.wall, kids = [...wall.children];
-  if (!keep) wall.insertBefore(d.it, kids.filter((x) => x !== d.it)[d.from] || null);
-  const to = [...wall.children].indexOf(d.it), moved = d.it.style.transform;
-  d.it.classList.remove("lift"); d.it.style.transform = "";
-  if (!reduceMotion() && moved) d.it.animate([{ transform: moved }, { transform: "none" }], { duration: 180, easing: "cubic-bezier(.2,.7,.2,1)" });
+  const w = d.wall.getBoundingClientRect();
+  if (!keep && d.to !== d.from) plDragTo(d, d.from); // everyone goes back
+  const to = d.to, it = d.it;
+  const at = plHeld(d, w);
+  it.classList.remove("lift"); it.style.transform = "";
+  if (!reduceMotion()) {
+    it.classList.add("land"); // above its neighbours until it's down
+    it.animate([{ transform: at }, { transform: "none" }], { duration: keep ? 200 : 260, easing: EZ }).finished.catch(() => {}).then(() => it.classList.remove("land"));
+    fxOut(d.hole, [{ opacity: 1 }, { opacity: 0 }], 160);
+  } else d.hole.remove();
   document.documentElement.classList.remove("pldragging");
   plDrag = null; plDropped = Date.now();
   const p = plCurrent();
   if (keep && to !== d.from && d.list) {
     const id = S.data.playlists[d.from].id;
     S.data.playlists = plReorder(S.data.playlists, d.from, to);
-    paintWall();
-    if (!(await plPost({ op: "move_list", id, by: to - d.from }))) refreshData().then(() => render(true));
+    render(true); // the side list follows
+    plSaveMove({ op: "move_list", id, by: to - d.from });
   } else if (keep && p && to !== d.from) {
     const ref = p.items[d.from].ref;
     p.items = plReorder(p.items, d.from, to);
-    render(true); // the banner's up-next and the numbers follow the new order
-    if (!(await plPost({ op: "move", id: p.id, ref, by: to - d.from }))) refreshData().then(() => render(true));
+    plFx(() => render(true)); // the banner's up-next follows the new order
+    plSaveMove({ op: "move", id: p.id, ref, by: to - d.from });
   } else if (d.pending) render(true);
-  if (d.pending && keep && to !== d.from) render(true);
 }
 /* The add menu, in the episode-menu box (mockup A, 2026-11-09): the show's
    poster and name on top, a box that finds a playlist or makes one, a tick
@@ -2177,7 +2555,7 @@ function plRowMenu(ref, x, y, targetEl = null) {
   const again = (st.fin && t?.kind !== "resume") || t?.kind === "rewatch";
   const play = t ? cmRow("play", t.ep.id, again ? "refresh" : "play", `${again ? "Rewatch" : resumable(t.ep) ? "Resume" : "Play"}${epTotal(st.show) > 1 ? " " + esc(epCode(t.sea, t.ep)) : ""}`, "↵", "", again ? 'data-rw="1"' : "") : "";
   /* A phone's rows and posters have no arrows on them (Elias: too cramped): moving is here. */
-  const at = p.items.indexOf(it), move = isPhone() || (p.view === "posters" && mq("(pointer:coarse)")) ? (at > 0 ? cmRow("plmove", ref, "chevl", "Move earlier", "", "", 'data-d="-1"') : "") + (at < p.items.length - 1 ? cmRow("plmove", ref, "chevr", "Move later", "", "", 'data-d="1"') : "") : "";
+  const at = p.items.indexOf(it), move = isPhone() || (p.view === "posters" && mq("(pointer:coarse)")) ? (at > 0 ? cmRow("plmove", ref, "chevl", "Move earlier", "", "", 'data-d="-1"') : "") + (at < p.items.length - 1 ? cmRow("plmove", ref, "chevr", "Move later", "", "", 'data-d="1"') : "") : at > 0 ? cmRow("pltop", ref, "up", "Move to the top", "T") : "";
   const art = st.entry?.poster || st.show?.poster || it.poster, col = st.entry?.color || p.color || "";
   const prog = st.tot ? `${st.done} / ${st.tot}` : st.done ? `${st.done} seen` : "";
   const fact = [prog, st.status ? statusLabel(st.status) : ""].filter(Boolean).join(" · ");
@@ -2219,6 +2597,7 @@ async function contHide(id, hide) {
   const h = { ...(S.data.continue_hidden || {}) };
   if (hide) h[id] = new Date().toISOString().slice(0, 19).replace("T", " "); else delete h[id]; // the hub's UTC stamp form
   S.data.continue_hidden = h;
+  if (!hide) S.homeLit = id;
   if (S.view === "home") render(true);
   return true;
 }
@@ -2230,13 +2609,13 @@ function PlNameDlg() {
      takes the colour too; picking one fades everything over (plcol, @property --plk). */
   return dlHead(m.id ? "Edit playlist" : "New playlist", m.item ? `${esc(m.item.title)} goes on it first` : "", null, "", m.color)
     + dlBody(`<div class="pnw"${k}>
-    <div class="pnh"><span class="pnt" aria-hidden="true">${m.icon && LUCIDE[m.icon] ? lu(m.icon) : ico("list")}</span>
+    <div class="pnh"><span class="pnt" aria-hidden="true">${m.icon && LUCIDE[m.icon] ? lu(m.icon) : icoL("list")}</span>
       <div class="pnf"><input id="plname" maxlength="60" placeholder="Name" aria-label="Name" value="${esc(m.name || "")}">
       <input id="plnote" class="pnd" maxlength="140" placeholder="Description (optional)" aria-label="Description" value="${esc(m.note || "")}"></div></div>
     <h3 class="pncap">Colour</h3><div class="plcols" role="group" aria-label="Colour"><button class="sw none${m.color ? "" : " on"}" data-a="plcol" data-v="" aria-label="No colour" aria-pressed="${!m.color}">${ico("close")}</button>${PL_COLORS.map((c) => `<button class="sw${m.color === c ? " on" : ""}" style="--c:${c}" data-a="plcol" data-v="${c}" aria-label="Colour ${c}" aria-pressed="${m.color === c}"></button>`).join("")}</div>
     <h3 class="pncap">Icon</h3><div class="plicons" role="group" aria-label="Icon">${plIconPick(m.icon)}</div>
-    <div class="msg">${esc(m.err || "")}</div></div>`)
-    + dlFoot("", escBtn() + `<button class="btn pri" data-a="plsave" ${m.busy ? "disabled" : ""}>${m.id ? "Save" : "Create"}${kb("↵")}</button>`);
+    ${isPhone() ? `<div class="msg">${esc(m.err || "")}</div>` : ""}</div>`)
+    + dlFoot(isPhone() ? "" : `<span class="plerr" role="alert">${esc(m.err || "")}</span>`, escBtn() + `<button class="btn pri" data-a="plsave" ${m.busy ? "disabled" : ""}><span>${m.id ? "Save" : "Create"}</span>${kb("↵")}</button>`);
 }
 /* The icon picker: each group under its name; No icon (plus an old icon the playlist has) leads the first. */
 function plIconPick(cur) {
@@ -2244,6 +2623,23 @@ function plIconPick(cur) {
   const old = cur && LUCIDE[cur] && !LU_GROUPS.some(([, g]) => g.split(" ").includes(cur));
   const none = `<button class="pic none${cur ? "" : " on"}" data-a="plicon" data-v="" aria-label="No icon" aria-pressed="${!cur}" title="No icon">${ico("close")}</button>${old ? pic(cur) : ""}`;
   return LU_GROUPS.map(([t, g], i) => `<span class="pich">${t}</span>${i ? "" : none}${g.split(" ").map(pic).join("")}`).join("");
+}
+/* A picked colour or icon shows on the playlist itself while the dialog is open
+   (its banner, box and side-list row); Cancel paints the saved one back. */
+function plPeek() {
+  const m = S.modal;
+  if (!m?.id || isPhone()) return;
+  m.peek = true;
+  const d = { color: m.color, icon: m.icon }, open = plCurrent()?.id === m.id, box = $(`#app .plbox[data-pl="${m.id}"]`), row = document.getElementById("lspl-" + m.id);
+  const put = (host, old, dot) => { // the icon leads the name; without one, a colour dot where the page uses it
+    const html = plIcon(d) || (dot ? dot : ""), was = host?.querySelector(old);
+    if (!host) return;
+    was?.remove(); if (html) { host.insertAdjacentHTML("afterbegin", html); if (fxOn()) host.firstElementChild.animate([{ scale: .6, opacity: .3 }, { scale: 1, opacity: 1 }], { duration: 240, easing: EZ }); }
+  };
+  for (const n of [box, row, open && $("#app .lmain :is(.plhero,.plcover2)"), open && $("#wall")]) if (n) n.style.setProperty("--plc", plColor(d));
+  put(box?.querySelector(".plcap h3"), ":scope>.plico,:scope>.pldot", d.color ? '<i class="pldot"></i>' : "");
+  put(row?.querySelector(".lsubin"), ":scope>.plico,:scope>.dot", '<i class="dot"></i>');
+  if (open) put($("#app .lmain :is(.plhero,.plcover2) h1"), ":scope>.plico");
 }
 /* Typed fields survive the dialog repainting (a swatch or icon click). */
 function plDlgRead() {
@@ -2269,17 +2665,19 @@ function entryCard(e, i) {
   const badge = byPop ? (e.popularity ? `<span class="kb" title="${e.popularity.toLocaleString()} on AniList">${fmtPop(e.popularity)}</span>` : "")
     : byAvg ? (e.average ? `<span class="kb" title="AniList average">${e.average}</span>` : "")
     : e.score ? `<span class="kb" title="Your score">${Math.round(e.score * 10) / 10}</span>` : "";
+  /* With a mouse the heart stands with the score: every title starts at its poster's edge. */
+  const touch = ph || mq("(pointer:coarse)"), fav = e.favourite ? `<span class="fav" title="Favourite">${ico("heart")}</span>` : "";
   return `<button class="card" style="--i:${Math.min(i, 24)}${e.poster ? `;--art:${esc(cssUrl(pic(e.poster)))}` : ""}" data-a="entry" data-v="${esc(e.id)}" data-poster="${esc(e.poster || "")}" data-color="${esc(e.color || "")}"${ph ? ` aria-label="${esc(e.title)}"` : ""}>
-    <div class="pw">${poster(e.title, e.poster, { wait: S.data.meta_running && !e.poster })}
+    <div class="pw">${poster(e.title, e.poster, { wait: S.data.meta_running && S.data.meta_pending > 0 && !e.poster })}
     ${res ? `<span class="resume-tag">${ico("play")}${esc(epCode(res.sea, res.ep))}${res.ep.position ? " · " + fmtTime(res.ep.position) : ""}</span>` : ""}
     ${inProg(e.status) && pct ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ""}</div>
-    <h3><span class="ttl">${e.favourite ? `<span class="fav" title="Favourite">${ico("heart")}</span>` : ""}${esc(e.title)}</span>${badge}</h3>
+    <h3>${touch ? `<span class="ttl">${fav}${esc(e.title)}</span>` : `<span class="ttl">${esc(e.title)}</span>${fav}`}${badge}</h3>
     ${ph && inProg(e.status) && pct ? `<i class="rprog"><i style="width:${pct}%"></i></i>` : ""}<div class="m">${pre}${esc(facts)}${more ? `<span class="mx">${facts ? " · " : ""}${esc(more)}</span>` : ""}${e.more ? ` <span class="more" title="${e.more} more season${e.more === 1 ? "" : "s"} or movie${e.more === 1 ? "" : "s"} on its page">+${e.more}</span>` : ""}</div></button>`;
 }
 function showCard(s, i) {
   const total = epTotal(s), w = epWatched(s), pct = total ? Math.round((100 * w) / total) : 0;
   return `<button class="card" style="--i:${Math.min(i, 24)}${s.poster ? `;--art:${esc(cssUrl(pic(s.poster)))}` : ""}" data-a="open" data-v="${esc(s.id)}" data-poster="${esc(s.poster || "")}">
-    <div class="pw">${poster(s.title, s.poster, { wait: S.data.meta_running && !s.poster })}
+    <div class="pw">${poster(s.title, s.poster, { wait: S.data.meta_running && S.data.meta_pending > 0 && !s.poster })}
     ${pct ? `<div class="prog"><i style="width:${pct}%"></i></div>` : ""}</div>
     <h3>${esc(s.title)}</h3><div class="m">${w} / ${total}${s.collection ? " · " + esc(s.collection) : ""}</div></button>`;
 }
@@ -2309,7 +2707,7 @@ function matchCard(s, i) {
   const m = mst(s.id), best = (m.cands || [])[m.pick] || (m.cands || [])[0];
   const tag = m.busy || !m.cands ? `<span class="mtag busy"><i class="spin"></i>searching</span>` : best ? "" : `<span class="mtag none">no guess yet</span>`;
   return `<button class="card mcard" style="--i:${Math.min(i, 24)}" data-a="mopen" data-v="${esc(s.id)}" data-show="${esc(s.id)}">
-    <div class="pw${best ? " guess" : ""}">${best ? poster(candLabel(best), best.coverImage?.extraLarge || null) : `<div class="poster mfold">${ico("folder")}</div>`}${tag}</div>
+    <div class="pw${best ? " guess" : ""}">${best ? poster(candLabel(best), best.coverImage?.extraLarge || null) : `<div class="poster mfold">${icoL("folder")}</div>`}${tag}</div>
     <h3>${esc(s.title)}</h3><div class="m">${esc(folderFacts(s).join(" · "))}</div></button>`;
 }
 /* On an unmatched folder's own page: the same question, one click to the dialog. */
@@ -2324,10 +2722,10 @@ function MatchDlg() {
   if (!s) return `<h2 id="dt">Matched</h2><div class="actions"><button class="btn pri" data-a="mdone">Close</button></div>`;
   const m = mst(s.id), c = (m.cands || []).slice(0, 5), best = c[m.pick] || c[0];
   const n = epTotal(s), at = M.list.indexOf(s.id), many = M.list.length > 1;
-  const art = best?.bannerImage || best?.coverImage?.extraLarge;
+  const art = best?.bannerImage || best?.coverImage?.extraLarge, ph = isPhone();
   const epCls = best?.episodes ? (best.episodes === n ? "ok" : "warn") : "";
   const am = best ? candMeta(best).map((x) => /^\d+ ep$/.test(x) && epCls ? `<em class="m${epCls}">${esc(x)}</em>` : esc(x)).join(" · ") : "";
-  const head = m.busy && !best ? `<div class="mqw"><span class="cap">${esc(s.title)}</span><h2 id="dt">Searching AniList…</h2><div class="found"><i class="spin"></i>looking for the right show</div></div>`
+  const head = (m.busy || !m.cands) && !best ? /* its turn may still be coming */ `<div class="mqw"><span class="cap">${esc(s.title)}</span><h2 id="dt">Searching AniList…</h2><div class="found"><i class="spin"></i>looking for the right show</div></div>`
     : best ? `<div class="mqw"><span class="cap">is this</span><h2 id="dt"${candLabel(best).length > 28 ? ' class="long"' : ""}>${esc(candLabel(best))}?</h2>
       <div class="mcmp"><span>your folder</span><span>AniList</span><b>${esc(folderFacts(s).join(" · ") || "no files")}</b><b>${am}</b></div></div>`
     : `<div class="mqw"><span class="cap">no match found</span><h2 id="dt">${esc(s.title)}</h2></div>`;
@@ -2335,14 +2733,14 @@ function MatchDlg() {
   const others = c.map((x, i) => [x, i]).filter(([, i]) => i !== m.pick).map(([x, i], k) => `<button class="moth" data-a="pick" data-s="${esc(s.id)}" data-v="${i}">${poster(candLabel(x), x.coverImage?.extraLarge || null)}<b>${esc(candLabel(x))}</b><small>${candFits(x, n)}</small><kbd class="kb">${k + 1}</kbd></button>`).join("");
   return `<div class="mdh">${art ? `<i class="eda" style="background-image:${esc(cssUrl(art))}"></i>` : ""}
     <div class="mtop"><span class="mpath">${ico("folder")}<span>${esc(s.path_label || s.path || s.title)}</span></span>${many ? `<span class="mstep"><span class="steps">${M.list.map((_, i) => `<i class="${i === at ? "on" : ""}"></i>`).join("")}</span>${at + 1} of ${M.list.length}</span>` : ""}</div>
-    <div class="mhero">${best ? `<div class="mpo">${poster(candLabel(best), best.coverImage?.extraLarge || null)}</div>` : `<div class="mpo mnone">${ico("folder")}</div>`}${head}</div></div>
+    <div class="mhero">${best ? `<div class="mpo">${poster(candLabel(best), best.coverImage?.extraLarge || null)}</div>` : `<div class="mpo mnone">${icoL("folder")}</div>`}${head}</div></div>
   <div class="mbody">
     <label class="msrch">${ico("search")}<input id="mdq" autocomplete="off" spellcheck="false" aria-label="Search AniList" aria-controls="mres" placeholder="${best ? "Not it? Type the show's name, or paste its anilist.co link" : "Type the show's name, or paste its anilist.co link"}" value="${esc(m.sq)}"><span id="msst">${mStatus(m)}</span></label>
     <div id="mres" class="mres">${mResults(s, others)}</div>
-    ${m.err ? `<div class="msg">${esc(m.err)}</div>` : ""}
+    <div class="msg" role="alert">${esc(m.err)}</div>
   </div>
-  <div class="actions"><button class="btn" data-a="keeplocal" data-v="${esc(s.id)}" data-k="${!s.kept_local}">${s.kept_local ? "Back to Needs a look" : `Keep on ${here()} only`}</button>${s.path ? `<button class="btn ic" data-a="folder" data-v="${esc(s.id)}" aria-label="Open the folder" title="Open the folder">${ico("folder")}</button>` : ""}<span class="note2"></span>
-    ${many ? `<button class="btn mnx" data-a="mnext" aria-label="Next folder"><span>Next folder</span>${ico("arrowr")}</button>` : ""}${best ? `<button class="btn pri${m.busy ? " loading" : ""}" data-a="match" data-v="${esc(s.id)}"${m.busy ? " disabled" : ""}>Yes, that's it<kbd class="kb">↵</kbd></button>` : ""}</div>`;
+  <div class="actions"><button class="btn" data-a="keeplocal" data-v="${esc(s.id)}" data-k="${!s.kept_local}">${ph ? "" : ico(s.kept_local ? "undo" : "disk")}<span>${s.kept_local ? "Back to Needs a look" : `Keep on ${here()} only`}</span></button>${s.path ? `<button class="btn ic" data-a="folder" data-v="${esc(s.id)}" aria-label="Open the folder" title="Open the folder">${ico("folder")}</button>` : ""}<span class="note2"></span>
+    ${many ? `<button class="btn mnx" data-a="mnext" aria-label="Next folder"><span>Next folder</span>${ico("arrowr")}</button>` : ""}${best ? `<button class="btn pri${m.busy ? " loading" : ""}" data-a="match" data-v="${esc(s.id)}"${m.busy ? " disabled" : ""}>${ph ? "" : ico("check")}<span>Yes, that's it</span><kbd class="kb">↵</kbd></button>` : ""}</div>`;
 }
 /* The dialog's search (overhaul, 2026-11-09): results as you type (the local
    title list first, then AniList — the search box's path, Decision 68), in
@@ -2350,20 +2748,20 @@ function MatchDlg() {
    Esc clears. A pasted anilist.co link or ID matches on ↵. */
 // A guess's facts, its episode count in green when it equals the folder's file
 // count (Elias, 2026-11-10: colour only when it fits, so the right one stands out).
-const candFits = (x, n) => candMeta(x).map((y) => /^\d+ ep$/.test(y) && x.episodes === n ? `<em class="mok">${esc(y)}</em>` : esc(y)).join(" · ");
+const candFits = (x, n) => candMeta(x).map((y) => /^\d+ ep$/.test(y) && x.episodes === n ? `<em class="mok">${esc(y)}</em>` : esc(y)).join(" · ").replace(/ · \d+ min$/, '<span class="mn">$&</span>'); // a small guess on the PC has no room for the minutes
 const ANILINK = (t) => t.match(/anilist\.co\/anime\/(\d+)/) || t.match(/^(\d+)$/);
 const mStatus = (m) => m.sbusy ? '<i class="spin"></i>' : m.sq ? `<button class="mclr" data-a="mclear" aria-label="Clear the search" title="Clear (Esc)">${ico("close")}</button>` : "";
 function mResults(s, others) {
   const m = mst(s.id), t = (m.sq || "").trim(), link = t && ANILINK(t);
   if (link) return `<button class="mhit on" data-a="mlink">${`<span class="mti">${ico("arrowr")}</span>`}<span class="tx"><b>Match it to AniList #${esc(link[1])}</b><small>the show behind that link</small></span><kbd class="kb">↵</kbd></button>`;
-  if (!t) return others ? `<div class="mcaph"><span class="cap">or is it one of these?</span><button class="link-btn" data-a="mrefresh" data-v="${esc(s.id)}" title="Ask AniList again instead of using the saved suggestions"${m.busy ? " disabled" : ""}>${ico("refresh")}ask AniList again</button></div><div class="mrail">${others}</div>` : "";
+  if (!t) return others ? `<div class="mcaph"><span class="cap">or is it one of these?</span><button class="link-btn" data-a="mrefresh" data-v="${esc(s.id)}" title="Ask AniList again instead of using the saved suggestions"${m.busy ? ' data-st="busy" disabled' : ""}>${ico(m.again ? "check" : "refresh")}<span>${m.busy ? "asking AniList" : m.again || "ask AniList again"}</span></button></div><div class="mrail">${others}</div>` : "";
   const res = m.sres || [];
   if (!res.length) return m.sbusy ? `<p class="mnone2">Searching AniList…</p>` : `<p class="mnone2">Nothing on AniList for “${esc(t)}”. Try its Japanese name, or paste the anilist.co link.</p>`;
   const n = epTotal(s);
   return `<div class="mlist" role="listbox">${res.slice(0, 8).map((x, i) => {
     const alt = [x.title?.romaji, x.title?.english].find((y) => y && y !== candLabel(x));
     const meta = candFits(x, n);
-    return `<button class="mhit${i === m.sel ? " on" : ""}" role="option" aria-selected="${i === m.sel}" data-a="mhit" data-v="${i}">${poster(candLabel(x), x.coverImage?.extraLarge || null, { c: "t" })}<span class="tx"><b>${esc(candLabel(x))}</b>${alt ? `<small>${esc(alt)}</small>` : ""}</span><span class="mm">${meta}</span>${i === m.sel ? '<kbd class="kb">↵</kbd>' : ""}</button>`;
+    return `<button class="mhit${i === m.sel ? " on" : ""}" role="option" aria-selected="${i === m.sel}" data-a="mhit" data-v="${i}">${poster(candLabel(x), x.coverImage?.extraLarge || null, { c: "t" })}<span class="tx"><b>${esc(candLabel(x))}</b>${alt ? `<small>${esc(alt)}</small>` : ""}</span><span class="mm">${meta}</span><kbd class="kb">↵</kbd></button>`;
   }).join("")}</div>`;
 }
 function paintMres() {
@@ -2374,8 +2772,39 @@ function paintMres() {
   if (!box) return;
   /* The guesses row comes back as it was: rebuild the whole dialog for it. */
   if (!(m.sq || "").trim()) { mRepaint(); return; }
-  box.innerHTML = mResults(s, "");
+  if (isPhone()) box.innerHTML = mResults(s, "");
+  else morphHTML(box, mResults(s, "")); // rows stay while you type: covers don't blink, the marked row's wash moves
   box.querySelector(".mhit.on")?.scrollIntoView({ block: "nearest" });
+}
+/* The match dialog changes in place (PC): the cover you pick flies up to be the
+   question and the old one goes back into the row, the words follow; another
+   folder's question comes in the same way without the flight. */
+function matchFlow(dlg, body) {
+  const fx = fxOn(), z = zoomGet() / 100, tx = (q) => dlg.querySelector(q)?.textContent, d0 = dlg.getBoundingClientRect();
+  const covers = () => { const m = new Map(); for (const p of dlg.querySelectorAll(".mpo .poster,.moth .poster,.mhit .poster")) { const k = p.querySelector("img")?.getAttribute("src") || p.textContent.trim(); if (k && !m.has(k)) m.set(k, p); } return m; };
+  dlg.querySelectorAll(".fxo").forEach((n) => n.remove());
+  const was = new Map([...covers()].map(([k, p]) => [k, p.getBoundingClientRect()])), h2 = tx(".mqw h2"), path = tx(".mpath"), art = dlg.querySelector(".eda"), ghost = art?.cloneNode(), src = art?.getAttribute("style");
+  morphHTML(dlg, body);
+  const now = covers(), d1 = dlg.getBoundingClientRect();
+  for (const [k, p] of now) if (!was.has(k)) p.querySelectorAll("img.ready").forEach((i) => { const n = i.cloneNode(); n.classList.remove("ready"); p.classList.remove("ready"); i.replaceWith(n); }); // a new cover loads in; the old one never stands under the new name
+  if (!fx) return;
+  const come = (n, i, y = 9) => n?.animate([{ opacity: 0, transform: `translateY(${y}px)` }, { opacity: 1, transform: "none" }], { duration: 300, delay: 40 + i * 35, easing: EZ, fill: "backwards" });
+  let i = 0;
+  for (const [k, p] of now) {
+    const o = was.get(k), n = p.getBoundingClientRect(), cap = p.closest(".moth")?.querySelectorAll("b,small") || [];
+    if (!o) { come(p, i++); cap.forEach((c) => come(c, i)); continue; }
+    const dx = (o.left - d0.left - n.left + d1.left) / z, dy = (o.top - d0.top - n.top + d1.top) / z;
+    if (Math.abs(dx) + Math.abs(dy) < 1) continue;
+    p.animate([{ transformOrigin: "0 0", transform: `translate(${dx}px,${dy}px) scale(${o.width / n.width})` }, { transformOrigin: "0 0", transform: "none" }], { duration: 380, easing: EZ });
+    cap.forEach((c) => come(c, 3, 0));
+  }
+  if (tx(".mqw h2") !== h2) dlg.querySelectorAll(".mqw>*").forEach((n, j) => come(n, j));
+  if (tx(".mpath") !== path) come(dlg.querySelector(".mpath"), 0, 0);
+  const a = dlg.querySelector(".eda");
+  if (a?.getAttribute("style") !== src) {
+    if (ghost) { ghost.classList.add("fxo"); dlg.querySelector(".mdh").prepend(ghost); fxOut(ghost, [{ opacity: .75 }, { opacity: 0 }], 360, 60); }
+    a?.animate([{ opacity: 0 }, { opacity: .75 }], { duration: 420, easing: "ease" });
+  }
 }
 /* A repaint while you type keeps the field focused, caret at the end. */
 function mRepaint() {
@@ -2407,7 +2836,7 @@ function numUI(s) {
       ${seas.map((sea) => `${s.seasons.length > 1 ? `<span class="cap2 nsea">${esc(sea.label)}</span>` : ""}<div class="nlist">${sea.episodes.map((e) =>
         `<label class="nrow${e.guessed ? " guess" : ""}"><input type="number" min="0" max="9999" value="${e.number}" data-ep="${esc(e.id)}" aria-label="Episode number for ${esc(name(e))}"><span title="${esc(name(e))}">${esc(name(e))}</span>${e.guessed ? '<small>guessed</small>' : ""}</label>`).join("")}</div>`).join("")}
       <div class="msg"></div>
-      <div class="mrow"><button class="btn pri sm" data-a="numsave" data-v="${esc(s.id)}">Save numbers</button>${s.path ? `<button class="btn sm ic" data-a="folder" data-v="${esc(s.id)}" aria-label="Open the folder" title="Open the folder">${ico("folder")}</button>` : ""}</div>
+      <div class="mrow"><button class="btn pri sm" data-a="numsave" data-v="${esc(s.id)}">${isPhone() ? "" : ico("check")}<span>Save numbers</span></button>${s.path ? `<button class="btn sm ic" data-a="folder" data-v="${esc(s.id)}" aria-label="Open the folder" title="Open the folder">${ico("folder")}</button>` : ""}</div>
     </div></div>`;
 }
 function paintMatch(id) {
@@ -2430,15 +2859,17 @@ function altQuery(s) {
 }
 let candQ = Promise.resolve();
 async function runSearch(id, text, fresh = false) {
-  const m = mst(id);
-  m.busy = true; m.err = ""; paintMatch(id);
+  const m = mst(id), had = (m.cands || []).map((x) => x.id).join();
+  m.busy = true; m.err = ""; m.again = ""; paintMatch(id);
   try {
     const r = await api("/api/match-candidates", fresh ? { query: text, fresh } : { query: text });
     if (r && r.error) { m.err = r.error; m.cands = []; } else { m.cands = r || []; m.pick = 0; }
     const s = showById(id), alt = s && !m.cands.length && text === s.title ? altQuery(s) : "";
     if (alt) { const r2 = await api("/api/match-candidates", { query: alt }); if (Array.isArray(r2) && r2.length) { m.cands = r2; m.pick = 0; } }
   } catch { m.err = "Search failed — is the hub running?"; m.cands = []; }
-  m.busy = false; paintMatch(id);
+  m.busy = false;
+  if (fresh && !m.err && m.cands.length) { m.again = m.cands.map((x) => x.id).join() === had ? "same guesses" : "new guesses"; setTimeout(() => { m.again = ""; paintMatch(id); }, 2400); }
+  paintMatch(id);
 }
 /* Every unmatched folder, queued one search at a time — started on each
    library load, so the To match tab opens with its suggestions ready
@@ -2449,7 +2880,7 @@ function autoSuggest(list) {
     const m = mst(s.id);
     if (m.tried || m.cands || m.busy) continue;
     m.tried = true;
-    candQ = candQ.then(() => runSearch(s.id, s.title));
+    candQ = candQ.then(() => m.cands || m.busy ? 0 : runSearch(s.id, s.title)); // one you opened has asked already
   }
 }
 
@@ -2467,7 +2898,10 @@ function scanNote() {
 const srcLocked = () => localMode() && !S.data.spine.entries.some((e) => e.capability === "online");
 const clearFilters = () => { for (const k of ["fmt", "air", "year", "score", "average"]) S.lib[k] = "all"; S.lib.genres = []; if (!srcLocked()) S.lib.src = "all"; };
 const filtersActive = () => ["fmt", "air"].some((k) => S.lib[k] !== "all") || S.lib.genres.length > 0 || ["year", "score", "average"].some((k) => Array.isArray(S.lib[k])) || (!srcLocked() && S.lib.src !== "all");
-const revBtn = () => `<button type="button" class="btn ic srev${S.lib.rev ? " on" : ""}" data-a="srev" aria-pressed="${!!S.lib.rev}" aria-label="Reverse order" title="Reverse order">${ico("sort")}</button>`;
+/* The lit arrow is the way the list runs; the tip says it in words. */
+const revTip = () => (SORT_DIR[S.lib.sort] || SORT_DIR.updated)[S.lib.rev ? 1 : 0];
+const srevSay = () => $$(".srev").forEach((b) => { b.title = revTip(); });
+const revBtn = () => `<button type="button" class="btn ic srev${S.lib.rev ? " on" : ""}" data-a="srev" aria-pressed="${!!S.lib.rev}" aria-label="Reverse order" title="${revTip()}">${ico("sort")}</button>`;
 const fsel = (k, label, opts, locked) => {
   const set = !locked && k !== "sort" && S.lib[k] !== "all";
   return `<label class="fl">${label}<select data-a="filt" data-k="${k}" class="${set ? "set" : ""}" ${locked ? "disabled" : ""}>${(locked ? [opts[1]] : opts).map(([v, l]) => `<option value="${esc(v)}" ${v === S.lib[k] || locked ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
@@ -2485,8 +2919,29 @@ function frng(k, label, lo, hi, step, fmt, all = "any") {
 /* The side-list layout (Library polish, 2026-11-06): a range sits behind a chip
    like the selects; the chip says its value, the slider opens under it. */
 function fdrop(k, label, inner, val, set = Array.isArray(S.lib[k]), locked = false) {
-  const v = S.lib[k];
-  return `<div class="fdrop${set ? " set" : ""}${locked ? " locked" : ""}" data-k="${k}"><button class="fdb" data-a="fdrop" aria-expanded="false"${locked ? " disabled" : ""}><span>${label}</span><b>${val ?? (set ? `${v[0]} – ${v[1]}` : "any")}</b>${ico("chevd")}</button><div class="fpanel">${inner}</div></div>`;
+  const v = S.lib[k], lib = S.view === "library", open = lib && fltOpen.has(k) && isRail();
+  /* × (side list only) takes this one filter off, in the chevron's place
+     (always in the page, shown while set: a node that comes and goes would rebuild the open fold). */
+  return `<div class="fdrop${set ? " set" : ""}${locked ? " locked" : ""}${open ? " open" : ""}" data-k="${k}"><button class="fdb" data-a="fdrop" aria-expanded="${open}"${locked ? " disabled" : ""}><span>${label}</span><b>${val ?? (set ? `${v[0]} – ${v[1]}` : "any")}</b>${ico("chevd")}</button>${lib && !locked ? `<button class="fdx" data-a="foff" data-v="${k}" aria-label="Clear ${esc(label)}" title="Clear ${esc(label.toLowerCase())}">${ico("close")}</button>` : ""}<div class="fpanel">${inner}</div></div>`;
+}
+/* The side list's folds are part of the page, not popups: each opens and closes
+   by its own row only (a click elsewhere used to close it and was swallowed),
+   what opens is always below the row you clicked, and a repaint keeps it open. */
+const fltOpen = new Set(), inRailFold = (d) => !!d?.closest(".lflt");
+function foldGo(d, open) {
+  const p = d.querySelector(":scope>.fpanel"), h0 = d.classList.contains("open") || d.classList.contains("closing") ? p.offsetHeight : 0;
+  p._fold?.cancel(); p._fold = null;
+  d.classList.remove("closing"); d.classList.toggle("open", open);
+  d.querySelector(".fdb")?.setAttribute("aria-expanded", String(open));
+  if (S.view === "library") fltOpen[open ? "add" : "delete"](d.dataset.k);
+  /* In a short window the list moves up as far as the fold needs, never past its own row. */
+  const nav = d.closest(".lnav"), show = () => { const n = nav.getBoundingClientRect(), r = d.getBoundingClientRect(), o = Math.min(r.bottom + 48 - n.bottom, r.top - n.top - 8); if (o > 0) nav.scrollTop += o; };
+  if (!fxOn()) { if (open && nav) show(); return; }
+  if (!open) d.classList.add("closing"); // still there while it folds
+  const h1 = open ? p.offsetHeight : 0;
+  const a = p._fold = p.animate([{ height: h0 + "px", opacity: h0 ? 1 : .2, overflow: "hidden" }, { height: h1 + "px", opacity: open ? 1 : 0, overflow: "hidden" }], { duration: open ? 260 : 200, easing: EZ });
+  a.onfinish = () => { if (p._fold !== a) return; p._fold = null; d.classList.remove("closing"); };
+  if (open && nav) { const step = () => { show(); if (p._fold === a) requestAnimationFrame(step); }; requestAnimationFrame(step); }
 }
 /* Side list: a pick-one filter opens in place as a list of its options, one per row (no pills, Elias) (Elias: "make the
    upper three expand downwards like the bottom three, I don't like the popup"). */
@@ -2504,6 +2959,7 @@ function fdropClose(except) {
   let closed = false;
   for (const d of $$(".fdrop.open")) {
     if (d === except) continue;
+    if (inRailFold(d)) { if (except !== null) foldGo(d, false); continue; }
     closed = true;
     d.classList.toggle("open", false);
     d.querySelector(".fdb")?.setAttribute("aria-expanded", "false");
@@ -2541,13 +2997,13 @@ function fdropPlace(d) {
 }
 document.addEventListener("mousedown", (e) => {
   if (!e.target.closest?.(".fdrop.open")) {
-    if (fdropClose() && (e.button === 0 || ddPtr !== "mouse")) ddEat = Date.now();
+    if (fdropClose(null) && (e.button === 0 || ddPtr !== "mouse")) ddEat = Date.now();
   }
 });
 document.addEventListener("keydown", (e) => {
-  const open = $(".fdrop.open");
+  const open = $(".fdrop.open:not(.lflt .fdrop)") || document.activeElement?.closest?.(".lflt .fdrop.open");
   if (!open) return;
-  if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); fdropClose(); open.querySelector(".fdb")?.focus(); return; }
+  if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); inRailFold(open) ? foldGo(open, false) : fdropClose(); open.querySelector(".fdb")?.focus(); return; }
   if (!open.closest(".lib2 .filters")) return;
   const bs = [...open.querySelectorAll(".fopt:not(:disabled)")];
   if (!bs.length) return;
@@ -2587,7 +3043,7 @@ document.addEventListener("pointercancel", () => { $$(".fdhl.press").forEach((h)
 let rngFrame = 0;
 /* Every filter change replays the cards' rise-in (Elias, TODO 210); a range
    does it once, when it's let go, not on every step of the drag. */
-document.addEventListener("change", (e) => { if (e.target.closest?.(".rng[data-br] input")) return brFiltered(e.target.closest(".rng").dataset.k); if (e.target.closest?.(".rng input")) { clearTimeout(rngFrame); saveLib(); if (e.target.closest(".fsheet")) return fltRepaint(); paintWall(true); syncFilters(); } });
+document.addEventListener("change", (e) => { if (e.target.closest?.(".rng[data-br] input")) return brFiltered(e.target.closest(".rng").dataset.k); if (e.target.closest?.(".rng input")) { clearTimeout(rngFrame); saveLib(); if (e.target.closest(".fsheet")) return fltRepaint(); paintWall(true); syncFilters(); fltSync(); } });
 document.addEventListener("input", (e) => {
   const r = e.target.closest?.(".rng input");
   if (!r) return;
@@ -2604,7 +3060,7 @@ document.addEventListener("input", (e) => {
   const dd = box.closest(".fdrop");
   if (dd) { dd.classList.toggle("set", !all); dd.querySelector(".fdb b").textContent = all ? "any" : `${a} – ${b}`; }
   clearTimeout(rngFrame);
-  rngFrame = setTimeout(() => { paintWall(); syncFilters(); saveLib(); }, 30);
+  rngFrame = setTimeout(() => { paintWall("live"); syncFilters(); saveLib(); }, 30);
 });
 /* A two-handle range takes the whole track: press anywhere on it and the nearer
    handle comes there and follows the pointer. The 14px handles alone were too
@@ -2653,10 +3109,40 @@ function syncFilters() {
   $$(".filters select[data-k], .lflt select[data-k]").forEach((s) => s.classList.toggle("set", s.dataset.k !== "sort" && !s.disabled && S.lib[s.dataset.k] !== "all"));
   const any = filtersActive(), b = f.querySelector(".clr");
   if (any && !b) {
+    f.querySelector(".clrout")?.remove();
     const n = document.createElement("button");
     n.className = "btn clr"; n.dataset.a = "fclear"; n.innerHTML = ico("close") + "Clear";
     f.insertBefore(n, f.querySelector(".fill"));
-  } else if (!any && b) b.remove();
+  } else if (!any && b) {
+    if (!fxOn()) return b.remove();
+    b.classList.add("fxo"); b.inert = true; b.classList.remove("clr"); b.classList.add("clrout"); // gone for the next look, still leaving for the eye
+    fxOut(b, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(-8px) scale(.96)" }], 180, 60);
+  }
+}
+/* A word or number that changes rolls on: the old one leaves the way the change goes. */
+function txtRoll(el, text, up = 1, delay = 0) {
+  const was = el.querySelector(":scope>.o") ? el.lastElementChild.textContent : el.textContent;
+  if (was === text) return;
+  el.textContent = text;
+  if (!fxOn()) return;
+  const o = document.createElement("i"), n = document.createElement("i"), t = { duration: 280, delay, easing: EZ, fill: "backwards" };
+  o.className = "o"; o.textContent = was; n.textContent = text; el.classList.add("roll"); el.replaceChildren(o, n);
+  o.animate([{ transform: "none", opacity: 1 }, { transform: `translateY(${-70 * up}%)`, opacity: 0 }], { ...t, duration: 200, fill: "both" });
+  n.animate([{ transform: `translateY(${70 * up}%)`, opacity: 0 }, { transform: "none", opacity: 1 }], t).finished.then(() => { if (n.parentNode === el) el.textContent = text; }, () => {});
+}
+/* The side list's filters follow what's picked, in place: ticks draw or undraw,
+   the values roll one after another, open folds stay open. */
+function fltSync() {
+  const box = $("#app .lnav .lflt");
+  if (!box) return;
+  const vals = () => new Map([...box.querySelectorAll(".fdrop")].map((d) => [d.dataset.k, d.querySelector(".fdb b")]));
+  const was = new Map([...vals()].map(([k, b]) => [k, (b.querySelector(".o") ? b.lastElementChild : b).textContent]));
+  morphHTML(box, railFilters(libModel()));
+  let i = 0;
+  for (const [k, b] of vals()) if (was.has(k) && was.get(k) !== b.textContent) {
+    const now = b.textContent; b.textContent = was.get(k);
+    txtRoll(b, now, now === "any" ? -1 : 1, i++ * 35);
+  }
 }
 
 function Lib() {
@@ -2667,9 +3153,8 @@ function Lib() {
   const notes = [];
   if (note) notes.push(`<div class="note-bar">${esc(note)}${d.scan?.root === "changed" ? ' <button class="btn" data-a="adopt">Connect folder</button>' : ""}</div>`);
   const fetching = !note && d.meta_running && d.meta_pending > 0; // TODO 199: a quiet line, not a bar over the page
-  /* On the PC it sits beside the grid's title, in the room the row has spare:
-     in the side list it pushed the lists down and back up (Elias). */
-  const mrow = fetching && isRail() ? `<div class="lload mload hrow">${metaLoad(false, true)}</div>` : "";
+  /* On the PC it's the line under the side list's title (scanLine), whose room
+     is always there: a row of its own pushed the lists down and back up (Elias). */
   const loading = m.cold && S.ani?.connected; // the lists are on their way (TODO 191: shown where they'll land)
   const isPl = S.lib.tab === "PLAYLISTS" && !m.cold, plCur = isPl ? plCurrent() : null;
   const isMatch = S.lib.tab === "MATCH" && !m.cold, isUn = S.lib.tab === "UNTRACKED" && !m.cold;
@@ -2678,10 +3163,10 @@ function Lib() {
     (() => { const n = new Set([...m.unmatched, ...m.unclear]).size; return n ? `<span><b>${n}</b> folder${n === 1 ? "" : "s"} need a look</span>` : ""; })()].filter(Boolean).join('<i class="sep"></i>');
   const tab = (t) => `<button class="${S.lib.tab === t.k ? "on" : ""}${t.attn ? " attn" : ""}" data-a="tab" data-v="${t.k}">${t.l}${t.attn ? '<i class="att"></i>' : ""}<span class="n">${t.n}</span></button>`;
   const tabs = m.tabs.length ? `<div class="tabs" data-glide="libtabs">${m.tabs.filter((t) => !t.side).map(tab).join("")}${m.tabs.some((t) => t.side) ? '<i class="vs"></i>' : ""}${m.tabs.filter((t) => t.side).map(tab).join("")}</div>` : "";
-  const cur = m.tabs.find((t) => t.k === S.lib.tab), lhead = cur && !isPhone() ? `<h2 class="lh">${esc(cur.k === "ALL" ? "All shows" : cur.l)}<span class="n">${cur.n}</span></h2>` : "";
+  const cur = m.tabs.find((t) => t.k === S.lib.tab), lhead = cur && !isPhone() ? `<h2 class="lh">${esc(cur.k === "ALL" ? "All shows" : cur.l)}<span class="n">${libTitle(m)[1]}</span></h2>` : ""; // what the filters leave
   let main;
   if (isPl && plCur && isPhone()) main = `<div class="plpage" style="--plc:${esc(plColor(plCur))}">${plHead(plCur)}<div id="wall"></div><button class="plfoot" data-a="plfocus">${ico("plus")}Add a show to this playlist</button></div>`;
-  else if (isPl) main = `${plCur ? plHead(plCur) : `<p class="intro plintro">Your own lists of shows, in your order.<span>To add a show, ${plTip(mq("(pointer:coarse)"))}.${mq("(pointer:coarse)") ? "" : " Drag a box to move it."}</span></p>`}<div id="wall"></div>`;
+  else if (isPl) main = `${plCur ? plHead(plCur) : !isPhone() && !mq("(pointer:coarse)") ? `<p class="intro plintro">${d.playlists?.length ? "" : "Your own lists of shows, in your order. "}Right-click any show to add it to one.${d.playlists?.length > 1 ? " Drag a playlist to move it." : ""}</p>` : `<p class="intro plintro">Your own lists of shows, in your order.<span>To add a show, ${plTip(mq("(pointer:coarse)"))}.${mq("(pointer:coarse)") ? "" : " Drag a box to move it."}</span></p>`}<div id="wall"></div>`;
   else if (isMatch) {
     autoSuggest(m.unmatched);
     main = `${m.unmatched.length ? `<p class="intro mintro">These folders aren't matched to AniList yet. Say which show each one is and it joins your library.${m.unmatched.length > 1 ? `<button class="btn sm" data-a="mopen" data-v="${esc(m.unmatched[0].id)}">Go through all ${m.unmatched.length}${ico("arrowr")}</button>` : ""}</p><div class="wall mwall">${m.unmatched.map(matchCard).join("")}</div>` : ""}
@@ -2691,26 +3176,26 @@ function Lib() {
     /* Phones (TODO 177): the sheet lists the filters as rows, like the PC's side
        list; sort sits on the line above the grid. */
     const ph = isPhone();
-    const filters = (m.cold || isUn) ? "" : ph ? '<div class="filters"></div>' /* the sheet itself is built in paintPortals */ : `<div class="filters">${lhead}${mrow}
+    const filters = (m.cold || isUn) ? "" : ph ? '<div class="filters"></div>' /* the sheet itself is built in paintPortals */ : `<div class="filters">${lhead}
       ${rail ? "" : filterCtl()}
       ${filtersActive() ? `<button class="btn clr" data-a="fclear">${ico("close")}Clear</button>` : ""}
       <span class="fill"></span>${revBtn()}${fsel("sort", "sort", SORTS)}${fsel("group", "show", [["all", "Each show"], ["fr", "Franchises"]])}
-      <button class="btn ic" data-a="rescan" aria-label="Rescan" title="Rescan library & fetch missing metadata">${ico("refresh")}</button><button class="btn pri fltdone" data-a="fltclose">Done</button></div>`;
+      ${scanBtn("btn ic")}<button class="btn pri fltdone" data-a="fltclose">Done</button></div>`;
     /* Phones: sort, filter and the view live in the bar above the dock (libBar). */
     const fltb = !filters || ph ? "" : `<div class="fltrow"><button class="btn fltb${filtersActive() ? " on" : ""}" data-a="fltopen">${ico("sliders")}Sort & filter${filtersActive() ? '<i class="att"></i>' : ""}</button><button class="btn fltb swb" data-a="deck" data-v="lib">${ico("up")}Swipe</button></div><i class="fltscrim" data-a="fltclose"></i>`;
     main = `${fltb}${filters}${(m.cold || isUn || rail || ph) ? "" : genreTray(m)}<div id="wall"></div>`;
   }
   const solo = m.cold && isPhone() ? (loading ? `<p class="lsub">Your ${acct()} lists fill in when they're ready.</p>` : "")
-    : m.cold ? `<div class="lsolo"><div class="lhw"><h2 class="lh">On ${here()}<span class="n">${d.shows.length}</span></h2>${mrow}</div>${loading ? `<p class="lsub">Your ${acct()} lists fill in on the left when they're ready.</p>` : ""}</div>`
-    : plCur ? (mrow ? `<div class="lsolo"><div class="lhw">${mrow}</div></div>` : "")
-    : (isPl || isMatch || isUn) && lhead ? `<div class="lsolo"><div class="lhw">${lhead}${mrow}</div></div>` : "";
+    : m.cold ? `<div class="lsolo"><div class="lhw"><h2 class="lh">On ${here()}<span class="n">${d.shows.length}</span></h2></div>${loading ? `<p class="lsub">Your ${acct()} lists fill in on the left when they're ready.</p>` : ""}</div>`
+    : plCur ? ""
+    : (isPl || isMatch || isUn) && lhead ? `<div class="lsolo"><div class="lhw">${lhead}${isPl && d.playlists?.length > 5 ? `<span class="fill"></span><button class="btn plnewb" data-a="plnew">${ico("plus")}<span>New playlist</span></button>` /* the box at the end is a scroll away by then */ : ""}</div></div>` : "";
   const plPh = plCur && isPhone(); // an open playlist on a phone: its panel is the page (Elias: the tabs crowded it); ‹ Playlists goes back
   /* Phones (TODO 239, Elias picked mockup 1): the list you're on is the title;
      the bar above the dock switches lists, sorts, filters and swaps posters ⇄ rows. */
   const [lt, ln] = libTitle(m), lists = !m.cold && !["PLAYLISTS", "MATCH", "UNTRACKED"].includes(S.lib.tab);
   const head = isPhone() ? `<div class="hello lph"><h1 class="hd">${esc(lt)}</h1><span class="n">${ln}</span>${lists ? `<button class="lsb lswipe" data-a="deck" data-v="lib">${ico("up")}Swipe</button>` : ""}</div>`
     : `<div class="hello"><h1 class="hd">Library</h1><div class="sum">${sum}</div></div>${tabs}`;
-  return `<div class="lib2${plPh ? " plph" : ""}">${notes.join("")}${plPh ? "" : head}<div class="libg">${isPhone() ? "" : libRail(m, sum, loading)}<div class="lmain">${solo}${loading ? `<div class="lload inl">${listLoad(true)}</div>` : ""}${fetching && !mrow ? `<div class="lload mload inl">${metaLoad(true)}</div>` : ""}${main}</div></div></div>`;
+  return `<div class="lib2${plPh ? " plph" : ""}">${notes.join("")}${plPh ? "" : head}<div class="libg">${isPhone() ? "" : libRail(m, sum, loading)}<div class="lmain">${solo}${loading ? `<div class="lload inl">${listLoad(true)}</div>` : ""}${fetching && !isRail() ? `<div class="lload mload inl">${metaLoad(true)}</div>` : ""}${main}</div></div></div>`;
 }
 /* The list you're on, and how many shows it has (what the filters leave). */
 function libTitle(m) {
@@ -2917,17 +3402,96 @@ function libRail(m, sum, loading) {
   if (m.tabs.some((t) => t.k === "PLAYLISTS")) railPlSync(S.lib.tab === "PLAYLISTS", cur);
   const it = (t) => `<button class="${S.lib.tab === t.k ? (up(t) ? "up" : "on") : ""}" style="--i:${n++}"${landed && !t.side ? " data-land" : ""}${up(t) ? ' title="Back to all playlists"' : ""} data-a="tab" data-v="${t.k}">${esc(t.l)}${t.k === "PLAYLISTS" ? railChev() : ""}${t.attn ? '<i class="att"></i>' : ""}<span class="n">${t.n}</span></button>`;
   const head = (t) => `<h4 style="--i:${n++}">${t}</h4>`;
-  const lists = m.tabs.filter((t) => !t.side), pl = m.tabs.filter((t) => t.k === "PLAYLISTS"), pc = m.tabs.filter((t) => t.k === "UNTRACKED" || t.k === "MATCH");
-  const gen = !m.cold && lists.some((t) => t.k === S.lib.tab) ? railGenres(m) : "";
+  const lists = m.tabs.filter((t) => !t.side), pl = m.tabs.filter((t) => t.k === "PLAYLISTS"), pc = m.tabs.filter((t) => t.k === "UNTRACKED" || t.k === "MATCH").reverse(); // what waits for you first
   /* Yours sits above Filter (Elias, 2026-11-12): what opens and closes as you
      click (the filters, your playlists) is always below the row you clicked,
      so that row never jumps away from the mouse. */
-  return `<aside class="lnav"><div class="lhello" style="--i:${n++}"><h1 class="hd">Library</h1><div class="sum">${sum}</div></div>
+  return `<aside class="lnav"><div class="lhello" style="--i:${n++}"><h1 class="hd">Library</h1>${scanLine()}</div>
     ${lists.length ? head(aniMode() ? acct() + " lists" : "Lists") + lists.map(it).join("") : ""}
     ${loading ? head(acct() + " lists") + `<div class="lghost" style="--i:${n++}" aria-hidden="true">${[58, 76, 88, 70].map((w) => `<i><b style="width:${w}px"></b><u></u></i>`).join("")}</div><div class="lload" style="--i:${n++}">${listLoad()}</div>` : ""}
     ${pl.length ? head("Yours") + pl.map(it).join("") + railPlRows(S.lib.tab === "PLAYLISTS", cur, () => n++) : ""}
-    ${!m.cold && lists.some((t) => t.k === S.lib.tab) ? head("Filter") + `<div class="lflt" style="--i:${n++}">${filterCtl((t) => t[0].toUpperCase() + t.slice(1))}${gen}</div>` : ""}
-    ${head(`On ${here()}`)}${pc.map(it).join("")}<button class="lrescan" style="--i:${n++}" data-a="rescan" title="Look for new files and fetch missing metadata">${ico("refresh")}Rescan</button></aside>`;
+    ${pc.length ? head(`On ${here()}`) + pc.map(it).join("") : ""}
+    ${!m.cold && lists.some((t) => t.k === S.lib.tab) ? head("Filter") + `<div class="lflt" style="--i:${n++}">${railFilters(m)}</div>` : ""}</aside>`;
+}
+/* The picked list's highlight slides over from the one you left, mid-way if it was still moving. */
+const railAt = () => { const b = isRail() && S.view === "library" && $("#app .lnav>button.on"); return b ? b.offsetTop + new DOMMatrix(getComputedStyle(b, "::before").transform).m42 : null; };
+function railGlide(from) {
+  const b = $("#app .lnav>button.on"), dy = b ? from - b.offsetTop : 0;
+  if (dy && fxOn()) b.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 260, easing: EZ, pseudoElement: "::before" });
+}
+const railFilters = (m) => filterCtl((t) => t[0].toUpperCase() + t.slice(1)) + railGenres(m);
+/* A filter changed from the side list: its rows, the count, Clear and the wall answer together. */
+function libFiltered() { saveLib(); paintWall(true); fltSync(); syncFilters(); } // the wall first: it measures, and what is already laid out costs nothing
+/* What's on this PC, under the title, with Rescan beside it. The same line says
+   what a scan or the metadata pass is doing and what came of it, so nothing
+   else on the page moves. S.scan: { st: "look" | "done" | "err", msg } */
+function scanView() {
+  const d = S.data, files = d.shows.reduce((a, x) => a + epTotal(x), 0), st = S.scan?.st;
+  if (st === "done" || st === "err") return { st, text: S.scan.msg };
+  if (d.meta_running && d.meta_pending > 0 && !scanNote()) { const t = metaLoadState(); return { st: "busy", text: t.now || "Fetching art", count: t.count, pct: t.pct, tip: t.tip }; }
+  if (st === "look") return { st: "busy", text: "Looking for new files", pct: null };
+  return { st: "", text: `<b>${files.toLocaleString()}</b> episode${files === 1 ? "" : "s"} on ${here()}`, html: true };
+}
+const SCAN_TIP = "Look for new files and fetch missing metadata";
+function scanBtn(cls, v = scanView()) {
+  return `<button class="${cls}" data-scan="1" aria-label="Rescan"${v.st ? ` data-st="${v.st}" aria-busy="${v.st === "busy"}"` : ""} data-a="rescan" title="Look for new files and fetch missing metadata">${ico(v.st === "done" ? "check" : v.st === "err" ? "close" : "refresh")}</button>`;
+}
+function scanLine() {
+  const v = scanView();
+  return `<div class="lscan${v.st ? " " + v.st : ""}" title="${esc(v.tip || "")}"><span class="lst" role="status"><span>${v.html ? v.text : esc(v.text)}</span></span><b class="lsc">${v.count || ""}</b>${scanBtn("lrescan", v)}<i class="lbar${v.pct == null ? " ind" : ""}"><b style="width:${v.pct ?? 35}%"></b></i></div>`;
+}
+/* The line and every Rescan button follow the scan in place. */
+function scanPaint() {
+  const v = scanView();
+  for (const b of $$("#app [data-scan]")) {
+    if ((b.dataset.st || "") === v.st) continue;
+    if (v.st) b.dataset.st = v.st; else delete b.dataset.st;
+    b.setAttribute("aria-busy", String(v.st === "busy"));
+    const now = v.st === "done" ? "check" : v.st === "err" ? "close" : "refresh";
+    if (!b.querySelector(`:scope>.i-${now}:not(.fxo)`)) icoSwap(b, ico(now), now === "check");
+  }
+  const el = $("#app .lscan"), box = el?.querySelector(".lst");
+  if (!el) return;
+  const cls = "lscan" + (v.st ? " " + v.st : "");
+  if (el.className !== cls) el.className = cls;
+  el.title = v.tip || "";
+  el.querySelector(".lsc").textContent = v.count || "";
+  const bar = el.querySelector(".lbar"), fill = bar.firstElementChild;
+  if (v.st === "busy") {
+    if (bar.classList.contains("ind") && v.pct != null) { fill.style.transition = "none"; fill.style.width = "0"; void fill.offsetWidth; fill.style.transition = ""; } // from "somewhere" to a real share: it fills from the left
+    bar.classList.toggle("ind", v.pct == null); fill.style.width = (v.pct ?? 35) + "%";
+  }
+  const tx = box.querySelector(":scope>span:not(.fxo)"), n = document.createElement("span"); n[v.html ? "innerHTML" : "textContent"] = v.text;
+  if (tx.textContent === n.textContent) return;
+  tx.replaceWith(n);
+  if (!fxOn()) return;
+  box.querySelectorAll(".fxo").forEach((x) => x.remove());
+  tx.classList.add("fxo"); box.append(tx);
+  fxOut(tx, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-9px)" }], 150);
+  n.animate([{ opacity: 0, transform: "translateY(9px)" }, { opacity: 1, transform: "none" }], { duration: 280, delay: 60, easing: EZ, fill: "backwards" });
+}
+/* Rescan, from the press to what it found: the hub reads the folders, then looks
+   up what it doesn't know; the line under the title follows both. */
+async function libScan() {
+  if (S.scan) return;
+  const count = () => S.data.shows.reduce((a, x) => a + epTotal(x), 0), was = count(), t0 = Date.now();
+  S.scan = { st: "look" }; scanPaint();
+  let ok = await refreshAndWatch();
+  /* The pass says nothing pending until it has read the folders (phase unset). */
+  for (let i = 0; ok && i < 900; i++) {
+    const now = await api("/api/now").catch(() => null), m = now?.meta;
+    if (!m || (m.phase && !(m.pending > 0))) break;
+    Object.assign(S.data, { meta_running: true, meta_pending: m.pending, meta_total: m.total, meta_current: m.current }); scanPaint();
+    await sleep(1200);
+  }
+  if (ok) { S.data.meta_pending = 0; await libCounts(reload); }
+  if (fxOn()) await sleep(Math.max(0, 900 - (Date.now() - t0)));
+  const n = count() - was, eps = (k) => `${k.toLocaleString()} ${k === 1 ? "episode" : "episodes"}`;
+  S.scan = ok ? { st: "done", msg: n > 0 ? `${n.toLocaleString()} new episode${n === 1 ? "" : "s"}` : n < 0 ? `${eps(-n)} gone` : "Nothing new" } : { st: "err", msg: "Couldn't reach the hub" };
+  scanPaint();
+  if (S.view !== "library" || !isRail()) toast(S.scan.msg);
+  await sleep(2600);
+  S.scan = null; scanPaint();
 }
 /* Your playlists, under Playlists while its tab is open (Elias, 2026-11-12:
    "if I click on Playlists it should expand so I can click the playlists from
@@ -2963,7 +3527,7 @@ function railPlRows(open, cur, next) {
     const on = rows && o.id === pick, d = rows ? Math.min(k, 8) * RAIL_STEP - age : -age;
     const cls = `lsubw${k === list.length - 1 ? " last" : ""}${rows ? (grow ? " grow" : "") : " gone"}${on ? " on" + (pk ? " fresh" : "") : ""}`;
     const act = !rows ? ' tabindex="-1"' : on ? ' aria-current="page"' : ` data-a="plgo" data-v="${o.id}"`;
-    return `<div class="${cls}" style="--plc:${esc(o.color)};--i:${next()};--d:${d}ms;--pd:${railPl.pt - now}ms"${rows ? "" : ' aria-hidden="true"'}><button class="lsubpl"${act} title="${esc(o.name)}"><span class="lsubin">${o.icon || '<i class="dot"></i>'}<b>${esc(o.name)}</b><span class="n">${o.n}</span></span></button></div>`;
+    return `<div class="${cls}" id="lspl-${o.id}" data-pl="${o.id}" style="--plc:${esc(o.color)};--i:${next()};--d:${d}ms;--pd:${railPl.pt - now}ms"${rows ? "" : ' aria-hidden="true"'}><button class="lsubpl"${act} title="${esc(o.name)}"><span class="lsubin">${o.icon || '<i class="dot"></i>'}<b>${esc(o.name)}</b><span class="n">${o.n}</span></span></button></div>`;
   }).join("");
 }
 /* Genres open in place like the other filters (Elias, 2026-11-08: "there are
@@ -2994,7 +3558,6 @@ function gtrayFit() {
   const t = $(".gtray"), b = $(".gmore");
   if (t && b) b.hidden = !S.genOpen && t.scrollHeight <= t.clientHeight + 2;
 }
-const wallCards = (m) => m.cold ? S.data.shows.map(showCard) : S.lib.tab === "PLAYLISTS" ? plWall() : S.lib.tab === "UNTRACKED" ? m.untracked.map(showCard) : libList(m).map(entryCard);
 /* Lazy slice renderer for paintWall so a 350-show wall only builds HTML for
    the first screenful synchronously and renders later batches on demand. */
 function wallBatch(m) {
@@ -3028,14 +3591,50 @@ function wallReach(w, n, total) {
   if (!S.wallTo || n >= total || !w.offsetHeight) return n;
   return Math.max(n, Math.min(total, Math.ceil(((S.wallTo * 1.05 + 2 * innerHeight) * n) / w.offsetHeight)));
 }
+/* Cards answer a filter, a sort or a match (PC): what stays glides to its new
+   place, what goes fades where it stood while the others close the gap, what
+   comes rises in. Only what's on screen moves, the hundreds below just change;
+   nothing keeps a layer afterwards. A second click starts from what shows. */
+function cardFlow(w, paint, quick) {
+  if (!fxOn() || !w?.isConnected) return paint();
+  const z = zoomGet() / 100, seen = (r) => r.bottom > 0 && r.top < innerHeight, was = new Map(), all = (b) => [...b.children].filter((c) => !c.classList.contains("fxo"));
+  for (const c of all(w)) { const r = c.getBoundingClientRect(); if (seen(r)) was.set(c, r); else if (r.top > innerHeight) break; }
+  for (const c of was.keys()) { c._flow?.cancel(); c._flow = null; }
+  paint();
+  if (!w.isConnected) return;
+  const wr = w.getBoundingClientRect(), now = all(w), at = new Map();
+  for (const c of now) { const r = c.getBoundingClientRect(); if (seen(r)) at.set(c, r); else if (r.top > innerHeight) break; }
+  const ghosts = [];
+  const leave = (c, r) => {
+    c.classList.add("fxo"); c.classList.remove("full", "focused"); c.inert = true; c.removeAttribute("data-a"); c.removeAttribute("id");
+    c.style.cssText += `;position:absolute;left:${(r.left - wr.left) / z}px;top:${(r.top - wr.top) / z}px;width:${r.width / z}px;height:${r.height / z}px`;
+    ghosts.push(c);
+  };
+  let k = 0;
+  const t = quick ? 220 : 340;
+  for (const [c, r] of at) {
+    const o = was.get(c), dx = o ? (o.left - r.left) / z : 0, dy = o ? (o.top - r.top) / z : 0;
+    if (o && !dx && !dy) continue;
+    /* A card that wraps to another row far away doesn't fly over the others: it leaves here and comes there. */
+    const near = o && Math.abs(dx) < r.width / z * 2.6 && Math.abs(dy) < r.height / z * 1.6;
+    if (o && !near) leave(c.cloneNode(true), o);
+    c._flow = c.animate(near ? [{ transform: `translate(${dx}px,${dy}px)` }, { transform: "none" }] : [{ opacity: 0, transform: "translateY(14px)" }, { opacity: 1, transform: "none" }],
+      { duration: near ? t : t - 40, delay: near ? 0 : (quick ? 0 : 50 + Math.min(k++, 14) * 14), easing: EZ, fill: "backwards" });
+  }
+  for (const [c, r] of was) if (!at.has(c)) leave(c.isConnected ? c.cloneNode(true) : c, r);
+  for (const c of ghosts) { w.append(c); fxOut(c, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.95)" }], quick ? 120 : 170); }
+}
 function paintWall(fade, w = $("#wall"), still) {
   if (!w || plDrag?.on) return;
   const m = libModel();
   const cards = wallBatch(m);
-  const empty = S.lib.tab === "PLAYLISTS" ? "" /* the open playlist's banner says it's empty and has the Add button */ : `<div class="emptyx" style="grid-column:1/-1"><div class="eico">${ico("search")}</div><b>${m.entries.length || S.data.shows.length ? "Nothing matches these filters." : "No shows found."}</b>${m.entries.length || S.data.shows.length ? "" : S.settings?.android ? "<span>Shows you watch show up here. Search to find one.</span>" : "<span>Check your library folder, then rescan.</span>"}</div>`;
+  const empty = S.lib.tab === "PLAYLISTS" ? "" /* the open playlist's banner says it's empty and has the Add button */ : `<div class="emptyx" style="grid-column:1/-1"><div class="eico">${icoL("search")}</div><b>${m.entries.length || S.data.shows.length ? "Nothing matches these filters" : "No shows found"}</b>${m.entries.length || S.data.shows.length ? (isPhone() ? "" : `<button class="btn" data-a="fclear">${ico("close")}<span>Clear filters</span></button>`) : S.settings?.android ? "<span>Shows you watch show up here. Search to find one.</span>" : "<span>Check your library folder, then rescan.</span>"}</div>`;
   const lc = (w.closest(".tpeek") || document).querySelector(".lmain .filters .lh .n"); // the heading counts what the filters leave
-  if (lc) lc.textContent = cards.length;
-  const fx = fade && !reduceMotion();
+  /* true: a filter or the sort changed, the cards on screen answer it (cardFlow);
+     "live": a range being dragged; "rise": another list, it builds in. */
+  const list = m.cold || !["PLAYLISTS", "MATCH", "UNTRACKED"].includes(S.lib.tab);
+  const flow = (fade === true || fade === "live") && !still && list && fxOn() && !mq("(pointer:coarse)") && !!w.querySelector(":scope>.card:not(.fxo),:scope>.emptyx");
+  const fx = fade && !flow && fade !== "live" && !reduceMotion();
   const plc = S.lib.tab === "PLAYLISTS" && !m.cold ? plCurrent() : null;
   const lv = isPhone() && (m.cold || S.lib.tab !== "PLAYLISTS") ? " lv-" + libView() : ""; // phones: posters only, or rows with the words (TODO 239)
   /* Phones: the title and the bar count what the filters leave. */
@@ -3050,22 +3649,37 @@ function paintWall(fade, w = $("#wall"), still) {
     return;
   }
   clearTimeout(paintWall.more);
+  const say = () => { const cnt = lc && (lc.querySelector(".o") ? lc.lastElementChild : lc).textContent; if (lc && cnt !== String(cards.length)) txtRoll(lc, String(cards.length), cards.length > +cnt ? 1 : -1); };
+  if (!flow) say();
+  /* The rest comes in batches. They wait while you scroll, unless the end is near. */
+  let i = 0;
+  const more = () => {
+    if (!w.isConnected) return;
+    if (scrolling && scrollY + innerHeight * 2.2 < document.documentElement.scrollHeight) { paintWall.more = setTimeout(more, 140); return; }
+    w.insertAdjacentHTML("beforeend", cards.slice(i, i + 30).join("")); wallLearn(w, i); i += 30;
+    if (i < cards.length) paintWall.more = setTimeout(more, lean.on ? 48 : 24);
+  };
+  if (flow) {
+    const head = Math.min(cards.length, Math.max(24, Math.ceil((innerWidth - 260) / 170) * Math.ceil(innerHeight / 330 + .4)));
+    cardFlow(w, () => {
+      if (scrollY > 8) scrollTo({ top: 8, behavior: "instant" }); // the new answer starts at its top (8: the side list doesn't move)
+      morphHTML(w, cards.slice(0, head).join("") || empty); wallLearn(w);
+    }, fade === "live");
+    say();
+    i = head;
+    if (i < cards.length) paintWall.more = setTimeout(more, 420);
+    if ($(".gtray")) requestAnimationFrame(gtrayFit);
+    return;
+  }
   /* A fresh wall shows its first screenful at once and the rest in batches
      over the next frames — building all ~300 cards in one go froze the page
-     change (TODO 126; phones first, Decision 44). Defer batches while scrolling
-     so DOM insertions never hitch an active scroll unless near the rendered bottom. */
+     change (TODO 126; phones first, Decision 44). */
   if (fade && !fx && cards.length > 36) w.textContent = "";
   if ((fx || !w.firstChild) && cards.length > 36) {
     const coarse = mq("(pointer:coarse)"), head = coarse ? 24 : 36;
     w.innerHTML = cards.slice(0, head).join(""); wallLearn(w);
-    let i = wallReach(w, head, cards.length);
+    i = wallReach(w, head, cards.length);
     if (i > head) { w.insertAdjacentHTML("beforeend", cards.slice(head, i).join("")); wallLearn(w, head); }
-    const more = () => {
-      if (!w.isConnected) return;
-      if (scrolling && scrollY + innerHeight * 2.2 < document.documentElement.scrollHeight) { paintWall.more = setTimeout(more, 140); return; }
-      w.insertAdjacentHTML("beforeend", cards.slice(i, i + 30).join("")); wallLearn(w, i); i += 30;
-      if (i < cards.length) paintWall.more = setTimeout(more, lean.on ? 48 : 24);
-    };
     if (i < cards.length) paintWall.more = setTimeout(more, coarse ? 380 : 650); // after the page has settled
   } else if (fade || !w.firstChild) { w.innerHTML = cards.join("") || empty; wallLearn(w); } else morphHTML(w, cards.join("") || empty);
   if ($(".gtray")) requestAnimationFrame(gtrayFit);
@@ -3135,22 +3749,27 @@ function selEps() {
   return s && S.sel?.show === s.id ? s.seasons.flatMap((x) => x.episodes).filter((e) => S.sel.ids.has(e.id)) : [];
 }
 function paintSel() {
-  let bar = $("#selbar");
+  let bar = $("#selbar:not(.out)");
   const on = (S.view === "show" || S.view === "fr") && S.sel && S.sel.show === selKey();
   document.body.classList.toggle("sel-on", !!on); // phones: the bar takes the Play row's place on the dock
-  if (!on) { bar?.remove(); return; }
-  const eps = selEps(), n = eps.length;
+  if (!on) {
+    if (bar && fxOn()) { bar.classList.add("out"); bar.inert = true; fxOut(bar, [{ opacity: 1, transform: "translate(-50%,0)" }, { opacity: 0, transform: "translate(-50%,14px)" }], 170); } else bar?.remove();
+    return;
+  }
+  const eps = selEps(), n = eps.length, had = bar?._n;
   const fe = S.view === "fr" ? frEntry() : null, pcDl = dlWhere() === "pc";
   const ok = !!(fe && (pcDl ? (fe.aired > 0 || fe.slots.some((x) => x.online)) : (S.data.stream_ready && fe.online.available)));
   const dl = ok ? eps.filter((x) => pcDl ? !dlJob(x.online?.id || `stream:${fe.id}:${x.number}`) : (x.online && !x.local && !dlJob(x.online.id))) : [];
   const loc = (!S.settings?.phone || S.settings?.android) ? eps.filter((x) => (S.view === "fr" ? !!x.local : true)) : [];
   if (!bar) { bar = document.createElement("div"); bar.id = "selbar"; bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", "Selected episodes"); document.body.append(bar); }
-  bar.innerHTML = `<b>${n} selected</b><button class="link-btn" data-a="selall">Select season</button><span class="fill"></span><i class="selbr"></i>
+  bar._n = n;
+  bar.innerHTML = `<b><span class="tcnt">${n}</span> selected</b><button class="link-btn" data-a="selall">Select season</button><span class="fill"></span><i class="selbr"></i>
     <button class="btn" data-a="selmark" data-w="true" ${n ? "" : "disabled"}>${ico("check")}Mark watched</button>
     <button class="btn" data-a="selmark" data-w="false" ${n ? "" : "disabled"}>${ico("undo")}Mark unwatched</button>
     ${ok ? `<button class="btn" data-a="seldl" ${dl.length ? "" : "disabled"}>${ico("download")}${pcDl ? "Download on PC" : "Download"}${dl.length ? " " + dl.length : ""}</button>` : ""}
-    ${loc.length ? `<button class="btn danger" data-a="seldel">${ico("trash")}Delete ${loc.length}</button>` : ""}
+    ${loc.length || (fe && !isPhone() && fe.slots.some((x) => x.local)) ? `<button class="btn danger" data-a="seldel" ${loc.length ? "" : "disabled"}>${ico("trash")}Delete${loc.length ? " " + loc.length : ""}</button>` : ""}
     <button class="btn" data-a="selmode" aria-label="Stop selecting">${ico("close")}</button>`;
+  if (had != null && had !== n) cntRoll(bar.querySelector(".tcnt"), String(had));
 }
 /* @detail:end */
 /* ---------- online episodes (ani-cli, v0.2) ----------
@@ -3173,15 +3792,15 @@ const slst = (mid) => (S.slink[mid] ||= { q: "", res: null, pick: 0, busy: "", e
 const normT = (t) => String(t || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "");
 function SrcDlg() {
   const { mid, title } = S.modal, st = slst(mid), res = st.res || [], cur = res[st.pick];
-  const e = S.data?.spine?.entries?.find((x) => x.id === mid), sh = e?.local_show_id ? showById(e.local_show_id) : null;
-  const rows = res.map((r, i) => srow(esc(r.title || st.q), r.title ? (normT(r.title) === normT(title) ? "same name as this show" : "") : "The only result for this search",
+  const pc = !isPhone(), look = st.busy === "Searching…";
+  const rows = res.map((r, i) => srow(esc(r.title || st.q), r.title ? (normT(r.title) === normT(title) ? "Same name as this show" : "") : "The only result for this search",
     pkdo(i === st.pick ? dotTxt("Picked") : `<button class="btn" data-a="slpick" data-v="${i}">Pick</button>`), i === st.pick ? "on" : "")).join("");
-  return dlHead("Wrong episodes?", esc(title), e?.banner || sh?.banner || e?.poster || null)
-    + dlBody(`<div class="path dlq"><input id="slq" aria-label="Search" placeholder="Search for the show" value="${esc(st.q)}"><button class="btn" data-a="slsearch">Search</button></div>
-    ${st.busy ? `<p class="sub">${dotTxt(esc(st.busy), "live")}</p>` : ""}
+  return dlHead("Wrong episodes?", esc(title), dlArt(mid))
+    + dlBody(`<div class="path dlq"><input id="slq" aria-label="Search" placeholder="Search for the show" value="${esc(st.q)}"><button class="btn slgo" data-a="slsearch"${pc && look ? ' data-st="busy" aria-busy="true"' : ""}><span>${pc && look ? "Searching…" : "Search"}</span></button></div>
+    ${st.busy && !pc ? `<p class="sub">${dotTxt(esc(st.busy), "live")}</p>` : look && !res.length ? '<div class="slw" aria-hidden="true"><i></i><i></i><i></i></div>' : ""}
     ${res.length ? rows : st.res && !st.busy ? '<p class="sub">Nothing found. Try another spelling.</p>' : ""}
     <div class="msg">${esc(st.err)}</div>`)
-    + dlFoot("", escBtn() + (cur ? `<button class="btn pri" data-a="sllink" ${st.busy ? "disabled" : ""}>Use this one${kb("↵")}</button>` : ""));
+    + dlFoot("", escBtn() + (cur ? `<button class="btn pri" data-a="sllink" ${st.busy && !(pc && !look) ? "disabled" : ""}><span>Use this one</span>${kb("↵")}</button>` : ""));
 }
 async function slSearch(mid, text, titles) {
   const st = slst(mid), tok = st.tok = (st.tok || 0) + 1;
@@ -3445,6 +4064,306 @@ function frWhen(at) { const s = at - Date.now() / 1000; return s > 0 ? `in ${fmt
    title, your entry as a row of numbers, actions with their keys, then the
    season tabs and the episode strip. Rare actions sit behind ⋯. */
 const kb = (k) => `<kbd class="kb">${k}</kbd>`;
+/* The page's switches: on the PC their knob glides (glide()); phones keep theirs. */
+const knob = (k) => isPhone() ? "" : ` data-glide="${k}"`;
+/* ---- The show page's buttons answer (PC, TODO 338). Two halves:
+   iconAct  the icon does its own small thing on the click (the arrow drops
+            into its tray, the pencil writes, the tick draws itself);
+   btnFx    when the click changed the button, the old icon and word leave,
+            the new ones come and the width follows, so nothing beside it jumps.
+   Everything on its way out carries .fxo: a repaint leaves it alone. */
+const EZ = "cubic-bezier(.32,.72,0,1)", fxOn = () => !isPhone() && !reduceMotion() && document.documentElement.dataset.pAnim !== "off";
+const ICON_ACT = { eadd: "turn", rwend: "undo", back: "left" }; // where the action says more than its icon
+const ICON_MOVE = { copy: "sheets", user: "nod", play: "play", download: "drop", edit: "write", dots: "wave", trash: "bin", refresh: "spin", undo: "undo", plus: "turn", close: "turn", heart: "beat", star: "beat", check: "tick",
+  search: "look", gear: "cog", sort: "swap", pin: "stab", next: "next", arrowr: "right", chevr: "right", chevl: "left", back: "left", up: "up", down: "down", chevd: "down", ext: "away", folder: "open", folderplus: "hop", list: "rows", filter: "rows", grid: "tiles",
+  layout: "parts", layers: "parts", sliders: "knobs", cal: "day", clock: "hand", speed: "dial", bell: "ring", belloff: "ring", compass: "needle", lock: "shut", shield: "give" };
+const drawIn = (svg, delay = 0, duration = 260) => svg?.querySelectorAll("path").forEach((p) => {
+  const n = Math.ceil(p.getTotalLength?.() || 24);
+  p.animate([{ strokeDasharray: n, strokeDashoffset: n }, { strokeDasharray: n, strokeDashoffset: 0 }], { duration, delay, easing: "ease-out", fill: "backwards" });
+});
+/* Every movement is added to the pose the icon is in (hovered: a turned pencil, an open lid), so it starts
+   and ends there without a jump, and a quick second click adds to the first. Out fast, back softly. */
+const IC_OUT = "cubic-bezier(.25,.6,.35,1)", IC_BACK = "cubic-bezier(.35,1.35,.5,1)";
+function iconAct(b) {
+  const svg = b.querySelector(":scope>.ico:not(.fxo)"), k = b.dataset.w ? (b.dataset.w === "true" ? "tick" : "undo") : ICON_ACT[b.dataset.a] || ICON_MOVE[/ i-(\w+)/.exec(svg?.getAttribute("class"))?.[1]];
+  if (!svg || !k || b.dataset.st) return;
+  const part = (c) => svg.querySelector("." + c), all = [...svg.children];
+  const go = (el, to, duration = 340, delay = 0, at = .32) => el?.animate([{ transform: "none", easing: IC_OUT }, ...[to].flat().map((transform, i, l) => ({ transform, offset: at * (i + 1) / (l.length > 1 ? l.length * at + at : 1), easing: i === l.length - 1 ? IC_BACK : "ease-in-out" })), { transform: "none" }], { duration, delay, composite: "add" });
+  const turn = (el, deg, duration) => el?.animate([{ transform: "rotate(0deg)" }, { transform: `rotate(${deg}deg)` }], { duration, easing: "cubic-bezier(.45,.05,.2,1)", composite: "add" });
+  /* leaves one way and comes back in from the other side */
+  const pass = (el, out, back, duration = 380) => { el?.animate([{ transform: "none", easing: "ease-in" }, { transform: out, offset: .4 }, { transform: back, offset: .401, easing: "cubic-bezier(.2,.8,.3,1)" }, { transform: "none" }], { duration, composite: "add" }); el?.animate([{ opacity: 1, easing: "ease-in" }, { opacity: 0, offset: .4 }, { opacity: 0, offset: .401, easing: "ease-out" }, { opacity: 1, offset: .75 }, { opacity: 1 }], { duration }); };
+  ({
+    tick: () => { drawIn(svg); go(svg, "scale(.86)", 300, 0, .2); },
+    undo: () => go(svg, "translateX(-1.5px) rotate(-38deg)", 420),
+    turn: () => turn(svg, 90, 320),
+    spin: () => turn(svg, 360, 620),
+    cog: () => turn(svg, 120, 520),
+    play: () => go(svg, "translateX(2.5px)", 320),
+    next: () => { go(all[0], "translateX(2px)", 320); go(all[1], "translateX(1.5px)", 320, 60); },
+    left: () => go(svg, "translateX(-2.5px)", 300),
+    right: () => go(svg, "translateX(2.5px)", 300),
+    up: () => go(svg, "translateY(-3px)", 320),
+    down: () => go(svg, "translateY(2.5px)", 320),
+    away: () => pass(svg, "translate(6px,-6px)", "translate(-5px,5px)"),
+    stab: () => go(svg, ["translateY(-2px)", "translateY(2px)"], 400),
+    beat: () => go(svg, ["scale(.84)", "scale(1.14)"], 460),
+    look: () => go(svg, ["translate(-1.5px,-1px)", "translate(1.5px,-1.5px)"], 520),
+    swap: () => { go(part("su"), "translateY(3px)", 380); go(part("sd"), "translateY(-3px)", 380); },
+    bin: () => { go(part("lid"), "translateY(-1px) rotate(20deg)", 400); go(part("bin"), "scaleY(.9)", 340, 40); },
+    sheets: () => { go(part("sh1"), "translate(2.5px,2.5px)", 380); go(part("sh2"), "translate(-1.5px,-1.5px)", 380); },
+    write: () => go(svg, ["translate(-1.5px,1.5px)", "translate(1px,1px)", "translate(-.5px,1.5px)"], 520),
+    wave: () => all.forEach((c, i) => go(c, "translateX(-2.5px)", 340, i * 60)),
+    drop: () => { pass(part("arrow"), "translateY(4px)", "translateY(-6px)", 460); go(part("tray"), "translateY(1.25px)", 340, 130); },
+    nod: () => { go(part("uh"), "translateY(1.75px)", 360); go(part("ub"), "translateY(.5px)", 360, 40); },
+    open: () => go(part("ffront"), "skewX(-10deg) scaleY(.8)", 400),
+    hop: () => go(svg, "translateY(-2px)", 340),
+    give: () => go(svg, "scale(.88)", 320),
+    rows: () => all.forEach((r, i) => go(r, "translateX(2px)", 320, i * 45)),
+    tiles: () => ["1.5px,1.5px", "-1.5px,1.5px", "1.5px,-1.5px", "-1.5px,-1.5px"].forEach((d, i) => go(part("q" + (i + 1)), `translate(${d})`, 360, [0, 30, 60, 30][i])),
+    parts: () => ["0,-1px", "0,0", "0,1px"].forEach((d, i) => go(part("l" + (i + 1)), `translate(${d})`, 360, i * 30)),
+    knobs: () => { go(part("k1"), "translateX(4px)", 420); go(part("k2"), "translateX(-4px)", 420, 40); },
+    day: () => go(part("cday"), "translateX(-3.5px)", 400),
+    hand: () => turn(part("hand"), 360, 640),
+    ring: () => { go(svg, ["rotate(14deg)", "rotate(-10deg)", "rotate(5deg)"], 620); go(part("clap"), ["translateX(-1.5px)", "translateX(1.25px)"], 620, 60); },
+    dial: () => go(part("hand"), "rotate(-95deg)", 480),
+    needle: () => go(part("needle"), ["rotate(50deg)", "rotate(-22deg)"], 620),
+    shut: () => go(part("shk"), "translateY(2px)", 320),
+  })[k]?.();
+}
+document.addEventListener("click", (e) => { const b = e.target.closest?.("button,a"); if (b && !b.disabled && fxOn()) iconAct(b); }, true);
+const fxOut = (n, frames, duration, delay = 0) => n.animate(frames, { duration, delay, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" }).finished.then(() => n.remove(), () => n.remove());
+function btnFx(root, paint) {
+  if (!root || !fxOn() || !root.closest(".sp2")) return paint();
+  const bits = (b) => [b.querySelector(":scope>:is(.ico,.spin):not(.fxo)"), b.querySelector(":scope>span:not(.fxo,.rpl)")];
+  const all = () => [...root.querySelectorAll(".btn,.gb")].filter((b) => !b.classList.contains("fxo"));
+  const was = all().map((b) => { const [ic, tx] = bits(b), q = ic?.getBoundingClientRect(), z = b.getBoundingClientRect();
+    return { sm: b.querySelector(":scope>small"), at: q && `left:${q.left - z.left}px;top:${q.top - z.top}px;width:${q.width}px;height:${q.height}px`, b, w: b.offsetWidth, next: b.nextElementSibling, up: b.parentNode, ic, icH: ic?.outerHTML, tx: tx?.textContent, a: b.dataset.a, x: tx?.offsetLeft,
+      busy: Math.max(0, ...(ic?.getAnimations?.({ subtree: true }) || []).map((n) => { const t = n.effect.getComputedTiming(); return Number.isFinite(t.endTime) ? t.endTime - (n.currentTime || 0) : 0; })) }; });
+  paint();
+  const now = all(), kept = new Set(now);
+  for (const o of was) {
+    const { b } = o;
+    if (!kept.has(b)) { // gone (all of it downloads now): it closes instead of vanishing
+      if (!o.up?.isConnected || !o.w) continue;
+      b.classList.add("fxo"); b.inert = true; b.removeAttribute("data-a");
+      o.up.insertBefore(b, o.next?.parentNode === o.up ? o.next : null);
+      fxOut(b, [{ width: o.w + "px", opacity: 1 }, { width: 0, minWidth: 0, padding: 0, opacity: 0 }], 260, Math.min(o.busy, 360));
+      continue;
+    }
+    const [ic, tx] = bits(b), w = b.offsetWidth, icNew = ic?.outerHTML !== o.icH, txNew = tx?.textContent !== o.tx;
+    if (!icNew && !txNew) { if (w !== o.w) b.animate([{ width: o.w + "px" }, { width: w + "px" }], { duration: 300, easing: EZ }); continue; }
+    /* the click's own movement finishes first; a new list entry shows a tick on the way */
+    const added = o.a === "eadd" && b.dataset.a === "edit", wait = added ? 620 : Math.min(o.busy + (o.busy ? 60 : 0), 360);
+    b.querySelectorAll(":scope>.fxo").forEach((n) => n.remove()); // a second click while the first still changes it
+    if (icNew && ic && o.icH) {
+      const g = document.createElement("span"); g.className = "fxo fxi"; g.setAttribute("aria-hidden", "true");
+      g.innerHTML = added ? ico("check") : o.icH;
+      g.style.cssText = o.at; // where the old one stood, not the new one
+      b.append(g);
+      if (added || (o.busy && b.dataset.a === "frbulk" && b.dataset.w === "false")) drawIn(g.firstElementChild, 0, 240);
+      fxOut(g, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.5)" }], 140, wait);
+      ic.animate([{ opacity: 0, transform: "scale(.5) rotate(40deg)" }, { opacity: 1, transform: "none" }], { duration: 280, delay: wait + 90, easing: EZ, fill: "backwards" });
+    }
+    if (txNew && tx) {
+      const g = document.createElement("span"); g.className = "fxo fxt"; g.setAttribute("aria-hidden", "true"); g.textContent = o.tx || "";
+      g.style.left = o.x + "px"; b.append(g);
+      fxOut(g, [{ opacity: 1, transform: "none", filter: "none" }, { opacity: 0, transform: "translateY(-7px)", filter: "blur(2px)" }], 140, wait);
+      tx.animate([{ opacity: 0, transform: "translateY(7px)", filter: "blur(2px)" }, { opacity: 1, transform: "none", filter: "none" }], { duration: 280, delay: wait + 80, easing: EZ, fill: "backwards" });
+    }
+    const sm = b.querySelector(":scope>small");
+    if (sm && !o.sm) sm.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, delay: wait + 200, fill: "backwards" }); // "11 min left" once there is room
+    if (w !== o.w) b.animate([{ width: o.w + "px" }, { width: w + "px" }], { duration: 320, delay: wait + (w < o.w ? 100 : 0), easing: EZ, fill: "backwards" });
+  }
+}
+/* One button's whole life (PC): hover and press live in style.css, then
+     btnRun(button, job, { busy: "Deleting…", done: "Deleted" })
+   shows it working (its own icon loops: the bin swallows, the arrow falls,
+   the ring turns; any other icon becomes a spinner), then a tick draws itself
+   in, or the button shakes and goes back. It resolves with the job's answer
+   once the tick was seen, so the caller can close or repaint then. A job counts
+   as failed when it throws or answers { error } (or by o.ok). */
+const LOOPS = /\bi-(trash|download|refresh)\b/, waitMs = (ms) => new Promise((r) => setTimeout(r, ms));
+function lblRoll(b, text) {
+  const tx = b.querySelector(":scope>span:not(.fxo,.rpl)");
+  if (!tx || text == null || tx.textContent === text) return;
+  const was = tx.textContent, w0 = b.offsetWidth, x = tx.offsetLeft;
+  b.querySelectorAll(":scope>.fxt").forEach((n) => n.remove());
+  tx.textContent = text;
+  if (!fxOn() || !w0) return;
+  const g = document.createElement("span"), w1 = b.offsetWidth; g.className = "fxo fxt"; g.setAttribute("aria-hidden", "true"); g.textContent = was; g.style.left = x + "px"; b.append(g);
+  fxOut(g, [{ opacity: 1, transform: "none", filter: "none" }, { opacity: 0, transform: "translateY(-7px)", filter: "blur(2px)" }], 140);
+  tx.animate([{ opacity: 0, transform: "translateY(7px)", filter: "blur(2px)" }, { opacity: 1, transform: "none", filter: "none" }], { duration: 260, delay: 70, easing: EZ, fill: "backwards" });
+  if (w1 !== w0) b.animate([{ width: w0 + "px" }, { width: w1 + "px" }], { duration: 300, easing: EZ });
+}
+function icoSwap(b, html, draw) {
+  const old = b.querySelector(":scope>:is(.ico,.spin):not(.fxo)");
+  if (!old) return;
+  const t = document.createElement("template"); t.innerHTML = html;
+  const now = t.content.firstElementChild, q = old.getBoundingClientRect(), z = b.getBoundingClientRect();
+  old.replaceWith(now);
+  if (!fxOn()) return;
+  const g = document.createElement("span"); g.className = "fxo fxi"; g.setAttribute("aria-hidden", "true"); g.append(old);
+  g.style.cssText = `left:${q.left - z.left}px;top:${q.top - z.top}px;width:${q.width}px;height:${q.height}px`; b.append(g);
+  fxOut(g, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.5)" }], 130);
+  now.animate([{ opacity: 0, transform: "scale(.5)" }, { opacity: 1, transform: "none" }], { duration: 240, delay: 60, easing: EZ, fill: "backwards" });
+  if (draw) drawIn(now, 110, 260);
+}
+function btnState(b, st, label) {
+  if (!b?.isConnected) return;
+  const ic = b.querySelector(":scope>.ico:not(.fxo)");
+  if (!b._was) { b._was = { ico: ic?.outerHTML, label: b.querySelector(":scope>span:not(.fxo,.rpl)")?.textContent, mw: b.style.minWidth }; b.style.minWidth = b.offsetWidth + "px"; } // a shorter word never pulls the button in
+  b.setAttribute("aria-busy", String(st === "busy"));
+  b.classList.remove("bfail");
+  if (st === "idle") { delete b.dataset.st; if (b._was.ico) icoSwap(b, b._was.ico); b.style.minWidth = b._was.mw; lblRoll(b, b._was.label); b._was = null; return; }
+  b.dataset.st = st;
+  if (st === "busy" && ic && !LOOPS.test(ic.getAttribute("class"))) icoSwap(b, '<i class="spin"></i>');
+  if (st === "done") icoSwap(b, ico("check"), true);
+  if (st === "err") { icoSwap(b, ico("close")); if (fxOn()) { void b.offsetWidth; b.classList.add("bfail"); } }
+  lblRoll(b, label ?? (st === "err" ? b._was.label : null)); // it didn't happen: the button offers itself again
+}
+async function btnRun(b, job, o = {}) {
+  if (b?.dataset.st) return; // a second click while it works
+  const t0 = Date.now(), fx = fxOn();
+  let r, err;
+  btnState(b, "busy", o.busy);
+  try { r = await job(); } catch (e) { err = e; }
+  if (fx) await waitMs(Math.max(0, (o.min ?? 420) - (Date.now() - t0))); // long enough to see it work
+  if (!err && (o.ok ? o.ok(r) : !r?.error)) { btnState(b, "done", o.done); if (fx) await waitMs(o.hold ?? 560); if (o.back) btnState(b, "idle"); }
+  else { btnState(b, "err", o.fail); setTimeout(() => btnState(b, "idle"), fx ? 1500 : 0); }
+  if (err) throw err;
+  return r;
+}
+/* Home changes without jumping (PC; render() calls it around every in-place update): what stays slides to its
+   new place, what left fades where it stood, what is new grows in. A card you brought back (S.homeLit) lights up
+   once. The big card fades over to the next show. Places are the layout's (offset*), so hover lifts don't count. */
+function homeFx(paint) {
+  const box = $("#app .home2.wide");
+  if (!box || !fxOn()) return paint();
+  const live = (n) => !n.classList.contains("fxo"), wide = innerWidth;
+  const shift = (n) => { const [x, y] = getComputedStyle(n).translate.split(" ").map(parseFloat); return [x || 0, y || 0]; }; // still on its way from the last change
+  const look = () => new Map([...[...box.children].filter(live).map((n) => [n, { x: 0, y: n.offsetTop, w: n.offsetWidth, h: n.offsetHeight }]),
+    ...[...box.querySelectorAll(".hstrip")].flatMap((st) => [...st.children].filter(live).map((n) => [n, { st, sx: st.scrollLeft, x: n.offsetLeft - st.scrollLeft, y: n.offsetTop, w: n.offsetWidth, h: n.offsetHeight }]))]);
+  const was = look(), hero = box.querySelector(":scope>.upn"), heroId = hero?.dataset.v, old = hero?.cloneNode(true);
+  for (const [n, o] of was) if (n._mv) { const [x, y] = shift(n); o.x += x; o.y += y; n._mv.cancel(); n._mv = null; }
+  paint();
+  if (!box.isConnected) return;
+  const now = look(), leave = (n, o, host, left) => {
+    const op = +getComputedStyle(n).opacity || 1;
+    n.classList.add("fxo"); n.inert = true; n.setAttribute("aria-hidden", "true"); n.removeAttribute("id");
+    n.style.cssText += `;position:absolute;left:${left}px;top:${o.y}px;width:${o.w}px;height:${o.h}px;margin:0;transition:none`;
+    host.append(n);
+    fxOut(n, [{ opacity: op, scale: 1 }, { opacity: 0, scale: .94 }], 220);
+  };
+  for (const [n, o] of was) {
+    if (now.has(n)) continue;
+    if (n.classList.contains("ghost")) continue; // the loading posters give way to the real ones
+    if (o.st ? o.st.isConnected && o.x > -o.w && o.x < wide : true) leave(n, o, o.st || box, o.st ? o.x + o.st.scrollLeft : box.firstElementChild ? parseFloat(getComputedStyle(box).paddingLeft) : 0);
+  }
+  let fresh = 0;
+  for (const [n, o] of now) {
+    const p = was.get(n);
+    if (!p) {
+      if (o.st && !was.has(o.st.closest(".hsec"))) continue; // its whole row is new
+      if (o.st && (o.x < -o.w || o.x > wide)) continue;
+      const lit = S.homeLit && (n.id === S.homeLit || n.dataset.cw === S.homeLit);
+      n.animate([{ opacity: 0, scale: .94 }, { opacity: 1, scale: 1 }], { duration: 300, delay: 90 + Math.min(fresh++, 9) * 26, easing: EZ, fill: "backwards" });
+      if (lit) n.animate([{ opacity: 0 }, { opacity: .7, offset: .3 }, { opacity: .7, offset: .5 }, { opacity: 0 }], { duration: 1300, delay: 220, easing: "ease-in-out", pseudoElement: "::before" });
+      continue;
+    }
+    const dx = p.x - o.x, dy = p.y - o.y;
+    if (Math.abs(dx) + Math.abs(dy) < 1 || (o.st && (Math.min(p.x, o.x) > wide || Math.max(p.x, o.x) < -o.w))) continue;
+    n._mv = n.animate([{ translate: `${dx}px ${dy}px` }, { translate: "0px 0px" }], { duration: 340, delay: o.st ? 40 : 0, easing: EZ, fill: "backwards" });
+    n._mv.onfinish = () => { n._mv = null; };
+  }
+  S.homeLit = null;
+  if (hero && now.has(hero) && hero.dataset.v !== heroId) { // another show takes the big card: the old one fades once the new art is there
+    const o = now.get(hero), art = /url\(["']?(.*?)["']?\)/.exec(hero.style.getPropertyValue("--art"))?.[1], im = new Image(), t = document.createElement("div");
+    t.className = "fxo upx"; t.inert = true; t.setAttribute("aria-hidden", "true"); t.style.cssText = `top:${o.y}px;height:${o.h}px`; t.append(old); box.append(t);
+    const go = () => { if (go.did) return; go.did = 1; fxOut(t, [{ opacity: 1 }, { opacity: 0 }], 380);
+      hero.querySelectorAll(".upc>*").forEach((n, i) => n.animate([{ opacity: 0, translate: "0 12px" }, { opacity: 1, translate: "0 0" }], { duration: 340, delay: 120 + i * 30, easing: EZ, fill: "backwards" })); };
+    if (art) { im.src = art; im.decode().then(go, go); setTimeout(go, 500); } else go();
+  }
+}
+/* Play on Home answers until the episode is up (PC): a ring while mpv starts, a tick when it plays, a shake and
+   back when it couldn't. Repaints leave the button's box alone meanwhile (_own). */
+let homeGo = null;
+function homePlay(id, st) {
+  if (isPhone() || (st !== "busy" && homeGo?.id !== id)) return;
+  if (st === "busy" && homeGo && homeGo.id !== id) homePlay(homeGo.id, "idle"); // another episode instead
+  const soon = st === "err" && fxOn() ? 420 - (Date.now() - homeGo.t0) : 0;
+  if (soon > 0) { setTimeout(() => homePlay(id, st), soon); return; } // an answer at once: the ring is seen before the no
+  if (st === "busy") homeGo ||= { id, t0: Date.now(), at: Date.now() }; else homeGo = null;
+  if (S.view !== "home" && !plOn()) return;
+  for (const b of $$('#app .home2.wide :is(.upn .btn,.hc .eplay)[data-a="play"],#app .plup .btn[data-a="play"]')) {
+    if (b.dataset.v !== id || (st === "busy") === (b.dataset.st === "busy")) continue;
+    if (st !== "busy" && !b.dataset.st) continue;
+    const box = b.parentNode, free = () => { if (b.dataset.st && b._was) btnState(b, "idle"); setTimeout(() => { box._own = false; if (S.view === "home" || plOn()) render(true); }, fxOn() ? 320 : 0); };
+    if (st === "busy") { box._own = true; btnState(b, "busy", "Opening…"); }
+    else if (st === "done") { btnState(b, "done", "Playing"); setTimeout(free, 1100); }
+    else if (st === "err") { btnState(b, "err"); setTimeout(free, fxOn() ? 1500 : 0); }
+    else free();
+  }
+}
+/* Every look at what's playing (pollNow) moves it on. */
+function homePlayTick(now) {
+  if (!homeGo || S.playBusy) return;
+  if (now.playing && now.episode_id === homeGo.id) homePlay(homeGo.id, now.loading ? "busy" : "done");
+  else if (Date.now() - homeGo.at > 3000) homePlay(homeGo.id, now.error ? "err" : "idle");
+}
+/* Home's arrows turn whole pages: the first card you couldn't see comes first. */
+function homePage(st, d) {
+  const c = [...st.children].filter((n) => !n.classList.contains("fxo"));
+  if (c.length < 2) return;
+  const step = c[1].offsetLeft - c[0].offsetLeft, n = Math.max(1, Math.round((st.clientWidth - 88) / step)), max = st.scrollWidth - st.clientWidth;
+  const to = Math.max(0, Math.min(max, (Math.round((st._to ?? st.scrollLeft) / step) + d * n) * step)); // a second click counts from where the first is going
+  if (Math.abs(to - st.scrollLeft) < 2) return;
+  st._to = to; st.onscrollend = () => { st._to = null; };
+  st.scrollTo({ left: to, behavior: reduceMotion() ? "auto" : "smooth" });
+}
+/* The summary at the top: without AniList's "(Source: …)" line, and on the PC a
+   "more" at the end of its third line when it's longer (frDescFit). */
+const descTxt = (t) => String(t || "").replace(/\s*\((?:Source|Written by)[^()]*(?:\([^()]*\)[^()]*)*\)\s*$/i, "").trim();
+function descBox(t) {
+  const d = isPhone() ? String(t || "") : descTxt(t);
+  if (!d) return "";
+  const p = `<p class="desc" data-a="descx">${esc(d)}</p>`;
+  return isPhone() ? p : `<div class="descw">${p}<button class="dmore" data-a="descx" aria-expanded="false" hidden>more</button></div>`;
+}
+function frDescFit() {
+  const w = $("#app .descw"), p = w?.querySelector(".desc"), b = w?.querySelector(".dmore");
+  if (!p || w._own || w.classList.contains("open")) return;
+  const cut = p.scrollHeight > p.clientHeight + 4;
+  w.classList.toggle("cut", cut); b.hidden = !cut; w._own = true;
+}
+/* The dark corner behind the words is as wide as they are: a short title leaves
+   the art alone, a long one stays readable to its last letter. */
+function frScrim() {
+  const box = $("#app .sp2 .hl2"), sc = $("#canvas .cv-scrim");
+  if (!box || !sc || isPhone()) return;
+  const r = document.createRange(); let x = 0;
+  for (const el of box.querySelectorAll("h1,.desc")) { r.selectNodeContents(el); for (const b of r.getClientRects()) if (b.right > x) x = b.right; }
+  if (!x) return;
+  const b = box.getBoundingClientRect(), top = b.top + scrollY; // as at the top of the page: the art doesn't scroll
+  sc.style.setProperty("--sw", Math.round(x) + "px");
+  sc.style.setProperty("--sy", Math.round(top + b.height * .5) + "px");
+  sc.style.setProperty("--sh", Math.round(b.height * .5) + "px");
+}
+addEventListener("resize", () => { if (S.view === "fr" || S.view === "show") frScrim(); }, { passive: true });
+/* The words grow upward: the page's first screen is anchored at its bottom, so
+   the buttons under them stay where the pointer is. */
+function descToggle(w) {
+  const p = w.querySelector(".desc"), b = w.querySelector(".dmore"), open = b.getAttribute("aria-expanded") !== "true", h0 = p.offsetHeight;
+  if (b.hidden) return;
+  p.getAnimations().forEach((a) => a.cancel()); // a second click while it still moves
+  if (open) { w.classList.add("open"); w.classList.remove("cut"); }
+  else { w.classList.remove("open"); w.classList.add("cut"); }
+  const h1 = p.offsetHeight;
+  b.textContent = open ? "less" : "more"; b.setAttribute("aria-expanded", String(open));
+  if (reduceMotion() || h0 === h1) return;
+  if (!open) w.classList.add("open"); // the words stay whole while the box closes over them
+  p.animate([{ height: h0 + "px" }, { height: h1 + "px" }], { duration: 320, easing: "cubic-bezier(.32,.72,0,1)" }).finished
+    .then(() => { if (!open) w.classList.remove("open"); }, () => {});
+}
 const backBtn = () => `<button class="backbtn" data-a="back">${ico("chevl")}${backLabel()}</button>`; // desktop: the action bar's glass pill (Elias picked H); phones: a bare chevron (TODO 177, Elias picked B)
 function Fran() {
   const fr = S.fr, p = fr.page;
@@ -3455,6 +4374,7 @@ function Fran() {
   const tg = frTarget(e), movie = e.format === "MOVIE" && e.slots.length <= 1;
   const goBusy = tg && slotIds(tg.x).some(epLoading);
   const goLabel = tg ? `${KIND_WORD[tg.kind]}${movie || tg.kind === "rewatch" ? "" : " E" + String(tg.x.number).padStart(2, "0")}` : "";
+  const goPct = tg && tg.kind === "resume" && !goBusy && !isPhone() && tg.x.duration ? Math.min(100, (100 * tg.x.position) / tg.x.duration) : 0;
   /* The top line (Decision 67): format as a small badge, then plain facts.
      A movie states its length, not "1 episodes" (one count reads "1 episode"). */
   const count = movie ? (e.duration ? `${e.duration} min` : "") : e.episodes ? `${e.episodes} episode${e.episodes === 1 ? "" : "s"}` : e.aired ? `${e.aired} so far` : "";
@@ -3491,8 +4411,8 @@ function Fran() {
   const hasLocal = e.slots.some((x) => x.local);
   const hasOnline = canOnline && (e.slots.some((x) => x.online) || resolving);
   const curSrc = e.online.source === "online" ? "online" : "local";
-  const srcSeg = hasLocal && hasOnline ? `<span class="seg" role="group" aria-label="Playback source" title="Where episodes play from">${SLSRCS.map(([k, l]) => `<button class="${curSrc === k ? "on" : ""}" aria-pressed="${curSrc === k}" data-a="ssrc" data-v="${k}">${l}</button>`).join("")}</span>` : "";
-  const modeSeg = canOnline ? `<span class="seg${mBusy ? " busy" : ""}" role="group" aria-label="Audio for online episodes" title="Audio for online episodes">${SLMODES.map(([m, l]) => `<button class="${curMode === m ? "on" : ""}" aria-pressed="${curMode === m}" data-a="smode" data-v="${m}" ${mBusy ? "disabled" : ""}>${mBusy && mTarget === m ? '<i class="spin"></i> Checking…' : l}</button>`).join("")}</span>` : "";
+  const srcSeg = hasLocal && hasOnline ? `<span class="seg" role="group" aria-label="Playback source" title="Where episodes play from"${knob("ssrc")}>${SLSRCS.map(([k, l]) => `<button class="${curSrc === k ? "on" : ""}" aria-pressed="${curSrc === k}" data-a="ssrc" data-v="${k}">${l}</button>`).join("")}</span>` : "";
+  const modeSeg = canOnline ? `<span class="seg${mBusy ? " busy" : ""}" role="group" aria-label="Audio for online episodes" title="Audio for online episodes"${knob("smode")}>${SLMODES.map(([m, l]) => `<button class="${curMode === m ? "on" : ""}" aria-pressed="${curMode === m}" data-a="smode" data-v="${m}" ${mBusy ? "disabled" : ""}>${mBusy && mTarget === m ? '<i class="spin"></i> Checking…' : l}</button>`).join("")}</span>` : "";
   const local = e.slots.filter((x) => x.local).map((x) => x.number), online = e.slots.filter((x) => !x.local && x.online).map((x) => x.number);
   const span = (ns) => !ns.length ? "" : ns.length === 1 ? String(ns[0]) : `${ns[0]}–${ns[ns.length - 1]}`;
   const allDisk = local.length > 0 && local.length === e.slots.length;
@@ -3530,9 +4450,9 @@ function Fran() {
   <div class="hero${framed ? " framed" : ""}"><div class="hl2">
     <div class="meta">${e.format_label ? `<span class="fmt">${esc(e.format_label)}</span>` : ""}${factLine(facts, e, count)}${e.id ? `<span class="sep">·</span><a class="alk" href="${alUrl(e.id)}" data-a="ext" data-v="${alUrl(e.id)}" title="Open on AniList">AniList${e.score ? " " + e.score : ""}</a>` : ""}<span class="live-t" id="airline">${esc(airing)}</span>${playing}</div>
     <h1 class="${title.length > 26 ? "long" : title.length > 14 ? "mid" : ""}">${esc(title)}</h1>
-    ${e.overview ? `<p class="desc" data-a="descx">${esc(e.overview)}</p>` : ""}
+    ${descBox(e.overview)}
     <div class="stats2" id="entrystats"></div>
-    <div class="cta">${tg ? `<button class="btn pri big${goBusy ? " loading" : ""}" data-a="play" data-v="${esc(tg.x.id)}"${tg.kind === "rewatch" ? ' data-rw="1"' : ""}>${goBusy ? '<i class="spin"></i>' : ico("play")}<span>${goBusy ? "Loading…" : esc(goLabel)}</span></button><button class="btn ic ctamore" aria-label="More" data-a="frmore">${ico("dots")}</button>` : ""}<span class="grp">${dlBtn}${bulkBtn}<span id="entryacts">${entryActs(S.entry?.mid === e.id ? S.entry.f : null, false)}</span><i class="gsep"></i><button class="gb ic" aria-label="More" title="More" data-a="frmore">${ico("dots")}</button></span></div>
+    <div class="cta">${tg ? `<button class="btn pri big${goBusy ? " loading" : ""}${goPct ? " part" : ""}" data-a="play" data-v="${esc(tg.x.id)}"${tg.kind === "rewatch" ? ' data-rw="1"' : ""}${goPct ? ` style="--p:${goPct.toFixed(1)}%"` : ""}>${goBusy ? '<i class="spin"></i>' : ico("play")}<span>${goBusy ? "Loading…" : esc(goLabel)}</span>${goPct ? `<small>${fmtLeft(tg.x.duration, tg.x.position)} left</small>` : ""}</button><button class="btn ic ctamore" aria-label="More" data-a="frmore">${ico("dots")}</button>` : ""}<span class="grp">${dlBtn}${bulkBtn}<span id="entryacts">${entryActs(S.entry?.mid === e.id ? S.entry.f : null, false)}</span><i class="gsep"></i><button class="gb ic" aria-label="More" title="More" data-a="frmore">${ico("dots")}</button></span></div>
   </div>${framed ? `<div class="hp">${poster(title, e.poster || p.poster)}</div>` : ""}</div>
   ${p.building ? '<p class="sub frbuild"><i class="spin"></i> Finding the other seasons and movies…</p>' : ""}
   <div class="eps-head"><div class="tabs2">${tabs || (byOrder ? frPick(p, e) : `<h2>${esc(movie ? "Movie" : "Episodes")}</h2>`)}</div><span class="srcl">${esc(srcLine)}</span><div class="ctl">${srcSeg}${modeSeg}${e.slots.length > 4 ? `<button class="arr" data-a="strip" data-d="-1" aria-label="Scroll left">${ico("chevl")}</button><button class="arr" data-a="strip" data-d="1" aria-label="Scroll right">${ico("chevr")}</button>` : ""}</div></div>
@@ -3566,8 +4486,8 @@ function frAbout(e) {
   if (nx) rows.splice(3, 0, ["next episode", `E${nx.episode} · ${new Date(nx.at * 1000).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`]);
   const x = aboutMemo[e.id];
   if (!e.overview && !rows.length && !x) return "";
-  return `<section class="about"><div><div class="sh"><h2>About</h2></div>${e.overview ? `<p>${esc(e.overview)}</p>` : ""}<div id="abouttr">${aboutTrailer(e.id)}</div></div>
-    <dl>${rows.map(([k, v]) => { const c = k === "format" || k === "year" || k === "score" ? ' class="top"' : ""; return `<dt${c}>${k}</dt><dd${c}>${esc(v)}</dd>`; }).join("")}<span id="aboutx">${aboutRows(e.id)}</span><span id="aboutlive"></span></dl></section>
+  return `<section class="about${x ? x.trailer?.url ? "" : " notr" : " wait"}"><div><div class="sh"><h2>About</h2></div>${e.overview ? `<p>${esc(e.overview)}</p>` : ""}<div id="abouttr">${aboutTrailer(e.id)}</div></div>
+    <dl>${rows.map(([k, v]) => { const c = k === "format" || k === "year" || k === "score" ? ' class="top"' : k === "status" ? ' class="st"' : ""; return `<dt${c}>${k}</dt><dd${c}>${esc(v)}</dd>`; }).join("")}<span id="aboutx">${aboutRows(e.id)}</span><span id="aboutlive"></span></dl></section>
   <section class="hsec cast" id="cast">${castHTML(e)}</section>
   <section class="hsec related" id="related">${relatedHTML(S.fr?.page, e)}</section>`;
 }
@@ -3619,7 +4539,7 @@ function castHTML(e) {
     const ch = `<a class="ot-main"${url ? ` href="${url}" data-a="ext" data-v="${url}"` : ""} title="${esc(c.name)}"><span class="pw">${poster(c.name, c.image, { c: "op" })}</span><b>${esc(c.name)}</b></a>`;
     const voice = va && vaId ? `<button class="ot-va" data-a="brperson" data-v="${vaId}" data-n="${esc(va)}" title="View ${esc(va)}'s roles">${esc(va)}</button>` : `<small>${esc(va || "no voice listed")}</small>`;
     return `<div class="ot${main ? " big" : ""}${first ? " apart" : ""}">${ch}${voice}</div>`; };
-  const seg = hasEn && hasJa ? `<span class="seg" role="group" aria-label="Voice language">${[["ja", "Japanese"], ["en", "English"]].map(([k, l]) => `<button class="${lang === k ? "on" : ""}" aria-pressed="${lang === k}" data-a="castlang" data-v="${k}">${l}</button>`).join("")}</span>` : "";
+  const seg = hasEn && hasJa ? `<span class="seg" role="group" aria-label="Voice language"${knob("castlang")}>${[["ja", "Japanese"], ["en", "English"]].map(([k, l]) => `<button class="${lang === k ? "on" : ""}" aria-pressed="${lang === k}" data-a="castlang" data-v="${k}">${l}</button>`).join("")}</span>` : "";
   return `<div class="sh"><h2>Characters</h2><span class="fill"></span>${seg}<button class="arr" data-a="strip" data-d="-1" aria-label="Scroll left" disabled>${ico("chevl")}</button><button class="arr" data-a="strip" data-d="1" aria-label="Scroll right">${ico("chevr")}</button></div><div class="strip hstrip frorder castrow">${x.characters.map(tile).join("")}</div>`;
 }
 /* Related anime outside this show's Watch order (spin-offs, alternatives, etc., TODO 260). */
@@ -3637,8 +4557,8 @@ function aboutPaint(mid) {
   if (S.view !== "fr" || !e || e.id !== mid) return;
   const rows = $("#aboutx"), tr = $("#abouttr"), cast = $("#cast"), rels = $("#related");
   if (rows) rows.innerHTML = aboutRows(mid);
-  if (tr) tr.innerHTML = aboutTrailer(mid);
-  if (cast) { cast.innerHTML = castHTML(e); strips(); }
+  if (tr) { tr.innerHTML = aboutTrailer(mid); const ab = tr.closest(".about"); ab.classList.remove("wait"); ab.classList.toggle("notr", !aboutMemo[mid]?.trailer?.url); }
+  if (cast) { cast.innerHTML = castHTML(e); cast.querySelectorAll("[data-glide]").forEach(glide); strips(); }
   if (rels) { rels.innerHTML = relatedHTML(S.fr?.page, e); strips(); }
   if (S.entry?.res && S.entry.mid === mid) entryDraw(S.entry.res); // drop duplicate plain studio once clickable ones arrive
 }
@@ -3678,6 +4598,44 @@ function frOrder(p, e) {
     const name = o?.label && (/^Season \d+$/.test(o.label) || x.title?.includes(o.label)) ? o.label : x.title || ""; // a label cut from the romaji title reads as a different name
     return `<button class="ot${x.main ? " big" : ""}${x.id === e.id ? " on" : ""}${first ? " apart" : ""}" data-a="frgo" data-v="${x.id}" title="${esc(x.title || "")}"><span class="pw">${poster(x.title || "", x.poster, { c: "op" })}${seen ? `<span class="tick" title="Watched">${ico("check")}</span>` : ""}</span><b>${n ? `<i>${n}</i>` : ""}${esc(name)}</b><small>${esc([n ? "" : x.note, x.year, x.format_label, x.status === "NOT_YET_RELEASED" ? "upcoming" : ""].filter(Boolean).join(" · "))}</small></button>`; };
   return `<section class="hsec ford"><div class="sh"><h2>Watch order</h2><span class="mut" title="Follows AniList's links">pick a part to see its episodes</span><span class="fill"></span><button class="arr" data-a="strip" data-d="-1" aria-label="Scroll left" disabled>${ico("chevl")}</button><button class="arr" data-a="strip" data-d="1" aria-label="Scroll right">${ico("chevr")}</button></div><div class="strip hstrip frorder">${rows.map(tile).join("")}</div></section>`;
+}
+/* Another entry of the page (the heading's list, a tile of the watch order):
+   the words and the episodes leave toward the side they came from while the
+   next ones follow, later parts from the right. The art fades by itself. */
+function frLeave(mid) {
+  const app = $("#app"), page = app.querySelector(".frpage");
+  if (!page || reduceMotion() || isPhone()) return () => {};
+  const ids = (S.fr.page.order?.length ? S.fr.page.order : S.fr.page.entries).map((x) => x.id);
+  const dir = ids.indexOf(mid) > ids.indexOf(S.fr.eid) ? 1 : -1;
+  const parts = () => [page.querySelector(".hl2"), page.querySelector(".eps.strip")];
+  const old = parts().map((n) => n && { n, b: n.getBoundingClientRect(), x: n.scrollLeft });
+  return () => {
+    const next = app.querySelector(".frpage");
+    if (!next) return;
+    const box = next.getBoundingClientRect(), ez = "cubic-bezier(.32,.72,0,1)";
+    const ghosts = document.createElement("div");
+    ghosts.className = "frghost"; ghosts.setAttribute("aria-hidden", "true"); ghosts.inert = true;
+    for (const [i, o] of old.entries()) if (o) {
+      o.n.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id")); // the page's own boxes are the new ones
+      o.n.style.cssText = `position:absolute;margin:0;left:${o.b.left - box.left}px;top:${o.b.top - box.top}px;width:${o.b.width}px;height:${o.b.height}px`;
+      ghosts.append(o.n);
+      if (i) o.n.scrollLeft = o.x;
+      o.n.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-dir * (i ? 90 : 28)}px)` }], { duration: 150, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" });
+    }
+    next.append(ghosts);
+    setTimeout(() => ghosts.remove(), 180);
+    const words = next.querySelectorAll(".fold .hl2 > *"), st = next.querySelector(".eps.strip"), sb = st?.getBoundingClientRect();
+    words.forEach((w, i) => w.animate([{ opacity: 0, transform: `translateX(${dir * 36}px)` }, { opacity: 1, transform: "none" }], { duration: 420, delay: 110 + i * 22, easing: ez, fill: "backwards" }));
+    let k = 0;
+    for (const t of st?.children || []) {
+      const b = t.getBoundingClientRect();
+      if (b.right < sb.left || b.left > sb.right) continue;
+      const q = k++;
+      t.animate([{ opacity: 0, transform: `translateX(${dir * 120}px)` }, { opacity: 1, transform: "none" }], { duration: 460, delay: 125 + (dir < 0 ? Math.max(0, 5 - q) : q) * 26, easing: ez, fill: "backwards" });
+    }
+    const hd = next.querySelector(".frpick > span");
+    hd?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 90, fill: "backwards" });
+  };
 }
 /* ⋯ on the show page: the rare actions, in the episode-menu box. */
 function frMore(x0, y0, targetEl = null) {
@@ -3729,7 +4687,7 @@ function PinDlg() {
   return dlHead("Which season is this?", esc(m.label), p?.banner || null)
     + dlBody(opts.map(([v, l, d]) => srow(esc(l), esc(d), pkdo(m.pick === v ? dotTxt("Picked") : `<button class="btn" data-a="pinpick" data-v="${esc(v)}">Pick</button>`), m.pick === v ? "on" : "")).join("")
       + `<div class="msg">${esc(m.err || "")}</div>`)
-    + dlFoot("", escBtn() + `<button class="btn pri" data-a="pinsave" ${m.pick && !m.busy ? "" : "disabled"}>Save${kb("↵")}</button>`);
+    + dlFoot("", escBtn() + `<button class="btn pri" data-a="pinsave" ${m.pick && !(m.busy && isPhone()) ? "" : "disabled"}><span>Save</span>${kb("↵")}</button>`);
 }
 /* Shared Context Card header + gliding-highlight list wrapper for #cm. */
 function cmHead({ eyebrow = "", title = "", fact = "", art = null, kind = "still", pos = "", pct = 0, spoil = false, icon = "" }) {
@@ -4060,20 +5018,20 @@ document.addEventListener("input", (e) => {
   const v = +r.value, box = r.closest(".ssl"), n = Math.floor(v);
   box.style.setProperty("--b", sslFill(v));
   box.querySelector(".ssv").textContent = scoreTxt(v);
-  box.parentElement.querySelectorAll(".score > button").forEach((b, i) => { b.className = i + 1 < n ? "lo" : i + 1 === n ? "pick" : ""; b.setAttribute("aria-checked", i + 1 === n); });
+  (box.closest(".ef,.dlb") || box.parentElement).querySelectorAll(".score > button").forEach((b, i) => { b.className = i + 1 < n ? "lo" : i + 1 === n ? "pick" : ""; b.setAttribute("aria-checked", i + 1 === n); });
   const dn = $("#dn-score");
-  if (dn && box.closest(".dn")) dn.value = v || "";
+  if (dn && box.closest("#dn-fine")) { dn.value = v || ""; S.modal.touched = true; }
 });
 /* The favourite pill at the end of the score row (Elias picked mockup B's pill in
    A's place, 2026-11-11): says what it is, pink when on; a tap rings and sparks. */
 const favWord = (on) => on ? "Favourite" : "Add to favourites";
-const favPill = (on, attrs) => `<button class="heart${on ? " on" : ""}" aria-pressed="${on}" ${attrs}>${ico("heart")}<span>${favWord(on)}</span></button>`;
+const favPill = (on, attrs) => `<button class="heart${on ? " on" : ""}" aria-pressed="${on}" ${attrs}>${icoL("heart")}<span>${favWord(on)}</span></button>`;
 function favSet(b, on) { b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); const w = b.querySelector("span"); if (w) w.textContent = favWord(on); }
 function entryHTML(f, pending) {
   const max = f.score_max || 10, dec = (f.score_format || "").includes("DECIMAL");
   const media = f.media || {}, show = S.view === "show" ? showById(S.showId) : null, fe = S.view === "fr" ? frEntry() : null;
-  const stp = (k, v, lab, cap) => `<span class="stepper"><button aria-label="Decrease ${lab}" data-a="ebump" data-k="${k}" data-d="-1">${ico("minus")}</button><b data-k="${k}">${v}${cap ? `<small> / ${cap}</small>` : ""}</b><button aria-label="Increase ${lab}" data-a="ebump" data-k="${k}" data-d="1">${ico("plus")}</button></span>`;
-  const pills = `<div class="pills" role="radiogroup" aria-label="Status">${LISTS.map(([v, l]) => `<button class="${f.status === v ? "on" : ""}" role="radio" aria-checked="${f.status === v}" data-a="eset" data-k="status" data-v="${v}">${l}</button>`).join("")}</div>`;
+  const stp = (k, v, lab, cap) => `<span class="stepper"><button aria-label="Decrease ${lab}" data-a="ebump" data-k="${k}" data-d="-1">${ico("minus")}</button><b data-k="${k}">${isPhone() ? v : `<span class="stn">${v}</span>`}${cap ? `<small> / ${cap}</small>` : ""}</b><button aria-label="Increase ${lab}" data-a="ebump" data-k="${k}" data-d="1">${ico("plus")}</button></span>`;
+  const pills = `<div class="pills" data-glide="edst" role="radiogroup" aria-label="Status">${LISTS.map(([v, l]) => `<button class="${f.status === v ? "on" : ""}" role="radio" aria-checked="${f.status === v}" data-a="eset" data-k="status" data-v="${v}">${l}</button>`).join("")}</div>`;
   /* MyAnimeList has no favourites API (Decision 75): no heart then. */
   const heart = media.service === "mal" ? "" : favPill(!!f.favourite, 'data-a="efav"');
   /* Decimal 10-point lights the whole pill under the score (7.3 → 7) and adds the
@@ -4088,9 +5046,25 @@ function entryHTML(f, pending) {
   const prog = f.local ? `<b class="flat">${fe ? fe.slots.filter((x) => x.watched).length + " / " + (fe.episodes || fe.slots.length) : show ? epWatched(show) + " / " + epTotal(show) : "—"}</b>` : stp("progress", f.progress ?? 0, "progress", media.episodes || "");
   return `${off}${f.local ? `<p class="note">Saved on ${here()} only — goes to AniList when you connect.</p>` : ""}${pending ? `<p class="note">${swarn("Waiting to sync.")} Saved here; it goes to ${acct()} as soon as it answers.</p>` : ""}
   <div class="ef"><span class="cap">status</span>${pills}</div>
-  <div class="ef"><span class="cap">score${cur ? ` <b class="sv">${esc(f.score)}</b><small>/${max}</small>` : ""}</span>${score}</div>
+  <div class="ef"><span class="cap">score${cur && isPhone() ? ` <b class="sv">${esc(f.score)}</b><small>/${max}</small>` : ""}</span>${score}</div>
   <div class="ef two"><div><span class="cap">progress</span>${prog}</div><div><span class="cap">rewatches</span>${stp("repeat", f.repeat ?? 0, "rewatches")}</div></div>
   <div class="ef two"><div><span class="cap">started</span>${dateField("started_at", "Start date", f.started_at)}</div><div><span class="cap">finished</span>${dateField("completed_at", "Finish date", f.completed_at)}</div></div>`;
+}
+/* "2026-10-17" → "17 Oct", with the year once it isn't this one; a partial date stays as exact as it is. */
+function shortDay(v) {
+  if (isPhone()) return String(v);
+  const [y, m, d] = String(v).split("-").map(Number);
+  if (!y || !m) return String(v);
+  return new Date(y, m - 1, d || 1).toLocaleDateString(undefined, { ...(d ? { day: "numeric" } : {}), month: "short", ...(y !== new Date().getFullYear() || !d ? { year: "numeric" } : {}) });
+}
+/* "5/12" → "6/12": the old count rolls out the way the number went. */
+function cntRoll(el, was) {
+  if (reduceMotion() || isPhone()) return;
+  const up = parseInt(el.textContent, 10) > parseInt(was, 10) ? 1 : -1, t = { duration: 300, easing: "cubic-bezier(.32,.72,0,1)" };
+  const old = document.createElement("i"), now = document.createElement("i"), txt = el.textContent;
+  old.textContent = was; old.className = "o"; now.textContent = txt; el.replaceChildren(old, now);
+  old.animate([{ transform: "none", opacity: 1 }, { transform: `translateY(${-90 * up}%)`, opacity: 0 }], { ...t, fill: "forwards" });
+  now.animate([{ transform: `translateY(${90 * up}%)`, opacity: 0 }, { transform: "none", opacity: 1 }], t).finished.then(() => { if (now.parentNode === el) el.textContent = txt; }, () => {});
 }
 /* Your list on the page (Decision 67): one quiet line — status · score ·
    since — that opens the editor, and the progress bar Home uses there: on
@@ -4102,13 +5076,13 @@ function entryStats(f, pending) {
   const rw = fe ? (fe.rewatch || S.data?.rewatches?.["aid:" + fe.id] || null) : null;
   const total = f.media?.episodes || fe?.episodes || fe?.slots.length || (show ? epTotal(show) : 0);
   const got = Math.min(total || Infinity, rw ? rw.done.length : f.local || f.progress == null ? (fe ? fe.slots.filter((x) => x.watched).length : show ? epWatched(show) : 0) : f.progress);
-  const since = f.completed_at ? "until " + f.completed_at : f.started_at ? "since " + f.started_at : "";
+  const since = f.completed_at ? "until " + shortDay(f.completed_at) : f.started_at ? "since " + shortDay(f.started_at) : "";
   const where = pending ? '<span class="warn">waiting to sync</span>' : f.local ? `<span>on ${here()}</span>` : "";
   const stWord = rw ? "rewatching" : statusLabel(f.status).toLowerCase();
   const bar = !total ? "" : total <= 40 && isTabletP() ? `<span class="ticks">${Array.from({ length: total }, (_, i) => `<i class="${i < got ? "s" : ""}" style="--i:${i}"></i>`).join("")}</span>`
     : `<span class="tline"><i style="width:${(100 * got / total).toFixed(1)}%"></i></span>`;
   return `<button class="mline" data-a="edit" title="Edit entry"><b>${esc(stWord)}</b><i class="sep"></i><span>your score ${f.score ? esc(f.score) : "–"}${max !== 10 ? " / " + max : ""}</span>${since ? `<i class="sep"></i><span>${esc(since)}</span>` : ""}${where ? `<i class="sep"></i>${where}` : ""}</button>
-    ${total > 1 ? `<div class="tbar">${bar}<span>${got}/${total}</span></div>` : ""}${aheadLine(f, pending, fe)}`;
+    ${total > 1 ? `<div class="tbar">${bar}<span class="tcnt">${got}/${total}</span></div>` : ""}${aheadLine(f, pending, fe)}`;
 }
 /* The actions that depend on your entry, inside the page's action pill:
    off the list → Add to Planning; on it → Edit (♥ lives in the editor). */
@@ -4136,19 +5110,60 @@ function entryPaint(f, pending, prev) {
   const page = !S.entry?.svc, st = page && $("#entrystats");
   if (st) {
     const html = entryStats(f, pending);
-    if (st._html !== html) { st._html = html; morphHTML(st, html); }
+    if (st._html !== html) {
+      st._html = html; morphHTML(st, html);
+      const c1 = st.querySelector(".tcnt"), c0 = st._cnt; // kept apart: mid-roll the box holds both counts
+      st._cnt = c1?.textContent;
+      if (c0 && c1 && c0 !== st._cnt) cntRoll(c1, c0);
+    }
     st._own = true;
   }
   const acts = page && $("#app #entryacts"); // not a back swipe's copy of another page
   if (acts) {
     const html = entryActs(f, pending);
-    if (acts._html !== html) { acts._html = html; morphHTML(acts, html); }
+    if (acts._html !== html) { acts._html = html; btnFx(acts, () => morphHTML(acts, html)); }
     acts._own = true;
   }
   const box = $("#entrybox");
   if (!box) return;
-  box.innerHTML = entryHTML(f, pending);
-  if (prev && !reduceMotion()) for (const k of ["progress", "repeat"]) if (prev[k] !== f[k]) box.querySelector(`.stepper b[data-k="${k}"]`)?.classList.add("pop2");
+  if (isPhone()) {
+    box.innerHTML = entryHTML(f, pending);
+    if (prev && !reduceMotion()) for (const k of ["progress", "repeat"]) if (prev[k] !== f[k]) box.querySelector(`.stepper b[data-k="${k}"]`)?.classList.add("pop2");
+    return;
+  }
+  const was = box.querySelector(".pills"), dlg = box.closest(".dialog"), h = dlg.offsetHeight, cal = box.querySelector(".cal:not(.fxo)"), at = cal?.parentNode;
+  dlg._size?.cancel(); dlg.style.removeProperty("overflow");
+  if (!was) delete glideMem.edst; // opened anew: nothing glides in from last time
+  morphHTML(box, entryHTML(f, pending));
+  if (cal && !cal.isConnected && at?.isConnected && fxOn()) { cal.classList.add("fxo"); cal.inert = true; at.append(cal); fxOut(cal, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(4px) scale(.98)" }], 120); }
+  const pills = box.querySelector(".pills");
+  if (pills) glide(pills);
+  if (was && prev) for (const k of ["progress", "repeat"]) if ((prev[k] ?? 0) !== (f[k] ?? 0)) { const n = box.querySelector(`.stepper b[data-k="${k}"] .stn`); if (n) { n.textContent = f[k] ?? 0; cntRoll(n, String(prev[k] ?? 0)); } }
+  if (!was) { if (fxOn()) box.querySelectorAll(":scope>*").forEach((n, i) => n.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 240, delay: i * 22, easing: EZ, fill: "backwards" })); }
+  dlgSizeOf(dlg, h);
+}
+/* The editor grew or lost a line: it eases there. Not clipped, the date picker hangs over its edge. */
+function dlgSizeOf(dlg, h0) {
+  const h1 = dlg.offsetHeight;
+  if (!fxOn() || Math.abs(h1 - h0) < 2) return;
+  const an = dlg._size = dlg.animate([{ height: h0 + "px" }, { height: h1 + "px" }], { duration: 260, easing: EZ });
+  an.finished.catch(() => {}).finally(() => { if (dlg._size === an) dlg._size = null; });
+}
+/* The editor's foot says what became of your last change (PC): Saving…, Saved, or what went wrong with a way to try again. */
+let edSayT = 0;
+function edSay(st, text = "") {
+  const f = $("#edfoot");
+  if (!f || isPhone()) return false;
+  clearTimeout(edSayT);
+  const html = st === "busy" ? '<span class="eds"><i class="spin"></i>Saving…</span>' : st === "ok" ? `<span class="eds ok">${ico("check")}${esc(text || "Saved")}</span>`
+    : st === "err" ? `<span class="eds bad">${esc(text)}</span><button class="lnk" data-a="edagain">Try again ›</button>` : esc(edFoot(svcPick()));
+  if (f._st === st && f._t === text) return true;
+  const tick = st === "ok" && f._st !== "ok";
+  f._st = st; f._t = text; f._own = true; f.innerHTML = html;
+  if (fxOn()) { f.animate([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: EZ }); if (tick) drawIn(f.querySelector("svg"), 60, 240); }
+  if (st === "ok") { setSay(text || "Saved"); edSayT = setTimeout(() => edSay(""), 2600); }
+  if (st === "err") setSay(text);
+  return true;
 }
 function entryDraw(res) {
   if (!entryHost() || !S.entry) return;
@@ -4174,13 +5189,14 @@ function EntryDlg() {
   const fe = S.view === "fr" ? frEntry() : null, s = S.view === "show" ? showById(S.showId) : null;
   const title = fe?.title || S.fr?.page?.title || s?.title || "", art = fe?.banner || S.fr?.page?.banner || s?.banner, pst = fe?.poster || s?.poster;
   const facts = fe ? [fe.format_label, fe.year, fe.episodes ? fe.episodes + " episodes" : ""].filter(Boolean).join(" · ") : "";
-  const on = svcPick(), sw = bothAccts() ? `<div class="seg edsvc" role="radiogroup" aria-label="Edit your entry on">${Object.entries(SVC_NAME).map(([v, l]) =>
+  const on = svcPick(), sw = bothAccts() ? `<div class="seg edsvc" data-glide="edsvc" role="radiogroup" aria-label="Edit your entry on">${Object.entries(SVC_NAME).map(([v, l]) =>
     `<button role="radio" class="${v === on ? "on" : ""}" aria-checked="${v === on}" data-a="esvc" data-v="${v}">${l}</button>`).join("")}</div>` : "";
   return `<div class="edh">${art ? `<i class="eda" style="background-image:${esc(cssUrl(art))}"></i>` : ""}${sw}${pst ? `<i class="edp" style="background-image:${esc(cssUrl(pst))}"></i>` : ""}
-    <div class="edt"><h2 id="dt">${esc(title)}</h2>${facts ? `<span class="edf">${esc(facts)}</span>` : ""}</div></div>
-  <div class="edb"><div id="entrybox"><p class="note">Loading…</p></div></div>
+    <div class="edt"><h2 id="dt"${title.length > 34 ? ` class="long" title="${esc(title)}"` : ""}>${esc(title)}</h2>${facts ? `<span class="edf">${esc(facts)}</span>` : ""}</div></div>
+  <div class="edb"><div id="entrybox">${edWait()}</div></div>
   <div class="actions"><span class="note2" id="edfoot">${edFoot(on)}</span><button class="btn" data-a="close">Done${kb("Esc")}</button></div>`;
 }
+const edWait = () => (isPhone() ? '<p class="note">Loading…</p>' : `<div class="edw" role="status" aria-label="Loading your entry">${["", " two", " two"].map((c, i) => `<div class="ef${c}">${(c ? [0, 1] : [0]).map(() => `<div><i class="l"></i><i class="b"></i></div>`).join("")}</div>${i ? "" : '<div class="ef"><div><i class="l"></i><i class="b"></i></div></div>'}`).join("")}</div>`);
 const edFoot = (v) => `Saves as you go, and retries if ${SVC_NAME[v] || acct()} is offline.`;
 /* The panel never sits on "Loading…" for a page it has shown before
    (TODO 61): the last answer per entry draws at once, the fresh one
@@ -4196,7 +5212,7 @@ function loadEntry(mid, tries = 0) {
     S.entry = { mid, svc, f: null, res: null, err };
     if (entryMemo[key]) entryDraw(entryMemo[key]);
     else if (err) { err.checking = true; entryErrPaint(); }
-    else if (!same && $("#entrybox")) $("#entrybox").innerHTML = '<p class="note">Loading…</p>'; // the other service's entry
+    else if (!same && $("#entrybox")) $("#entrybox").innerHTML = edWait(); // the other service's entry
   } else if (box && !box._own && S.entry.res) entryDraw(S.entry.res); // a fresh page: same entry, new box
   api("/api/entry?id=" + mid + (svc ? "&service=" + svc : "")).then((res) => {
     if (tok !== entryTok || !entryHost()) return;
@@ -4285,10 +5301,12 @@ function entryPatch(patch, fav, delay = 0) {
   const p = entryPend && entryPend.mid === ent.mid && entryPend.svc === (ent.svc || null) ? entryPend : { mid: ent.mid, svc: ent.svc || null, patch: {}, fav: undefined };
   Object.assign(p.patch, patch || {});
   if (fav !== undefined) p.fav = fav;
-  entryPend = p;
+  entryPend = p; edLost = null;
+  edSay("busy");
   clearTimeout(entryTimer);
   entryTimer = setTimeout(entryFlush, delay);
 }
+let edLost = null; // the change that didn't go through, while its editor is open
 function entryFlush() {
   if (entryFlight || !entryPend) return;
   const job = entryPend, patch = job.patch;
@@ -4296,14 +5314,23 @@ function entryFlush() {
   const key = job.svc ? job.mid + ":" + job.svc : job.mid;
   entrySave(job.mid, patch, job.fav, job.svc).then((res) => {
     const here = S.entry?.mid === job.mid && (S.entry.svc || null) === job.svc;
-    if (res && res.error) { toast(res.error); if (here) loadEntry(job.mid); return; }
-    toast(res && res.queued ? `Saved — will sync when ${SVC_NAME[job.svc] || acct()} is reachable` : patch.status ? `Listed: ${statusLabel(patch.status)}` : "Saved");
+    if (res && res.error) { if (here && edKeep(job, res.error)) return; toast(res.error); if (here) loadEntry(job.mid); return; }
+    const later = `Saved — will sync when ${SVC_NAME[job.svc] || acct()} is reachable`;
+    if (!here || entryPend || !edSay("ok", res && res.queued ? "Saved here, syncs later" : "")) { if (!(entryPend && $("#edfoot"))) toast(res && res.queued ? later : patch.status ? `Listed: ${statusLabel(patch.status)}` : "Saved"); }
     if (res && res.queued) res.patch = patch;
     if (!res.queued) entryMemo[key] = res; else delete entryMemo[key];
     if (here && !entryPend) entryDraw(res); // newer edits are still on screen: keep them
     if (patch.status || patch.progress !== undefined || job.fav !== undefined) refreshData();
-  }).catch(() => { toast("Could not save — is the hub running?"); if (S.entry?.mid === job.mid && (S.entry.svc || null) === job.svc) loadEntry(job.mid); })
+  }).catch(() => { if (S.entry?.mid === job.mid && (S.entry.svc || null) === job.svc && edKeep(job, "Not saved: can't reach the hub.")) return; toast("Could not save — is the hub running?"); if (S.entry?.mid === job.mid && (S.entry.svc || null) === job.svc) loadEntry(job.mid); })
     .finally(() => { entryFlight = false; if (entryPend) entryFlush(); });
+}
+
+/* A save failed with the editor open: your picks stay on screen and the foot can send them again. */
+function edKeep(job, why) {
+  if (isPhone() || !$("#edfoot")) return false;
+  if (entryPend) { entryPend.patch = { ...job.patch, ...entryPend.patch }; if (entryPend.fav === undefined) entryPend.fav = job.fav; return true; } // newer picks are about to go: this one goes with them
+  edLost = job; edSay("err", why);
+  return true;
 }
 
 /* Date fields: typed (YYYY-MM-DD, YYYY-MM, YYYY or DD.MM.YYYY) or picked
@@ -4337,6 +5364,20 @@ function calHTML(c, v) {
     <div class="cal-w">${["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((x) => `<span>${x}</span>`).join("")}</div><div class="cal-g">${cells}</div>
     <div class="cal-f"><button class="link-btn" data-a="calday" data-v="${tIso}">Today</button><button class="link-btn" data-a="calday" data-v="">Clear</button></div></div>`;
 }
+/* Holding − or + runs through the numbers, faster after a moment (PC, mouse). The click at the end doesn't count again. */
+let stepHold = null, stepSkip = false;
+document.addEventListener("pointerdown", (e) => {
+  const b = e.button === 0 && e.pointerType === "mouse" && !isPhone() ? e.target.closest?.("#entrybox .stepper button") : null;
+  stepSkip = false;
+  if (!b) return;
+  let n = 0;
+  const go = () => { if (!b.isConnected) return stop(); stepSkip = true; A.ebump(null, b); stepHold = setTimeout(go, ++n > 12 ? 45 : 110); };
+  const stop = () => { clearTimeout(stepHold); stepHold = null; for (const t of ["pointerup", "pointercancel", "blur"]) removeEventListener(t, stop); b.removeEventListener("pointerleave", stop); };
+  for (const t of ["pointerup", "pointercancel", "blur"]) addEventListener(t, stop);
+  b.addEventListener("pointerleave", stop);
+  stepHold = setTimeout(go, 420);
+});
+document.addEventListener("click", (e) => { if (stepSkip && e.detail && e.target.closest?.("#entrybox .stepper button")) { stepSkip = false; e.stopPropagation(); e.preventDefault(); } }, true);
 const calClose = () => { if (S.cal) { S.cal = null; if (S.entry?.f) entryPaint(S.entry.f, false); } };
 
 /* ---------- history ---------- */
@@ -4364,6 +5405,20 @@ function jBars(items, cls = "", val) {
   const mx = Math.max(val ? 1e-9 : 1, ...items.map((b) => b[1])), many = items.length > 12, step = items.length > 24 ? 5 : 3;
   return `<div class="jbars${many ? " many" : ""}${cls ? " " + cls : ""}">${items.map(([l, v, on], i) => `<div style="--i:${i};--t:${items.length > 1 ? +(i / (items.length - 1)).toFixed(3) : 0}" title="${esc(l)}: ${esc(val ? val(v) || "0" : String(v))}">${val && !many ? `<em class="${on ? "on" : ""}">${esc(val(v))}</em>` : ""}<i style="--h:${v / mx || 0}" class="${on ? "on" : ""}${v ? "" : " z"}"></i><span class="${on ? "on" : ""}">${many && i % step && !on ? "" : esc(l)}</span></div>`).join("")}</div>`;
 }
+/* The PC's charts: one plot height for neighbours, and each bar answers the pointer (jTip): t what it is, w what it
+   counts. A bar with a span (from-to) picks that time for History. items: [label, value, on, t, span]. */
+const jN = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? "" : "s"}`;
+function jChart(id, items, word, { cls = "", vals = false } = {}) {
+  const mx = Math.max(1, ...items.map((b) => b[1])), N = items.length, many = N > 12, step = many ? 5 : 1, at = items.findIndex((b) => b[2]);
+  return `<div class="jch${many ? " many" : ""}${cls ? " " + cls : ""}${items.some((b) => b[4] && b[4] === S.jPick) ? " picked" : ""}" id="${id}">${items.map(([l, v, on, t, span], i) => {
+    const tag = span && v ? "button" : "div", show = !many || on || (i % step === 0 && !(at >= 0 && Math.abs(at - i) < 3));
+    return `<${tag} class="jb${on ? " on" : ""}${v ? "" : " z"}${span && span === S.jPick ? " pk" : ""}"${tag === "button" ? ` data-a="jpick" data-v="${span}" aria-pressed="${span === S.jPick}"` : ""} style="--t:${N > 1 ? +(i / (N - 1)).toFixed(3) : 0};--h:${+(v / mx).toFixed(4)}" data-t="${esc(t || l)}" data-w="${esc(v ? jN(v, word) : "nothing")}" aria-label="${esc(`${t || l}: ${jN(v, word)}`)}">${vals ? `<em>${v || ""}</em>` : ""}<i></i><span>${show ? esc(l) : ""}</span></${tag}>`;
+  }).join("")}</div>`;
+}
+/* Rows of names, bars and counts on the PC; a row with an action opens what it names. items: [name, count, data-v, how full]. */
+const jList = (items, act) => { const mx = Math.max(1, ...items.map((x) => x[1]));
+  return items.map(([l, n, v], i) => { const tag = act ? "button" : "div"; return `<${tag} class="r"${act ? ` data-a="${act}" data-v="${esc(v ?? l)}"` : ""} style="--i:${i}"><span>${esc(l)}</span><span class="bar"><i style="--i:${i};width:${((n / mx) * 100).toFixed(2)}%"></i></span><span class="c" data-r="${n}">${n.toLocaleString()}</span></${tag}>`; }).join(""); };
+const jEmpty = (t) => `<p class="jno">${t}</p>`;
 const jRows = (items, fmt = String) => { const mx = Math.max(1, ...items.map((x) => x[1]));
   return items.map(([l, n], i) => `<div class="r" style="--i:${i}"><span>${esc(l)}</span><span class="bar"><i style="--i:${i};width:${(n / mx) * 100}%"></i></span><span class="c">${esc(fmt(n))}</span></div>`).join(""); };
 /* The Journal (Elias, 2026-10-24): built on your AniList activity when
@@ -4371,23 +5426,28 @@ const jRows = (items, fmt = String) => { const mx = Math.max(1, ...items.map((x)
    watch history. Both become the same events. */
 const AL_KIND = { "watched episode": "watch", "rewatched episode": "watch", completed: "finish", rewatched: "finish", "plans to watch": "plan", "paused watching": "pause", dropped: "drop" };
 const watchKind = (k) => k === "watch" || k === "finish";
-let jrBusy = false, jrTries = 0;
+let jrBusy = false, jrTries = 0, jrFail = 0;
 function loadJournal() {
   if (jrBusy || !aniMode() || isMal()) return;
   jrBusy = true;
-  api("/api/journal").then((r) => {
-    jrBusy = false; S.jr = { ...r, at: Date.now() };
+  return api("/api/journal").then((r) => {
+    jrBusy = false; jrFail = 0; S.jr = { ...r, at: Date.now() };
     const more = r.state === "loading" || r.syncing || r.complete === false;
     if (more && jrTries++ < 40) setTimeout(() => { if (S.view === "history" || S.view === "stats") loadJournal(); }, 3000);
     else jrTries = 0;
     if (!more) loadYearReview(null, true);
     if (S.view === "history" || S.view === "stats") render(true); else pagerStale();
-  }, () => { jrBusy = false; }); // only the request: a drawing error should show, not hang on "Reading…"
+  }, () => { // only the request: a drawing error should show, not hang on "Reading…"
+    jrBusy = false;
+    const first = !jrFail; jrFail = Date.now();
+    if (first && !S.jr && !isPhone() && S.view === "history") render(true);
+    return { error: true };
+  });
 }
 function jEvents() {
   /* MAL has no activity feed (Decision 75): its Journal is this PC's history, as without an account */
   if (aniMode() && !isMal()) {
-    if (!S.jr || Date.now() - S.jr.at > 120e3) loadJournal();
+    if ((!S.jr || Date.now() - S.jr.at > 120e3) && Date.now() - jrFail > 30e3) loadJournal();
     if (S.jr?.state === "none") return jDevEvents(); // the hub has no feed for this login
     if (S.jr?.state !== "ready") return null;
     return S.jr.items.map((a) => {
@@ -4408,13 +5468,14 @@ function jDevEvents() {
   return (S.data.history || []).map((ep) => ({ ep, ctx: findEpContext(ep.id) })).filter((x) => x.ctx && x.ep.last_played).map(({ ep, ctx }) => {
     const all = ctx.s.seasons.flatMap((x) => x.episodes), fin = ep.watched && all[all.length - 1]?.id === ep.id && all.every((x) => x.watched), sp = spineOf(ctx.s);
     return { at: parseStamp(ep.last_played), key: "s" + ctx.s.id, show: showKey(ctx.s), dur: ep.duration || 0, fkey: sp ? franchiseKey(sp) : ctx.s.id, mid: sp?.id, title: ctx.s.title, kind: fin ? "finish" : "watch", eps: 1,
-      code: epCode(ctx.sea, ep), name: epTitle(ctx.s, ctx.sea, ep), genres: sp?.genres || [],
+      code: epCode(ctx.sea, ep), num: ep.number, emid: ctx.sea.media_id || (ctx.s.seasons.length === 1 ? sp?.id : null), name: epTitle(ctx.s, ctx.sea, ep), genres: sp?.genres || [],
       art: homeThumb(ctx.sea, ep) || ctx.s.banner || ctx.s.poster, poster: ctx.s.poster, open: ["open", ctx.s.id], score: sp?.score, total: all.length,
       stopped: !ep.watched && ep.position ? ep.position : 0, online: streamEp(ep) };
   }).sort((a, b) => b.at - a.at);
 }
 const weekStart = () => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; };
-const jCutoff = () => { if (S.histRange === "7d") return weekStart().getTime(); const r = HIST_RANGES.find((x) => x[0] === S.histRange); return r?.[2] ? Date.now() - r[2] : 0; };
+/* Where a range starts: at its chart's first bar, so the cards beside it count the same days. */
+const jCutoff = () => { const d = new Date(), y = d.getFullYear(), m = d.getMonth(); return S.histRange === "7d" ? weekStart().getTime() : S.histRange === "1mo" ? +new Date(y, m, d.getDate() - 29) : S.histRange === "1y" ? +new Date(y, m - 11, 1) : 0; };
 function streaksOf(dates) {
   const days = new Set(dates.map(dayKey));
   let cur = 0, best = 0, run = 0;
@@ -4455,7 +5516,7 @@ function epsLabel(codes) {
 /* The PC's History (Decision 125): one sideways row of scenes, day by day — as
    tall for a year as for a week. Several episodes in a day show as a stack; the
    pointer's note lists each with its time. */
-function HistStrip(hev) {
+function HistStrip(hev, pick = null, more = "") {
   const tm = (x) => x.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), left = hev.length - S.histMax, ent = new Map();
   for (const e of S.data.spine?.entries || []) for (const k of [e.local_show_id, e.stream_show_id, "aid:" + (e.media_id || e.id)]) if (k) ent.set(k, e);
   const FMT = { MOVIE: "Movie", SPECIAL: "Special", OVA: "OVA", ONA: "ONA", MUSIC: "Music" };
@@ -4466,20 +5527,63 @@ function HistStrip(hev) {
     const seen = g.stopped && g.dur ? Math.min(100, (g.stopped / g.dur) * 100) : 0;
     return `<button class="ev jhc${n > 1 ? " many" : ""}" style="--i:${Math.min(i++, 12)}" data-a="${g.open[0]}" data-v="${esc(String(g.open[1]))}" title="${esc(note)}"><span class="jhp"><span class="jha" data-bg="${esc(g.art || "")}">${g.art ? "" : ico("play")}</span>${seen ? `<i class="jhb"><i style="width:${seen.toFixed(1)}%"></i></i>` : ""}</span><b>${esc(g.title)}</b><small><span class="w">${esc(what)}</span>${g.fin ? `<span class="f">${ico("check")}Finished</span>` : ""}<time>${esc(tm(g.at))}</time></small></button>`;
   };
-  const days = histDays(hev.slice(0, S.histMax)).map((d) => {
+  let days = histDays(hev.slice(0, S.histMax)).map((d) => {
     const month = d.at.toLocaleDateString(undefined, { month: "long", year: d.at.getFullYear() === new Date().getFullYear() ? undefined : "numeric" }), first = month !== m0, l = dayLabel(d.at);
     m0 = month;
-    return `<section class="jhd${first ? " first" : ""}"><div class="jhl"><div><b>${d.at.getDate()}</b><span>${esc(l === "Today" || l === "Yesterday" ? l : d.at.toLocaleDateString(undefined, { weekday: "short" }))}<em> · ${esc(month)}</em></span></div></div><div class="jhr">${d.shows.map(tile).join("")}</div></section>`;
+    return `<section class="jhd${first || pick?.day ? " first" : ""}" id="jd${d.k}"><div class="jhl"><div><b>${d.at.getDate()}</b><span>${esc(l === "Today" || l === "Yesterday" ? l : d.at.toLocaleDateString(undefined, { weekday: "short" }))}<em> · ${esc(month)}</em></span></div></div><div class="jhr">${d.shows.map(tile).join("")}</div></section>`;
   }).join("");
-  const arrows = `<span class="fill"></span><button class="arr" data-a="strip" data-d="-1" aria-label="Later days" disabled>${ico("chevl")}</button><button class="arr" data-a="strip" data-d="1" aria-label="Earlier days">${ico("chevr")}</button>`;
-  return `<section class="jcard jh" style="--c:0"><div class="sh"><b>History</b><span>on ${here()}</span>${days ? arrows : ""}</div>${days
+  const arrows = `<span class="fill"></span><button class="arr" id="jh-l" data-a="strip" data-d="-1" aria-label="Later days" disabled>${ico("chevl")}</button><button class="arr" id="jh-r" data-a="strip" data-d="1" aria-label="Earlier days">${ico("chevr")}</button>`;
+  const own = !!days, chip = pick ? `<button class="jpk" data-a="jpick" data-v="${pick.v}" aria-label="Show the whole range again" title="Show the whole range again"><b>${esc(pick.l)}</b>${ico("close")}</button>` : "";
+  days += more;
+  return `<section class="jcard jh" id="jc-hist" style="--c:0"><div class="sh"><b>History</b>${chip}<span>${own || !more ? `on ${here()}` : `from ${acct()}`}</span>${days ? arrows : ""}</div>${days
     ? `<div class="strip jhs">${days}${left > 0 ? `<button class="jhmore" data-a="histmore"><b>Show earlier</b><span>${left} more</span></button>` : ""}</div>`
-    : `<p class="empty">Nothing watched ${S.histRange === "all" ? "yet" : "in this range"}.</p>`}</section>`;
+    : jhNone(pick)}</section>`;
+}
+/* Nothing in History for this range or day: as tall as the row it stands in for, and the way to what there is. */
+function jhNone(pick) {
+  const last = jDevEvents()[0]?.at, rl = J_SPAN[S.histRange];
+  const day = last && dayLabel(last), when = day === "Today" || day === "Yesterday" ? day.toLowerCase() : day;
+  return `<div class="jhnone">${JH_GHOST}<div><b>${pick ? "Not played on " + here() : !last || !rl ? "Nothing watched yet" : S.histRange === "7d" ? "Nothing yet this week" : `Nothing in the ${rl}`}</b>
+    <p>${last ? `The last episode on ${here()} was ${esc(when)}.` : `Episodes you play on ${here()} show up here, day by day.`}</p>${last ? `<button class="btn" data-a="jpick" data-v="${daySpan(last)}">${ico("clock")}<span>Show that day</span></button>` : ""}</div></div>`;
+}
+const JH_GHOST = `<div class="jhg" aria-hidden="true">${"<span><i></i><u></u><u></u></span>".repeat(5)}</div>`;
+/* A day, a month or a year as "from-to" (ms): what a click on a bar or on a day of the month map picks (S.jPick);
+   History shows it until the same click, its ×, Esc or another range. */
+const J_SPAN = { "7d": "this week", "1mo": "last 30 days", "1y": "last 12 months" };
+function daySpan(d) { return `${+new Date(d.getFullYear(), d.getMonth(), d.getDate())}-${+new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)}`; }
+function jSpan(v) {
+  const [f, t] = String(v).split("-").map(Number), d = new Date(f), n = (t - f) / 864e5, year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return { v, f, t, day: n < 2, l: n < 2 ? d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "long", year }) : n < 40 ? d.toLocaleDateString(undefined, { month: "long", year: "numeric" }) : String(d.getFullYear()) };
+}
+/* A picked day also has what the account logged elsewhere: its own part of the row, named as such (Decision 65:
+   History itself stays what was played here). What is already there isn't said twice: of a show played here only
+   the other episodes, and only when its files are known to be that AniList entry (emid), else nothing of it. */
+function jElsewhere(all, own, pick) {
+  if (!pick?.day || !aniMode() || isMal()) return "";
+  const here = new Map(), by = new Map();
+  for (const e of own) { const h = here.get(e.fkey) || { sure: true, eps: new Map() }; here.set(e.fkey, h); if (!e.emid) h.sure = false; else h.eps.set(e.emid, (h.eps.get(e.emid) || new Set()).add(e.num)); }
+  for (const e of all) if (watchKind(e.kind) && e.at >= pick.f && e.at < pick.t) {
+    const h = here.get(e.fkey), had = h?.eps.get(e.mid), eps = [];
+    if (h && !h.sure) continue;
+    if (e.eps) for (let n = e.from; n <= e.to; n++) if (!had?.has(n)) eps.push("E" + n);
+    const fin = e.kind === "finish" && (!had || (!!e.total && !had.has(e.total))); // its last episode played here: finished here
+    if (!eps.length && !fin) continue;
+    const g = by.get(e.mid ?? e.fkey) || { ...e, eps: [], fin: false }; by.set(e.mid ?? e.fkey, g);
+    g.eps.push(...eps); if (fin) g.fin = true;
+  }
+  if (!by.size) return "";
+  const d = new Date(pick.f), opt = (o) => esc(d.toLocaleDateString(undefined, o));
+  return `<section class="jhd first al" id="jdal${pick.v}"><div class="jhl"><div>${own.length ? `<span>from ${acct()}</span>` : `<b>${d.getDate()}</b><span>${opt({ weekday: "short" })}<em> · ${opt({ month: "long" })}</em></span>`}</div></div><div class="jhr">${[...by.values()].map((g, i) => {
+    const eps = g.eps.length ? epsLabel(g.eps) : "";
+    return `<button class="ev jhc" style="--i:${Math.min(i, 12)}" data-a="${g.open[0]}" data-v="${esc(String(g.open[1]))}" title="${esc(g.title)}"><span class="jhp"><span class="jha" data-bg="${esc(g.art || "")}">${g.art ? "" : ico("play")}</span></span><b>${esc(g.title)}</b><small>${eps ? `<span class="w">${eps}</span>` : ""}${g.fin ? `<span class="f">${ico("check")}Finished</span>` : ""}</small></button>`;
+  }).join("")}</div></section>`;
 }
 /* The strip stays where it was over a redraw and on the way back from a show
    (S.jhX; a visit from the top bar starts at today), and the day at its left
    edge names its month. */
 function histMount() {
+  const ring = $("#app .heat>.glide");
+  if (ring && !$("#app .heat>.on")) { delete glideMem.jday; ring.style.opacity = 0; setTimeout(() => { if (!$("#app .heat>.on")) ring.remove(); }, 180); } else if (ring) ring.style.opacity = "";
   const st = $("#app .jhs");
   if (!st) return;
   const pin = () => {
@@ -4491,11 +5595,121 @@ function histMount() {
   pin();
 }
 /* Tiles that weren't there a moment ago (another range, earlier days) come in one after another. */
-function histIn(from = 0) {
+function histIn(had) {
   if (reduceMotion()) return;
   const st = $("#app .jhs"), edge = st?.getBoundingClientRect().right;
-  if (st) [...st.querySelectorAll(".jhc")].slice(from).filter((c) => c.getBoundingClientRect().left < edge).slice(0, 14).forEach((c, i) =>
+  if (st) [...st.querySelectorAll(".jhc")].filter((c) => !had?.has(c) && c.getBoundingClientRect().left < edge).slice(0, 14).forEach((c, i) =>
     c.animate([{ opacity: 0, transform: "translateX(18px)" }, { opacity: 1, transform: "none" }], { duration: 300, delay: i * 22, easing: "cubic-bezier(.2,.8,.2,1)", fill: "backwards" }));
+}
+/* The month map on the PC: each day with its date; a day with something on it picks it for History. S.jMo: months back. */
+function JMonth(all, c, wait) {
+  const now = new Date(), old = all.length ? all.reduce((a, e) => (e.at < a ? e.at : a), now) : now, back = (now.getFullYear() - old.getFullYear()) * 12 + now.getMonth() - old.getMonth();
+  const mo = S.jMo = Math.max(-back, Math.min(0, S.jMo || 0)), first = new Date(now.getFullYear(), now.getMonth() + mo, 1), next = new Date(first.getFullYear(), first.getMonth() + 1, 1), lead = (first.getDay() + 6) % 7, dim = Math.round((next - first) / 864e5), per = {};
+  for (const e of all) if (watchKind(e.kind) && e.at >= first && e.at < next) { const d = per[e.at.getDate()] ||= { n: 0, fin: 0 }; d.n += e.eps; if (e.kind === "finish") d.fin++; }
+  const mx = Math.max(1, ...Object.values(per).map((d) => d.n)), today = mo ? 0 : now.getDate(), arr = (d, l, off) => `<button class="arr" data-a="jmonth" data-v="${d}" aria-label="${l}"${off ? " disabled" : ""}>${ico(d < 0 ? "chevl" : "chevr")}</button>`;
+  const cells = Array.from({ length: dim }, (_, i) => {
+    const n = i + 1, d = new Date(first.getFullYear(), first.getMonth(), n), p = per[n], v = daySpan(d), on = v === S.jPick, f = !p?.n ? 0 : p.n / mx > .66 ? 3 : p.n / mx > .33 ? 2 : 1;
+    const w = p ? (p.n ? jN(p.n, "episode") : `finished ${jN(p.fin, "show")}`) : "nothing", t = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "long" }), cls = `d l${f}${p ? " has" : ""}${n === today ? " today" : ""}${today && n > today ? " later" : ""}${on ? " on" : ""}`, at = ` style="--i:${Math.floor((lead + i) / 7) + (lead + i) % 7}"`;
+    return p ? `<button class="${cls}"${at} data-a="jpick" data-v="${v}" aria-pressed="${on}" data-t="${esc(t)}" data-w="${esc(w)}" aria-label="${esc(`${t}: ${w}`)}">${n}</button>` : `<span class="${cls}"${at}${today && n > today ? "" : ` data-t="${esc(t)}" data-w="nothing"`}>${n}</span>`;
+  }).join("");
+  return `<div class="jcard jcal${wait ? " hold" : ""}" id="jc-cal" style="--c:${c}"><div class="sh"><b>${esc(first.toLocaleDateString(undefined, { month: "long", year: first.getFullYear() === now.getFullYear() ? undefined : "numeric" }))}</b><span>episodes per day</span><span class="fill"></span>${back ? arr(-1, "Earlier month", mo <= -back) + arr(1, "Later month", !mo) : ""}</div>
+    <div class="heat" data-glide="jday">${["M", "T", "W", "T", "F", "S", "S"].map((x) => `<span class="h">${x}</span>`).join("")}${'<span class="pad"></span>'.repeat(lead)}${cells}</div>
+    <div class="legend">less <i></i><i class="l1"></i><i class="l2"></i><i class="l3"></i> more</div></div>`;
+}
+/* What the pointer rests on in a chart or the month map, said right above it; one label that glides from bar to
+   bar. It lives inside the chart, so scrolling and zoom need no care, and a repaint leaves it alone (.fxo). */
+function jTip(e) {
+  const b = !isPhone() && e?.target.closest?.("#app :is(.jch,.heat,.yir-months) [data-t]"), box = b?.parentNode, was = jTip.el;
+  if (was && (was.parentNode !== box || !b)) { was.classList.remove("in"); setTimeout(() => was.remove(), 160); jTip.el = null; }
+  if (!b) return;
+  let el = jTip.el, fresh = !el;
+  if (fresh) { el = jTip.el = document.createElement("div"); el.className = "jtip fxo"; el.setAttribute("aria-hidden", "true"); el.innerHTML = "<b></b><span></span>"; box.append(el); }
+  el.firstChild.textContent = b.dataset.w; el.lastChild.textContent = b.dataset.t;
+  const bar = b.querySelector(":scope>i,:scope>.yir-bar"), num = b.querySelector(":scope>em"), top = b.offsetTop + (num?.textContent ? num.offsetTop : bar ? bar.offsetTop : 0), w = el.offsetWidth;
+  const x = Math.round(Math.max(-10, Math.min(box.clientWidth - w + 10, b.offsetLeft + b.offsetWidth / 2 - w / 2))), y = Math.round(top - el.offsetHeight - 6);
+  if (fresh) el.style.transition = "none";
+  el.style.translate = `${x}px ${y}px`;
+  if (fresh) { void el.offsetWidth; el.style.transition = ""; el.classList.add("in"); }
+}
+/* After a click the page may move under a resting pointer: the label waits until the pointer itself moves. */
+$("#app").addEventListener("pointerover", (e) => { if (e.pointerType !== "touch" && !jTip.hold) jTip(e); });
+$("#app").addEventListener("pointermove", (e) => { if (jTip.hold && (e.movementX || e.movementY)) { jTip.hold = false; jTip(e); } }, { passive: true });
+$("#app").addEventListener("pointerleave", () => jTip());
+$("#app").addEventListener("focusin", (e) => { if (e.target.matches(":focus-visible")) jTip(e); });
+$("#app").addEventListener("focusout", () => { if (jTip.el) jTip(); });
+/* A number that changed: only its digits that differ roll, the others stand still. */
+function digRoll(el, was) {
+  const t = [...el.childNodes].find((n) => n.nodeType === 3 && n.data.trim()), now = t?.data;
+  if (!t || was == null || was === now || !fxOn()) return;
+  const num = (x) => parseFloat(x.replace(/[^\d.]/g, "")) || 0, up = num(now) >= num(was) ? 1 : -1, box = document.createElement("span"), gap = now.length - was.length, o = { duration: 380, easing: EZ, fill: "backwards" };
+  box.className = "droll";
+  [...now].forEach((c, i) => {
+    const old = was[i - gap] || "";
+    if (c === old) return box.append(c);
+    const a = document.createElement("i"), g = document.createElement("i"); a.textContent = c; g.textContent = old; g.className = "o"; g.setAttribute("aria-hidden", "true");
+    const s = document.createElement("span"); s.append(a, g); box.append(s);
+    const d = (now.length - 1 - i) * 24;
+    a.animate([{ opacity: 0, transform: `translateY(${60 * up}%)` }, { opacity: 1, transform: "none" }], { ...o, delay: 40 + d });
+    g.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateY(${-60 * up}%)` }], { ...o, duration: 240, delay: d, fill: "both" });
+  });
+  t.replaceWith(box);
+  const end = () => { if (box.isConnected) box.replaceWith(t); };
+  Promise.all([...box.querySelectorAll("i")].flatMap((i) => i.getAnimations()).map((x) => x.finished)).then(end, end);
+}
+/* The Journal changes without jumping (PC; render() calls it around every in-place update): cards, rows and days that
+   stay slide to their new place, what left fades where it stood, bars grow from the old chart's outline to the new
+   one, and numbers roll. S.jAct: a click asked for it, so the opening wave doesn't hold it back. */
+function jrFx(paint) {
+  const box = $("#app .jr2:not(.phone)"), app = $("#app"), act = S.jAct; S.jAct = false;
+  if (!box || !fxOn() || (app.classList.contains("nav-in") && !act)) return paint();
+  if (act) app.classList.remove("nav-in");
+  const z = zoomGet() / 100, SEL = ".jmain>*,.jside>*,.tops>button,#jc-gen .r,#jc-lists .r,.jhs>*", live = (n) => !n.classList.contains("fxo");
+  const look = () => new Map([...box.querySelectorAll(SEL)].filter(live).map((n) => { const r = n.getBoundingClientRect(), p = n.parentNode.getBoundingClientRect(); return [n, { key: n.id || n.dataset.v || "", up: n.parentNode, x: (r.left - p.left) / z, y: (r.top - p.top) / z, w: r.width / z, h: r.height / z, pw: p.width / z }]; }));
+  const bars = (c) => [...c.querySelectorAll(":scope>.jb")].map((b) => ({ x: (b.offsetLeft + b.offsetWidth / 2) / c.clientWidth, h: b.querySelector("i").getBoundingClientRect().height / z, l: b.lastElementChild.textContent }));
+  const seen = (o) => !o.up.matches(".jhs") || (o.x > -o.w && o.x < o.pw);
+  const was = look(), had = new Map([...box.querySelectorAll(".jhc")].map((n) => [n, n.dataset.v + n.parentNode.parentNode.id])), charts = new Map([...box.querySelectorAll(".jch")].map((c) => [c.id, bars(c)])), nums = new Map([...box.querySelectorAll("[data-r]")].map((n) => [n, [...n.childNodes].filter((x) => !x.matches?.("small")).map((x) => (x.nodeType === 3 ? x.data : [...x.childNodes].map((q) => (q.nodeType === 3 ? q.data : q.firstChild.textContent)).join(""))).join("").trim()]));
+  for (const n of was.keys()) if (n._mv) { n._mv.cancel(); n._mv = null; }
+  paint();
+  if (!box.isConnected) return;
+  const now = look();
+  for (const [n, o] of now) if (was.has(n) && was.get(n).key !== o.key) was.delete(n); // the same node, now something else: new
+  for (const [n, k] of had) if (n.dataset.v + n.parentNode?.parentNode?.id !== k) had.delete(n);
+  for (const [n, o] of was) if (!now.has(n) && o.up.isConnected && seen(o)) {
+    n.classList.add("fxo"); n.inert = true; n.removeAttribute("id"); n.setAttribute("aria-hidden", "true");
+    const host = o.up.matches(".jhs") ? o.up.parentNode : o.up; // beside the strip, not in it: its arrows measure what it holds
+    n.style.cssText += `;position:absolute;left:${o.x + (host === o.up ? 0 : o.up.offsetLeft)}px;top:${o.y + (host === o.up ? 0 : o.up.offsetTop)}px;width:${o.w}px;height:${o.h}px;margin:0;animation:none;transition:none`;
+    host.append(n);
+    fxOut(n, [{ opacity: 1, scale: 1 }, { opacity: 0, scale: .97 }], 170);
+  }
+  let k = 0;
+  for (const [n, o] of now) {
+    const p = was.get(n);
+    if (!p) { if (!o.up.matches(".jhs") && (was.size && [...was.values()].some((q) => q.up === o.up))) n.animate([{ opacity: 0, scale: .97 }, { opacity: 1, scale: 1 }], { duration: 280, delay: 80 + Math.min(k++, 6) * 24, easing: EZ, fill: "backwards" }); continue; }
+    const far = o.up.matches(".jhs"), dx = far ? Math.max(-o.pw, Math.min(o.pw, p.x - o.x)) : p.x - o.x, dy = p.y - o.y;
+    if (Math.abs(dx) + Math.abs(dy) < 1 || !(seen(o) || seen(p))) continue;
+    const mv = n._mv = n.animate([{ translate: `${dx}px ${dy}px` }, { translate: "0px 0px" }], { duration: 360, easing: EZ });
+    mv.onfinish = () => { if (n._mv === mv) n._mv = null; };
+  }
+  for (const c of box.querySelectorAll(".jch")) {
+    const old = charts.get(c.id); if (!old?.length) continue;
+    const next = bars(c), diff = next.length !== old.length || next.some((b, i) => b.l !== old[i].l);
+    [...c.querySelectorAll(":scope>.jb")].forEach((b, i) => {
+      const n = next[i], from = old.length === next.length ? old[i] : old.reduce((a, q) => (Math.abs(q.x - n.x) < Math.abs(a.x - n.x) ? q : a)), wait = n.x * 70;
+      if (Math.abs(from.h - n.h) > .5) b.querySelector("i").animate([{ height: from.h + "px" }, { height: n.h + "px" }], { duration: 420, delay: wait, easing: EZ, fill: "backwards" });
+      if (diff) b.querySelectorAll(":scope>span,:scope>em").forEach((x) => x.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, delay: 120 + wait, fill: "backwards" }));
+    });
+  }
+  for (const n of box.querySelectorAll("[data-r]")) if (nums.has(n)) digRoll(n, nums.get(n));
+  histIn(had);
+}
+/* The picked bar or day turns into the chip that names it in History, and goes back into it: one shape on the way. */
+function jFly(from, to, done) {
+  if (!from || !to || !fxOn()) return done?.();
+  const z = zoomGet() / 100, at = (r) => ({ left: r.left / z + "px", top: r.top / z + "px", width: r.width / z + "px", height: r.height / z + "px" }), g = document.createElement("i");
+  g.className = "jfly"; $("#fx").append(g);
+  const r0 = Math.min(9, from.width / 2) + "px", r1 = to.height > 26 && to.width > 60 ? "16px" : "9px";
+  g.animate([{ ...at(from), borderRadius: r0, opacity: .9 }, { ...at(to), borderRadius: r1, opacity: .9, offset: .86 }, { ...at(to), borderRadius: r1, opacity: 0 }], { duration: 420, easing: EZ, fill: "forwards" }).finished.then(() => g.remove(), () => g.remove());
+  setTimeout(() => done?.(), 330);
 }
 /* The range's top show: the Journal's background. */
 function jTop() {
@@ -4505,43 +5719,70 @@ function jTop() {
   for (const e of ev) if (e.at >= cut && e.eps) { const g = n.get(e.fkey) || { e, n: 0 }; g.n += e.eps; n.set(e.fkey, g); }
   return [...n.values()].sort((a, b) => b.n - a.n)[0]?.e || null;
 }
+/* The range's chart: episodes per day (this week Mon–Sun, the last 30 days), per month for a year, per year for all time.
+   [label, episodes, now, in full, span] */
+function jRangeBars(all, seen) {
+  const now = new Date(), bars = [], today = dayKey(now), y0 = now.getFullYear(), mk = (d, end, l, on, t) => bars.push([l, seen.reduce((a, e) => (e.at >= d && e.at < end ? a + e.eps : a), 0), on, t, `${+d}-${+end}`]);
+  const day = (d, l, on) => mk(d, new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1), l, on, d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "long" })); // to the next midnight: 23 or 25 h on DST days
+  if (S.histRange === "7d") {
+    const w = weekStart();
+    for (let i = 0; i < 7; i++) { const d = new Date(w.getFullYear(), w.getMonth(), w.getDate() + i), on = dayKey(d) === today; day(d, on ? "today" : DAYS[i], on); }
+  } else if (S.histRange === "1mo") for (let i = 29; i >= 0; i--) { const d = new Date(y0, now.getMonth(), now.getDate() - i); day(d, i ? String(d.getDate()) : "today", !i); }
+  else if (S.histRange === "1y") jMonths(mk);
+  else for (let y = all.length ? all.reduce((a, e) => Math.min(a, e.at.getFullYear()), y0) : y0; y <= y0; y++) mk(new Date(y, 0, 1), new Date(y + 1, 0, 1), String(y), y === y0, String(y));
+  return bars;
+}
+function jMonths(mk) { const n = new Date(); for (let i = 11; i >= 0; i--) { const d = new Date(n.getFullYear(), n.getMonth() - i, 1); mk(d, new Date(d.getFullYear(), d.getMonth() + 1, 1), d.toLocaleDateString(undefined, { month: "short" }), !i, d.toLocaleDateString(undefined, { month: "long", year: "numeric" })); } }
+/* The PC's page. wait: the account's activity isn't here yet: the page stands, the parts that need it stay flat. */
+function JPage(all, wait, tabs) {
+  const cut = jCutoff(), seen = all.filter((e) => e.at >= cut && watchKind(e.kind)), bars = jRangeBars(all, seen), T = jTotals(), E = statsEntries(), dev = jDevEvents();
+  const title = '<h1 class="hd">Journal</h1>';
+  if (!wait && !all.length && !dev.length && !E.length) return `<div class="jr2"><div class="hello">${title}</div><div class="jcard jnew">${JH_GHOST}<div><b>Nothing watched yet</b><p>Every episode you play shows up here, day by day, with your numbers and your year.</p><div class="row"><button class="btn pri" data-a="go" data-v="browse">${ico("compass")}<span>Find something to watch</span></button><button class="btn" data-a="go" data-v="library">${ico("grid")}<span>Open your library</span></button></div></div></div></div>`;
+  const { cur, best } = streaksOf(all.filter((e) => watchKind(e.kind)).map((e) => e.at)), span = J_SPAN[S.histRange] || "all time", now = new Date();
+  const pick = S.jPick ? jSpan(S.jPick) : null, inSpan = pick ? (e) => e.at >= pick.f && e.at < pick.t : (e) => e.at >= cut, hev = dev.filter(inSpan);
+  /* the big numbers are your account's totals (Elias); until they're in, this PC's own stand there, dimmed */
+  const cnt = (n, dec = 0, loc = false) => isFinite(n) ? ` data-n="${+n}" data-dec="${dec}"${loc ? ' data-loc="1"' : ""}` : "", soft = aniMode() && !S.alData?.user;
+  const num = (i, html, k, c = "", cls = "") => `<div class="n${cls}" style="--i:${i}"${cls && soft && i < 2 ? ` title="On ${here()}, until ${acct()} answers"` : ""}><b class="v" data-r${c}>${html}</b><span class="k">${k}</span></div>`;
+  /* the chart's own number: the range's episodes; for all time this year's, so it never argues with the total */
+  const allT = S.histRange === "all", eps = allT ? bars[bars.length - 1][1] : bars.reduce((a, b) => a + b[1], 0);
+  const rng = !wait ? num(5, `${eps.toLocaleString()}<small>ep</small>`, allT ? "in " + now.getFullYear() : span, cnt(eps, 0, true), " rng")
+    : jrFail ? `<div class="n rng idle"><button class="btn sm" data-a="jretry">${ico("refresh")}<span>Try again</span></button><span class="k">AniList didn't answer</span></div>`
+    : `<div class="n rng idle"><i class="spin"></i><span class="k">reading ${acct()}</span></div>`;
+  const band = `<div class="jband${wait ? " hold" : ""}">${num(0, `${T.hours.toLocaleString()}<small>h</small>`, "watched", cnt(T.hours, 0, true), soft ? " soft" : "")}${num(1, T.eps.toLocaleString(), "episodes", cnt(T.eps, 0, true), soft ? " soft" : "")}${num(2, T.done.toLocaleString(), "completed", cnt(T.done, 0, true))}${num(3, T.mean, "mean score", cnt(T.mean, 1))}${wait ? num(4, "–", "streak") : num(4, `${cur}<small>day${cur === 1 ? "" : "s"}</small>`, `streak · <em>best ${best}</em>`, cnt(cur))}
+    ${rng}${jChart("jx-range", bars, "episode", { cls: "days" })}</div>`;
+  /* most watched and genres count the range like its chart does */
+  const fr = new Map(), gen = {};
+  for (const e of seen) { const f = fr.get(e.fkey) || { e, n: 0 }; f.n += e.eps; fr.set(e.fkey, f); for (const g of e.genres) gen[g] = (gen[g] || 0) + e.eps; }
+  const top = [...fr.values()].filter((x) => x.n).sort((a, b) => b.n - a.n).slice(0, 3), gtop = Object.entries(gen).filter(([, n]) => n).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  let sc = .5; const c = () => (sc += .5) - .5;
+  const most = top.length ? `<div class="jcard" id="jc-top" style="--c:${c()}"><div class="sh"><b>Most watched</b><span>${span}</span></div><div class="tops">${top.map(({ e, n }, i) => `<button style="--i:${i}" data-a="${e.open[0]}" data-v="${esc(String(e.open[1]))}" title="${esc(e.title)}"><span class="cv" ${e.poster ? `style="background-image:${esc(cssUrl(e.poster))}"` : ""}>${e.poster ? "" : ico("play")}<span data-r>${n} ep</span></span><b>${esc(e.title)}</b></button>`).join("")}</div></div>` : "";
+  const genres = gtop.length ? `<div class="jcard gen" id="jc-gen" style="--c:${c()}"><div class="sh"><b>Top genres</b><span>${span}</span></div>${jList(gtop, "brgenre")}</div>` : "";
+  const st = Stats(true, 0), y = S.yir;
+  const year = y?.state === "ready" ? yirEntryCard() : (!y || y.state === "loading") && !yirFail && (wait || all.length) ? '<div class="yir-entry wait" id="jc-yir"></div>' : "";
+  return `<div class="jr2"><div class="hello">${title}${tabs}</div>
+    ${band}
+    <div class="jcols"><div class="jmain">${year}${HistStrip(hev, pick, jElsewhere(all, hev, pick))}
+      ${st.main}</div>
+      <div class="jside">${most}${genres}${JMonth(all, c(), wait)}${st.side(c())}</div></div></div>`;
+}
+/* The phone's page; the PC's is JPage. */
 function Hist() {
   if (!J_RANGES.some(([k]) => k === S.histRange)) S.histRange = "7d";
   const all = jEvents();
   const tabs = `<div class="jrange"><div class="tabs" data-glide="jrange">${J_RANGES.map(([k, l]) => `<button class="${k === S.histRange ? "on" : ""}" data-a="hrange" data-v="${k}">${l}</button>`).join("")}</div></div>`;
   const head = `<div class="hello"><h1 class="hd">Journal</h1>${tabs}</div>`;
+  if (!isPhone()) return JPage(all || [], !all, tabs);
   if (!all) return `<div class="jr2">${head}<div class="jcard"><p class="empty"><i class="spin"></i> Reading your AniList activity…</p></div></div>`;
   const cut = jCutoff(), ev = all.filter((e) => e.at >= cut), seen = ev.filter((e) => watchKind(e.kind));
   const eps = seen.reduce((a, e) => a + e.eps, 0);
   const { cur, best } = streaksOf(all.filter((e) => watchKind(e.kind)).map((e) => e.at));
-  /* episodes per day (this week Mon–Sun, the last 30 days), per month for a year, per year for all time */
-  const now = new Date(), bars = [], today = dayKey(now);
-  const sum = (from, to) => seen.reduce((a, e) => (e.at >= from && e.at < to ? a + e.eps : a), 0);
-  if (S.histRange === "7d") {
-    const w = weekStart();
-    for (let i = 0; i < 7; i++) { const d = new Date(w.getFullYear(), w.getMonth(), w.getDate() + i), on = dayKey(d) === today; bars.push([on ? "today" : DAYS[i], sum(d, new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)), on]); } // to the next midnight: 23 or 25 h on DST days
-  } else if (S.histRange === "1mo") {
-    for (let i = 29; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i); bars.push([i ? String(d.getDate()) : "today", sum(d, new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)), !i]); }
-  } else if (S.histRange === "1y") {
-    for (let i = 11; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); bars.push([d.toLocaleDateString(undefined, { month: "short" }), sum(d, new Date(d.getFullYear(), d.getMonth() + 1, 1)), !i]); }
-  } else {
-    const y0 = all.length ? Math.min(...all.map((e) => e.at.getFullYear())) : now.getFullYear();
-    for (let y = y0; y <= now.getFullYear(); y++) bars.push([String(y), sum(new Date(y, 0, 1), new Date(y + 1, 0, 1)), y === now.getFullYear()]);
-  }
+  const bars = jRangeBars(all, seen), now = new Date();
   /* An AniList journal first (Elias): the big numbers are your AniList totals; the range lives in the chart. */
   const T = jTotals(), rl = (J_RANGES.find(([k]) => k === S.histRange) || [0, ""])[1].toLowerCase();
-  /* the number itself rides along for jCount: re-reading "4.567" (German grouping) counted it as a decimal */
-  const cnt = (n, dec = 0, loc = false) => isFinite(n) ? ` data-n="${+n}" data-dec="${dec}"${loc ? ' data-loc="1"' : ""}` : "";
-  const band = `<div class="jband"><div class="n" style="--i:0"><b class="v"${cnt(T.hours, 0, true)}>${T.hours.toLocaleString()}<small>h</small></b><span class="k">watched</span></div>
-    <div class="n" style="--i:1"><b class="v"${cnt(T.eps, 0, true)}>${T.eps.toLocaleString()}</b><span class="k">episodes</span></div>
-    <div class="n" style="--i:2"><b class="v"${cnt(T.done)}>${T.done}</b><span class="k">completed</span></div>
-    <div class="n" style="--i:3"><b class="v"${cnt(T.mean, 1)}>${T.mean}</b><span class="k">mean score</span></div>
-    <div class="n" style="--i:4"><b class="v"${cnt(cur)}>${cur}<small>day${cur === 1 ? "" : "s"}</small></b><span class="k">streak · <em>best ${best}</em></span></div>
-    <div class="jchart" title="${esc(rl)}: ${eps} episode${eps === 1 ? "" : "s"}">${jBars(bars, "days")}</div></div>`;
   /* history: one row per show per day (its episodes merged); a finished show stands out */
   const groups = [];
   const hev = jDevEvents().filter((e) => e.at >= cut);
-  if (isPhone()) for (const e of hev.slice(0, S.histMax)) { // the PC has the strip (HistStrip)
+  for (const e of hev.slice(0, S.histMax)) {
     const key = dayLabel(e.at), g = groups[groups.length - 1];
     if (e.kind === "watch" && g && g.kind === "watch" && g.day === key && g.key === e.key) { g.more.push(e); continue; }
     groups.push({ ...e, day: key, more: [] });
@@ -4576,50 +5817,51 @@ function Hist() {
   const st = Stats(true, nextC()); // all time, in the same two columns (no gaps: each column stacks on its own)
   /* Phones (TODO 177, Elias picked "Tabs"): the numbers as one sideways row, the
      range's chart, then History or Stats: two short pages, not one long scroll. */
-  if (isPhone()) {
-    const tab = S.jTab === "stats" ? "stats" : "history";
-    const chips = [[`${T.hours.toLocaleString()}<small>h</small>`, "watched"], [T.eps.toLocaleString(), "episodes"], [T.done, "completed"], [T.mean, "mean score"], [`${cur}<small>day${cur === 1 ? "" : "s"}</small>`, `streak · <em>best ${best}</em>`]]
-      .map(([v, k], i) => `<div class="n" style="--i:${i}"><b class="v">${v}</b><span class="k">${k}</span></div>`).join("");
-    const hist = `<div class="jcard tl"><p class="jnote">Played on ${here()}</p><div class="tlg">${out || `<p class="empty">Nothing watched ${S.histRange === "all" ? "yet" : "in this range"} on ${here()}.</p>`}</div>
-      ${hev.length > S.histMax ? `<div class="more"><button class="btn sm" data-a="histmore">Show earlier (${hev.length - S.histMax} left)</button></div>` : ""}</div>`;
-    const at = tab === "stats" ? 1 : 0;
-    return `<div class="jr2 phone" style="--p:${at}">${head}<div class="jchips">${chips}</div>
-      <div class="jcard jweek"><div class="sh"><b>${esc(rl[0].toUpperCase() + rl.slice(1))}</b><span>${eps} episode${eps === 1 ? "" : "s"}</span></div>${jBars(bars, "days")}</div>
-      ${yirEntryCard()}
-      <div class="jtabs"><span class="seg" role="tablist"><i class="jind"></i>${[["history", "History"], ["stats", "Stats"]].map(([k, l]) => `<button role="tab" class="${k === tab ? "on" : ""}" aria-selected="${k === tab}" data-a="jtab" data-v="${k}">${l}</button>`).join("")}</span></div>
-      <div class="jpages"><div class="jtrack"><div class="jpane${at ? "" : " on"}" data-k="history">${hist}</div><div class="jpane${at ? " on" : ""}" data-k="stats">${most + genres + heat + st.main + st.side}</div></div></div></div>`;
-  }
-  return `<div class="jr2">${head}
-    ${band}
-    <div class="jcols"><div class="jmain">${yirEntryCard()}${HistStrip(hev)}
-      ${st.main}</div>
-      <div class="jside">${most}${genres}${heat}${st.side}</div></div></div>`;
+  const tab = S.jTab === "stats" ? "stats" : "history";
+  const chips = [[`${T.hours.toLocaleString()}<small>h</small>`, "watched"], [T.eps.toLocaleString(), "episodes"], [T.done, "completed"], [T.mean, "mean score"], [`${cur}<small>day${cur === 1 ? "" : "s"}</small>`, `streak · <em>best ${best}</em>`]]
+    .map(([v, k], i) => `<div class="n" style="--i:${i}"><b class="v">${v}</b><span class="k">${k}</span></div>`).join("");
+  const hist = `<div class="jcard tl"><p class="jnote">Played on ${here()}</p><div class="tlg">${out || `<p class="empty">Nothing watched ${S.histRange === "all" ? "yet" : "in this range"} on ${here()}.</p>`}</div>
+    ${hev.length > S.histMax ? `<div class="more"><button class="btn sm" data-a="histmore">Show earlier (${hev.length - S.histMax} left)</button></div>` : ""}</div>`;
+  const at = tab === "stats" ? 1 : 0;
+  return `<div class="jr2 phone" style="--p:${at}">${head}<div class="jchips">${chips}</div>
+    <div class="jcard jweek"><div class="sh"><b>${esc(rl[0].toUpperCase() + rl.slice(1))}</b><span>${eps} episode${eps === 1 ? "" : "s"}</span></div>${jBars(bars, "days")}</div>
+    ${yirEntryCard()}
+    <div class="jtabs"><span class="seg" role="tablist"><i class="jind"></i>${[["history", "History"], ["stats", "Stats"]].map(([k, l]) => `<button role="tab" class="${k === tab ? "on" : ""}" aria-selected="${k === tab}" data-a="jtab" data-v="${k}">${l}</button>`).join("")}</span></div>
+    <div class="jpages"><div class="jtrack"><div class="jpane${at ? "" : " on"}" data-k="history">${hist}</div><div class="jpane${at ? " on" : ""}" data-k="stats">${most + genres + heat + st.main + st.side}</div></div></div></div>`;
 }
 
 /* ---------- Year in review (TODO 311, Decision 117 — Page B under Journal) ---------- */
 const YIR_MN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const YIR_FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-let yirBusy = false, yirIO = null;
+let yirBusy = false, yirIO = null, yirFail = 0;
 function loadYearReview(year = null, force = false) {
   /* A picked year holds while its page is open: a background refresh asks for it again, not the default year */
   if (year) S.yirYear = year; else if (S.view !== "year") S.yirYear = null;
   if (yirBusy && !year) return;
-  if (!force && !year && S.yir && Date.now() - S.yir.at < 120e3) return;
+  if (!force && !year && (S.yir ? Date.now() - S.yir.at < 120e3 : Date.now() - yirFail < 30e3)) return;
   yirBusy = true;
   const want = year || S.yirYear;
   const q = want ? `?year=${encodeURIComponent(want)}` : "";
-  api("/api/year-in-review" + q).then((r) => {
-    yirBusy = false;
+  return api("/api/year-in-review" + q).then((r) => {
+    yirBusy = false; yirFail = 0;
     if (!r) return;
     S.yir = { ...r, at: Date.now() };
+    if (r.state === "loading") setTimeout(() => { if (S.view === "year") loadYearReview(null, true); }, 3000); // the hub is still reading the account
     if (S.view === "year" || S.view === "history" || S.view === "stats") render(true); else pagerStale();
-  }, () => { yirBusy = false; });
+  }, () => {
+    yirBusy = false;
+    const first = !yirFail; yirFail = Date.now();
+    if (year && S.yir) { S.yirYear = S.yir.year; toast(`Couldn't get ${year}. Try again.`, "err"); }
+    if (first && !isPhone() && (S.view === "year" || S.view === "history")) render(true);
+    return { error: true };
+  });
 }
 function yirEntryCard() {
   const y = S.yir;
   if (!y || y.state !== "ready") return "";
   const top1 = y.top?.[0] ? (y.media?.[y.top[0].id] || {}) : {};
   const art = top1.banner || top1.poster || "";
+  if (!isPhone()) return `<button class="yir-entry" id="jc-yir" data-a="yiropen" aria-label="Year in review ${esc(String(y.year))}">${art ? `<span class="yir-eart" style="background-image:${esc(cssUrl(art))}"></span>` : ""}<b>YOUR ${esc(String(y.year))}</b><span>${jN(y.shows, "show")}${y.finished_count ? ` · ${y.finished_count.toLocaleString()} finished` : ""}</span><span class="yir-go ih" aria-hidden="true">${ico("chevr")}</span></button>`;
   return `<button class="yir-entry" data-a="yiropen" aria-label="Open Your ${esc(String(y.year))} in anime">${art ? `<span class="yir-eart" style="background-image:${esc(cssUrl(art))}"></span>` : ""}<b>YOUR ${esc(String(y.year))}</b><span>your year in anime</span><span class="yir-go" aria-hidden="true"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M6.2 3.3a1 1 0 0 1 1.4 0l4.2 4.2a1 1 0 0 1 0 1.4l-4.2 4.2a1 1 0 1 1-1.4-1.4L9.7 8 6.2 4.7a1 1 0 0 1 0-1.4Z"/></svg></span></button>`;
 }
 function yirDayName(iso) {
@@ -4660,14 +5902,18 @@ function yirOpenAttrs(y, id) {
   return `data-a="${act}" data-v="${esc(String(id))}"`;
 }
 function YearReview() {
-  const y = S.yir;
-  const back = `<div class="yir-top"><button class="yir-back" data-a="go" data-v="history"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M10.7 3.3a1 1 0 0 1 0 1.4L7.4 8l3.3 3.3a1 1 0 1 1-1.4 1.4l-4-4a1 1 0 0 1 0-1.4l4-4a1 1 0 0 1 1.4 0Z"/></svg>Journal</button>${
-    (y?.available_years?.length > 1) ? `<div class="yir-years">${y.available_years.map((yr) => `<button class="${yr === y.year ? "on" : ""}" data-a="yiryear" data-v="${yr}">${yr}</button>`).join("")}</div>` : ""
+  const y = S.yir, pc = !isPhone(), one = (n, w) => w + (n === 1 ? "" : "s");
+  const back = `<div class="yir-top"><button class="yir-back" data-a="yirback"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M10.7 3.3a1 1 0 0 1 0 1.4L7.4 8l3.3 3.3a1 1 0 1 1-1.4 1.4l-4-4a1 1 0 0 1 0-1.4l4-4a1 1 0 0 1 1.4 0Z"/></svg>Journal</button>${
+    (y?.available_years?.length > 1) ? `<div class="yir-years"${pc ? ' data-glide="yiryears"' : ""}>${y.available_years.map((yr) => `<button class="${yr === y.year ? "on" : ""}" data-a="yiryear" data-v="${yr}">${yr}</button>`).join("")}</div>` : ""
   }</div>`;
+  if (pc && !y && yirFail) return `<div class="yir-page">${back}<div class="jcard yir-msg"><b>Your year didn't load</b><p>AnimeHub's hub didn't answer.</p><button class="btn" data-a="yirretry">${ico("refresh")}<span>Try again</span></button></div></div>`;
+  if (pc && (!y || y.state === "loading")) return `<div class="yir-page">${back}<div class="yir-hero wait"><div class="yir-hero-t"><p class="k"><i class="spin"></i>Building your year in anime</p><h1>${esc(String(y?.year || S.yirYear || new Date().getFullYear()))}</h1></div></div></div>`;
+  if (pc && y.state !== "ready") return `<div class="yir-page">${back}<div class="jcard yir-msg"><b>Nothing watched in ${esc(String(y.year || new Date().getFullYear()))} yet</b><p>This page fills itself as you watch.</p><button class="btn pri" data-a="go" data-v="browse">${ico("compass")}<span>Find something to watch</span></button></div></div>`;
   if (!y || y.state === "loading") return `<div class="yir-page">${back}<div class="jcard"><p class="empty"><i class="spin"></i> Building your year in anime…</p></div></div>`;
   if (y.state !== "ready") return `<div class="yir-page">${back}<div class="jcard"><p class="empty">Nothing watched in ${esc(String(y.year || new Date().getFullYear()))} yet.</p></div></div>`;
 
   const M = (id) => (id != null && y.media?.[String(id)]) || {};
+  const cover = (cls, m) => (m.poster ? `<span class="${cls}" style="background-image:${esc(cssUrl(m.poster))}" data-n="${esc(m.title || "")}"></span>` : `<span class="${cls} np" data-n="${esc(m.title || "")}"></span>`); // no picture: the title stands in
   const t1 = y.top?.[0] ? M(y.top[0].id) : {};
   const sinceParts = [];
   if (y.since) sinceParts.push(`since ${yirDayName(y.since)}`);
@@ -4688,13 +5934,13 @@ function YearReview() {
     const b1 = t1.banner || t1.poster || "";
     const rest = y.top.slice(1).map((t, i) => {
       const m = M(t.id), sea = t.seasons > 1 ? ` · ${t.seasons} seasons` : "";
-      return `<button class="yir-tcard" ${yirOpenAttrs(y, t.id)}><span class="p"${m.poster ? ` style="background-image:${esc(cssUrl(m.poster))}"` : ""}></span><span class="cap"><i>${i + 2}</i><span class="t">${esc(m.title || "")}</span><small>${t.episodes} ep${esc(sea)}</small></span></button>`;
+      return `<button class="yir-tcard" ${yirOpenAttrs(y, t.id)}>${cover("p", m)}<span class="cap"><i>${i + 2}</i><span class="t">${esc(m.title || "")}</span><small>${t.episodes} ep${esc(sea)}</small></span></button>`;
     }).join("");
     topSec = `<section class="yir-sec yir-rise"><h2>Most watched</h2>
       <div class="yir-topgrid">
         <button class="yir-one" style="--c:${esc(t1.color || "#6b4b2f")}" ${yirOpenAttrs(y, y.top[0].id)}>
           ${b1 ? `<span class="bg" style="background-image:${esc(cssUrl(b1))}"></span>` : ""}
-          ${t1.poster ? `<span class="p1" style="background-image:${esc(cssUrl(t1.poster))}"></span>` : ""}
+          ${t1.poster ? cover("p1", t1) : ""}
           <span class="info"><small>#1 of ${esc(String(y.year))}</small><b>${esc(t1.title || "")}</b><span>${y.top[0].episodes} episode${y.top[0].episodes === 1 ? "" : "s"}${esc(sea1)}</span></span>
         </button>
         ${rest}
@@ -4706,15 +5952,15 @@ function YearReview() {
   const finMode = y.months_mode !== "episodes";
   const mVal = (m) => (finMode ? (m.shows || 0) : (m.episodes || 0));
   if (y.busiest_month && mVal(y.busiest_month) > 0) {
-    const bm = y.busiest_month, best = mVal(bm);
+    const bm = y.busiest_month, best = mVal(bm), alone = (y.months || []).filter((m) => mVal(m) === best).length === 1; // two months level: neither was the busiest
     const unit = finMode ? "show" : "episode";
-    monthsSec = `<section class="yir-sec yir-rise"><h2>${finMode ? "Shows finished by month" : "Month by month"} <small>${esc(YIR_FULL[bm.month - 1] || "")} was the busiest</small></h2>
+    monthsSec = `<section class="yir-sec yir-rise"><h2>${finMode ? "Shows finished by month" : "Episodes by month"}${alone ? ` <small>${esc(YIR_FULL[bm.month - 1] || "")} was the busiest</small>` : ""}</h2>
       <div class="yir-months">${(y.months || []).map((m, i) => {
         const v = mVal(m), pm = m.top ? M(m.top) : {};
         const h = v ? Math.max(14, (v / best) * 100) : 3;
         // A month with a show is that show's poster: it opens the show, like every other poster here.
         const tag = v && m.top ? "button" : "div";
-        return `<${tag} class="yir-mo${v ? "" : " yir-empty"}${m.month === bm.month ? " best" : ""}"${tag === "button" ? " " + yirOpenAttrs(y, m.top) : ""} title="${esc(YIR_FULL[m.month - 1] || "")}: ${v} ${unit}${v === 1 ? "" : "s"}${pm.title ? ` · ${esc(pm.title)}` : ""}">${v ? `<em>${v}</em>` : ""}<div class="yir-bar" style="height:${h}%;--d:${i * 45}ms;${pm.poster ? `background-image:${esc(cssUrl(pm.poster))}` : ""}"></div><span>${YIR_MN[m.month - 1]}</span></${tag}>`;
+        return `<${tag} class="yir-mo${v ? "" : " yir-empty"}${alone && m.month === bm.month ? " best" : ""}"${tag === "button" ? " " + yirOpenAttrs(y, m.top) : ""} ${pc ? `data-t="${esc(pm.title || YIR_FULL[m.month - 1] || "")}" data-w="${v ? jN(v, unit) : "nothing"}"` : `title="${esc(YIR_FULL[m.month - 1] || "")}: ${v} ${unit}${v === 1 ? "" : "s"}${pm.title ? ` · ${esc(pm.title)}` : ""}"`}>${v ? `<em>${v}</em>` : ""}<div class="yir-bar" style="height:${h}%;--d:${i * 45}ms;${pm.poster ? `background-image:${esc(cssUrl(pm.poster))}` : ""}"></div><span>${YIR_MN[m.month - 1]}</span></${tag}>`;
       }).join("")}</div></section>`;
   }
 
@@ -4724,15 +5970,15 @@ function YearReview() {
     const fm = M(y.first.id), art = fm.banner || fm.poster || "";
     momCards.push(`<button class="yir-mom" ${yirOpenAttrs(y, y.first.id)}>${art ? `<span class="a" style="background-image:${esc(cssUrl(art))}"></span>` : ""}<span class="k">first anime · ${esc(yirDayName(y.first.date))}</span><strong class="title">${esc(fm.title || "")}</strong></button>`);
   }
-  if (y.big_day?.episodes) {
+  if (y.big_day?.episodes > 1) { // one episode is no biggest day, one day no run
     const bd = y.big_day, bdm = M(bd.top), art = bdm.banner || bdm.poster || t1.banner || "";
     momCards.push(`<button class="yir-mom" ${yirOpenAttrs(y, bd.top)}>${art ? `<span class="a" style="background-image:${esc(cssUrl(art))}"></span>` : ""}<span class="k">biggest day · ${esc(yirDayName(bd.date))}</span><b data-yroll="${bd.episodes}">${bd.episodes}</b><span class="sub">episode${bd.episodes === 1 ? "" : "s"}${bdm.title ? `, mostly ${esc(bdm.title)}` : ""}</span></button>`);
   }
-  if (y.streak > 0) {
+  if (y.streak > 1) {
     const sm = y.top?.[2] ? M(y.top[2].id) : t1, art = sm.banner || sm.poster || "";
     momCards.push(`<div class="yir-mom">${art ? `<span class="a" style="background-image:${esc(cssUrl(art))}"></span>` : ""}<span class="k">best run</span><b data-yroll="${y.streak}">${y.streak}</b><span class="sub">day${y.streak === 1 ? "" : "s"} in a row</span></div>`);
   }
-  if (y.days > 0) {
+  if (y.days > 1) {
     const dm = y.top?.[3] ? M(y.top[3].id) : (y.top?.[1] ? M(y.top[1].id) : t1), art = dm.banner || dm.poster || "";
     momCards.push(`<div class="yir-mom">${art ? `<span class="a" style="background-image:${esc(cssUrl(art))}"></span>` : ""}<span class="k">days with anime</span><b data-yroll="${y.days}">${y.days}</b><span class="sub">active day${y.days === 1 ? "" : "s"}</span></div>`);
   }
@@ -4757,7 +6003,7 @@ function YearReview() {
         <button class="yir-fmeta" ${yirOpenAttrs(y, g.id)}><span class="t">${esc(m.title || "")}</span><small>${g.count} ${unit}</small></button>
       </div>`;
     }
-    return `<button class="yir-wcard" ${yirOpenAttrs(y, g.id)}><span class="p"${m.poster ? ` style="background-image:${esc(cssUrl(m.poster))}"` : ""}></span><span class="t">${esc(m.title || "")}</span>${g.count > 1 ? `<small class="sub">${g.count} ${unit}</small>` : ""}</button>`;
+    return `<button class="yir-wcard" ${yirOpenAttrs(y, g.id)}>${cover("p", m)}<span class="t">${esc(m.title || "")}</span>${g.count > 1 ? `<small class="sub">${g.count} ${unit}</small>` : ""}</button>`;
   };
 
   // Rewatched (grouped by franchise)
@@ -4789,10 +6035,10 @@ function YearReview() {
         <p class="k">${esc(since)}</p>
         <h1>${esc(String(y.year))}</h1>
         <div class="yir-nums">
-          <div><b data-yroll="${y.episodes}">${y.episodes.toLocaleString("en-US")}</b><span>episodes</span></div>
-          <div><b data-yroll="${y.shows}">${y.shows}</b><span>shows</span></div>
+          <div><b data-yroll="${y.episodes}">${y.episodes.toLocaleString("en-US")}</b><span>${one(y.episodes, "episode")}</span></div>
+          <div><b data-yroll="${y.shows}">${y.shows}</b><span>${one(y.shows, "show")}</span></div>
           <div><b data-yroll="${y.finished_count}">${y.finished_count}</b><span>finished</span></div>
-          ${y.hours ? `<div><b data-yroll="${y.hours}">${y.hours.toLocaleString("en-US")}</b><span>${y.source === "local" ? "hours" : "hours, AniList's way"}</span></div>` : ""}
+          ${y.hours ? `<div><b data-yroll="${y.hours}">${y.hours.toLocaleString("en-US")}</b><span>${y.source === "local" ? one(y.hours, "hour") : `${one(y.hours, "hour")}, AniList's way`}</span></div>` : ""}
         </div>
       </div>
     </div>
@@ -4843,17 +6089,52 @@ function yirMount(fresh) {
   yirFitWall();
   const calm = yirCalm();
   if (fresh && !calm) page.querySelectorAll(".yir-hero [data-yroll]").forEach((el, i) => yirRoll(el, +el.dataset.yroll, 140 + i * 90));
-  const secs = [...page.querySelectorAll(".yir-rise")];
-  if (calm || !("IntersectionObserver" in window)) { secs.forEach((s) => s.classList.add("in")); return; }
+  if (!isPhone()) page.querySelectorAll("[data-n]:not(.np)").forEach((el) => { // a picture that can't be had: the title stands in
+    const u = /url\(["']?(.*?)["']?\)/.exec(el.style.backgroundImage)?.[1]; if (!u || el._u === u) return;
+    el._u = u; const im = new Image(); im.onerror = () => { if (el._u === u) el.classList.add("np"); }; im.src = u;
+  });
+  const secs = [...page.querySelectorAll(".yir-rise:not(.seen)")]; // a section already risen stays: a refresh must not play it again
+  if (calm || !("IntersectionObserver" in window)) { secs.forEach((s) => s.classList.add("seen")); return; }
   yirIO = new IntersectionObserver((es) => {
     for (const e of es) {
       if (!e.isIntersecting) continue;
-      e.target.classList.add("in");
+      e.target.classList.add("seen");
       e.target.querySelectorAll("[data-yroll]").forEach((r) => yirRoll(r, +r.dataset.yroll, 140));
       yirIO.unobserve(e.target);
     }
   }, { threshold: 0.12 });
   secs.forEach((s) => yirIO.observe(s));
+}
+
+/* The card on the Journal and the big poster wall are one shape (PC): it opens out of the card's place, and folds
+   back into it. A window onto the wall grows, nothing is stretched. from: where the wall stood (the way back). */
+function yirGrow(h, r, from) {
+  if (!h || !r?.width) return;
+  const z = zoomGet() / 100;
+  if (from) { h.classList.add("yir-fold"); h.style.cssText = `left:${from.left / z}px;top:${from.top / z}px;width:${from.width / z}px;height:${from.height / z}px`; $("#fx").append(h); }
+  const b = from || h.getBoundingClientRect(), top = (b.height - r.height) / 2;
+  const small = { translate: `${(r.left - b.left) / z}px ${(r.top - b.top - top) / z}px`, clipPath: `inset(${top / z}px ${(b.width - r.width) / z}px ${top / z}px 0px round 22px)` }, big = { translate: "0px 0px", clipPath: "inset(0px 0px 0px 0px round 26px)" };
+  if (from) {
+    h.querySelector(".yir-hero-t")?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: "forwards" });
+    h.animate([big, small], { duration: 380, easing: EZ, fill: "forwards" });
+    return h.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, delay: 260, easing: "ease-out", fill: "forwards" }).finished.then(() => h.remove(), () => h.remove());
+  }
+  $("#app").classList.remove("enter"); // the page's own fade would hide the shape on its way
+  h.animate([small, big], { duration: 460, easing: EZ });
+  h.querySelector(".yir-hero-t")?.animate([{ opacity: 0, transform: "translateY(14px)" }, { opacity: 1, transform: "none" }], { duration: 380, delay: 150, easing: EZ, fill: "backwards" });
+  for (const n of $$("#app .yir-top>*")) n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, delay: 160, fill: "backwards" });
+}
+/* Another year in the same page (PC): its numbers roll on from the last year's, the posters and sections fade over. */
+function yirFx(paint) {
+  const page = $("#app .yir-page"), yr = (p) => p?.querySelector(".yir-hero h1")?.textContent;
+  if (!page || !fxOn() || !yr(page)) return paint();
+  const y0 = yr(page), txt = (el) => el.getAttribute("aria-label") || el.textContent, sel = ".yir-hero :is(h1,[data-yroll])", was = [...page.querySelectorAll(sel)].map(txt), wall = page.querySelector(".yir-hero-wall")?.cloneNode(true);
+  paint();
+  if (yr(page) === y0 || !page.isConnected) return;
+  [...page.querySelectorAll(sel)].forEach((el, i) => { el.removeAttribute("aria-label"); digRoll(el, was[i]); });
+  const w = page.querySelector(".yir-hero-wall");
+  if (w && wall) { wall.classList.add("fxo"); wall.inert = true; w.after(wall); fxOut(wall, [{ opacity: 1 }, { opacity: 0 }], 420); w.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: "ease-out" }); }
+  page.querySelectorAll(".yir-sec.seen").forEach((s, i) => s.animate([{ opacity: 0, translate: "0 12px" }, { opacity: 1, translate: "0 0" }], { duration: 360, delay: 40 + Math.min(i, 4) * 50, easing: EZ, fill: "backwards" }));
 }
 
 /* The Journal's big numbers count up as the page opens (Decision 38's count-ups),
@@ -4944,7 +6225,7 @@ function Stats(embed, sideC = 0.5) {
     month[k] = (month[k] || 0) + e.eps;
   }
   const now = new Date(), nk = now.getFullYear() * 12 + now.getMonth();
-  const months = Array.from({ length: 12 }, (_, i) => { const k = nk - 11 + i; return [`${MN[((k % 12) + 12) % 12]} ${String(Math.floor(k / 12)).slice(2)}`, Math.round((month[k] || 0) * 10) / 10]; });
+  const pc = !isPhone(), months = Array.from({ length: 12 }, (_, i) => { const k = nk - 11 + i; return [`${MN[((k % 12) + 12) % 12]} ${String(Math.floor(k / 12)).slice(2)}`, Math.round((month[k] || 0) * 10) / 10]; });
   const byList = LISTS.map(([k, l]) => [l, E.filter((e) => e.status === k).length]).filter((x) => x[1]);
   const fmts = {};
   for (const e of E) { const k = fmtName(e.format) || "Unknown"; fmts[k] = (fmts[k] || 0) + 1; }
@@ -4955,6 +6236,18 @@ function Stats(embed, sideC = 0.5) {
   const note = aniMode() && !u ? `<p class="stat-note">Loading your full ${acct()} totals…</p>` : "";
   const fmts2 = Object.entries(fmts).sort((a, b) => b[1] - a[1]).slice(0, 6);
   const curY = new Date().getFullYear();
+  if (pc) {
+    const mon = [], ylab = (l) => [l, years[l] || 0, +l === curY, "from " + l];
+    jMonths((d, end, l, on, t) => mon.push([l, month[d.getFullYear() * 12 + d.getMonth()] || 0, on, t, `${+d}-${+end}`]));
+    const card = (id, head, body, c, cls = "") => `<div class="jcard${cls}" id="jc-${id}" style="--c:${c}"><div class="sh">${head}</div>${body}</div>`;
+    return {
+      main: `<div class="jpair">${card("months", `<b>Episodes per month</b><span>${aniMode() ? "from " + acct() : "on " + here()}</span>`, jChart("jx-months", mon, "episode", { vals: true }), 1, jEvents() ? "" : " hold")}`
+        + `${card("years", "<b>Release years</b>", yItems.length ? jChart("jx-years", yItems.map(([l]) => ylab(l)), "show") : jEmpty("Shows on your list are counted here by the year they came out."), 1.5)}</div>`
+        + `<div class="jpair low">${card("scores", `<b>Scores you give</b>${scored.length ? `<span>mean ${mean}</span>` : ""}`, scored.length ? jChart("jx-scores", dist.map(([l, v]) => [l, v, false, "scored " + l]), "show") : jEmpty("Score a show and it's counted here."), 2)}`
+        + `${card("formats", "<b>Formats</b>", fmts2.length ? jList(fmts2) : jEmpty("TV, films and the rest of your list are counted here."), 2.5, " gen")}</div>`,
+      side: (c) => card("lists", "<b>Your lists</b>", byList.length ? jList(LISTS.map(([k, l]) => [l, E.filter((e) => e.status === k).length, k]).filter((x) => x[1]), "jlist") : jEmpty("Shows you add are counted here by list."), c, " gen"),
+    };
+  }
   /* c: the card's place in the Journal's opening wave (main column under History, side column after Hist's cards) */
   const card = (cls, head, body, c) => `<div class="jcard${cls ? " " + cls : ""}" style="--c:${c}"><div class="sh">${head}</div>${body}</div>`;
   return {
@@ -5001,6 +6294,13 @@ let pickTouch = false; // set while Settings builds on a phone
 const onoff = (key, label, on, off) => pick(label, "advset", key, [["on", "On"], ["off", "Off"]], on ? "on" : "off", { off });
 /* A row whose value is something to do (Rescan, Connect…): it sits where a value would. */
 const pkdo = (html) => `<span class="pk pkdo">${html}</span>`;
+/* A button that does its job right here: an icon and a word, so it can show the work and
+   the tick (setRun). One that opens something else keeps its › and no icon. */
+const actBtn = (a, icon, word, { v = "", cls = "", off = false, title = "" } = {}) => `<button class="btn${cls ? " " + cls : ""}" data-a="${a}"${v !== "" ? ` data-v="${esc(v)}"` : ""}${title ? ` title="${esc(title)}"` : ""}${off ? " disabled" : ""}>${isPhone() ? word : `${ico(icon)}<span>${word}</span>`}</button>`;
+/* A shorter wording for the PC; the phone page keeps its own. */
+const pcTxt = (pc, phone) => (isPhone() ? phone : pc);
+/* How far an install is, drawn on its row's line (PC). No percentage: it runs. */
+const rowProg = (on, pct) => !on || isPhone() ? "" : `<i class="sprog${pct == null ? " ind" : ""}" style="--p:${((pct || 0) / 100).toFixed(2)}" aria-hidden="true"></i>`;
 /* Collapsible settings rows: persisted per key, collapsed by default, auto-opened by search. */
 const foldOpen = (k, def = false) => (k in S.folds ? !!S.folds[k] : !!def);
 function foldSet(k, open, fresh = false) { S.folds[k] = !!open; lsSet("setFolds", S.folds); if (fresh) S.foldFresh = k; }
@@ -5038,10 +6338,10 @@ function updateRows(s) {
     a.old ? `Anime Hub needs ${esc(a.st.min_version || "5.2")} or newer for online episodes.`
       : a.bad ? "Missing features Anime Hub needs for online episodes."
       : `You have ${esc(a.st.version || "an older version")}.`,
-    pkdo((a.upd?.url ? `<button class="btn" data-a="aninotes">What's new</button>` : "") + `<button class="btn pri" data-a="aniopen"${a.busy ? " disabled" : ""}>${a.busy ? "Updating…" : "Update ani-cli"}</button>`)) : "";
-  return srow("Version", ver, pkdo(`<button class="btn" data-a="upcheck"${S.upBusy ? " disabled" : ""}>${S.upBusy ? "Checking…" : "Check now"}</button>`))
-    + (f ? srow(`${esc(upName(f))} is out${j.state === "failed" ? swarn("Failed") : ""}`, how, pkdo(more + (one && !done ? `<button class="btn pri" data-a="upinstall"${busy ? " disabled" : ""}>${busy ? "Installing…" : j.state === "failed" ? "Try again" : "Install"}</button>`
-      : done && u.kind !== "android" ? `<button class="btn pri" data-a="uprestart"${S.upRestart ? " disabled" : ""}>${S.upRestart ? "Restarting…" : "Restart now"}</button>` : ""))) : "")
+    pkdo((a.upd?.url ? `<button class="btn" data-a="aninotes">What's new</button>` : "") + `<button class="btn pri" data-a="aniopen"${a.busy ? " disabled" : ""}>${a.busy ? "Updating…" : "Update ani-cli"}</button>`), "", rowProg(a.busy)) : "";
+  return srow("Version", ver, pkdo(actBtn("upcheck", "refresh", S.upBusy ? "Checking…" : "Check now", { off: S.upBusy })))
+    + (f ? srow(`${esc(upName(f))} is out${j.state === "failed" ? swarn("Failed") : ""}`, how, pkdo(more + (one && !done ? actBtn("upinstall", "download", busy ? "Installing…" : j.state === "failed" ? "Try again" : "Install", { cls: "pri", off: busy })
+      : done && u.kind !== "android" ? `<button class="btn pri" data-a="uprestart"${S.upRestart ? " disabled" : ""}>${S.upRestart ? "Restarting…" : "Restart now"}</button>` : "")), "", rowProg(busy || S.upRestart, busy && u.kind !== "git" ? j.percent || 0 : null)) : "")
     + aniUpRow
     + srow("Updates from", chan, pick("Updates from", "spref", "update_channel", [["stable", "Stable"], ["unstable", "Unstable"]], u.channel || "stable"))
     + srow("Tell me about new versions", "Asks GitHub once a day for AnimeHub and ani-cli. GitHub sees your IP address, nothing else.", onoff("update_check", "Tell me about new versions", u.check));
@@ -5079,8 +6379,8 @@ function setSections(s) {
         + (s.android || wifiPhone(s) ? "" : g("Video", srow("Hardware decoding", "The graphics chip decodes the video, so a slower PC plays without stutter.", mpvSeg(s.mpv || {}, "hwdec", "Hardware decoding"))));
     })(),
     library: s.android && !s.files_ok ? g("Your files", filesAsk()) + g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow())
-      : wifiPhone(s) ? g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture. Also in mpv's list.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow()) : g("Folders", srow("Library folder", `${esc(stateTxt[s.scan?.state] || "")} ${s.scan?.state === "unconfigured" ? "Choose the folder that holds your anime." : "Browse to pick another one."}${changed ? " The configured folder differs from the indexed one — connect it to pick your shows back up." : ""}`,
-      `<div class="path">${libPath("settings", s)}${dirBtn("settings")}<button class="btn" data-a="rescan">Rescan</button>${changed ? '<button class="btn pri" data-a="adopt">Connect folder</button>' : ""}</div>`, "wide") + DirPick("settings") + (s.android || wifiPhone(s) ? "" : lengthRow(s)) + (s.library_root ? extraGroup(s) : ""))
+      : wifiPhone(s) ? g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture. Also in mpv's list.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow()) : g("Folders", srow("Library folder", `${esc(stateTxt[s.scan?.state] || "")}${s.scan?.state === "unconfigured" ? " Choose the folder that holds your anime." : pcTxt("", " Browse to pick another one.")}${changed ? " The configured folder differs from the indexed one — connect it to pick your shows back up." : ""}`,
+      `<div class="path">${libPath("settings", s)}${dirBtn("settings")}${actBtn("rescan", "refresh", "Rescan")}${changed ? '<button class="btn pri" data-a="adopt">Connect folder</button>' : ""}</div>`, "wide") + DirPick("settings") + (s.android || wifiPhone(s) ? "" : lengthRow(s)) + (s.library_root ? extraGroup(s) : ""))
       + g("Shows", srow("Hide spoilers", `Unstarted episodes show no title and a blurred picture.${s.android ? "" : " Also in mpv's list."}`, onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + (s.android || wifiPhone(s) ? "" : upscaleRow(s)) + plFanRow()),
     notify: notifyGroup(s),
     privacy: privacyGroup(s),
@@ -5131,17 +6431,17 @@ function accountGroup(ani) {
   const acc = ani.accounts || {}, al = acc.anilist || {}, ml = acc.mal || {}, use = ani.service, both = !!(al.user && ml.user);
   const ro = wifiPhone(S.settings);
   const who = (u) => `<span class="who"><i class="avatar">${esc((u || "?")[0].toUpperCase())}</i>${esc(u || "")}</span>`;
-  const txt = (a, name, on) => !a.user ? (name === "AniList" ? "Not connected." : "Use your MyAnimeList lists, progress and scores.")
+  const txt = (a, name, on) => !a.user ? pcTxt(`Use your ${name} lists, progress and scores.`, name === "AniList" ? "Not connected." : "Use your MyAnimeList lists, progress and scores.")
     : a.expired || a.connected === false ? (ro ? "The login has run out — reconnect on the PC." : "The login has run out — reconnect.")
     : on ? `In use: your ${name} lists are the sections of your library.${a.expires_at ? " Token expires " + new Date(a.expires_at * 1000).toLocaleDateString() + "." : ""}`
     : "Logged in, paused. Switch Lists from to use it.";
   const row = (name, a, act, on) => srow(name, txt(a, name, on), ro ? (a.user ? pkdo(who(a.user)) : "") : pkdo(a.user ? who(a.user) + `<button class="btn" data-a="${act}">Manage</button>` : `<button class="btn${use ? "" : " pri"}" data-a="${act}">Connect ${name}</button>`));
   const sub = ro ? (use ? "Show info, art and airing times come from AniList either way. Change accounts on the PC." : "Not connected. Change accounts on the PC.")
     : (use ? "Show info, art and airing times come from AniList either way." : `Not connected. Everything runs on what you watch on this ${S.settings?.android ? "phone" : "PC"}.`);
-  return `<div class="group"><h3>Account</h3><p class="sub">${sub}</p>
+  return `<div class="group"><h3 class="same">Account</h3><p class="sub">${sub}</p>
     ${row("AniList", al, "ani", use === "anilist")}${row("MyAnimeList", ml, "mal", use === "mal")}
     ${both && !ro ? srow("Lists from", "Your library's sections, and where watched episodes and scores go.", pick("Lists from", "acctuse", null, [["anilist", "AniList"], ["mal", "MyAnimeList"]], use)) : ""}
-    ${use && ani.connected ? srow("Refresh lists", S.alRefreshing || S.lists?.loading ? `Fetching your ${acct()} lists…` : S.lists?.stamp ? `Updated ${syncAgo(new Date(S.lists.stamp * 1000).toISOString().replace("T", " ").slice(0, 19))}.` : `Fetch your latest ${acct()} progress now.`, pkdo(`<button class="btn" data-a="alrefresh"${S.alRefreshing || S.lists?.loading ? " disabled" : ""}>${S.alRefreshing || S.lists?.loading ? "Refreshing…" : "Refresh"}</button>`)) : ""}
+    ${use && ani.connected ? srow("Refresh lists", S.alRefreshing || S.lists?.loading ? `Fetching your ${acct()} lists…` : S.lists?.stamp ? `Updated ${syncAgo(new Date(S.lists.stamp * 1000).toISOString().replace("T", " ").slice(0, 19))}.` : `Fetch your latest ${acct()} progress now.`, pkdo(actBtn("alrefresh", "refresh", S.alRefreshing || S.lists?.loading ? "Refreshing…" : "Refresh", { off: S.alRefreshing || S.lists?.loading }))) : ""}
     ${use && ani.connected && !ro ? srow(`Compare with ${acct()}`, "The check you get when connecting, any time.", pkdo(`<button class="btn" data-a="reccheck">Compare</button>`)) : ""}</div>
   `;
 }
@@ -5202,11 +6502,11 @@ async function discordPoll() {
 /* Everything that asks before going out without a VPN, in one place (Decision 73). */
 function privacyGroup(s) {
   const v = S.data?.vpn, up = !!v?.active, noAni = !s.tools?.["ani-cli"];
-  return `<div class="group"><h3>Right now</h3>${srow("VPN", up ? "A VPN is on." : "No VPN is on right now.", pkdo(`<span class="chip${up ? "" : " warn"}"><i class="dot${up ? " ok" : ""}"></i>${up ? "On" : "Off"}</span>`))}
+  return `<div class="group"><h3>Right now</h3>${srow("VPN", pcTxt("", up ? "A VPN is on." : "No VPN is on right now."), pkdo(`<span class="chip${up ? "" : " warn"}"><i class="dot${up ? " ok" : ""}"></i>${up ? "On" : "Off"}</span>`))}
     ${srow("VPN in the status line", "Shows in the bottom line whether a VPN is up.", onoff("vpn_icon", "VPN in the status line", s.vpn_icon !== false, noAni))}</div>
-    ${wifiPhone(s) ? "" : `<div class="group"><h3>Ask first without a VPN</h3><p class="sub">Each one asks before it goes out while no VPN is on.</p>
+    ${wifiPhone(s) ? "" : `<div class="group"><h3>Ask first without a VPN</h3>${pcTxt("", `<p class="sub">Each one asks before it goes out while no VPN is on.</p>`)}
     ${srow("Online episodes and downloads", "The streaming site sees your IP address.", onoff("vpn_warn", "Online episodes and downloads", s.vpn_warn !== false, noAni))}
-    ${srow("AniSkip", "AniSkip sees the episode, its length and your IP address. Only when Skip times from AniSkip is on (Skipping).", onoff("aniskip_vpn_warn", "AniSkip", s.aniskip_vpn_warn !== false, s.aniskip !== true))}
+    ${srow("AniSkip", pcTxt(s.aniskip === true ? "AniSkip sees the episode, its length and your IP address." : "For Skip times from AniSkip, which is off (Skipping).", "AniSkip sees the episode, its length and your IP address. Only when Skip times from AniSkip is on (Skipping)."), onoff("aniskip_vpn_warn", "AniSkip", s.aniskip_vpn_warn !== false, s.aniskip !== true))}
     ${srow("Update checks", "No update check or download at all without a VPN.", onoff("update_vpn_only", "Update checks", s.update?.vpn_only))}</div>`}`;
 }
 /* The filter: every word must be in a row's title, text or search words.
@@ -5251,11 +6551,26 @@ function setResults(s, tabs) {
       g.querySelectorAll(".srow").forEach((r) => r.insertAdjacentHTML("beforeend", `<button class="sjump" data-a="setjump" data-v="${k}" data-i="${r.dataset.si}" aria-label="Show in ${esc(label)}" title="Show in ${esc(label)}">${ico("arrowr")}</button>`));
       if (h && name !== label) h.innerHTML = `<small>${esc(label)}</small>${esc(name)}`;
       else if (h) h.textContent = label;
+      if (!isPhone()) for (const b of g.querySelectorAll(".srow>div:first-child>:is(b,p)")) setMark(b, words);
     }
     html += box.innerHTML;
   }
   const n = (box.innerHTML = html, box.querySelectorAll(".srow").length);
-  return html.trim() ? (n ? `<p class="setcount">${n} ${n === 1 ? "setting" : "settings"}</p>` : "") + html : `<p class="setnone">Nothing for “${esc(S.setQ)}”. Try one word, like “subtitle” or “vpn”.</p>`;
+  return html.trim() ? (n ? `<p class="setcount">${n} ${n === 1 ? "setting" : "settings"}</p>` : "") + html : `<div class="setnone">Nothing for “${esc(S.setQ)}”. Try one word, like “subtitle” or “vpn”.${isPhone() ? "" : `<br>${actBtn("setclear", "close", "Clear the search")}`}</div>`;
+}
+/* The words you typed, lit where they are. */
+function setMark(el, words) {
+  for (const n of [...el.childNodes]) {
+    if (n.nodeType === 1) { if (!n.matches("button.lnk,.ico")) setMark(n, words); continue; }
+    if (n.nodeType !== 3) continue;
+    const l = n.nodeValue.toLowerCase(), cuts = [];
+    for (const w of words) for (let i = l.indexOf(w); i >= 0; i = l.indexOf(w, i + w.length)) cuts.push([i, i + w.length]);
+    if (!cuts.length) continue;
+    cuts.sort((x, y) => x[0] - y[0]);
+    let html = "", at = 0;
+    for (const [a, b] of cuts) if (b > at) { const s = Math.max(a, at); html += esc(n.nodeValue.slice(at, s)) + `<mark>${esc(n.nodeValue.slice(s, b))}</mark>`; at = b; }
+    const t = document.createElement("template"); t.innerHTML = html + esc(n.nodeValue.slice(at)); n.replaceWith(t.content);
+  }
 }
 const setClear = () => { S.setQ = ""; const f = $("#setq"); if (f) f.value = ""; };
 document.addEventListener("input", (e) => { if (e.target.id === "peeraddr") S.peerAddr = e.target.value; else if (e.target.id === "peercode") S.peerCode = e.target.value; }); // a redraw keeps what's typed (Decision 91)
@@ -5273,6 +6588,13 @@ function setHero() {
   const s = nextUpInfo()?.s || lastShow(), art = s && (s.banner || s.poster);
   return art ? `<i class="shero" style="background-image:${esc(cssUrl(art))}" aria-hidden="true"></i>` : '<i class="shero none" aria-hidden="true"></i>';
 }
+const SET_PC_ICONS = { phone: "phone", anilist: "user" };
+const setIco = (k) => (!isPhone() && SET_PC_ICONS[k]) || SET_ICONS[k] || "chevr";
+function settSkel(down) {
+  const tab = SET_TABS.find(([k]) => k === S.setTab) || SET_TABS[0], row = (w) => `<div class="srow"><div><b><i class="ssk" style="width:${w}px"></i></b><p><i class="ssk" style="width:${w * 2}px"></i></p></div><i class="sline"></i><div class="ctl"><span class="pk pkdo"><i class="ssk" style="width:84px"></i></span></div></div>`;
+  return `<div class="set2" aria-busy="true"><div class="setg"><nav class="snav" aria-label="Settings sections">${setSearch()}${SET_TABS.map(([k, l]) => `<button class="${k === tab[0] ? "on" : ""}" data-a="settab" data-v="${k}">${ico(setIco(k))}<span>${esc(l)}</span></button>`).join("")}</nav>
+  <div class="setmain"><div class="hello"><h1 class="hd">${esc(tab[1])}</h1></div><div class="settings" data-sec="load">${down ? `<div class="setnone" role="status">Could not reach the hub. Trying again…</div>` : [130, 170, 110, 150, 125, 160].map(row).join("")}</div></div></div></div>`;
+}
 let setRetryT = null;
 function settPage() {
   const s = S.settings;
@@ -5282,12 +6604,15 @@ function settPage() {
         setRetryT = null;
         if (S.view !== "settings" || S.settings) return;
         const ok = await loadSettings();
+        if (!ok && !S.setDown) { S.setDown = true; if (S.view === "settings") render(true); }
         if (S.view === "settings" && ok) render(true);
         else if (S.view === "settings") setRetryT = setTimeout(() => { setRetryT = null; if (S.view === "settings" && !S.settings) render(true); }, 3000);
       }, 0);
     }
+    if (!isPhone()) return settSkel(S.setDown); // still loading: the page's shape, not an error
     return '<div class="wrap page"><p class="empty">Could not reach the hub — retrying…</p></div>';
   }
+  S.setDown = false;
   /* Settings (Decision 38, regrouped in 61): one section at a time; every setting can be found from the box on top. */
   const tabs = SET_TABS.filter(([k]) => (k !== "phone" || !s.phone || s.android) && (k !== "notify" || !wifiPhone(s))) // a paired phone can't change the remote or PC notifications (Decision 43)
     .map((t) => s.android && t[0] === "phone" ? ["phone", "PC sync", t[2]] : t[2] === "PC" && s.android ? [t[0], t[1], "This phone"] : t); // the app syncs with a PC there (Decision 91); its System group is the phone
@@ -5298,8 +6623,8 @@ function settPage() {
   const aniS = aniState(s), appUpd = !!s.update?.found;
   const tabDot = (k) => (k === "online" && aniS.need ? `<i class="sdot${aniS.broken ? " warn" : ""}" aria-hidden="true"></i>` : k === "data" && appUpd ? '<i class="sdot" aria-hidden="true"></i>' : "");
   return `<div class="set2${isPhone() ? " pset" : ""}">${isPhone() ? `${setHero()}<button class="backbtn sback" data-a="setback">${ico("chevl")}Settings</button>` : ""}
-  <div class="setg"><nav class="snav" aria-label="Settings sections">${isPhone() ? "" : setSearch()}${tabs.map(([k, l]) => `<button class="${!find && k === tab ? "on" : ""}" style="--i:${n++}" data-a="settab" data-v="${k}">${ico(SET_ICONS[k] || "chevr")}<span>${esc(l)}</span>${tabDot(k)}</button>`).join("")}</nav>
-  <div class="setmain"><div class="hello"><h1 class="hd">${esc(title)}</h1><div class="sum"><span>saves on its own</span></div></div>
+  <div class="setg"><nav class="snav" aria-label="Settings sections"${isPhone() ? "" : ' data-glide="snav"'}>${isPhone() ? "" : setSearch()}${tabs.map(([k, l]) => `<button class="${!find && k === tab ? "on" : ""}"${!find && k === tab ? ' aria-current="page"' : ""} style="--i:${n++}" data-a="settab" data-v="${k}">${ico(setIco(k))}<span>${esc(l)}</span>${tabDot(k)}</button>`).join("")}</nav>
+  <div class="setmain"><div class="hello"><h1 class="hd">${esc(title)}</h1></div>
   <div class="settings scol" data-sec="${find ? "find" : tab}">${find ? setResults(s, tabs) : setSections(s)[tab]}</div></div></div></div>`;
 }
 /* Episode lengths read from the files (ffprobe, else mpv), once per file.
@@ -5309,7 +6634,7 @@ function lengthRow(s) {
   const txt = {
     off: "Reads how long each episode is from its file, so episodes show their length before you play them.",
     missing: "Install ffprobe (part of FFmpeg) or mpv to use this.",
-    idle: `On. New files are measured as they arrive${l.tool ? ` (with ${esc(l.tool)})` : ""}.`,
+    idle: `${pcTxt("", "On. ")}New files are measured as they arrive${l.tool ? ` (with ${esc(l.tool)})` : ""}.`,
     working: `Working: ${l.done || 0} done, ${l.left || 0} left. Pauses while an episode plays.`,
   }[l.state] || "";
   if (l.state === "working" && !lengthRow.t) lengthRow.t = setTimeout(() => {
@@ -5325,7 +6650,7 @@ function upscaleRow(s) {
   const txt = {
     off: "Upscayl redraws banners 4× bigger on your graphics card.",
     missing: "Install Upscayl to use this. It redraws show banners 4× bigger on your graphics card.",
-    idle: `On. New banners are redrawn as they arrive.${u.done ? ` ${u.done} done.` : ""}`,
+    idle: `${pcTxt("", "On. ")}New banners are redrawn as they arrive.${u.done ? ` ${u.done} done.` : ""}`,
     working: `Working: ${u.done || 0} done, ${u.left || 0} left. Pauses while an episode plays.`,
     broken: u.error ? esc(u.error)
       : `Upscayl gave blank pictures, so your banners stay as they are. Update the graphics driver${u.flatpak ? " (for the Flatpak: run <code>flatpak update</code>)" : ""}, then switch this off and on.`,
@@ -5376,8 +6701,8 @@ function fontRows(s) {
       : [...FONTS[role].map(([v, l, stack]) => [v, l, stack || base]), ...mine.map((f) => ["u:" + f.id, f.name, `"${userFam(f.id)}", sans-serif`])];
     return srow(title, line, pick(title, "font", role, opts, cur, { cls: "pkfont " + role }));
   };
-  const list = mine.map((f) => `<span class="chip fchip">${esc(f.name)}<button class="fx" data-a="fontdel" data-v="${esc(f.id)}" aria-label="Remove ${esc(f.name)}">${ico("close")}</button></span>`).join("");
-  const add = s.phone ? "" : `<button class="btn fimp" data-a="fontpick">${ico("plus")}Add a font</button>`;
+  const list = mine.map((f) => `<span class="chip fchip">${esc(f.name)}<button class="fx" data-a="fontdel" data-v="${esc(f.id)}" aria-label="Remove ${esc(f.name)}">${ico("close")}<span></span></button></span>`).join("");
+  const add = s.phone ? "" : `<button class="btn fimp" data-a="fontpick">${ico("plus")}${pcTxt("<span>Add a font</span>", "Add a font")}</button>`;
   const fontLabel = (role) => {
     const cur = fontGet(role);
     if (cur.startsWith("u:")) return mine.find((f) => "u:" + f.id === cur)?.name || cur.slice(2);
@@ -5524,7 +6849,7 @@ function hkGroup(m) {
   const slot = (a, n, label) => {
     const v = n === 2 ? `${a}:2` : a, k = (n === 2 ? k2s[a] : m.keys[a]) || "", wait = S.hkWait === v;
     const name = n === 2 ? `${label}, second key` : label;
-    return `<span class="hks"><button class="hkb${wait ? " wait" : ""}${k ? "" : " none"}" data-a="hkset" data-v="${v}" aria-label="${esc(name)}: ${esc(hkShow(k) || "no key")}. Change">${wait ? "Press a key…" : k ? `<kbd>${esc(hkShow(k))}</kbd>` : n === 2 ? ico("plus") : "No key"}</button>${k && !wait ? `<button class="hkx" data-a="hkclear" data-v="${v}" aria-label="${esc(name)}: remove ${esc(hkShow(k))}" title="Remove">${ico("close")}</button>` : ""}</span>`;
+    return `<span class="hks"><button class="hkb${wait ? " wait" : ""}${k ? "" : " none"}" data-a="hkset" data-v="${v}" aria-label="${esc(name)}: ${esc(hkShow(k) || "no key")}. Change">${wait ? "<em>Press a key…</em>" : k ? `<kbd>${esc(hkShow(k))}</kbd>` : n === 2 ? ico("plus") : "No key"}</button>${k && !wait ? `<button class="hkx" data-a="hkclear" data-v="${v}" aria-label="${esc(name)}: remove ${esc(hkShow(k))}" title="Remove">${ico("close")}</button>` : ""}</span>`;
   };
   const row = ([a, label]) => {
     /* No per-key undo (Elias, 2026-11-28): × removes a key, the Player profile's Reset brings a whole set back. */
@@ -5558,12 +6883,22 @@ function hkGroup(m) {
   }).join("");
   return `<div class="group"><h3>Keys</h3><p class="sub">${note}</p>${groups}</div>`;
 }
-function hkSave(over, note) {
-  setPost({ mpv_keys: over[0], mpv_keys2: over[1] }).then((r) => {
-    if (!r || r.error) return toast(r?.error || "Could not save — is the hub running?");
+/* The new set shows at once: the key drops into its slot, a slot that lost its key blinks; Undo brings the old set back. */
+function hkSave(over, note, slot) {
+  const m = S.settings.mpv, was = hkMoved(), keys = [m.keys, m.keys2], undo = () => hkSave(was);
+  m.keys = { ...m.key_defaults, ...over[0] }; m.keys2 = { ...m.key2_defaults, ...over[1] };
+  const lost = HK_ACTIONS.flatMap(([a]) => [[a, a, keys[0]?.[a], m.keys[a]], [a, a + ":2", keys[1]?.[a], m.keys2[a]]]).filter(([, v, old, now]) => old && !now && v !== slot);
+  if (S.view === "settings") render(true);
+  const at = (v) => $(`#app .setmain [data-a=hkset][data-v="${v}"]`), b = slot && at(slot);
+  if (b && fxOn()) b.firstElementChild?.animate([{ opacity: 0, transform: "translateY(-5px) scale(1.12)" }, { opacity: 1, transform: "translateY(1px)", offset: .6 }, { opacity: 1, transform: "none" }], { duration: 260, easing: EZ });
+  setPost({ mpv_keys: over[0], mpv_keys2: over[1] }).catch(() => null).then((r) => {
+    const ok = r && !r.error;
+    if (!ok) [m.keys, m.keys2] = keys;
     if (S.view === "settings") render(true);
-    if (note) toast(note);
-  }).catch(() => toast("Could not save — is the hub running?"));
+    if (!ok) return toast(r?.error || "Could not save — is the hub running?", "err");
+    if (S.view === "settings" && !isPhone()) { if (slot) rowTick(at(slot)?.closest(".srow")); if (fxOn()) for (const [, v] of lost) at(v)?.closest(".srow")?.classList.add("flash"); }
+    if (note) toastUndo(note, undo);
+  });
 }
 /* The moved keys now, as the server keeps them: [first, second]. */
 function hkMoved() {
@@ -5610,16 +6945,23 @@ window.addEventListener("mousedown", (e) => {
 for (const t of ["mouseup", "auxclick"]) window.addEventListener(t, (e) => { if (e.button === 3 || e.button === 4) { if (S.view === "settings" && $(".hk")) e.preventDefault(); } }, true);
 function hkTake(v, k) {
   const [a, n] = hkSlot(v), over = hkMoved();
-  hkSave(over, hkPut(over, a, n, k));
+  hkSave(over, hkPut(over, a, n, k), v);
 }
+/* While it waits: the modifiers you hold show at once; a key mpv can't take shakes and it keeps waiting. */
+const hkBtn = () => $("#app .hkb.wait");
+function hkHeld(e) {
+  const b = hkBtn(), m = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.metaKey && "Meta", e.shiftKey && "Shift"].filter(Boolean).join("+");
+  if (b) b.innerHTML = m ? `<kbd>${m} +</kbd>` : "<em>Press a key…</em>";
+}
+window.addEventListener("keyup", (e) => { if (S.hkWait) hkHeld(e); }, true);
 window.addEventListener("keydown", (e) => {
   if (!S.hkWait) return;
-  if (["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Dead"].includes(e.key)) return;
+  if (["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Dead"].includes(e.key)) return hkHeld(e);
   e.preventDefault(); e.stopImmediatePropagation();
-  const a = S.hkWait; S.hkWait = null;
-  if (e.key === "Escape") { render(true); return; }
-  const k = hkName(e);
-  if (!k) { render(true); toast("mpv can't use that key — pick another."); return; }
+  const a = S.hkWait, k = e.key === "Escape" ? "" : hkName(e);
+  if (k == null) { const b = hkBtn(); if (b && fxOn()) { b.classList.remove("bfail"); void b.offsetWidth; b.classList.add("bfail"); } toast("mpv can't use that key. Press another one."); return; }
+  S.hkWait = null;
+  if (!k) { render(true); return; }
   hkTake(a, k);
 }, true);
 function playerGroup(s) {
@@ -5660,7 +7002,7 @@ function playerGroup(s) {
     ctl: foldStat("7 settings"),
     body: mouseBody,
   }) : "";
-  return `${here}<div class="group"><h3>Player profile</h3><p class="sub">Switches everything below but the season reminder.${pf.reset}</p>
+  return `${here}<div class="group"><h3 class="same">Player profile</h3>${isPhone() ? `<p class="sub">Switches everything below but the season reminder.${pf.reset}</p>` : ""}
     ${pf.row}</div>
     <div class="group"><h3>When an episode starts</h3><p class="sub">Your mpv.conf always loads. A choice here wins over it; My config leaves it to your file.</p>
     ${srow("Fullscreen", "Start every episode in fullscreen.", mpvSeg(m, "fullscreen", "Fullscreen"))}
@@ -5848,20 +7190,23 @@ function subPopClose(commit = false) {
   subPopState = null;
   st.ac.abort();
   st.anchor?.closest?.(".pk")?.classList.remove("ddon");
-  const pop = $("#subpop");
-  if (pop) { pop.classList.remove("open"); pop.hidden = true; pop.innerHTML = ""; }
-  if (commit && st.val !== st.orig) {
-    setPost({ [st.key]: st.val }).then((r) => {
-      if (!r || r.error) return toast(r?.error || "Could not save — is the hub running?");
-      if (S.view === "settings") render(true);
-    }).catch(() => toast("Could not save — is the hub running?"));
-  } else if (S.view === "settings") {
+  const pop = $("#subpop"), back = !isPhone() && pop?.contains(document.activeElement), gone = () => { pop.classList.remove("open", "gl"); pop.hidden = true; pop.innerHTML = ""; pop._out = null; };
+  if (pop && fxOn()) { // it goes the way it came
+    pop.inert = true;
+    pop._out = pop.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateY(${pop.style.transformOrigin.startsWith("bottom") ? 4 : -4}px) scale(.97)` }], { duration: 130, easing: "cubic-bezier(.4,0,.6,1)", fill: "forwards" });
+    pop._out.onfinish = gone;
+  } else if (pop) gone();
+  if (commit && st.val !== st.orig) setSave({ [st.key]: st.val });
+  else if (S.view === "settings") {
     render(true); // restore preview and select value on cancel
   }
+  if (back && st.anchor?.isConnected) (st.anchor.matches("select") ? st.anchor : st.anchor.querySelector("select"))?.focus({ preventScroll: true }); // the keyboard goes on from its row
 }
 function subPopMount(anchor, cls, html) {
   let pop = $("#subpop");
   if (!pop) { pop = document.createElement("div"); pop.id = "subpop"; pop.hidden = true; document.body.append(pop); }
+  if (pop._out) { pop._out.onfinish = null; pop._out.cancel(); pop._out = null; }
+  pop.inert = false;
   pop.className = "subpop " + cls;
   pop.innerHTML = html;
   pop.hidden = false;
@@ -5912,18 +7257,19 @@ function subColorPick(key, sel) {
     hthEl.style.left = `${((h / 360) * 100).toFixed(2)}%`; hthEl.style.background = `hsl(${Math.round(h)} 100% 50%)`;
     curEl.style.background = curHex;
     if (!fromHex) hexEl.value = curHex.toUpperCase();
+    pop.querySelectorAll(".cp-sw").forEach((b) => b.classList.toggle("on", b.dataset.c === curHex));
     const line = $(".subprev .sp-line");
     if (line && S.settings?.mpv) line.setAttribute("style", subLineStyle({ ...S.settings.mpv, [field]: curHex }));
   };
   sync();
   const drag = (el, fn) => {
     const move = (e) => { const r = el.getBoundingClientRect(); fn(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), Math.max(0, Math.min(1, (e.clientY - r.top) / r.height))); sync(); };
-    el.addEventListener("pointerdown", (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); move(e); }, sig);
+    el.addEventListener("pointerdown", (e) => { e.preventDefault(); pop.classList.remove("gl"); el.setPointerCapture(e.pointerId); move(e); }, sig);
     el.addEventListener("pointermove", (e) => { if (e.buttons) move(e); }, sig);
   };
   drag(svEl, (x, y) => { s = x; v = 1 - y; });
   drag(hueEl, (x) => { h = Math.min(359.9, x * 360); });
-  pop.querySelectorAll(".cp-sw").forEach((b) => b.addEventListener("click", () => { [h, s, v] = hexToHsv(b.dataset.c); sync(); }, sig));
+  pop.querySelectorAll(".cp-sw").forEach((b) => b.addEventListener("click", () => { pop.classList.add("gl"); [h, s, v] = hexToHsv(b.dataset.c); sync(); }, sig)); // the pickers glide to it
   hexEl.addEventListener("input", () => {
     const raw = hexEl.value.trim(); const norm = raw.startsWith("#") ? raw : "#" + raw;
     if (isHexCol(norm)) { [h, s, v] = hexToHsv(norm); sync(true); }
@@ -5974,17 +7320,27 @@ function subSizePick(sel) {
 /* Profiles (TODO 290 subtitle look, TODO 296 player): built-in presets,
    saved ones, a default to reset to. One row, one save popover, for both. */
 const PROFILES = {
-  sub: { url: "/api/subtitles/profile", what: "subtitle", list: () => SUB_PRESET_LIST, reset: "Subtitle look reset to" },
-  player: { url: "/api/player/profile", what: "player", list: () => PLAYER_PRESET_LIST, reset: "Player settings reset to" },
+  sub: { url: "/api/subtitles/profile", what: "subtitle", about: "Sets every row below.", list: () => SUB_PRESET_LIST, reset: "Subtitle look reset to" },
+  player: { url: "/api/player/profile", what: "player", about: "Sets everything below but hardware decoding and the season reminder.", list: () => PLAYER_PRESET_LIST, reset: "Player settings reset to" },
 };
-function profileRun(kind, body, msg) {
+function profileRun(kind, body, msg, undo) {
   const wasEr = kind === "sub" && S.settings?.mpv?.sub_easy_read === "on";
   setPost(body, PROFILES[kind].url).then((r) => {
-    if (!r || r.error) return toast(r?.error || "Could not save — is the hub running?");
+    if (!r || r.error) { toast(r?.error || "Could not save — is the hub running?", "err"); if (S.view === "settings") render(true); return setShake(kind, "pf"); }
     if (kind === "sub" && !wasEr && r.mpv?.sub_easy_read === "on") foldSet("er", true, true);
     if (S.view === "settings") render(true);
-    if (msg) toast(msg);
-  }).catch(() => toast("Could not save — is the hub running?"));
+    setSaved(kind, "pf");
+    if (undo) toastUndo(msg, undo); else if (msg) toast(msg);
+  }).catch(() => { toast("Could not save — is the hub running?", "err"); setShake(kind, "pf"); });
+}
+/* Your own mix of values isn't stored anywhere: a profile that replaces it can be undone. */
+function profileBack() {
+  const was = structuredClone(S.settings?.mpv || {}), keys = hkMoved();
+  return () => {
+    const now = S.settings?.mpv || {}, body = { mpv_keys: keys[0], mpv_keys2: keys[1] };
+    for (const [k, v] of Object.entries(was)) if (["string", "boolean"].includes(typeof v) && v !== now[k] && !k.endsWith("_profile")) body["mpv_" + k] = v;
+    setPost(body).then((r) => { if (!r || r.error) return toast(r?.error || "Could not put it back.", "err"); if (S.view === "settings") render(true); });
+  };
 }
 /* The profile state of one kind: saved list, current, default, and the names. */
 function profileState(kind, m = S.settings?.mpv || {}) {
@@ -5994,7 +7350,8 @@ function profileState(kind, m = S.settings?.mpv || {}) {
   const name = (id) => (all.find(([x]) => x === id) || all.find(([x]) => x === fb))[1];
   return { saved, cur, def, name, isSaved: saved.some((p) => p.id === cur) };
 }
-/* The Profile row and the "Reset to …" link for a group's note. */
+/* The Profile row and the "Reset to …" link for a group's note. On the PC the row says all of it in one
+   line it always has, so a changed value never pushes the rows below it. */
 function profileRow(kind, m) {
   const P = profileState(kind, m), lk = (a, t) => `<button class="lnk" data-a="${a}" data-v="${kind}">${t}</button>`;
   const opts = [
@@ -6004,10 +7361,12 @@ function profileRow(kind, m) {
     ["__custom__", "Save current…", "", "", "", 1],
   ];
   const del = P.isSaved ? lk("pfdel", "Delete") : "";
-  const help = P.cur === "custom" ? `Tweaked from presets. ${lk("pfsave", "Save as profile")}` : del;
+  const reset = P.cur !== P.def ? ` ${lk("pfreset", `Reset to ${esc(P.name(P.def))}`)}` : "", pc = !isPhone();
+  const mine = P.cur === "custom" ? `${pc ? "Your own mix." : "Tweaked from presets."} ${lk("pfsave", "Save as profile")}` : del;
+  const help = pc ? (mine || PROFILES[kind].about) + reset : mine;
   return {
     row: srow("Profile", help, pick(`${PROFILES[kind].what[0].toUpperCase()}${PROFILES[kind].what.slice(1)} profile`, "pf", kind, opts, P.cur)),
-    reset: P.cur !== P.def ? ` ${lk("pfreset", `Reset to ${esc(P.name(P.def))}`)}` : "",
+    reset: pc ? "" : reset,
   };
 }
 function profileSavePop(kind, sel) {
@@ -6126,11 +7485,11 @@ function skipGroup(s) {
   const seg = (k, label) => pick(label, "spref", "skip_" + k, SKIPMODES, sk[k]);
   const m = s.mpv || {};
   return `<div class="group"><h3>Openings and endings</h3>
-    ${srow("Skip openings", "Ask: shows a skip button. Auto: skips right away.", seg("op", "Skip openings"))}
+    ${srow("Skip openings", "Ask: shows a skip button. On: skips right away.", seg("op", "Skip openings"))}
     ${srow("Skip endings", "Anything after the ending still plays.", seg("ed", "Skip endings"))}
     ${s.android || wifiPhone(s) ? "" : srow("Mark them on the seek bar", "Shows openings and endings on mpv's seek bar. Needs skipping on.", onoff("mpv_marks", "Mark them on the seek bar", m.marks !== false))}</div>
     <div class="group"><h3>AniSkip</h3>
-    ${srow("Skip times from AniSkip", "For files without chapters and online episodes. AniSkip sees the episode, its length and your IP address. Privacy & VPN can ask first.", onoff("aniskip", "Skip times from AniSkip", s.aniskip === true))}</div>`;
+    ${srow("Skip times from AniSkip", `For files without chapters and online episodes. AniSkip sees the episode, its length and your IP address.${pcTxt("", " Privacy & VPN can ask first.")}`, onoff("aniskip", "Skip times from AniSkip", s.aniskip === true))}</div>`;
 }
 /* Phone remote (Decision 43): a second door on the home Wi-Fi, off by
    default; phones pair with the QR code (or the address and code). While a
@@ -6140,7 +7499,7 @@ const bgRows = (s) => srow("Keep running after closing", "Closing the window lea
   + srow("Start at login", "The server starts when you log in, with no window. Quit it from the tray.", onoff("start_at_login", "Start at login", s.start_at_login));
 function phoneGroup() {
   const r = S.remote;
-  if (!r) { if (!phoneGroup.busy) { phoneGroup.busy = true; api("/api/remote").then((x) => { S.remote = x; if (S.view === "settings") render(true); }).catch(() => {}).finally(() => { phoneGroup.busy = false; }); } return '<div class="group"><h3>Phone remote</h3><p class="sub">Loading…</p></div>'; }
+  if (!r) { if (!phoneGroup.busy) { phoneGroup.busy = true; api("/api/remote").then((x) => { S.remote = x; if (S.view === "settings") render(true); }).catch(() => {}).finally(() => { phoneGroup.busy = false; }); } return '<div class="group"><h3 class="same">Phone remote</h3><p class="sub">Loading…</p></div>'; }
   const when = (t) => t ? new Date(t.replace(" ", "T") + (/[zZ+]/.test(t) ? "" : "Z")).toLocaleDateString() : "";
   const code = r.code, mins = code ? Math.max(1, Math.ceil(code.left / 60)) : 0;
   if (code && !phoneGroup.t) phoneGroup.t = setTimeout(phoneWatch, 3000);
@@ -6148,18 +7507,18 @@ function phoneGroup() {
     : !r.address ? srow("Pair a phone", "The PC isn't on a network right now.", "")
     : code ? `<div class="pairbox"><div class="qr" aria-label="QR code with the pairing link">${code.qr}</div><div class="pairtxt"><b>Scan this with the phone's camera</b>
         <p>Or open <code>${esc(r.address)}</code> on the phone and type</p><p class="pcode mono">${esc(code.code.replace(/(\d{3})(\d{3})/, "$1 $2"))}</p>
-        <p class="sub">Works for ${mins} more minute${mins === 1 ? "" : "s"}, for one phone. On Android it can open the Anime Hub app instead.</p><button class="btn" data-a="rmtcode">New code</button></div></div>`
+        <p class="sub">Works for ${mins} more minute${mins === 1 ? "" : "s"}, for one phone. On Android it can open the Anime Hub app instead.</p>${actBtn("rmtcode", "refresh", "New code")}</div></div>`
     : srow("Pair a phone", "Shows a QR code to scan with the phone.", pkdo('<button class="btn pri" data-a="rmtcode">Pair a phone</button>'));
   /* TODO 258: a firewall that drops phones left pairing failing in silence.
      Linux: the command to open the port; Windows: one button (UAC). */
   const fw = r.firewall;
   const fwRow = !fw ? "" : fw.can_fix
     ? srow(`Firewall${swarn("Blocks phones")}`, `${esc(fw.name)} stops phones from reaching the PC. Windows asks once to allow them.`, pkdo(`<button class="btn pri" data-a="rmtfw"${S.fwBusy ? " disabled" : ""}>${S.fwBusy ? "Waiting for Windows…" : "Allow phones"}</button>`))
-    : srow(`Firewall${swarn(fw.blocks ? "Blocks phones" : "May block phones")}`, `${fw.blocks ? `${esc(fw.name)} stops phones from reaching the PC. Run this in a terminal:` : `${esc(fw.name)} is on and its rules aren't readable. If the phone can't connect, run this in a terminal:`}<code class="cmd">${esc(fw.fix)}</code>`, pkdo(`<button class="btn pri" data-a="copy" data-v="${esc(fw.fix)}">Copy command</button>`));
+    : srow(`Firewall${swarn(fw.blocks ? "Blocks phones" : "May block phones")}`, `${fw.blocks ? `${esc(fw.name)} stops phones from reaching the PC. Run this in a terminal:` : `${esc(fw.name)} is on and its rules aren't readable. If the phone can't connect, run this in a terminal:`}<code class="cmd">${esc(fw.fix)}</code>`, pkdo(actBtn("copy", "copy", "Copy command", { v: fw.fix, cls: "pri" })));
   const vpnRow = code && r.vpn && !fw ? srow("Phone can't connect?", `A VPN is on (${esc(r.vpn)}). Allow LAN connections in its settings, or turn it off while pairing.`, "") : "";
-  const devs = r.devices.length ? r.devices.map((d) => srow(esc(d.name), `Paired ${esc(when(d.created))} · last used ${esc(when(d.last_seen))}`, pkdo(`<button class="btn" data-a="rmtdel" data-v="${d.id}">Remove</button>`))).join("")
+  const devs = r.devices.length ? r.devices.map((d) => srow(esc(d.name), `Paired ${esc(when(d.created))} · last used ${esc(when(d.last_seen))}`, pkdo(actBtn("rmtdel", "trash", "Remove", { v: d.id })))).join("")
     : r.on ? '<p class="sub">No phones paired yet.</p>' : "";
-  return `<div class="group"><h3>Phone remote</h3>
+  return `<div class="group"><h3 class="same">Phone remote</h3>
     ${srow("Phone remote", "Control playback from the phone's browser, or sync with the Anime Hub Android app.", pick("Phone remote", "rmton", null, [["on", "On"], ["off", "Off"]], r.on ? "on" : "off"))}
     ${pair}${fwRow}${vpnRow}${r.on ? srow("Keep the PC playing", "Off: playing an episode on the phone stops mpv here. On: both play at once.", onoff("phone_play_both", "Keep the PC playing", S.settings?.phone_play_both)) : ""}${S.settings?.background_ok ? (S.settings.keep_running || S.settings.start_at_login ? srow("When the window closes", "The server stays running so your phone can sync while this window is closed.", pkdo(dotTxt("On in System", "ok"))) : srow("When the window closes", "Turn on Keep running or Start at login in System so your phone can still sync when this window is closed.", pkdo('<button class="btn" data-a="setgo" data-v="Keep running after closing" data-t="data">System settings</button>'))) : ""}</div>${r.on || r.devices.length ? `<div class="group"><h3>Paired phones</h3>${devs}</div>` : ""}`;
 }
@@ -6214,15 +7573,30 @@ function phoneWatch() {
   api("/api/remote").then((x) => {
     S.remote = x;
     if (x.devices.length > had) toast(`${x.devices[x.devices.length - 1].name} paired`);
-    if (S.view === "settings" && S.setTab === "phone") render(true);
+    if (S.view === "settings" && S.setTab === "phone") remotePaint();
   }).catch(() => {});
 }
-async function remoteSet(body) {
-  try {
-    const r = await api("/api/remote", body);
-    if (r.error) toast(r.error); else S.remote = r;
-  } catch { toast("Could not reach the hub."); }
+async function remoteSet(body, paint = true) {
+  let r;
+  try { r = await api("/api/remote", body); } catch { r = { error: "Could not reach the hub." }; }
+  if (r.error) toast(r.error, "err"); else S.remote = r;
+  if (paint || r.error) remotePaint();
+  return r;
+}
+/* The pairing box opens and closes, a new code settles in, a phone that just paired unfolds and blinks. */
+function remotePaint() {
+  if (S.view !== "settings") return;
+  const col = $("#app .setmain>.scol"), box = col?.querySelector(".pairbox"), code = box?.querySelector(".pcode")?.textContent, ids = () => new Set($$("#app .setmain [data-a=rmtdel]").map((b) => b.dataset.v)), had = ids();
+  const ghost = box && (!S.remote?.on || !S.remote.code) ? closeDown(box) : null, gone = $$("#app .setmain [data-a=rmtdel]").filter((b) => !(S.remote?.devices || []).some((d) => String(d.id) === b.dataset.v));
+  gone.forEach(rowGone);
   render(true);
+  const now = $("#app .setmain>.scol .pairbox"), txt = now?.querySelector(".pcode");
+  if (now && !box) openUp(now);
+  else if (txt && code && txt.textContent !== code && fxOn()) {
+    for (const el of [txt, now.querySelector(".qr svg")]) el?.animate([{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }], { duration: 300, easing: EZ });
+  }
+  if (col && !ghost && !box) return;
+  for (const b of $$("#app .setmain [data-a=rmtdel]")) if (!had.has(b.dataset.v)) { const r = b.closest(".srow"); openUp(r); if (fxOn()) r.classList.add("flash"); }
 }
 const QLABEL = { best: "Best available", worst: "Smallest" };
 function dlSetupRows(s, compact = false) {
@@ -6260,6 +7634,7 @@ function dlCheckSoon() {
   S.dlCheckedOnce = true;
   A.dlrecheck(true);
 }
+const PRELOAD = { low: "150 MB", medium: "512 MB", high: "1 GB", max: "2 GB" };
 function streamGroup(s) {
   const st = s.stream || {}, off = !s.tools?.["ani-cli"], a = aniState(s);
   if (s.android) {
@@ -6282,16 +7657,16 @@ function streamGroup(s) {
   const aniTitle = `ani-cli${a.broken ? swarn(a.old ? "Too old" : "Update needed") : a.upd ? ` <span class="supd">${esc(a.upd.version)} is out</span>` : ""}`;
   const aniCtl = a.remote ? (a.broken ? dotTxt("Update on PC", "warn") : dotTxt(off ? "Not found" : "Found", off ? "" : "ok"))
     : off ? aniBtn(s)
-    : a.need ? ((a.upd?.url ? `<button class="btn" data-a="aninotes">What's new</button>` : "") + (a.can ? `<button class="btn pri" data-a="aniupgrade"${a.busy ? " disabled" : ""}>${a.busy ? "Updating…" : "Update ani-cli"}</button>` : `<button class="btn" data-a="aniopen">How to update</button>`))
-    : `<button class="btn" data-a="anicheck"${S.aniCheck ? " disabled" : ""}>${S.aniCheck ? "Checking…" : "Check for updates"}</button>${dotTxt("Found")}`;
+    : a.need ? ((a.upd?.url ? `<button class="btn" data-a="aninotes">What's new</button>` : "") + (a.can ? actBtn("aniupgrade", "download", a.busy ? "Updating…" : "Update ani-cli", { cls: "pri", off: a.busy }) : `<button class="btn" data-a="aniopen">How to update</button>`))
+    : `${actBtn("anicheck", "refresh", S.aniCheck ? "Checking…" : "Check for updates", { off: S.aniCheck })}${dotTxt("Found")}`;
   const aniErr = !off && a.job.state === "failed" && a.job.error ? `<p class="note">${swarn("Update failed.")} ${esc(a.job.error)}</p>` : "";
-  const aniCmd = !off && a.need && !a.can && st.upgrade_cmd ? `<div class="tcmd"><code>${esc(st.upgrade_cmd)}</code><button class="btn sm" data-a="copy" data-v="${esc(st.upgrade_cmd)}">Copy</button></div>` : "";
-  const getRow = srow(aniTitle, aniDesc, pkdo(aniCtl)) + aniErr + aniCmd;
-  return `${off ? `<div class="group"><h3>ani-cli</h3>${getRow}</div>` : ""}<div class="group ${off ? "off" : ""}"><h3>Online episodes</h3><p class="sub">Downloads go into your library folder, one folder per show. Sub or dub is in Subtitles, the VPN warning in Privacy &amp; VPN.</p>${bad ? `<p class="note">${swarn("Update ani-cli.")} This version${st.version ? " (" + esc(st.version) + ")" : ""} is missing ${esc(st.check.missing.join(", "))} — online episodes and downloads won't work until it's updated.</p>` : ""}
+  const aniCmd = !off && a.need && !a.can && st.upgrade_cmd ? `<div class="tcmd"><code>${esc(st.upgrade_cmd)}</code>${actBtn("copy", "copy", "Copy", { v: st.upgrade_cmd, cls: "sm" })}</div>` : "";
+  const getRow = srow(aniTitle, aniDesc, pkdo(aniCtl), "", rowProg(a.busy)) + aniErr + aniCmd;
+  return `${off ? `<div class="group"><h3>ani-cli</h3>${getRow}</div>` : ""}<div class="group ${off ? "off" : ""}"><h3>Online episodes</h3><p class="sub">Downloads go into your library folder, one folder per show.${pcTxt("", " Sub or dub is in Subtitles, the VPN warning in Privacy &amp; VPN.")}</p>${bad ? `<p class="note">${swarn("Update ani-cli.")} This version${st.version ? " (" + esc(st.version) + ")" : ""} is missing ${esc(st.check.missing.join(", "))} — online episodes and downloads won't work until it's updated.</p>` : ""}
     ${!off && !st.outdated && st.needs?.includes("curl-impersonate") ? srow('curl-impersonate <span style="margin-left:6px;color:var(--warn);font-weight:500">Missing</span>', "Without it, the streaming site blocks ani-cli. Install it, then restart Anime Hub.", pkdo(IMP_BTN)) : ""}
     ${srow("Quality", "For watching and downloading.", pick("Quality", "spref", "stream_quality", (st.qualities || []).map((q) => [q, QLABEL[q] || q + "p"]), st.quality, { off }))}
     ${srow("Load the next episode early", "Gets the next online episode ready while you watch. Only with a VPN, unless you switched off asking in Privacy & VPN.", onoff("prepare_online", "Load the next episode early", s.prepare_online !== false, off))}
-    ${srow("Preload while watching", "Keeps more of the episode loaded in memory so skipping around and hover previews are instant. Cleared when you close the player.", mpick(s.mpv || {}, "cache", "Preload while watching", [["own", "My config"], ["low", "~5–10 min · up to 150 MB"], ["medium", "~20–30 min · up to 512 MB"], ["high", "~45–60 min · up to 1 GB"], ["max", "~1.5–2 hours · up to 2 GB"], ["unlimited", "Unlimited"]]))}${off ? "" : getRow}</div>`;
+    ${srow("Preload while watching", pcTxt(`Keeps more of the episode in memory, so jumping around and seek previews are instant.${PRELOAD[s.mpv?.cache] ? ` Uses up to ${PRELOAD[s.mpv.cache]}.` : ""}`, "Keeps more of the episode loaded in memory so skipping around and hover previews are instant. Cleared when you close the player."), mpick(s.mpv || {}, "cache", "Preload while watching", [["own", "My config"], ...[["low", "~5–10 min"], ["medium", "~20–30 min"], ["high", "~45–60 min"], ["max", "~1.5–2 hours"]].map(([k, l]) => pcTxt([k, l, "", "", PRELOAD[k]], [k, `${l} · up to ${PRELOAD[k]}`])), ["unlimited", "Unlimited"]]))}${off ? "" : getRow}</div>`;
 }
 /* Library folder picker (Decision 32): one inline folder browser shared by
    Settings and the tour's first step (ctx). It renders from S.dir and paints
@@ -6320,9 +7695,9 @@ const dirShown = (p) => { const q = (p.q || "").trim().toLowerCase(); return q ?
 const dirCount = (p) => { const n = p.dirs?.length || 0, m = dirShown(p).length; return !n ? "" : m < n ? `${m} of ${n} folders` : `${n} folder${n === 1 ? "" : "s"}`; };
 function dirRows(p) {
   if (p.dirs == null) return [70, 45, 60, 38, 52, 64].map((w) => `<i class="dp-sk" style="width:${w}%"></i>`).join(""); // loading: the rows' shape
-  if (!p.dirs.length) return `<p class="dp-empty">${ico("folder")}<span>No folders inside. You can still use this one.</span></p>`;
+  if (!p.dirs.length) return `<p class="dp-empty">${icoL("folder")}<span>No folders inside. You can still use this one.</span></p>`;
   const list = dirShown(p), q = (p.q || "").trim(), cur = S.settings?.library_root;
-  if (!list.length) return `<p class="dp-empty">${ico("search")}<span>No folder called “${esc(q)}” here.</span></p>`;
+  if (!list.length) return `<p class="dp-empty">${icoL("search")}<span>No folder called “${esc(q)}” here.</span></p>`;
   return list.map((d, i) => `<button class="dp-dir" style="--i:${Math.min(i, 12)}" data-a="dirgo" data-v="${esc(d.path)}">${ico("folder")}<span>${hl(d.name, q)}</span>${d.path === cur ? '<em class="dp-tag">Library</em>' : ""}</button>`).join("");
 }
 function dirNewBar(ctx, p) {
@@ -6355,7 +7730,7 @@ function DirPickBig(ctx, p) {
       <div class="dp-list${anim ? " " + anim : ""}">${dirRows(p)}</div>
       <div class="dp-foot ${p.confirm ? "ask" : p.err ? "has-err" : ""}">${note}${p.confirm
       ? '<button class="btn" data-a="dirconfirm" data-v="0">Back</button><button class="btn pri" data-a="dirconfirm" data-v="1">Switch folder</button>'
-      : `<button class="btn" data-a="dirclose">Cancel</button><button class="btn pri" data-a="diruse" ${p.path ? "" : "disabled"}>Use “${esc(here || "this folder")}”</button>`}</div>
+      : `<button class="btn" data-a="dirclose">Cancel</button>${ctx === "settings" && p.path && p.path === cur ? `<span class="dp-cur">${ico("check")}Your library now</span>` : `<button class="btn pri" data-a="diruse" ${p.path ? "" : "disabled"}>Use “${esc(here || "this folder")}”</button>`}`}</div>
     </div></div></div>`;
 }
 function DirPick(ctx) {
@@ -6374,11 +7749,20 @@ function DirPick(ctx) {
       <button class="btn dp-newbtn" data-a="dirnewopen" aria-expanded="${!!p.making}" ${p.path ? "" : "disabled"} title="Create a new folder here">${ico("folderplus")}<span>New folder</span></button>
       ${p.places?.length ? `<div class="dp-places">${p.places.map((x) => `<button class="chip ${x === place ? "on" : ""}" data-a="dirgo" data-v="${esc(x.path)}">${esc(x.label)}</button>`).join("")}</div>` : ""}</div>
     ${dirNewBar(ctx, p)}
-    <div class="dp-list">${p.dirs == null ? '<p class="dim">Loading…</p>' : !p.dirs.length ? `<p class="dp-empty">${ico("folder")}<span>No subfolders here — you can still use this folder.</span></p>` : p.dirs.map((d) => `<button class="dp-dir" data-a="dirgo" data-v="${esc(d.path)}">${ico("folder")}<span>${esc(d.name)}</span><i class="dpl" aria-hidden="true"></i></button>`).join("")}</div>
+    <div class="dp-list">${p.dirs == null ? '<p class="dim">Loading…</p>' : !p.dirs.length ? `<p class="dp-empty">${icoL("folder")}<span>No subfolders here — you can still use this folder.</span></p>` : p.dirs.map((d) => `<button class="dp-dir" data-a="dirgo" data-v="${esc(d.path)}">${ico("folder")}<span>${esc(d.name)}</span><i class="dpl" aria-hidden="true"></i></button>`).join("")}</div>
     <div class="dp-foot ${p.confirm ? "ask" : p.err ? "has-err" : ""}">${note}${p.confirm
       ? '<button class="btn" data-a="dirconfirm" data-v="0">Back</button><button class="btn pri" data-a="dirconfirm" data-v="1">Switch folder</button>'
       : `<button class="btn" data-a="dirclose">Cancel</button><button class="btn pri" data-a="diruse" ${p.path ? "" : "disabled"}>Use this folder</button>`}</div></div></div>`;
 }
+/* A path typed by hand: the button beside it says what Enter does, Esc puts the old path back. */
+const pathWord = (t) => { const b = $("#dirbtn-" + t.id.slice(8)), v = t.value.trim(); if (b && !isPhone()) b.textContent = S.dir ? "Browse" : v && v !== (t.id === "libpath-settings" ? S.settings?.library_root || "" : "") ? "Go there" : "Browse"; };
+document.addEventListener("input", (e) => { if (e.target.id?.startsWith("libpath-")) pathWord(e.target); });
+document.addEventListener("focusout", (e) => { const t = e.target; if (t.id === "libpath-settings" && !S.dir && !e.relatedTarget?.matches?.("[data-a=dirbrowse]")) { t.value = S.settings?.library_root || ""; pathWord(t); } });
+document.addEventListener("keydown", (e) => {
+  const t = e.target;
+  if (e.key !== "Escape" || !t.id?.startsWith("libpath-") || S.dir || t.id === "libpath-tour") return;
+  e.preventDefault(); e.stopPropagation(); t.value = t.id === "libpath-settings" ? S.settings?.library_root || "" : ""; pathWord(t); t.blur();
+}, true);
 document.addEventListener("input", (e) => {
   const t = e.target;
   if (t.id?.startsWith("dpnew-") && S.dir) {
@@ -6425,12 +7809,20 @@ document.addEventListener("scroll", (e) => e.target.classList?.contains("dp-list
 function paintDir(ctx = S.dir?.ctx, focusTo = null) {
   const el = $("#dirpick-" + ctx);
   if (!el) return;
-  const had = el.contains(document.activeElement);
+  const had = el.contains(document.activeElement), big = ctx !== "tour" && !isPhone(), was = big && el.querySelector(".dp-main"), bar = was && el.querySelector(".dp-new"), opening = was ? el.getAnimations().find((x) => x.id === "open")?.currentTime : null, here = was && el.querySelector(".dp-here")?.textContent;
+  if (was && S.dir?.ctx !== ctx) closeDown(el);
   el.outerHTML = DirPick(ctx);
   $("#dirbtn-" + ctx)?.setAttribute("aria-expanded", String(S.dir?.ctx === ctx));
   const box = $("#dirpick-" + ctx), cr = box.querySelector(".dp-crumbs"), l = box.querySelector(".dp-list");
   if (cr) cr.scrollLeft = cr.scrollWidth; // the deepest folder stays in view
   if (l) dirFade(l);
+  if (big && box.querySelector(".dp-main")) {
+    const nb = box.querySelector(".dp-new"), h = box.querySelector(".dp-here");
+    const an = !was ? openUp(box, 320) : opening != null && openUp(box, 320); // the folders arrive while it unfolds: it goes on from there
+    if (an) { an.id = "open"; if (opening) an.currentTime = opening; }
+    if (was && nb && !bar) openUp(nb, 220); else if (bar && !nb) { l.before(bar); closeDown(bar, bar, 200); bar.remove(); }
+    if (here && here !== h.textContent && fxOn()) h.animate([{ opacity: 0, transform: `translateX(${l.classList.contains("back") ? -12 : 12}px)` }, { opacity: 1, transform: "none" }], { duration: 260, easing: EZ });
+  }
   if (focusTo === "new") {
     const inp = box.querySelector(`#dpnew-${ctx}`);
     if (inp) { inp.focus({ preventScroll: true }); try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch {} }
@@ -6515,29 +7907,43 @@ async function dirSet(path) {
    missed the pass: new shows sat under Needs a look although the hub had
    matched them seconds later. */
 async function refreshAndWatch() {
-  await api("/api/refresh", {}).catch(() => {});
+  const r = await api("/api/refresh", {}).catch(() => null);
   await sleep(700);
   await reload();
   if (S.data) { S.data.meta_running = true; startMetaWatch(); }
+  return !!r && !r.error;
 }
 async function extraAdd(path) {
   let r;
   try { r = await api("/api/library-extra", { path }); } catch { r = { error: "Could not reach the hub." }; }
   if (!S.dir) return;
   if (!r.ok) { S.dir.err = r.error || "Could not use this folder."; paintDir(); return; }
-  S.dir = null;
+  dirClose();
   toast("Folder added — scanning…");
+  const had = new Set((S.settings?.library_extra || []).map((x) => x.id));
   await loadSettings();
+  if (S.view === "settings" && !isPhone()) { // its row unfolds in the list
+    render(true);
+    for (const x of S.settings?.library_extra || []) if (!had.has(x.id)) { const row = $(`#app .setmain [data-a=xremove][data-v="${x.id}"]`)?.closest(".srow"); if (row) { openUp(row); if (fxOn()) row.classList.add("flash"); } }
+  }
   await refreshAndWatch();
   await loadSettings(); // as dirSet: the scan's state comes with the library read
   if (S.view === "settings") render(true);
 }
-async function extraRemove(id) {
-  let r;
-  try { r = await api("/api/library-extra", { remove: id }); } catch { r = { error: "Could not reach the hub." }; }
-  if (!r.ok) return toast(r.error || "Could not remove the folder.");
-  toast("Folder removed — its watch history is kept");
+async function extraRemove(id, b) {
+  const path = (S.settings?.library_extra || []).find((x) => x.id === id)?.path;
+  const r = await setRun(b, () => api("/api/library-extra", { remove: id }).catch(() => ({ error: "Could not reach the hub." })), { busy: "Removing…", done: "Removed", hold: 380, back: false, ok: (x) => x.ok });
+  if (!r.ok) return toast(r.error || "Could not remove the folder.", "err");
+  /* Its files and watch history stay where they are, so putting it back is one call. */
+  toastUndo("Folder removed", async () => {
+    const back = await api("/api/library-extra", { path }).catch(() => null);
+    if (!back?.ok) return toast(back?.error || "Could not put the folder back.", "err");
+    await loadSettings();
+    if (S.view === "settings") { render(true); openUp($(`#app .setmain [data-a=xremove][data-v="${back.id ?? id}"]`)?.closest(".srow")); }
+    refreshAndWatch();
+  }, "Its watch history is kept");
   await loadSettings();
+  if (S.view === "settings") { rowGone(b); render(true); }
   await reload();
   if (S.view === "settings") render(true);
 }
@@ -6545,7 +7951,7 @@ function extraGroup(s) {
   const xs = s.library_extra || [], name = (p) => p.split(/[\\/]/).filter(Boolean).pop() || p;
   const miss = xs.some((x) => x.state === "missing");
   const rows = xs.map((x) => srow(esc(name(x.path)) + (x.state === "missing" ? swarn("Not reachable") : ""), `<code>${esc(x.path)}</code>`,
-    pkdo(`<button class="btn" data-a="xremove" data-v="${x.id}">Remove</button>`))).join("");
+    pkdo(actBtn("xremove", "trash", "Remove", { v: x.id })))).join("");
   const body = `${rows}${srow("Add a folder", xs.length ? "Another folder with anime." : "No extra folders yet.", `<div class="path">${libPath("extra", {})}${dirBtn("extra")}</div>`, "wide")}${DirPick("extra")}`;
   const stat = miss ? foldStat(dotTxt("Not reachable", "warn")) : foldStat(xs.length ? `${xs.length} ${xs.length === 1 ? "folder" : "folders"}` : "None added");
   const sum = xs.length ? esc(xs.map((x) => name(x.path)).join(" · ")) : "Add another drive or folder to join your library.";
@@ -6579,7 +7985,7 @@ async function loadSettings() {
     const res = await fetch("/api/settings", { cache: "no-store" });
     const data = await res.json();
     if (seq !== setSeq) return S.settings; // a newer loadSettings() is already in flight
-    S.settings = data;
+    S.settings = data; setHold();
   } catch { if (seq === setSeq) S.settings = null; }
   if (S.data) {
     paintNav(); // the status line says when a new version is out
@@ -6590,6 +7996,148 @@ async function loadSettings() {
   if (S.settings?.tools_install?.job?.state === "working" && !S.toolsPolling) ensureToolsPoll();
   return S.settings;
 }
+
+/* ---- Settings answers (PC). The page shows a pick at once, the hub's answer follows:
+   setSave   writes it; clicks faster than the hub add up, a refusal puts the old value
+             back and the value shakes;
+   setSaved  once it is written and you stopped stepping, the arrow you pressed turns
+             into a tick for a moment (the › after a pick from the list);
+   setFx     after every in-place update, each value that changed rolls the way it was
+             stepped, so a profile rolls every row it changed;
+   setRun    a button's working and done states (btnRun), kept through updates;
+   askTwice  what can't be undone asks on its own button first;
+   openUp, closeDown  a part that comes or goes, so what is under it glides. ---- */
+const setWait = new Map(); // picks on their way to the hub: key → { v, was }
+const SET_AT = { update_channel: ["update", "channel"], update_check: ["update", "check"], update_vpn_only: ["update", "vpn_only"], discord_status: ["discord", "on"], upscale_banners: ["upscale", "on"], upscale_style: ["upscale", "style"] };
+/* Where a setting sits in S.settings; reads it, or puts v there and gives back what it was. */
+function setVal(key, ...v) {
+  const s = S.settings || {}, g = /^(mpv|skip|stream|notify)_(.+)/.exec(key), [grp, f] = SET_AT[key] || (g ? [g[1], g[2]] : [null, key]), o = grp ? s[grp] : s, was = o?.[f];
+  if (o && v.length) o[f] = v[0];
+  return was;
+}
+/* A newer state from the hub doesn't know the picks still on their way: they stay up. */
+function setHold() { for (const [k, w] of setWait) { w.was = setVal(k); setVal(k, w.v); } }
+async function setSave(body) {
+  const keys = Object.keys(body), mine = {};
+  for (const k of keys) { mine[k] = { v: body[k], was: setWait.has(k) ? setWait.get(k).was : setVal(k) }; setWait.set(k, mine[k]); setVal(k, body[k]); }
+  if (S.view === "settings") render(true);
+  const r = await setPost(body).catch(() => null), ok = !!r && !r.error, last = keys.filter((k) => setWait.get(k) === mine[k]);
+  for (const k of last) { setWait.delete(k); if (!ok) setVal(k, mine[k].was); }
+  if (ok) setHold();
+  if (S.view === "settings") render(true);
+  if (!ok) toast(r?.error || "Could not save — is the hub running?", "err");
+  for (const k of last) ok ? setSaved(k) : setShake(k);
+  return r;
+}
+const setCtl = (k, a) => S.view !== "settings" || isPhone() ? null : $(`#app .setmain .pk select.pkv${a ? `[data-a="${a}"]` : ""}${k ? `[data-k="${k}"]` : ""}`);
+function setSaved(k, a) {
+  const row = setCtl(k, a)?.closest(".srow");
+  if (row) rowTick(row);
+}
+function rowTick(row) {
+  if (!row) return;
+  const mine = pkWay && Date.now() - pkWay.at < 3000 ? [...row.querySelectorAll(`.pka[data-d="${pkWay.d}"]`)].find((x) => x.dataset.a === pkWay.a && (x.dataset.k || "") === pkWay.k) : null;
+  const b = mine || row.querySelector(':scope>.ctl .pka[data-d="1"]') || row.querySelector(":scope>.ctl .hkb");
+  clearTimeout(row._tick); tickOff(row); setSay("Saved");
+  if (!b) return;
+  if (!b.matches(".pka")) { if (fxOn()) b.animate([{ boxShadow: "inset 0 0 0 1.5px var(--ok)" }, { boxShadow: "inset 0 0 0 1.5px transparent" }], { duration: 900, easing: "ease-in" }); return; } // a key has no arrow: its own box says it
+  row._tick = setTimeout(() => {
+    if (!b.isConnected) return;
+    const t = document.createElement("i"); t.className = "fxo svd"; t.setAttribute("aria-hidden", "true"); t.innerHTML = ico("check"); b.append(t); // style.css hides the arrow under it
+    if (fxOn()) drawIn(t.firstElementChild, 60, 220);
+    row._tick = setTimeout(() => tickOff(row), 1000);
+  }, mine && fxOn() ? 240 : 0);
+}
+function tickOff(row) { row?.querySelectorAll(".svd:not(.off)").forEach((t) => { t.classList.add("off"); fxOn() ? fxOut(t, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.6)" }], 130) : t.remove(); }); }
+/* For a screen reader; the tick says it to everyone else. */
+function setSay(text) {
+  let n = $("#setsay");
+  if (!n) { n = document.createElement("p"); n.id = "setsay"; n.className = "vhide"; n.setAttribute("role", "status"); document.body.append(n); }
+  n.textContent = ""; setTimeout(() => { n.textContent = text; }, 30);
+}
+function setShake(k, a) {
+  const pk = setCtl(k, a)?.closest(".pk");
+  if (pk && fxOn()) pk.querySelector(".pkm").animate([20, 40, 60, 80].reduce((f, o, i) => [...f, { transform: `translateX(${[-5, 4, -3, 2][i]}px)`, offset: o / 100 }], [{ transform: "none" }]).concat({ transform: "none" }), { duration: 400, easing: "ease-in-out" });
+}
+let setVals = null, setValCol = null, pkWay = null;
+document.addEventListener("click", (e) => { const b = e.target.closest?.(":is(.setmain,.dialog) .pka"); if (b) { const row = b.closest(".srow"); clearTimeout(row?._tick); tickOff(row); } // stepping on: the arrow is back at once
+  if (b) pkWay = { a: b.dataset.a, k: b.dataset.k || "", d: +b.dataset.d, at: Date.now() }; }, true);
+function setFx() {
+  const col = S.view === "settings" && !isPhone() ? $("#app .setmain>.scol") : null, was = col && col === setValCol ? setVals : null;
+  setVals = col ? new Map() : null; setValCol = col;
+  if (!col) return;
+  setStuck();
+  let n = 0;
+  for (const sel of col.querySelectorAll(".pk select.pkv")) {
+    const pk = sel.closest(".pk"), row = pk.closest(".srow"), a = sel.dataset.a, k = sel.dataset.k || "", key = `${a}|${k}|${sel.getAttribute("aria-label")}`;
+    const now = { i: sel.selectedIndex, t: sel.selectedOptions[0]?.textContent || "", dot: pk.querySelector(".pkm>.pkdot")?.getAttribute("style") || "", fam: sel.style.fontFamily, p: row?.querySelector(":scope>div>p")?.textContent || "" }, w = was?.get(key);
+    setVals.set(key, now);
+    if (!w || w.t === now.t || !fxOn()) continue;
+    const way = pkWay && pkWay.a === a && pkWay.k === k && Date.now() - pkWay.at < 2000 ? pkWay.d : now.i >= w.i ? 1 : -1;
+    pkRoll(pk, sel, w, way, Math.min(n++, 10) * 16);
+    if (now.p && w.p !== now.p) row.querySelector(":scope>div>p").animate([{ opacity: .15 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
+    const pic = row?.querySelector(":scope>.pkprev .lkv"); // the drawing of the player changes with its name
+    if (pic) pic.animate([{ opacity: 0, transform: `translateX(${10 * way}px)` }, { opacity: 1, transform: "none" }], { duration: 300, easing: EZ });
+  }
+}
+function pkRoll(pk, sel, w, way, delay = 0) {
+  const m = pk.querySelector(".pkm"), dot = m.querySelector(":scope>.pkdot"), g = document.createElement("span");
+  m.querySelectorAll(":scope>.fxo").forEach((n) => n.remove()); // stepped again before the last one was there
+  g.className = "fxo pkgo"; g.setAttribute("aria-hidden", "true"); g.style.fontFamily = w.fam;
+  g.innerHTML = `${w.dot ? `<i class="pkdot" style="${esc(w.dot)}"></i>` : ""}<span></span>`; g.lastElementChild.textContent = w.t; m.append(g);
+  fxOut(g, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-12 * way}px)` }], 110, delay);
+  for (const n of [dot, sel]) if (n) { n.getAnimations().forEach((x) => { if (!x.transitionProperty) x.cancel(); }); n.animate([{ opacity: 0, transform: `translateX(${14 * way}px)` }, { opacity: 1, transform: "none" }], { duration: 240, delay: delay + 80, easing: EZ, fill: "backwards" }); }
+}
+/* The same in a pop-up, around its repaint. */
+function dlgPicks(dlg, paint) {
+  const look = () => [...dlg.querySelectorAll(".pk select.pkv")].map((sel) => ({ sel, key: `${sel.dataset.a}|${sel.dataset.k || ""}`, i: sel.selectedIndex, t: sel.selectedOptions[0]?.textContent || "", dot: "", fam: "" }));
+  const was = fxOn() ? new Map(look().map((x) => [x.key, x])) : null;
+  paint();
+  if (!was?.size) return;
+  let n = 0;
+  for (const x of look()) {
+    const w = was.get(x.key); if (!w || w.t === x.t) continue;
+    const way = pkWay && `${pkWay.a}|${pkWay.k}` === x.key && Date.now() - pkWay.at < 2000 ? pkWay.d : x.i >= w.i ? 1 : -1;
+    pkRoll(x.sel.closest(".pk"), x.sel, w, way, Math.min(n++, 10) * 16);
+    x.sel.closest(".srow")?.querySelector(":scope>.pkprev .lkv")?.animate([{ opacity: 0, transform: `translateX(${10 * way}px)` }, { opacity: 1, transform: "none" }], { duration: 300, easing: EZ });
+  }
+}
+async function setRun(b, job, o) {
+  if (!b || b.dataset.st) return job();
+  b._run = true;
+  let r;
+  try { r = await btnRun(b, job, { back: true, ...o }); } finally { b._run = false; }
+  if (b.dataset.st) { b._run = true; setTimeout(() => { b._run = false; }, 1600); } // it failed: btnRun shows that a moment
+  return r;
+}
+function askTwice(b, q) {
+  if (b._arm) { if (Date.now() - b._arm.at < 350) return false; b._arm.off(); return true; } // a double click is one click
+  const was = b.querySelector(":scope>span:not(.fxo)")?.textContent || "", ac = new AbortController(), sig = { signal: ac.signal };
+  const off = () => { ac.abort(); clearTimeout(b._arm?.t); b._arm = null; b._run = false; b.classList.remove("arm"); lblRoll(b, was); };
+  b._run = true; b.classList.add("arm");
+  b._arm = { at: Date.now(), off, t: setTimeout(off, 4000) };
+  b.addEventListener("blur", off, sig);
+  b.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); off(); } }, sig);
+  lblRoll(b, q); setSay(q);
+  return false;
+}
+const SHUT = { height: 0, marginTop: 0, marginBottom: 0, paddingTop: 0, paddingBottom: 0, opacity: 0, overflow: "clip" };
+const openAt = (el) => { const c = getComputedStyle(el); return { height: el.offsetHeight + "px", marginTop: c.marginTop, marginBottom: c.marginBottom, paddingTop: c.paddingTop, paddingBottom: c.paddingBottom, opacity: 1, overflow: "clip" }; };
+function openUp(el, duration = 280) { if (el && fxOn() && el.offsetHeight) return el.animate([SHUT, openAt(el)], { duration, easing: EZ }); }
+/* el is about to go: a still copy closes in its place (call it before the repaint). */
+function closeDown(el, at = el, duration = 240) {
+  if (!el || !fxOn() || !el.offsetHeight) return null;
+  const from = openAt(el), g = el.cloneNode(true);
+  for (const n of [g, ...g.querySelectorAll("*")]) { n.removeAttribute("id"); n.removeAttribute("data-a"); n.classList?.remove("in"); }
+  g.classList.add("fxo"); g.inert = true; g.setAttribute("aria-hidden", "true"); at.before(g);
+  g.animate([from, SHUT], { duration, easing: EZ, fill: "forwards" }).finished.then(() => g.remove(), () => g.remove());
+  return g;
+}
+/* A row whose Remove worked closes with its tick on (the next row must not inherit that button). */
+function rowGone(b) { if (b?.isConnected) { closeDown(b.closest(".srow")); b.remove(); } }
+/* The live subtitle preview pinned under the top bar gets a solid ground; at rest it has none. */
+function setStuck() { const p = $("#app .setmain .subprev"); if (p) p.classList.toggle("stuck", scrollY > 0 && Math.abs(p.getBoundingClientRect().top - parseFloat(getComputedStyle(p).top) * zoomGet() / 100) < 1); }
+addEventListener("scroll", () => { if (S.view === "settings") setStuck(); }, { passive: true });
 
 /* ---------- nav, search, downloads ---------- */
 const VIEWS = ["home", "library", "browse", "history", "stats", "year", "settings", "week"];
@@ -6641,19 +8189,20 @@ function aniUpChip() {
 }
 function aniBanner(s = S.settings) {
   const a = aniState(s);
-  if (!a.broken || S.aniBannerDismissed) return "";
+  if ((!a.broken && !S.aniBarHold) || S.aniBannerDismissed) return "";
   const v = a.st.version ? ` ${a.st.version}` : "", min = a.st.min_version || "5.2";
   const title = a.old ? `ani-cli${v} is too old` : "ani-cli needs an update";
   const sub = a.remote ? "Online episodes won't play until ani-cli is updated on the PC."
     : a.old ? `Anime Hub needs ${min} or newer for online episodes.`
     : "Online episodes and downloads won't work until it's updated.";
-  const btn = a.remote ? "" : `<button class="btn pri sm" data-a="aniopen">${a.busy ? "Updating…" : "Update ani-cli"}</button>`;
-  return `<div class="ani-bar" role="status"><i class="dot warn" aria-hidden="true"></i><span class="ab-tx"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${btn}<button class="ab-x" data-a="anidismiss" aria-label="Dismiss">${ico("close")}</button></div>`;
+  const btn = a.remote ? "" : isPhone() || isTabletP() ? `<button class="btn pri sm" data-a="aniopen">${a.busy ? "Updating…" : "Update ani-cli"}</button>`
+    : `<button class="btn pri sm" data-a="anibar"${a.busy ? " disabled" : ""}>${a.busy ? '<i class="spin"></i>' : ico("download")}<span>${a.busy ? "Updating…" : "Update ani-cli"}</span></button>`;
+  return `<div class="ani-bar" id="anibar" role="status"><i class="dot warn" aria-hidden="true"></i><span class="ab-tx"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${btn}<button class="ab-x" data-a="anidismiss" aria-label="Dismiss">${ico("close")}</button></div>`;
 }
 /* Ten plain sections (Decision 73, like GNOME's Settings): one or two words you'd look for. */
 const SET_TABS = [["player", "Player", "Watching"], ["subs", "Subtitles", "Watching"], ["skipping", "Skipping", "Watching"], ["online", "Online", "Watching"], ["appearance", "Appearance", "Your hub"], ["performance", "Performance", "Your hub"], ["library", "Library", "Your hub"], ["notify", "Notifications", "Your hub"], ["privacy", "Privacy & VPN", "Accounts"], ["anilist", "Account", "Accounts"], ["phone", "Phone", "Accounts"], ["data", "System", "PC"]];
 const COMMANDS = [
-  ["Go to Home", "home start", () => nav("home"), "1", "home"], ["Go to Library", "library shows", () => nav("library"), "2", "grid"], ["Go to Journal", "journal history stats", () => nav("history"), "3", "clock"], ["Go to Calendar", "calendar airing schedule week", () => nav("week"), "4", "cal"],
+  ["Go to Home", "home start", () => nav("home"), "1", "home"], ["Go to Library", "library shows", () => nav("library"), "2", "grid"], ["Go to Browse", "browse discover anilist", () => nav("browse"), "3", "compass"], ["Go to Journal", "journal history stats", () => nav("history"), "4", "clock"], ["Go to Calendar", "calendar airing schedule week", () => nav("week"), "5", "cal"],
   ["Year in review", "year in review wrapped recap", () => { nav("year"); loadYearReview(); }, "", "star"],
   ["Open settings", "settings preferences options", () => nav("settings"), ",", "sliders"], ["Rescan library", "rescan scan refresh", () => { api("/api/refresh", {}).catch(() => {}); toast("Rescanning + fetching metadata…"); setTimeout(reload, 2500); }, "", "refresh"],
   ["Refresh account lists", "refresh sync anilist mal lists catch up", () => A.alrefresh(), "", "refresh"],
@@ -6720,7 +8269,7 @@ function srOfAl(x, i, attrs) {
   return { key: "a:" + x.id, k: "al", id: x.id, t: candLabel(x), attrs: attrs || `data-a="catpick" data-v="${i}"`, poster: x.coverImage?.extraLarge, banner: x.bannerImage, fmt: x.format, year, score: x.averageScore, desc: x.description,
     st: e ? statusLabel(e.status) : "", eps: x.format === "MOVIE" && x.episodes === 1 ? "" : x.episodes ? `${x.episodes} episode${x.episodes === 1 ? "" : "s"}` : year || x.stub ? "" : "no date yet", plan: aniMode() && (!e || !!S.srAdded?.has(x.id)) };
 }
-const srOfSet = ([t, tab, , key]) => ({ key: "set:" + tab + ":" + t, k: "set", t, attrs: `data-a="setgo" data-v="${esc(t)}" data-t="${tab}"`, ic: tab === "player" ? "sliders" : SET_ICONS[tab] || "sliders", sub: setTabName(tab), sw: S.settings && key });
+const srOfSet = ([t, tab, , key]) => ({ key: "set:" + tab + ":" + t, k: "set", t, attrs: `data-a="setgo" data-v="${esc(t)}" data-t="${tab}"`, ic: tab === "player" ? "sliders" : setIco(tab), sub: setTabName(tab), sw: S.settings && key });
 const srOfCmd = (c, i) => ({ key: "cmd:" + i, k: "cmd", t: c[0], attrs: `data-a="cmd" data-v="${i}"`, ic: c[4] || "arrowr", kb: c[3] });
 /* What the shelf shows: [{ k, items }], best group first. */
 function srGroups() {
@@ -6812,7 +8361,7 @@ function srGrow(from) {
   srW.grow?.cancel(); srW.grow = null;
   const to = box.offsetHeight, same = to === srW.h;
   srW.h = to;
-  if (from && to !== from && !reduceMotion()) srW.grow = box.animate([{ height: from + "px" }, { height: to + "px" }], { duration: same && left ? left : 280, easing: SR_EASE });
+  if (from && to !== from && !!fxOn()) srW.grow = box.animate([{ height: from + "px" }, { height: to + "px" }], { duration: same && left ? left : 280, easing: SR_EASE });
 }
 /* Typing moves in steps (Elias: "a lot of flickering", then "a bit more calm,
    not completely calm"): each letter moves the grey rest of the name, and
@@ -6842,7 +8391,7 @@ function srFlush() {
 function paintSrPc() {
   const pal = $("#pal"), sr = $("#sr"), box = $("#pal .pbox");
   if (S.menu !== "sr") { if (srW.on) srLeave(); return; }
-  const first = !srW.on, qq = S.q.trim(), calm = reduceMotion();
+  const first = !srW.on, qq = S.q.trim(), calm = !fxOn();
   if (srW.hold && !first) {
     if (!alSearchable() || S.alq !== qq || S.alBusy) return;
     clearTimeout(srW.hold); srW.hold = 0;
@@ -6905,7 +8454,7 @@ function srLeave() {
   const pal = $("#pal"), box = $("#pal .pbox");
   srW.on = false; clearTimeout(srW.artT); clearTimeout(srW.foldT); clearTimeout(srW.hold); srW.hold = 0;
   const end = () => { if (srW.on) return; pal.classList.remove("bye"); $("#sr").innerHTML = ""; $("#srgh").innerHTML = $("#srgh")._h = ""; srArt(null, true); };
-  if (reduceMotion()) return end();
+  if (!fxOn()) return end();
   pal.classList.add("bye");
   const an = box.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.975)" }], { duration: 170, easing: "cubic-bezier(.4,0,.8,.5)", fill: "forwards" });
   an.onfinish = () => { end(); an.cancel(); };
@@ -6933,7 +8482,7 @@ function srInfo() {
   if (!inf) return;
   srGhost(x);
   const added = !!x?.plan && !!S.srAdded?.has(x.id), busy = srBusy();
-  const k = !x ? "" : [x.key, x.desc ? 1 : 0, x.eps, x.st, added, x.k === "all" ? srW.items.length + " " + busy : ""].join("|");
+  const k = !x ? "" : [x.key, x.desc ? 1 : 0, x.eps, x.st, added, x.k === "all" ? srW.items.length + " " + busy + (S.alErr?.q || "") : ""].join("|");
   if (k !== srW.info) {
     const same = srW.info?.split("|")[0] === k.split("|")[0]; srW.info = k;
     const open = (label) => `<button class="btn pri" data-a="sropenpick"><span>${label}</span><kbd class="kb">↵</kbd></button>`;
@@ -6942,7 +8491,7 @@ function srInfo() {
       <div class="ac">${x.play ? `<button class="btn pri" data-a="srplay" data-v="${esc(x.play.id)}" title="Ctrl + Enter">${ico("play")}<span>${esc(x.play.label)}</span></button><button class="btn" data-a="sropenpick"><span>Open</span><kbd class="kb">↵</kbd></button>` : open("Open")}${x.plan ? `<button class="btn plan" data-a="srplan" data-v="${x.id}"${added ? " disabled" : ""}>${ico(added ? "check" : "plus")}<span>${added ? "On Planning" : "Planning"}</span></button>` : ""}</div>`;
     else if (x?.k === "set") h = `<div class="mt"><span>Settings · ${esc(x.sub)}</span></div><div class="ac">${x.sw ? srSwitch(x) : ""}${open("Open in Settings")}</div>`;
     else if (x?.k === "cmd") h = `<div class="mt"><span>Command</span></div><div class="ac">${open("Run")}</div>`;
-    else if (x) h = `<div class="mt"><span>${srW.items.length > 1 ? "Every match, with filters" : busy ? "Searching AniList…" : "Nothing here by that name"}</span></div><div class="ac">${open("Open Browse")}</div>`;
+    else if (x) h = `<div class="mt"><span>${srW.items.length > 1 ? "Every match, with filters" : busy ? "Searching AniList…" : S.alErr?.q === S.q.trim() ? "AniList didn't answer, so only your own shows were searched" : "Nothing here by that name"}</span></div><div class="ac">${open("Open Browse")}</div>`;
     inf.innerHTML = h;
     inf.classList.remove("new"); if (!same) { void inf.offsetWidth; inf.classList.add("new"); }
   }
@@ -6964,7 +8513,7 @@ function srArt(x, now) {
       const old = [...h.children], n = document.createElement("i"), gone = () => old.forEach((o) => o.remove());
       if (src) { const bg = cssUrl(src); if (h.id === "srart" && !x.banner) { n.className = "cov"; n.innerHTML = "<i></i><i></i>"; for (const c of n.children) c.style.backgroundImage = bg; } else n.style.backgroundImage = bg; }
       h.append(n);
-      if (now || reduceMotion()) { gone(); continue; }
+      if (now || !fxOn()) { gone(); continue; }
       if (!src) old.forEach((o) => o.animate([{ opacity: 0 }], { duration: 260, fill: "forwards" }));
       n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: "ease" }).onfinish = gone;
     }
@@ -7078,7 +8627,7 @@ function dlPop() {
       <div class="dqi"><span class="dqc">${pc ? "On the PC" : "Now"} · ${dlEp(lead, d.movie)}</span><h3${(lead.show || "").length > 26 ? ' class="long"' : ""}>${esc(lead.show || "")}</h3><div class="dqb"><i style="width:@DW@%"></i></div>
       <div class="dqm"><span class="dqmt">@DM@</span><button class="dqa" data-a="dlcancel" data-v="${lead.id}">Cancel</button></div></div>${ind ? "" : `<b class="dqpc" aria-hidden="true">@DN@<small>%</small></b>`}</div>`
     : `<div class="dqhd"><h2>Downloads</h2>${pc ? "<span>on the PC</span>" : ""}</div>`;
-  const rest = list.filter((j) => j !== lead), mids = [];
+  const rest = list.filter((j) => j !== lead), mids = [], next = list.length ? [] : dlNextUp();
   for (const j of rest) if (!mids.includes(j.media_id)) mids.push(j.media_id);
   /* Shows still downloading first, in queue order; then the newest finished. */
   const ids = (m) => rest.filter((j) => j.media_id === m).map((j) => j.id), live = (m) => rest.some((j) => j.media_id === m && dlLive(j));
@@ -7091,18 +8640,24 @@ function dlPop() {
     const head = multi
       ? `<button type="button" class="dqgh dqg-btn" data-a="dlfold" data-v="${m}" aria-expanded="${!folded}"><span class="dqth"${sd.art ? ` style="background-image:${esc(cssUrl(sd.art))}"` : ""}></span><b>${esc(js[0].show || "")}</b><small${hasFail && folded ? ' class="bad"' : ""}>${dlGroupMeta(js, folded)}</small>${ico("chevr", "dqchv")}</button>`
       : `<div class="dqgh"><span class="dqth"${sd.art ? ` style="background-image:${esc(cssUrl(sd.art))}"` : ""}></span><b>${esc(js[0].show || "")}</b></div>`;
-    const bulk = !folded && qIds.length >= 2 ? `<div class="dqg-act"><button type="button" class="dqa bad" data-a="dlcancelmany" data-v="${qIds.join(",")}">Cancel ${qIds.length} waiting</button></div>` : "";
+    const bulk = !folded && qIds.length >= 2 ? `<div class="dqg-act"><button type="button" class="dqa bad" data-a="dlcancelmany" data-v="${qIds.join(",")}"><span>Cancel ${qIds.length} waiting</span></button></div>` : "";
     return `<div class="dqg${folded ? " folded" : ""}" data-g="${m}">${head}${bulk}${folded ? "" : js.map((j) => dlRow(j, sd.movie)).join("")}</div>`;
   }).join("")}</div>`;
+  else if (!lead && next.length) h += `<p class="dqempty">Nothing downloading. Keep one of these for later?</p><div class="dqs">${next.map(({ s, ep, mid, tok }) => `<div class="dqr nxt"><span class="dqth"${s.banner || s.poster ? ` style="background-image:${esc(cssUrl(s.banner || s.poster))}"` : ""}></span><span class="dqn"><b>${esc(s.title)}</b><small>${esc(epCode(ep.sea, ep.ep).replace(/^E(\d+)$/, "Episode $1"))}</small></span><button class="dqa" data-a="dlmany" data-v="${mid}" data-eps="${esc(JSON.stringify([tok]))}">Download</button></div>`).join("")}</div>`;
   else if (!lead) h += `<p class="dqempty">${pc || S.data?.stream_ready ? `Nothing downloading.${mq("(pointer:coarse)") ? "" : `<small>Press <kbd class="kb">D</kbd> on a show page.</small>`}` : "Install ani-cli to download episodes."}</p>`;
-  if (liveN >= 2 || fin) h += `<div class="dqf">${liveN >= 2 ? `<button class="dqa bad" data-a="dlcancelall">Cancel all</button>` : ""}${fin ? `<button class="dqa" data-a="dlclear">Clear finished</button>` : ""}</div>`;
+  if (liveN >= 2 || fin) h += `<div class="dqf">${liveN >= 2 ? `<button class="dqa bad" data-a="dlcancelall"><span>Cancel all</span></button>` : ""}${fin ? `<button class="dqa" data-a="dlclear">Clear finished</button>` : ""}</div>`;
   return `<div class="pop dq${lead ? "" : " nolead"}"${acc ? ` style="--acc:${acc}"` : ""}>${h}</div>`;
+}
+/* Nothing to list: the online episodes you'd play next, to keep for later (PC). */
+function dlNextUp() {
+  if (isPhone() || mq("(pointer:coarse)") || dlWhere() === "pc" || !S.data?.stream_ready) return [];
+  return keepWatching().map(({ s, t }) => { const [, mid, tok] = t.ep.id.split(":"); return streamEp(t.ep) && mid ? { s, ep: t, mid, tok } : null; }).filter(Boolean).slice(0, 3);
 }
 /* What changed since the last paint, so the next full paint can animate
    it: a finished row draws its tick, a retried row flashes, the head slides
    to the next episode, the chip's count rolls. */
 let dlSeen = null;
-const dlFresh = { done: new Set(), back: new Set(), swap: false, count: 0 };
+const dlFresh = { done: new Set(), back: new Set(), swap: false, count: 0, fold: null, snap: false };
 function dlTrack(v) {
   const now = new Map(v.list.map((j) => [dlKey(j), j.status])), lead = v.lead ? dlKey(v.lead) : null, n = v.list.filter(dlLive).length;
   if (dlSeen) {
@@ -7120,11 +8675,18 @@ function dlFlash(nr) {
   const at = (k) => nr.querySelector(`.dqr[data-k="${CSS.escape(k)}"]`);
   for (const k of dlFresh.done) at(k)?.classList.add("just");
   for (const k of dlFresh.back) at(k)?.classList.add("back");
+  const g = dlFresh.fold && fxOn() && nr.querySelector(`.dqg[data-g="${dlFresh.fold}"]`), open = g && !g.classList.contains("folded");
+  if (g) { // the arrow turns, its episodes come out from under the show
+    g.querySelector(".dqchv")?.animate([{ transform: open ? "none" : "rotate(90deg)" }, { transform: open ? "rotate(90deg)" : "none" }], { duration: 260, easing: EZ });
+    g.querySelectorAll(".dqr,.dqg-act").forEach((r, i) => r.animate([{ opacity: 0, transform: "translateY(-10px)" }, { opacity: 1, transform: "none" }], { duration: 260, delay: Math.min(i, 8) * 22, easing: EZ, fill: "backwards" }));
+  }
+  const dli = dlFresh.done.size && fxOn() && nr.querySelector(".dli");
+  if (dli) { icoSwap(dli, ico("check"), true); dli.classList.add("ok"); setTimeout(() => { if (dli.isConnected) { icoSwap(dli, ico("download")); dli.classList.remove("ok"); } }, 1900); } // an episode is in
   if (dlFresh.swap) nr.querySelector(".dqh")?.classList.add("swap");
   if (dlFresh.count) nr.querySelector(".dlb b")?.classList.add(dlFresh.count > 0 ? "rup" : "rdn");
   dlUnflag();
 }
-function dlUnflag() { dlFresh.done.clear(); dlFresh.back.clear(); dlFresh.swap = false; dlFresh.count = 0; }
+function dlUnflag() { dlFresh.done.clear(); dlFresh.back.clear(); dlFresh.swap = false; dlFresh.count = 0; dlFresh.fold = null; dlFresh.snap = false; }
 /* A row (or its whole show, or the head) slides off and its gap closes. */
 function dlOut(el) {
   if (!el || reduceMotion()) { el?.remove(); return 0; }
@@ -7136,6 +8698,25 @@ function dlOut(el) {
   dlHold = Math.max(dlHold, Date.now() + 400);
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("gone")));
   return 380;
+}
+/* Several at once: their rows slide off one after another, the head last. */
+function dlOutAll(ids) {
+  if (reduceMotion() || S.menu !== "dl") return 0;
+  const els = ids.map((id) => { const b = $(`#nr .pop.dq [data-a="dlcancel"][data-v="${id}"]`); return b?.closest(".dqr,.dqh"); }).filter(Boolean).sort((a, b) => a.matches(".dqh") - b.matches(".dqh"));
+  if (!els.length) return 0;
+  const wait = 400 + Math.min(els.length, 8) * 35;
+  els.forEach((el, i) => setTimeout(() => dlOut(el), el.matches(".dqh") ? wait - 210 : Math.min(i, 8) * 35)); // the head goes as the last gap closes, never leaving an empty one
+  dlHold = Math.max(dlHold, Date.now() + wait - 20);
+  return wait;
+}
+/* Cancel all also throws away what's half downloaded: the button asks once,
+   in place, and goes back by itself. The phone's sheet asks nothing, as before. */
+function dlSure(t, ask) {
+  if (!t || isPhone() || t.classList.contains("sure")) return true;
+  const was = t.textContent;
+  t.classList.add("sure"); lblRoll(t, ask);
+  setTimeout(() => { if (t.isConnected && t.classList.contains("sure")) { t.classList.remove("sure"); lblRoll(t, was); } }, 3500);
+  return false;
 }
 /* Phones hide the bottom status line (TODO 249): announce finished/failed
    downloads with a toast, show a compact pill in the top bar, and open
@@ -7328,12 +8909,12 @@ function obState(it) {
 }
 function obPop() {
   const items = S.obItems, ro = !!(S.settings?.phone && !S.settings?.android);
-  const rows = (items || []).map((it) => `<div class="dlj"><div class="dlj-t"><b>${esc(it.title)}</b><small class="obc">${esc(obChange(it))}</small><small>${esc(obState(it))}</small></div>
-    ${ro ? "" : `<button class="chip ib" aria-label="Cancel this change" title="Don't send this to ${acct()}" data-a="obcancel" data-v="${it.id}">${ico("close")}</button>`}</div>`).join("");
-  return `<div class="pop dl ob"><div class="cap">Waiting to sync with ${acct()}</div>
-    ${S.obErr ? `<p class="dl-empty">${esc(S.obErr)}</p>` : !items ? '<p class="dl-empty"><i class="spin"></i></p>' : rows ? `<div class="dlist">${rows}</div>` : '<p class="dl-empty">Nothing waiting.</p>'}
-    ${ro ? "" : `<p class="dl-empty">Cancelling keeps the change in the app — only ${acct()} won't get it.</p>`}
-    <div class="row" style="padding:6px 8px 0"><button class="btn" data-a="sync">${ico("refresh")}Sync now</button></div></div>`;
+  const why = [...new Set((items || []).map(obState))], one = why.length === 1 && items.length > 1 ? why[0] : ""; // the same reason for all is said once, on top
+  const rows = (items || []).map((it) => `<div class="dqr obr" data-k="ob${it.id}"><span class="dqn"><b>${esc(it.title)}</b><small>${esc(obChange(it))}</small>${one ? "" : `<small class="obw">${esc(obState(it))}</small>`}</span>
+    ${ro ? "" : `<button class="dqx" aria-label="Cancel this change" title="Don't send this to ${acct()}. It stays changed here." data-a="obcancel" data-v="${it.id}">${ico("close")}</button>`}</div>`).join("");
+  return `<div class="pop dq ob nolead"><div class="dqhd"><h2>Waiting to sync</h2></div>${one ? `<p class="obone">${esc(one)}</p>` : ""}
+    ${S.obErr ? `<p class="dqempty">${esc(S.obErr)}</p>` : !items ? '<p class="dqempty"><i class="spin"></i></p>' : rows ? `<div class="dqs">${rows}</div>` : '<p class="dqempty">Nothing waiting.</p>'}
+    <div class="dqf"><button class="dqa pri${S.syncing ? " busy" : ""}" data-a="sync">${S.syncing ? "Syncing" : "Sync now"}</button></div></div>`;
 }
 /* A refused list (a paired Wi-Fi phone, TODO 305) says why, never "Nothing waiting." */
 const obLoad = () => api("/api/outbox").then((r) => { S.obErr = r?.error || ""; S.obItems = r?.items || []; if (S.menu === "ob") paintNav(); }).catch(() => {});
@@ -7345,7 +8926,7 @@ const vpnOn = () => !!S.data?.vpn?.active;
 function vpnChip() {
   const v = S.data?.vpn;
   if (!v?.known || !S.data.stream_ready || S.settings?.vpn_icon === false) return "";
-  return `<span class="st vpn ${v.active ? "ok" : "warn"}" title="${v.active ? `VPN active (${esc(v.iface)})` : "No VPN detected"}">${v.active ? "vpn on" : "no vpn"}</span>`;
+  return `<button class="st vpn ${v.active ? "ok" : "warn"}" data-a="setgo" data-t="privacy" data-v="Online episodes and downloads" title="${v.active ? `VPN active (${esc(v.iface)})` : "No VPN detected: streaming sites see your IP"}">${ico(v.active ? "shield" : "shieldx")}${v.active ? "vpn on" : "no vpn"}</button>`;
 }
 /* Next-episode source warning (TODO 10, Decision 2): beside the
    now-playing chip when the next episode comes from somewhere else (or
@@ -7393,8 +8974,10 @@ async function subReloadModal() {
   try {
     const r = await api(`/api/subtitles?${q}`);
     if (S.modal !== m) return;
+    const had = m.items && !isPhone() ? new Set(m.items.map((x) => x.id)) : null;
     m.items = r.subtitles || [];
     m.loading = false;
+    if (had) { paintModal(); for (const x of m.items) if (!had.has(x.id)) openUp(document.getElementById("sr-" + x.id)); return; } // a new or restored one opens its place
   } catch {
     if (S.modal !== m) return;
     m.items = m.items || [];
@@ -7506,7 +9089,7 @@ async function subHandleFiles(fileList) {
     m.busy = ""; m.err = "Could not reach the hub."; paintModal();
   }
 }
-async function subCommitBatch() {
+async function subCommitBatch(b = null) {
   const m = S.modal;
   if (!m || m.t !== "subs" || !m.batch || m.busy) return;
   const picks = m.batch.items.filter((x) => !x.error && x.slot).map((x) => ({ idx: x.idx, slot: x.slot, label: x.label }));
@@ -7514,7 +9097,7 @@ async function subCommitBatch() {
   m.busy = `Adding ${picks.length} subtitle${picks.length === 1 ? "" : "s"}…`; m.err = "";
   paintModal();
   try {
-    const r = await api("/api/subtitles/batch-commit", { token: m.batch.token, picks });
+    const r = await setRun(b, () => api("/api/subtitles/batch-commit", { token: m.batch.token, picks }), { busy: "Adding…", done: "Added", back: false, hold: 420, ok: (x) => !!x?.ok });
     if (S.modal !== m) return;
     m.busy = "";
     if (!r.ok) { m.err = r.error || "Could not save subtitles."; paintModal(); return; }
@@ -7539,6 +9122,24 @@ function subToastUndo(msg, undoToken) {
     } catch { toast("Could not reach the hub."); }
   });
 }
+/* A new delay shows at once; the last one of a run of clicks is saved. One that isn't saved goes back and says so. */
+const subDelayT = {};
+function subDelay(it, to) {
+  const was = it.delay || 0, k = subDelayT[it.id] ||= { was };
+  it.delay = to; paintModal();
+  const el = !isPhone() && fxOn() && was !== to ? document.getElementById("sr-" + it.id)?.querySelector(".sub-dv") : null;
+  el?.animate([{ opacity: .1, transform: `translateY(${to > was ? 7 : -7}px)` }, { opacity: 1, transform: "none" }], { duration: 180, easing: EZ });
+  clearTimeout(k.t);
+  k.t = setTimeout(async () => {
+    delete subDelayT[it.id];
+    const r = await api("/api/subtitles/update", { id: it.id, delay: to }).catch(() => null);
+    if (r?.ok) return;
+    toast(r?.error || "The delay wasn't saved. Is the hub running?", "err");
+    if (it.delay === to) { it.delay = k.was; if (S.modal?.t === "subs") paintModal(); }
+  }, 300);
+}
+/* Rows that go close where they stood; the dialog follows them. */
+function subGone(ids) { for (const id of ids) { const n = document.getElementById("sr-" + id); if (n) { closeDown(n); n.remove(); } } }
 function fmtDelay(d) {
   const v = Math.round((Number(d) || 0) * 100) / 100;
   return `${v > 0 ? "+" : ""}${v.toFixed(2)} s`;
@@ -7556,7 +9157,7 @@ function SubDlg() {
   if (m.batch) {
     const b = m.batch, matched = b.items.filter((x) => !x.error && x.slot).length;
     const epOpts = (sel) => `<option value="">Skip</option>` + (m.episodes || []).map((e) => `<option value="${esc(e.slot)}"${sel === e.slot ? " selected" : ""}>${esc(e.label)}</option>`).join("");
-    body = `<div class="subbh"><span><b>${b.items.length} file${b.items.length === 1 ? "" : "s"}</b> · matched ${matched}</span><button class="link-btn" data-a="subbclr">Pick different files</button></div>
+    body = `<div class="subbh"><span><b>${b.items.length} file${b.items.length === 1 ? "" : "s"}</b> · matched ${matched}</span>${isPhone() ? '<button class="link-btn" data-a="subbclr">Pick different files</button>' : ""}</div>
       <div class="subbl">${b.items.map((x) => `<div class="subbr${x.error ? " err" : !x.slot ? " skip" : ""}">
         <div class="subbf"><b title="${esc(x.name)}">${esc(x.name)}</b><small>${esc(x.error || `${x.ext.slice(1).toUpperCase()} · ${x.label}`)}</small></div>
         ${x.error ? "" : `<select class="subbs" data-a="subbep" data-i="${x.idx}" aria-label="Episode for ${esc(x.name)}">${epOpts(x.slot)}</select>`}
@@ -7571,7 +9172,7 @@ function SubDlg() {
         const epTag = !epMode ? (x.ep_num != null ? `E${String(x.ep_num).padStart(2, "0")}` : epMap.get(x.slot)?.label || "EP") : "";
         const meta = [x.ext.slice(1).toUpperCase(), x.source === "mpv" ? "from mpv" : "", !epMode && x.delay ? fmtDelay(x.delay) : ""].filter(Boolean).join(" · ");
         if (epMode) {
-          return `<div class="subrow">
+          return `<div class="subrow" id="sr-${esc(x.id)}">
             <div class="subm">
               <input class="sub-lbl" data-a="sublbl" data-id="${esc(x.id)}" value="${esc(x.label)}" aria-label="Subtitle label" maxlength="80">
               <small>${esc(meta)}</small>
@@ -7584,7 +9185,7 @@ function SubDlg() {
             <button class="subx" data-a="subrm" data-v="${esc(x.id)}" aria-label="Remove ${esc(x.label)}" title="Remove">${ico("trash")}</button>
           </div>`;
         }
-        return `<div class="subrow sea">
+        return `<div class="subrow sea" id="sr-${esc(x.id)}">
           <span class="subep">${esc(epTag)}</span>
           <div class="subm"><b>${esc(x.label)}</b><small>${esc(meta)}</small></div>
           <button class="subx" data-a="subrm" data-v="${esc(x.id)}" aria-label="Remove ${esc(x.label)}" title="Remove">${ico("trash")}</button>
@@ -7594,12 +9195,12 @@ function SubDlg() {
   }
   const err = m.err ? `<div class="msg">${esc(m.err)}</div>` : "";
   const footLeft = !m.batch && !epMode && (m.items || []).length
-    ? `<button class="btn danger" data-a="subrmall">${ico("trash")}Remove all (${m.items.length})</button>`
+    ? `<button class="btn danger" data-a="subrmall">${ico("trash")}<span>Remove all ${isPhone() ? `(${m.items.length})` : m.items.length}</span></button>`
     : !m.batch && epMode && (m.items || []).length > 1
-    ? `<button class="btn danger" data-a="subrmall">${ico("trash")}Remove all</button>` : "";
+    ? `<button class="btn danger" data-a="subrmall">${ico("trash")}<span>Remove all</span></button>` : "";
   const matchedN = m.batch ? m.batch.items.filter((x) => !x.error && x.slot).length : 0;
   const footRight = m.batch
-    ? `<button class="btn" data-a="subbclr">Back</button><button class="btn pri" data-a="subbgo" ${matchedN && !m.busy ? "" : "disabled"}>Add ${matchedN} subtitle${matchedN === 1 ? "" : "s"}${kb("↵")}</button>`
+    ? `<button class="btn" data-a="subbclr">Back</button><button class="btn pri" data-a="subbgo" ${matchedN && !(m.busy && isPhone()) ? "" : "disabled"}><span>Add ${matchedN} subtitle${matchedN === 1 ? "" : "s"}</span>${kb("↵")}</button>`
     : `<button class="btn" data-a="close">Done${kb("Esc")}</button>`;
   return dlHead(esc(m.title), esc(m.subtitle || ""), m.art || null) + dlBody(body + err) + dlFoot(footLeft, footRight);
 }
@@ -7631,7 +9232,7 @@ function TipDlg() {
 }
 function UpDlg() {
   return dlHead("New versions?") + dlBody(`<p class="sub">Once a day, AnimeHub can ask GitHub for AnimeHub and ani-cli updates. GitHub sees your IP address.</p>`)
-    + dlFoot("", '<button class="btn" data-a="upask" data-v="0">No thanks</button><button class="btn" data-a="upask" data-v="vpn">Only with a VPN</button><button class="btn pri" data-a="upask" data-v="1">Yes</button>', "three");
+    + dlFoot("", '<button class="btn" data-a="upask" data-v="0">No thanks</button><button class="btn" data-a="upask" data-v="vpn">Only with a VPN</button><button class="btn pri" data-a="upask" data-v="1">Yes' + kb("↵") + '</button>', "three");
 }
 /* Dedicated Update ani-cli dialog: opened from the status bar, Home/show notices,
    Settings, or automatically when Play/Download hits an outdated ani-cli. */
@@ -7642,14 +9243,17 @@ function openAniUp(opts = {}) {
 function AniUpDlg() {
   const m = S.modal || {}, a = aniState(), st = a.st, j = a.job;
   const v = st.version || "", min = st.min_version || "5.2", want = a.upd?.version || "";
-  const done = !!m.done || (j.state === "done" && !a.broken && !a.upd);
+  const pc = !isPhone(), busy = a.busy || !!m.run; // m.run: its button is still showing how it went
+  const done = !m.run && (!!m.done || (j.state === "done" && !a.broken && !a.upd));
   const title = done ? "ani-cli is ready" : "Update ani-cli";
   const sub = done ? (v ? `Version ${esc(v)}` : "Updated") // dlHead puts it in as HTML: the versions come from ani-cli -V and GitHub
     : want ? `${v ? esc(v) + " → " : ""}${esc(want)}`
-    : a.old ? `${v ? esc(v) + " → " : ""}${esc(min)} or newer` : "";
+    : a.old && !pc ? `${v ? esc(v) + " → " : ""}${esc(min)} or newer` : "";
   const intro = done
     ? `ani-cli${v ? " " + esc(v) : ""} is installed and ready. Online episodes and downloads work again.`
     : a.remote ? "ani-cli runs on your PC. Open Anime Hub on the PC to update it."
+    : m.run && !a.old ? "Getting the latest version."
+    : a.old && pc ? `Online episodes and downloads need version ${esc(min)} or newer.`
     : a.old ? `Your ani-cli${v ? " (" + esc(v) + ")" : ""} is too old — Anime Hub needs ${esc(min)} or newer for online episodes and downloads.`
     : a.bad ? `This ani-cli is missing features Anime Hub needs (${esc((st.check?.missing || []).join(", "))}) — online episodes and downloads won't work until it's updated.`
     : want ? `ani-cli ${esc(want)} is out. Updating keeps online episodes working when sites change.`
@@ -7659,8 +9263,8 @@ function AniUpDlg() {
     scoop: "Runs Scoop in the background (scoop update ani-cli). No admin rights needed.",
     termux: "Runs pkg update && pkg install ani-cli inside Termux.",
   }[st.upgrade_method] || (st.upgrade_cmd ? "Run this command, then click Check again." : "Update ani-cli through your package manager, then click Check again.");
-  const stChip = done ? dotTxt("Ready", "ok") : a.busy ? dotTxt("Updating…", "live") : a.broken ? dotTxt(a.old ? "Too old" : "Update needed", "warn") : want ? dotTxt(`${esc(want)} is out`, "ok") : dotTxt("Found", "ok");
-  const errTxt = (j.state === "failed" && j.error) ? j.error : (!done && m.err && !a.broken ? m.err : "");
+  const stChip = done ? dotTxt("Ready", "ok") : busy ? dotTxt("Updating…", "live") : a.broken ? dotTxt(a.old ? "Too old" : "Update needed", "warn") : want ? dotTxt(`${esc(want)} is out`, "ok") : dotTxt("Found", "ok");
+  const errTxt = m.run ? "" : (j.state === "failed" && j.error) ? j.error : (!done && m.err && (!a.broken || (pc && m.tried)) ? m.err : "");
   const showCmd = !done && !a.remote && st.upgrade_cmd && (!a.can || j.state === "failed" || st.upgrade_method === "termux");
   const cmdBox = showCmd ? `<div class="tcmd"><code>${esc(st.upgrade_cmd)}</code><button class="btn sm" data-a="copy" data-v="${esc(st.upgrade_cmd)}">Copy</button></div>` : "";
   const rows = srow("Installed", v ? `ani-cli ${esc(v)}${st.own ? " · Anime Hub's copy" : ""}` : "ani-cli", pkdo(stChip))
@@ -7674,7 +9278,8 @@ function AniUpDlg() {
   } else if (a.remote) {
     btns = `<button class="btn pri" data-a="close">Close${kb("↵")}</button>`;
   } else if (a.can) {
-    btns = escBtn() + `<button class="btn pri" data-a="aniupgrade"${a.busy ? " disabled" : ""}>${a.busy ? "Updating…" : j.state === "failed" ? "Try again" : "Update ani-cli"}${kb("↵")}</button>`;
+    btns = pc ? (busy ? escBtn("close", "Close") : escBtn()) + `<button class="btn pri" data-a="aniupgo"${busy ? " disabled" : ""}><span>${busy ? "Updating…" : j.state === "failed" ? "Try again" : "Update ani-cli"}</span>${kb("↵")}</button>`
+      : escBtn() + `<button class="btn pri" data-a="aniupgrade"${a.busy ? " disabled" : ""}>${a.busy ? "Updating…" : j.state === "failed" ? "Try again" : "Update ani-cli"}${kb("↵")}</button>`;
   } else {
     btns = escBtn() + `<button class="btn pri" data-a="anirecheck"${S.aniRecheck ? " disabled" : ""}>${S.aniRecheck ? "Checking…" : "Check again"}${kb("↵")}</button>`;
   }
@@ -7684,8 +9289,8 @@ function AniUpDlg() {
 }
 function SkpDlg() {
   const pc = S.modal.pc;
-  return dlHead(pc ? "No VPN on the PC" : "No VPN on") + dlBody(pc ? pcVpnRow(ipPoints(false, true, true)) : vpnRow(S.data?.vpn, ipPoints(false, true)))
-    + dlFoot(pc ? "" : setLink("privacy", "AniSkip", "Privacy & VPN"), escBtn() + skpBtns("skpgo", "skpno"), "three");
+  return dlHead(pc ? "No VPN on the PC" : S.data?.vpn?.active ? "VPN is on" : "No VPN on") + dlBody(pc ? pcVpnRow(ipPoints(false, true, true)) : vpnRow(S.data?.vpn, ipPoints(false, true)))
+    + dlFoot(pc ? "" : setLink("privacy", "AniSkip", "Privacy & VPN"), escBtn() + skpBtns("skpgo", "skpno", kb("↵")), "three");
 }
 /* A shield with a line through it: no VPN (the "More episodes are out" tile, TODO 183). */
 const SHIELD_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19.7 14a7 7 0 0 0 .3-2V6l-8-3-3.2 1.2"/><path d="M4.7 4.7 4 5v6c0 6 8 10 8 10a20 20 0 0 0 5.4-4.6"/><path d="m2 2 20 20"/></svg>';
@@ -7696,8 +9301,16 @@ const vpnRow = (v = S.data?.vpn, pts = []) => v?.active ? srow("VPN", v.iface ? 
 const pcVpnRow = (pts = []) => srow("VPN", "", pkdo(dotTxt("Off", "warn"))) + vpnList(pts);
 function VpnDlg() {
   const skp = S.modal.skp, pc = S.modal.pc;
-  return dlHead(pc ? "No VPN on the PC" : "No VPN on") + dlBody(pc ? pcVpnRow(ipPoints(true, skp, true)) : vpnRow(S.data?.vpn, ipPoints(true, skp)))
-    + dlFoot(pc ? "" : setLink("privacy", "Online episodes and downloads", "Privacy & VPN"), escBtn() + (skp ? skpBtns("vpngo", "vpnno") : `<button class="btn pri" data-a="vpngo">Continue anyway${kb("↵")}</button>`), skp ? "three" : "");
+  return dlHead(pc ? "No VPN on the PC" : S.data?.vpn?.active ? "VPN is on" : "No VPN on") + dlBody(pc ? pcVpnRow(ipPoints(true, skp, true)) : vpnRow(S.data?.vpn, ipPoints(true, skp)))
+    + dlFoot(pc ? "" : setLink("privacy", "Online episodes and downloads", "Privacy & VPN"), escBtn() + (skp ? skpBtns("vpngo", "vpnno", kb("↵")) : `<button class="btn pri" data-a="vpngo">Continue anyway${kb("↵")}</button>`), skp ? "three" : "");
+}
+/* The VPN came up while a pop-up waited for it: "● On" shows for a moment, then it goes on (PC). */
+function vpnThen(go) {
+  if (!fxOn()) return go();
+  const m = S.modal;
+  if (m._on) return;
+  m._on = true; paintModal();
+  setTimeout(() => { if (S.modal === m) go(); }, 700);
 }
 /* Next-episode prompt (TODO 10): the last file finished and the next
    episode is online only — autoplay waits for Continue / Stop here. */
@@ -7712,7 +9325,7 @@ function nxVpn(pts = []) {
   return v?.known ? vpnRow(v, pts) : srow("VPN", "The hub can't tell whether one is on.", pkdo(dotTxt("unknown", "")));
 }
 function NextDlg() {
-  const p = S.modal.p, c = p.id && findEpContext(p.id), art = c ? (safeThumb(c.sea, c.ep) || c.s.banner || c.s.poster) : null, v = S.data?.vpn;
+  const p = S.modal.p, c = p.id && findEpContext(p.id), art = c ? (safeThumb(c.sea, c.ep) || c.s.banner || c.s.poster) : isPhone() ? null : dlArt(+/^stream:(\d+):/.exec(p.id || "")?.[1]), v = S.data?.vpn;
   /* kind "aniskip" (Decision 39): autoplay found no VPN and has no AniSkip
      answer for this chain yet; an online next episode asks it too. */
   const ask = p.kind === "aniskip", online = String(p.id).startsWith("stream:"), noVpn = v?.known && !v.active, skp = noVpn && (ask || aniskipAsk());
@@ -7757,7 +9370,9 @@ function keysHere() {
     const p = on('.cta [data-a="play"]');
     return [p && [p.querySelector("span")?.textContent || "Play", ["↵"]], on('[data-a="edit"]') && KEYS_SHOW[1], on('.cta [data-a="dlmany"]') && KEYS_SHOW[2], on('[data-a="frbulk"]') && KEYS_SHOW[3], ...($("#app .ep") ? KEYS_SHOW.slice(4) : [])].filter(Boolean);
   }
+  if (S.view === "library" && S.lib.tab === "PLAYLISTS" && $("#wall [data-pl],#wall .plit")) return plCurrent() ? [["Move a show", ["Alt", "↑", "↓"]], ["Take it off the playlist", ["Del"]]] : [["Move a playlist", ["Alt", "↑", "↓"]], ["Delete a playlist", ["Del"]]];
   if (S.view === "settings" && $("#setq")) return [["Search settings", ["/"]]];
+  if (S.view === "week" && $("#app .airp2")) return [["Earlier, later", ["P", "N"]], ["Today", ["T"]], ["Month or week", ["M", "W"]]];
   return [];
 }
 const VIEW_NAME = { home: "Home", library: "Library", history: "Journal", stats: "Journal", year: "Year in review", week: "Calendar", settings: "Settings" };
@@ -7819,17 +9434,53 @@ function paintSr() {
   if (sr._up && !wasUp && srHad) sr.firstElementChild.classList.add("rise"); // the first letter: the results rise from the field
   if (S.menu === "sr" && keep != null) srRing(keep); // no ring until the arrows are used (TODO 238)
 }
+/* Search and Settings wear the PC's sharp 16 px icons; touch screens keep index.html's. */
+const navIco = {};
+function navIcons() {
+  for (const [sel, n, c] of [["#srb>.ico", "search", "si"], ["#setb>.ico", "sliders", ""]]) {
+    const el = $(sel);
+    navIco[sel] ||= el.outerHTML;
+    if (el.classList.contains("i16") !== ico16.matches) el.outerHTML = ico16.matches ? ico(n, c) : navIco[sel];
+  }
+}
+/* The status line is redrawn whole; what changed in it still moves: a new chip
+   rises in, one that's done fades out, the others slide to their new place, and
+   what turns or pulses goes on from where it was. */
+const nrKey = (e) => e.className.replace(/\b(on|warn|ok|busy)\b/g, "").trim() + "|" + (e.matches(".rel") ? e.firstElementChild.className.replace(/\b(on|warn|busy)\b/g, "").trim() : "");
+const nrSeen = (nr) => fxOn() ? new Map([...nr.children].filter((e) => !e.matches(".fxo")).map((e) => [nrKey(e), { e, x: e.offsetLeft, w: e.offsetWidth }])) : null;
+function nrFx(nr, was) {
+  for (const a of nr.getAnimations({ subtree: true })) if (a.effect.getTiming().iterations === Infinity) a.startTime = 0;
+  if (!was?.size || !fxOn()) return;
+  for (const e of [...nr.children]) {
+    const k = nrKey(e), o = was.get(k);
+    was.delete(k);
+    if (!o) { e.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 300, delay: 60, easing: EZ, fill: "backwards" }); if (e.matches(".done")) drawIn(e.querySelector(".i-check"), 200); }
+    else if (Math.abs(o.x - e.offsetLeft) > 1) e.animate([{ transform: `translateX(${o.x - e.offsetLeft}px)` }, { transform: "none" }], { duration: 320, easing: EZ });
+  }
+  for (const { e, x } of was.values()) {
+    e.querySelector(".pop")?.remove();
+    e.classList.add("fxo"); e.inert = true; e.style.cssText += `;position:absolute;margin:0;left:${x}px`;
+    nr.append(e); fxOut(e, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(6px)" }], 180);
+  }
+}
 function paintNav() {
   paintTabbar(); paintSide(); paintTop();
   const cur = S.view === "show" || S.view === "fr" ? (S.showBack === "browse" ? "browse" : S.showBack === "year" || S.showBack === "history" || S.showBack === "stats" ? "history" : "library") : S.view === "stats" || S.view === "year" ? "history" : S.view;
-  const links = $("#links");
-  links.innerHTML = TABS.map(([k, n]) => `<button class="link ${cur === k ? "on" : ""}" ${cur === k ? 'aria-current="page"' : ""} data-a="go" data-v="${k}">${n}</button>`).join(""); // no key hints in the top bar (TODO 236); 1–4 still work, "keys ?" lists them
+  /* The tabs are built once and only re-marked, so one keeps its focus and its press while the bar repaints. No key hints in the top bar (TODO 236); 1–4 still work, "keys ?" lists them. */
+  const links = $("#links"), stray = !links.querySelector(".on");
+  if (!links.querySelector(".link")) links.innerHTML = TABS.map(([k, n]) => `<button class="link" data-a="go" data-v="${k}">${n}</button>`).join("");
+  for (const b of links.querySelectorAll(".link")) { const on = b.dataset.v === cur; b.classList.toggle("on", on); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); }
+  links.classList.toggle("none", !links.querySelector(".on")); // Settings: no tab is lit
+  const lit = stray && links.querySelector(".on");
+  if (lit) { links.querySelector(".glide")?.remove(); glideMem.nav = { x: lit.offsetLeft, y: lit.offsetTop, w: lit.offsetWidth, h: lit.offsetHeight }; } // back from there: the highlight comes up in its place
   glide(links);
-  const aniS = aniState(), hasUpd = !!(aniS.need || S.settings?.update?.found);
-  $("#setb").classList.toggle("on", cur === "settings");
-  $("#setb").classList.toggle("has-upd", hasUpd && !aniS.broken);
-  $("#setb").classList.toggle("has-warn", aniS.broken);
-  const ph = alSearchable() ? "search library or AniList" : "search your library";
+  const aniS = aniState(), hasUpd = !!(aniS.need || S.settings?.update?.found), setb = $("#setb");
+  setb.classList.toggle("on", cur === "settings");
+  setb.classList.toggle("has-upd", hasUpd && !aniS.broken);
+  setb.classList.toggle("has-warn", aniS.broken);
+  setb.title = aniS.broken ? "Settings: ani-cli needs an update" : S.settings?.update?.found ? `Settings: ${upName(S.settings.update.found)} is out` : aniS.need ? `Settings: ani-cli ${aniS.upd.version} is out` : "Settings  ,";
+  navIcons();
+  const ph = !touchSearch() ? "search shows, settings and commands" : alSearchable() ? "search library or AniList" : "search your library";
   $("#q").placeholder = ph; $("#srph").textContent = ph;
   paintSr();
   const wasOpen = document.body.classList.contains("srch");
@@ -7837,43 +9488,48 @@ function paintNav() {
   fitPal();
   if (!wasOpen && S.menu === "sr") { const bx = $("#pal .pbox"); bx.classList.remove("in"); void bx.offsetWidth; bx.classList.add("in"); }
   const now = S.data?.now, ctx = now && findEpContext(now.episode_id), pct = now ? Math.round(now.percent) : 0;
-  const nr = $("#nr"), popHad = !!nr.querySelector(".pop"), dv = dlView(), dlN = dv.list.filter(dlLive).length, dn = dlNums(dv.lead);
+  const nr = $("#nr"), dv = dlView(), dlN = dv.list.filter(dlLive).length, dn = dlNums(dv.lead);
   dlTrack(dv);
   /* The status line (Decision 38): playing · next source · downloads · VPN · AniList sync · on the right: new version · keys. */
   const html = `${now ? `<button class="st np" ${ctx ? `data-a="open" data-v="${esc(ctx.s.id)}"` : ""}><i class="led"></i><span class="npt">playing <b>${esc(now.show)} · ${esc(now.label)}</b></span><span class="pc">${now.loading ? "loading" : "@P@%"}</span></button>${nextChip(now)}` : ""}
     <div class="rel"><button class="st dlb${dlN ? " on" : ""}" aria-label="Downloads" aria-expanded="${S.menu === "dl"}" data-a="menu" data-v="dl"><span class="dli">${ico("download")}<i style="width:@DW@%"></i></span><span>${dlN ? `<b>${dlN}</b>${dv.lead?.status === "running" ? ` · <span class="dpc">@DN@</span>%` : ""}` : "downloads"}</span></button>${S.menu === "dl" ? dlPop() : ""}</div>
     ${vpnChip()}${workChip()}
-    ${S.outbox ? `<div class="rel"><button class="st sync warn" aria-expanded="${S.menu === "ob"}" data-a="obox">${ico("refresh")}${S.outbox} change${S.outbox === 1 ? "" : "s"} waiting to sync</button>${S.menu === "ob" ? obPop() : ""}</div>` : S.ani?.connected && !S.lists?.loading ? `<span class="st">${isMal() ? "mal" : "anilist"} synced</span>` : ""}
+    ${S.outbox ? `<div class="rel"><button class="st sync warn${S.syncing ? " busy" : ""}" aria-expanded="${S.menu === "ob"}" data-a="obox">${ico("refresh")}<span>${S.outbox} change${S.outbox === 1 ? "" : "s"} ${S.syncing ? "syncing" : "waiting to sync"}</span></button>${S.menu === "ob" ? obPop() : ""}</div>` : S.ani?.connected && !S.lists?.loading ? `<span class="st done">${ico("check")}${isMal() ? "mal" : "anilist"} synced</span>` : ""}
     ${aniUpChip()}${upChip()}<div class="rel rgt"><button class="st" aria-expanded="${S.menu === "keys"}" data-a="menu" data-v="keys">keys <kbd class="kb">?</kbd></button></div>`;
   paintKeys();
-  if (html === nrLast || (S.menu === "dl" && Date.now() < dlHold)) {
+  if (html === nrLast || ((S.menu === "dl" || S.menu === "ob") && Date.now() < dlHold)) {
     /* Only the playback percent or the running download moved: patch in place. */
     const pc = nr.querySelector(".np .pc");
     if (pc && !now.loading) pc.textContent = pct + "%";
-    for (const i of nr.querySelectorAll(".dli i,.dqb i")) i.style.width = dn.w + "%";
-    for (const n of nr.querySelectorAll(".dpc")) n.textContent = dn.n;
-    const big = nr.querySelector(".dqpc"), mt = nr.querySelector(".dqmt");
+    const big = dv.lead && nr.querySelector(".dqpc"), mt = dv.lead && nr.querySelector(".dqmt"); // (none while a cancelled one still slides off: no 0 % on its way out)
+    if (dv.lead) for (const i of nr.querySelectorAll(".dli i,.dqb i")) i.style.width = dn.w + "%";
+    if (dv.lead) for (const n of nr.querySelectorAll(".dpc")) n.textContent = dn.n;
     if (big) big.firstChild.textContent = dn.n;
     if (mt) mt.textContent = dn.m;
     if (html === nrLast) dlUnflag();
     else { clearTimeout(dlHoldT); dlHoldT = setTimeout(paintNav, dlHold - Date.now() + 20); } // a row is still sliding off: repaint once it's gone
   } else {
-    const oldDq = nr.querySelector(".pop.dq:not(.out)"), dqHad = !!oldDq, dqFocus = !!document.activeElement?.closest?.("#nr :is(.dlb,.pop.dq)"), scroll = [".dlist", ".dqs"].map((q) => nr.querySelector(q)?.scrollTop || 0);
+    const oldDq = nr.querySelector(".pop.dq:not(.out)"), oldH = oldDq?.offsetHeight, dqFocus = !!document.activeElement?.closest?.("#nr :is(.dlb,.sync,.pop.dq)"), ring = dqFocus && document.activeElement.matches(":focus-visible"), scroll = nr.querySelector(".dqs")?.scrollTop || 0, was = nrSeen(nr);
     nr.innerHTML = html.replaceAll("@P@", pct).replaceAll("@DW@", dn.w).replaceAll("@DN@", dn.n).replaceAll("@DM@", esc(dn.m)); nrLast = html;
-    [".dlist", ".dqs"].forEach((q, i) => { const el = nr.querySelector(q); if (el) el.scrollTop = scroll[i]; });
-    const dq = nr.querySelector(".pop.dq"), chip = nr.querySelector(".dlb");
-    const fit = (el) => { el.style.setProperty("--cw", chip.offsetWidth + "px"); el.style.setProperty("--ch", chip.offsetHeight + "px"); }; // the chip it grows out of
-    if (dq) fit(dq);
-    if (!popHad) nr.querySelector(".pop")?.classList.add("in");
-    else if (dq && !dqHad) dq.classList.add("in");
+    const dq = nr.querySelector(".pop.dq"), chipOf = (el) => nr.querySelector(el.matches(".ob") ? ".sync" : ".dlb");
+    const fit = (el, chip) => { el.style.setProperty("--cw", chip.offsetWidth + "px"); el.style.setProperty("--ch", chip.offsetHeight + "px"); }; // the chip it grows out of
+    const same = dq && oldDq && dq.matches(".ob") === oldDq.matches(".ob");
+    if (dq) {
+      fit(dq, chipOf(dq));
+      const el = dq.querySelector(".dqs"); if (el && same) el.scrollTop = scroll;
+      if (!same) dq.classList.add("in");
+      else if (fxOn() && !dlFresh.snap && dq.offsetHeight !== oldH) dq.animate([{ height: oldH + "px" }, { height: dq.offsetHeight + "px" }], { duration: 300, easing: EZ }); // rows came or went: it grows to fit
+    }
+    nrFx(nr, was);
     dlFlash(nr);
-    if (dqFocus && !nr.contains(document.activeElement)) chip?.focus({ preventScroll: true }); // keys keep their place: Tab goes on into the pop-up
+    if (dqFocus && !nr.contains(document.activeElement)) (dq || oldDq ? chipOf(dq || oldDq) : nr.querySelector(".dlb"))?.focus({ preventScroll: true, focusVisible: ring }); // keys keep their place: Tab goes on into the pop-up
     /* Closing: the old pop-up folds back into the chip, then goes. */
-    if (oldDq && !dq && chip && !reduceMotion()) {
-      oldDq.classList.remove("in"); oldDq.classList.add("out"); fit(oldDq);
+    const chip = oldDq && !same && chipOf(oldDq);
+    if (chip && !reduceMotion()) {
+      oldDq.classList.remove("in"); oldDq.classList.add("out"); fit(oldDq, chip);
       chip.parentElement.append(oldDq);
       const drop = () => oldDq.remove();
-      oldDq.addEventListener("animationend", drop, { once: true }); setTimeout(drop, 450);
+      oldDq.addEventListener("animationend", (e) => { if (e.target === oldDq) drop(); }); setTimeout(drop, 450);
     }
   }
   paintDlChip(dv, dn);
@@ -7987,7 +9643,7 @@ function HomePhone() {
   else if (recsWaiting()) body += recsGhost();
   else if (fresh.length) body += `<section class="hsec"><div class="sh"><h2>Ready to start</h2><span class="fill"></span><button class="link-btn" data-a="go" data-v="library">All shows${ico("arrowr")}</button></div><div class="rdy">${fresh.map((s, k) =>
     `<button class="rc" style="--i:${k}" data-a="open" data-v="${esc(s.id)}"><span class="pw">${poster(s.title, s.poster)}</span><b>${esc(s.title)}</b><small>${epTotal(s)} episode${epTotal(s) === 1 ? "" : "s"} · disk</small></button>`).join("")}</div></section>`;
-  if (!up && !tiles.length) body = `<div class="emptyx"><div class="eico">${ico("tv")}</div><b>Nothing watched yet</b><span>${d.shows.length ? "Your library is waiting." : S.settings?.android ? "Search for a show to start watching." : "Choose your anime folder in Settings → Library."}</span>${d.shows.length ? '<button class="btn pri" data-a="go" data-v="library">Browse library</button>' : ""}</div>` + body;
+  if (!up && !tiles.length) body = `<div class="emptyx"><div class="eico">${icoL("tv")}</div><b>Nothing watched yet</b><span>${d.shows.length ? "Your library is waiting." : S.settings?.android ? "Search for a show to start watching." : "Choose your anime folder in Settings → Library."}</span>${d.shows.length ? '<button class="btn pri" data-a="go" data-v="library">Browse library</button>' : ""}</div>` + body;
   return `<div class="home2 phone${up ? " has-uph" : ""}">${up ? "" : `<div class="hello"><h1 class="hd">${dayWord(new Date().getHours())}</h1>${sum ? `<div class="sum">${sum}</div>` : ""}</div>`}${body}</div>`;
 }
 /* Tablet portrait: what you're watching and the week side by side. */
@@ -8157,15 +9813,21 @@ setInterval(() => { const now = Date.now(); for (const el of document.querySelec
    (the hub's first build) more than 2.5 s old, so the Calendar opened later asks again. */
 const schedDue = (now = Date.now()) => !S.sched || (S.sched.at ? now - S.sched.at > 30 * 60e3 : now - (S.sched.tried || 0) > 2500);
 function loadSched() {
-  if (S.schedBusy) return;
+  if (S.schedBusy) return S.schedAsk;
   S.schedBusy = true;
-  api("/api/schedule").then((r) => {
+  return S.schedAsk = api("/api/schedule").then((r) => {
+    if (r.error) throw r;
+    const first = !S.sched?.items.length;
     S.schedBusy = false; S.sched = { at: r.state === "loading" ? 0 : Date.now(), tried: Date.now(), state: r.state, items: r.items || [] };
-    if (S.view === "week") render(true);
+    if (S.view === "week") { if (S.airAgain); else if (first) airTurn(0, () => render(true)); else render(true); } // the first answer fades in over the ghosts
     else pagerStale(); // the tab pager's copy of the Calendar
-    if (S.view === "home" && !isPhone() && !isTabletP()) { const el = $("#app .hsec.tw"); if (el) el.outerHTML = weekHTML(airingList()); }
+    if (S.view === "home" && !isPhone() && !isTabletP()) { render(true); } // a finale just out joins Continue watching too
     if (r.state === "loading") setTimeout(() => S.view === "week" && loadSched(), 2500);
-  }).catch(() => { S.schedBusy = false; });
+  }).catch(() => {
+    S.schedBusy = false;
+    if (!S.sched?.items.length) S.sched = { at: 0, tried: Date.now(), state: "failed", items: [] }; // an older schedule stays; asked again with the next repaint
+    if (S.view === "week" && !isPhone() && !S.airAgain) render(true);
+  });
 }
 /* Date key → the day's events, earliest first. The list's own next episodes
    fill in until the schedule has loaded. */
@@ -8185,6 +9847,8 @@ function calEvents() {
 /* Context, from what AniList states: first and last episode, what you've seen. */
 const airTag = (x) => (x.start || x.ep === 1 ? "Premiere" : x.ep && x.ep === x.e.episodes ? "Finale" : "");
 const airSeen = (x) => !x.start && (x.e.progress || 0) >= x.ep;
+/* On air right now: AniList states when an episode starts and how long the show's episodes run. No length, no claim. */
+const airLive = (x, now) => !x.start && !!x.e.duration && x.t <= now && now < x.t + x.e.duration * 60e3;
 const airTime = (x) => new Date(x.t).toTimeString().slice(0, 5);
 const airStyle = (x) => (x.e.poster ? ` style="background-image:${esc(cssUrl(x.e.poster))}"` : "");
 /* A month day's tiles share the day's width, posters cropped (banners were
@@ -8201,13 +9865,16 @@ function airFacts(days, now) {
   return f;
 }
 const airBehind = (e, f) => (inProg(e.status) && f ? Math.max(0, f.aired - (e.progress || 0)) : 0);
-function airCard(x, facts, now) {
-  const e = x.e, f = facts.get(e.id), behind = airBehind(e, f), sec = (x.t - now) / 1000;
-  const tags = [statusLabel(e.status), e.episodes ? `${e.progress || 0} / ${e.episodes} seen` : e.progress ? `${e.progress} seen` : "", ({ installed: "on disk", partial: "partly on disk", online: "online" })[e.capability]].filter(Boolean);
-  const ends = f?.last && f.last > x.t ? `Finale ${new Date(f.last).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : "";
-  return `<button class="aircard" data-a="entry" data-v="${esc(e.id)}"><i class="airp"${airStyle(x)}></i><span class="airx"><b>${esc(e.title)}</b>
-    <small>${x.start ? "Starts" : `Episode ${esc(x.ep)}${e.episodes ? " of " + e.episodes : ""} · ${airTime(x)}`}${sec > 0 ? ` · <span class="ac">in ${esc(fmtIn(sec))}</span>` : ""}</small>
-    <span class="airtags">${airTag(x) ? `<u class="is-hot">${airTag(x)}</u>` : ""}${behind ? `<u class="is-hot">${behind} behind</u>` : ""}${tags.map((t) => `<u>${esc(t)}</u>`).join("")}${ends ? `<u>${esc(ends)}</u>` : ""}</span></span></button>`;
+/* When it airs, said once: live, or how long until then. */
+const airWhen = (x, now) => airLive(x, now) ? '<span class="ac airon"><i></i>on air now</span>' : x.t > now ? ` · <span class="${x.t - now < 864e5 ? "ac" : "aw"}">in ${esc(fmtIn((x.t - now) / 1000))}</span>` : "";
+function airCard(x, facts, now, day) {
+  const e = x.e, f = facts.get(e.id), behind = airBehind(e, f), tag = airTag(x);
+  const say = [behind ? `<b class="ac">${behind} behind</b>` : "", ...[statusLabel(e.status), e.episodes ? `${e.progress || 0} of ${e.episodes} seen` : e.progress ? `${e.progress} seen` : "", ({ installed: "on disk", partial: "partly on disk", online: "online" })[e.capability],
+    f?.last && f.last > x.t ? `finale ${new Date(f.last).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : ""].filter(Boolean).map(esc)].filter(Boolean).join(" · ");
+  const on = day ? new Date(x.t).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) + " · " : ""; // Next up: the day, which the panel's own title doesn't say
+  return `<button class="aircard" data-a="entry" data-v="${esc(e.id)}"><i class="airp"${airStyle(x)}></i><span class="airx"><b${e.title.length > 52 ? ` title="${esc(e.title)}"` : ""}>${esc(e.title)}</b>
+    <small>${esc(on)}${x.start ? "Starts" : `Episode ${esc(x.ep)}${e.episodes ? " of " + e.episodes : ""} · ${airTime(x)}`}${airWhen(x, now)}</small>
+    <span class="airsay">${tag ? `<u class="${tag === "Finale" ? "is-end" : ""}">${tag}</u>` : ""}${say}</span></span></button>`;
 }
 /* A day with one show has room for its name and time beside the poster
    (Elias picked this over a wide crop, 2026-11-04); name on top, time and
@@ -8219,20 +9886,30 @@ function airMonth(c, days, today) {
   const cells = Array.from({ length: rows * 7 }, (_, i) => {
     const d = new Date(c.y, c.m, i - lead + 1), k = airKey(d), l = days.get(k) || [], shown = l.length > 3 ? l.slice(0, 2) : l;
     const cls = [d.getMonth() !== c.m ? "is-out" : "", l.length ? "has" : "", k < airKey(today) ? "is-past" : "", k === airKey(today) ? "is-today" : "", k === c.sel ? "is-sel" : ""].filter(Boolean).join(" ");
-    return `<button class="aird ${cls}" style="--i:${Math.floor(i / 7) + i % 7}" data-a="airday" data-v="${k}" aria-label="${esc(d.toDateString())}, ${l.length} episode${l.length === 1 ? "" : "s"}"><span class="airn">${d.getDate()}</span><span class="airts${l.length === 1 ? " is-one" : ""}">${shown.map(airTile).join("")}${l.length === 1 ? air1(l[0]) : ""}${l.length > 3 ? `<i class="airt airplus">+${l.length - 2}</i>` : ""}</span></button>`; }).join("");
-  return `<div class="airgrid" style="--rows:${rows}">${DAYS.map((d) => `<b class="airw">${d}</b>`).join("")}${cells}</div>`;
+    return `<button class="aird ${cls}"${k === c.sel ? ' aria-current="date"' : ""} style="--i:${Math.floor(i / 7) + i % 7}" data-a="airday" data-v="${k}" aria-label="${esc(d.toDateString())}, ${l.length} episode${l.length === 1 ? "" : "s"}"><span class="airn">${d.getDate()}</span><span class="airts${l.length === 1 ? " is-one" : ""}">${shown.map(airTile).join("")}${l.length === 1 ? air1(l[0]) : ""}${l.length > 3 ? `<i class="airt airplus">+${l.length - 2}</i>` : ""}</span></button>`; }).join("");
+  return `<div class="airgrid" data-glide="airday" style="--rows:${rows}">${DAYS.map((d) => `<b class="airw">${d}</b>`).join("")}${cells}</div>`;
 }
 /* The week (Decision 46): a rail per day so empty days still read as days,
    today's rail marks "now" between what aired and what's still to come. */
 function airWeek(c, days, today) {
   const sel = new Date(`${c.sel}T00:00:00`), mon = new Date(sel.getFullYear(), sel.getMonth(), sel.getDate() - (sel.getDay() + 6) % 7), now = today.getTime(), tk = airKey(today);
-  const big = (x) => { const sec = (x.t - now) / 1000;
-    return `<button class="airbig${airSeen(x) ? " is-seen" : ""}" data-a="entry" data-v="${esc(x.e.id)}" title="${esc(x.e.title)}">${airTile(x)}<b>${esc(x.e.title)}</b><small>${x.start ? "Starts" : `E${esc(x.ep)} · ${airTime(x)}`}${sec > 0 && sec < 7 * 86400 ? ` · <span class="ac">in ${esc(fmtIn(sec))}</span>` : ""}</small></button>`; };
+  const big = (x) => {
+    return `<button class="airbig${airSeen(x) ? " is-seen" : ""}${airLive(x, now) ? " is-live" : ""}" data-a="entry" data-v="${esc(x.e.id)}" title="${esc(x.e.title)}">${airTile(x)}<b>${esc(x.e.title)}</b><small>${x.start ? "Starts" : `E${esc(x.ep)} · ${airTime(x)}`}${airSeen(x) ? `<span class="airok" title="Seen">${ico("check")}</span>` : x.t - now < 7 * 864e5 ? airWhen(x, now) : ""}</small></button>`; };
+  const off = !S.sched || S.sched.state === "loading" || S.sched.state === "failed", ghost = off && ![...days.values()].some((l) => l.length); // not known yet: no "no episodes"
+  const none = !off && !Array.from({ length: 7 }, (_, i) => airKey(new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i))).some((k) => days.has(k));
   return `<div class="airwk">${Array.from({ length: 7 }, (_, i) => { const d = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i), k = airKey(d), l = days.get(k) || [];
     let body = l.map(big);
     if (k === tk && l.length) { const at = l.findIndex((x) => x.t > now); body.splice(at < 0 ? l.length : at, 0, `<div class="airnow"><span>now ${esc(airTime({ t: now }))}</span></div>`); }
-    const n = l.filter((x) => !x.start).length, note = n ? `${n} episode${n === 1 ? "" : "s"}` : l.length ? "starts" : "no episodes";
-    return `<div class="aircol${k === tk ? " is-today" : k < tk ? " is-past" : ""}" style="--i:${i}"><div class="aircolh"><b>${d.getDate()}</b><span><i>${k === tk ? "Today" : DAYS[i]}</i><small>${note}</small></span></div>${body.join("") || `<div class="airnone"><i></i></div>`}</div>`; }).join("")}</div>`;
+    const n = l.filter((x) => !x.start).length, note = n ? `${n} episode${n === 1 ? "" : "s"}` : l.length ? "starts" : off || none ? "" : "no episodes";
+    return `<div class="aircol${k === tk ? " is-today" : k < tk ? " is-past" : ""}" style="--i:${i}"><div class="aircolh"><b>${d.getDate()}</b><span><i>${k === tk ? "Today" : DAYS[i]}</i><small>${note}</small></span></div>${body.join("") || (off ? S.sched?.state !== "failed" && ghost ? `<div class="airgh" aria-hidden="true"><i></i><b></b><u></u></div>` : "" : none ? "" : `<div class="airnone"><i></i></div>`)}</div>`; }).join("")}${none ? airNothing(c, days, mon) : S.sched?.state === "failed" && ghost ? `<div class="emptyx airnil"><b>Couldn't get the schedule</b><span>AniList didn't answer. It is asked again by itself.</span>${AIR_RETRY}</div>` : ""}</div>`;
+}
+const AIR_RETRY = `<button class="btn" data-a="airretry">${ico("refresh")}<span>Try again</span></button>`;
+/* A week without anything says where the next episode is, and goes there. */
+function airNothing(c, days, mon) {
+  const from = airKey(mon), keys = [...days.keys()].sort(), k = keys.find((x) => x > from) || keys[keys.length - 1], x = k && days.get(k)[0], later = k > from;
+  const mine = c.scope === "watching", d = k && new Date(`${k}T00:00:00`);
+  if (!x) return `<div class="emptyx airnil"><b>${mine ? "Nothing you're watching is airing" : "Nothing on your lists is airing"}</b><span>${mine ? "Your other lists may have something." : "Add shows from the season chart and their episodes show up here."}</span><button class="btn" ${mine ? 'data-a="airscope" data-v="all"' : 'data-a="brsea"'}>${mine ? "Show all lists" : "Open the season chart"}</button></div>`;
+  return `<div class="emptyx airnil"><b>Nothing airs this week</b><span>${later ? "Next" : "Last"}: ${esc(x.e.title)}, ${esc(d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }))}</span><button class="btn" data-a="airto" data-v="${k}">${later ? "" : ico("back")}<span>Go to that week</span>${later ? ico("arrowr") : ""}</button></div>`;
 }
 function CalDesk() {
   const now = Date.now(), today = new Date(now), c = (S.airCal ||= { y: today.getFullYear(), m: today.getMonth(), sel: airKey(today), scope: "all", mode: lsGet("airMode", "month") });
@@ -8247,21 +9924,21 @@ function CalDesk() {
   const shows = new Map(S.data.spine.entries.map((e) => [e.id, e])), behind = [...facts].reduce((n, [id, f]) => n + airBehind(shows.get(id), f), 0);
   const sum = [`<span><b>${eps}</b> episode${eps === 1 ? "" : "s"}${cur ? ` this ${week ? "week" : "month"}` : ""}</span>`, prem ? `<span><b>${prem}</b> premiere${prem === 1 ? "" : "s"}</span>` : "", fin ? `<span><b>${fin}</b> finale${fin === 1 ? "" : "s"}</span>` : "", behind ? `<span><b>${behind}</b> to catch up</span>` : ""].filter(Boolean).join('<i class="sep"></i>');
   const next = [...days.values()].flat().filter((x) => x.t > now).sort((a, b) => a.t - b.t).filter((x) => !seen.has(x.e.id) && seen.add(x.e.id)).slice(0, 4);
+  const wait = !S.sched || S.sched.state === "loading", fail = S.sched?.state === "failed", known = !(wait || fail) ? shown.length || !week : shown.length, inl = fail && (!week || shown.length); // a week that failed or is empty says so over its days
   const seg = (a, cur, opts) => opts.map(([v, l]) => `<button class="${cur === v ? "on" : ""}" aria-pressed="${cur === v}" data-a="${a}" data-v="${v}">${l}</button>`).join("");
   const title = week ? `${esc(md(mon))} <span>– ${esc(sun.getMonth() === mon.getMonth() ? String(sun.getDate()) : md(sun))}</span>` : `${esc(monthName(first))} <span>${c.y}</span>`;
   /* Hidden copies of every month's title share the title's grid cell, so it
      is always as wide as the widest one and the arrows don't move. */
   const mons = Array.from({ length: 12 }, (_, i) => new Date(c.y, i, 28));
-  const sizers = mons.map((d) => `<span aria-hidden="true">${week ? `${esc(md(d))} <span>– ${esc(md(d))}</span>` : `${esc(monthName(d))} <span>8888</span>`}</span>`).join("");
+  const sizers = mons.map((d) => `<span aria-hidden="true">${week ? `${esc(md(d))} <span>– ${esc(md(new Date(c.y, d.getMonth() + 1, 6)))}</span>` : `${esc(monthName(d))} <span>8888</span>`}</span>`).join("");
   const rel = c.sel === tk ? "Today" : c.sel === airKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1)) ? "Tomorrow" : "";
-  const panel = `<aside class="airside"><p class="airsel">${esc(monthName(sel))}${rel ? ` · <b>${rel}</b>` : ""}</p><h2>${esc(sel.toLocaleDateString(undefined, { weekday: "long" }))} ${sel.getDate()}</h2>${picked.length ? picked.map((x) => airCard(x, facts, now)).join("") : `<p class="sub">Nothing airs this day.</p>${next.length ? `<h3>Next up</h3>${next.map((x) => airCard(x, facts, now)).join("")}` : ""}`}</aside>`;
-  const asd = c.stepDir; c.stepDir = 0;
-  const acls = asd ? (asd > 0 ? " step-r" : " step-l") : "";
-  return `<div class="airp2"><div class="airhead${acls}"><h1 class="hd"><span>${title}</span>${sizers}</h1>
-    <span class="airnav"><button class="i" data-a="airgo" data-v="-1" aria-label="Back">${ico("chevl")}</button><button data-a="airtoday">Today</button><button class="i" data-a="airgo" data-v="1" aria-label="Forward">${ico("chevr")}</button></span>
-    ${S.sched?.state === "loading" ? '<span class="mut airload"><i class="spin"></i>getting the schedule</span>' : ""}<button class="link-btn airsea" data-a="brsea">Season chart${ico("arrowr")}</button><span class="fill"></span>
-    <span class="airtabs" role="group" aria-label="View">${seg("airmode", c.mode, [["month", "Month"], ["week", "Week"]])}</span><i class="airdiv"></i><span class="airtabs" role="group" aria-label="Which shows">${seg("airscope", c.scope, [["all", "All lists"], ["watching", "Watching"]])}</span></div>
-    <div class="sum airsum">${sum}</div>
+  const panel = `<aside class="airside"><p class="airsel">${esc(monthName(sel))}${rel ? ` · <b>${rel}</b>` : ""}</p><h2>${esc(sel.toLocaleDateString(undefined, { weekday: "long" }))} ${sel.getDate()}</h2>${picked.length ? picked.map((x) => airCard(x, facts, now)).join("") : `${wait || fail ? "" : '<p class="sub">Nothing airs this day.</p>'}${next.length ? `<h3>Next up</h3>${next.map((x) => airCard(x, facts, now, true)).join("")}` : ""}`}</aside>`;
+  const here = week ? cur : cur && c.sel === tk; // you're looking at today already: the button steps back
+  return `<div class="airp2"><div class="airhead"><h1 class="hd"><span>${title}</span>${sizers}</h1>
+    <span class="airnav"><button class="i" data-a="airgo" data-v="-1" aria-label="Back">${ico("chevl")}</button><button data-a="airtoday"${here ? ' class="is-here"' : ""}>Today</button><button class="i" data-a="airgo" data-v="1" aria-label="Forward">${ico("chevr")}</button></span>
+    <button class="link-btn airsea" data-a="brsea">Season chart${ico("arrowr")}</button><span class="fill"></span>
+    <span class="airtabs" data-glide="airmode" role="group" aria-label="View">${seg("airmode", c.mode, [["month", "Month"], ["week", "Week"]])}</span><i class="airdiv"></i><span class="airtabs" data-glide="airscope" role="group" aria-label="Which shows">${seg("airscope", c.scope, [["all", "All lists"], ["watching", "Watching"]])}</span></div>
+    <div class="sum airsum">${known ? sum : ""}${wait ? '<span class="airload"><i class="spin"></i>Getting the schedule from AniList</span>' : inl ? `<span class="airload">Couldn't get the schedule</span>${AIR_RETRY}` : ""}</div>
     ${week ? airWeek(c, days, today) : `<div class="airbody">${airMonth(c, days, today)}${panel}</div>`}</div>`;
 }
 /* Phones (TODO 177, Elias picked "Agenda"): the next seven days as a strip
@@ -8292,13 +9969,51 @@ function CalPhone() {
     <span class="seg" role="group" aria-label="Which shows">${scope}</span></div>
     <div class="agstrip">${strip}</div>${list || `<p class="empty">Nothing airs in the next four weeks${c.scope === "watching" ? " on Watching" : ""}.</p>`}</div>`;
 }
+/* Not connected (PC): this very week, its days empty, behind the way in. No made-up shows on it. */
+function calOff(today) {
+  const mon = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (today.getDay() + 6) % 7), tk = airKey(today), n = [1, 2, 1, 2, 1, 2, 1];
+  const cols = n.map((c, i) => { const d = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i), k = airKey(d);
+    return `<div class="aircol${k === tk ? " is-today" : ""}" style="--i:${i}"><div class="aircolh"><b>${d.getDate()}</b><span><i>${k === tk ? "Today" : DAYS[i]}</i></span></div>${'<div class="airgh"><i></i><b></b><u></u></div>'.repeat(c)}</div>`; }).join("");
+  return `<div class="wk2 airoff"><div class="hello"><h1 class="hd">Calendar</h1></div><div class="airoffb"><div class="airwk" aria-hidden="true">${cols}</div>
+    <div class="emptyx"><div class="eico">${icoL("cal")}</div><b>See when your shows air</b><span>Connect AniList and every new episode on your lists lands on its day.</span><div class="ebtn"><button class="btn pri" data-a="ani">Connect AniList</button><button class="btn" data-a="brsea"><span>Season chart</span>${ico("arrowr")}</button></div></div></div></div>`;
+}
+/* The PC calendar turns like a page: what was there leaves the way you came from, the new days come in from where
+   they are (later: right, earlier: left). dir 0: another view or another set of shows, a plain crossfade. */
+function airTurn(dir, paint) {
+  const find = () => $("#app .airp2 :is(.airwk,.airgrid):not(.fxo)"), was = find();
+  if (!was || !fxOn()) return paint();
+  $$("#app .airp2>.fxo").forEach((n) => n.remove()); // a second click while it still turns
+  const old = was.cloneNode(true), at = [was.offsetLeft, was.offsetTop, was.offsetWidth, was.offsetHeight], title = $(".airhead .hd>span")?.textContent, sum = $(".airsum")?.textContent, y = scrollY;
+  paint();
+  const now = find(), host = $("#app .airp2"), t = $(".airhead .hd>span"), into = (n, x, o = {}) => n.animate([{ opacity: 0, transform: `translateX(${x}px)` }, { opacity: 1, transform: "none" }], { duration: 280, delay: 60, easing: EZ, fill: "backwards", ...o });
+  if (!now || !host) return;
+  old.classList.add("fxo", "airold"); old.inert = true; old.removeAttribute("data-glide"); old.setAttribute("aria-hidden", "true");
+  old.style.cssText += `;left:${at[0]}px;top:${at[1]}px;width:${at[2]}px;height:${at[3]}px`;
+  host.append(old);
+  fxOut(old, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-dir * 36}px)` }], 120);
+  into(now, dir * 52, dir ? {} : { duration: 220, delay: 0 });
+  if (t && t.textContent !== title) into(t, dir * 14, { duration: 240 });
+  if ($(".airsum") && $(".airsum").textContent !== sum) into($(".airsum"), dir * 8, { duration: 240 });
+  if (scrollY !== y) scrollTo(0, y);
+}
+/* Another day in the month: the panel's shows come in from that day's side; the ring glides there by itself. */
+function airPick(paint) {
+  const was = S.airCal.sel;
+  paint();
+  if (!fxOn() || S.airCal.sel === was) return;
+  const dir = S.airCal.sel > was ? 1 : -1;
+  $$("#app .airside>*").forEach((n, i) => n.animate([{ opacity: 0, transform: `translateX(${dir * 14}px)` }, { opacity: 1, transform: "none" }], { duration: 240, delay: Math.min(i, 6) * 22, easing: EZ, fill: "backwards" }));
+}
+/* The "now" line, countdowns and what's on air keep up while you look (PC). */
+setInterval(() => { if (S.view === "week" && !isPhone() && aniMode() && !document.hidden && !S.airAgain) softRender(); }, 30e3);
 function Week() {
   if (!isPhone() && mq("(min-width:1001px)") && aniMode()) return CalDesk();
   if (isPhone() && aniMode()) return CalPhone();
   const now = Date.now(), list = airingList();
   const head = `<div class="hello"><h1 class="hd">Calendar</h1><div class="sum">${list.length ? `<span><b>${list.length}</b> airing on your lists</span>` : "<span>nothing airing on your lists</span>"}</div></div>`;
   /* Logged out: one clear way in, not two lines that contradict each other. */
-  if (!aniMode()) return `<div class="wk2"><div class="hello"><h1 class="hd">Calendar</h1></div><div class="emptyx"><div class="eico">${ico("cal")}</div><b>See when your shows air</b><span>Connect AniList, and new episodes of what you're watching show up here, day by day.</span><button class="btn pri" data-a="ani">Connect AniList</button></div></div>`;
+  if (!aniMode() && !isPhone() && !mq("(pointer:coarse)")) return calOff(new Date(now));
+  if (!aniMode()) return `<div class="wk2"><div class="hello"><h1 class="hd">Calendar</h1></div><div class="emptyx"><div class="eico">${icoL("cal")}</div><b>See when your shows air</b><span>Connect AniList, and new episodes of what you're watching show up here, day by day.</span><button class="btn pri" data-a="ani">Connect AniList</button></div></div>`;
   const tl = list.map((e, k) => { const t = airAt(e, now), sec = (t - now) / 1000;
     return `<div class="tli${k === 0 ? " first" : ""}" style="--i:${k}"><i class="tdot"></i><div class="tw">${sec > 0 ? "in " + esc(fmtIn(sec)) : "out now"} · ${esc(whenTxt(t, now))}</div>
       <button class="prow" data-a="entry" data-v="${esc(e.id)}">${poster(e.title, e.poster, { c: "pp" })}<span class="pt"><b>${esc(e.title)}</b><small>episode ${esc(e.next_episode?.number ?? "")}</small></span></button></div>`; }).join("");
@@ -8340,7 +10055,7 @@ function paintSide() {
 /* What the page shows, as classes on <body> for the CSS (pg-*). They were
    body:has(...) rules: every change anywhere on the page then re-checked
    the whole page's styles, ~300 ms of a phone's Library switch (TODO 213). */
-const PAGE_MARKS = [["pg-fr", ".frpage"], ["pg-sfr", ".sp2.frpage"], ["pg-uph", ".home2.has-uph"], ["pg-home", ".home2.wide"],
+const PAGE_MARKS = [["pg-fr", ".frpage"], ["pg-show", ".sp2"], ["pg-sfr", ".sp2.frpage"], ["pg-uph", ".home2.has-uph"], ["pg-home", ".home2.wide"],
   ["pg-back", ".sp2 .backbtn:not([data-a=rmtclose]), .set2 .sback"]];
 function pageMarks(app = $("#app")) {
   for (const [cls, sel] of PAGE_MARKS) document.body.classList.toggle(cls, !!app.querySelector(sel));
@@ -8491,7 +10206,7 @@ function srHTMLTouch() {
     parts.push(mi(`data-a="cmd" data-v="${t.i}"`, "srtop row" + fresh, `${sic(t.c[4] || "arrowr")}<span class="tx"><b>${hl(t.c[0], qq)}</b><small>command</small></span><button class="btn pri" data-a="cmd" data-v="${t.i}">Run</button>`));
   } else if (t?.k === "set") {
     const [st, tab, , key] = t.x;
-    parts.push(mi(`data-a="setgo" data-v="${esc(st)}" data-t="${tab}"`, "srtop row" + fresh, `${sic(SET_ICONS[tab] || "sliders")}<span class="tx"><b>${hl(st, qq)}</b><small>Settings · ${esc(setTabName(tab))}</small></span>${sw(st, key) || `<button class="btn pri" data-a="setgo" data-v="${esc(st)}" data-t="${tab}">Open</button>`}`));
+    parts.push(mi(`data-a="setgo" data-v="${esc(st)}" data-t="${tab}"`, "srtop row" + fresh, `${sic(setIco(tab))}<span class="tx"><b>${hl(st, qq)}</b><small>Settings · ${esc(setTabName(tab))}</small></span>${sw(st, key) || `<button class="btn pri" data-a="setgo" data-v="${esc(st)}" data-t="${tab}">Open</button>`}`));
   }
   for (const g of m.groups) {
     let rows;
@@ -8502,7 +10217,7 @@ function srHTMLTouch() {
       if (g.k === "al") { const x = y.x, e = srEntry(x);
         return mi(`data-a="catpick" data-v="${y.i}"`, "srrow", `${poster(candLabel(x), x.coverImage?.extraLarge, { c: "t" })}<span class="tx"><b>${hl(candLabel(x), qq)}</b><small>${esc(srYear(x))}${e ? ` · <em>${esc(statusLabel(e.status))}</em>` : ""}</small></span>${srPlanBtn(x)}`); }
       if (g.k === "set") { const [st, tab, , key] = y.x;
-        return mi(`data-a="setgo" data-v="${esc(st)}" data-t="${tab}"`, "srrow set", `${sic(SET_ICONS[tab] || "sliders")}<span class="tx"><b>${hl(st, qq)}</b><small>${esc(setTabName(tab))}</small></span>${sw(st, key) || ico("chevr")}`); }
+        return mi(`data-a="setgo" data-v="${esc(st)}" data-t="${tab}"`, "srrow set", `${sic(setIco(tab))}<span class="tx"><b>${hl(st, qq)}</b><small>${esc(setTabName(tab))}</small></span>${sw(st, key) || ico("chevr")}`); }
       return mi(`data-a="cmd" data-v="${y.i}"`, "srrow", `${sic(y.c[4] || "arrowr")}<span class="tx"><b>${hl(y.c[0], qq)}</b></span>`);
     });
     parts.push(...rows); // stacked from the bottom: the heading lands above its rows
@@ -8836,10 +10551,10 @@ function AniDlg() {
     : a.expired ? "The saved token has expired. Reconnect below." : mal ? "MyAnimeList is in use. Connecting AniList puts AniList in use; MyAnimeList stays logged in." : `Not connected. Everything runs on what you watch on this ${S.settings?.android ? "phone" : "PC"}.`;
   const port = !a.connected && location.port !== "8787" && !S.settings?.android;
   return dlHead("AniList")
-    + dlBody(`${srow("Account", state, pkdo(a.connected ? whoTxt(a.user) + '<button class="btn" data-a="aniout" data-v="anilist">Disconnect</button>' : a.client_id_configured ? '<button class="btn pri" data-a="anioauth">Connect via AniList</button>' : dotTxt("Not connected", "")))}
+    + dlBody(`${srow("Account", state, pkdo(a.connected ? whoTxt(a.user) + '<button class="btn" data-a="aniout" data-v="anilist"><span>Disconnect</span></button>' : a.client_id_configured ? '<button class="btn pri" data-a="anioauth"><span>Connect via AniList</span></button>' : dotTxt("Not connected", "")))}
     ${port ? `<p class="sub">The hub runs on port ${esc(location.port || "80")}, but the bundled AniList client redirects to port 8787. One-click connect needs the hub on its default port, or your own client registered for this port (add <code>anilist_client_id</code> to the config file).</p>` : ""}
     ${!a.connected ? `${srow("Or use a token", "Make one on anilist.co: Settings → Apps → Create New Token.", "")}
-    <div class="path dlq"><input id="tok" type="text" placeholder="Paste an AniList token" aria-label="AniList token" autocomplete="off" spellcheck="false"><button class="btn" data-a="anitoken">Use token</button></div>` : ""}
+    <div class="path dlq"><input id="tok" type="text" placeholder="Paste an AniList token" aria-label="AniList token" autocomplete="off" spellcheck="false"><button class="btn" data-a="anitoken"><span>Use token</span></button></div>` : ""}
     <div class="msg" id="animsg"></div>`)
     + dlFoot(setLink("anilist", "AniList", "Account"), `<button class="btn" data-a="close">Done${kb("Esc")}</button>`);
 }
@@ -8854,12 +10569,12 @@ function MalDlg() {
     : me.user ? "The login has run out. Reconnect." : a.service === "anilist" ? "Connecting puts it in use. AniList stays logged in." : "Your lists, progress and scores.";
   return dlHead("MyAnimeList")
     + dlBody(`<p class="sub">Show info still comes from AniList.</p>
-    ${srow("Account", state, pkdo(on ? whoTxt(me.user) + '<button class="btn" data-a="aniout" data-v="mal">Disconnect</button>' : m.client_id_configured ? '<button class="btn pri" data-a="maloauth">Connect via MyAnimeList</button>' : dotTxt("No app id", "")))}
+    ${srow("Account", state, pkdo(on ? whoTxt(me.user) + '<button class="btn" data-a="aniout" data-v="mal"><span>Disconnect</span></button>' : m.client_id_configured ? '<button class="btn pri" data-a="maloauth"><span>Connect via MyAnimeList</span></button>' : dotTxt("No app id", "")))}
     ${!on && m.client_id_configured ? `<p class="sub">Your login and list stay on your devices. ${MAL_PRIVACY}</p>` : ""}
     ${on && n ? srow("Not in the library", `${n} entr${n === 1 ? "y has" : "ies have"} no AniList match.`, "") : ""}
     ${!on && !m.client_id_configured ? '<p class="sub">This copy of Anime Hub has no MyAnimeList app id. Add <code>mal_client_id</code> to the config file.</p>' : ""}
     ${!on && m.client_id_configured ? `${srow("After you approve", location.port !== "8787" ? `Paste the address MyAnimeList sends you to (port 8787; this hub runs on ${esc(location.port || "80")}).` : "If the page you land on asks, paste its address here.", "")}
-    <div class="path dlq"><input id="malurl" type="text" placeholder="Paste the address MyAnimeList sent you to" aria-label="MyAnimeList address" autocomplete="off" spellcheck="false"><button class="btn" data-a="malpaste">Connect</button></div>` : ""}
+    <div class="path dlq"><input id="malurl" type="text" placeholder="${isPhone() ? "Paste the address MyAnimeList sent you to" : "http://127.0.0.1:8787/…"}" aria-label="MyAnimeList address" autocomplete="off" spellcheck="false"><button class="btn" data-a="malpaste"><span>Connect</span></button></div>` : ""}
     <div class="msg" id="animsg"></div>`)
     + dlFoot(setLink("anilist", "MyAnimeList", "Account"), `<button class="btn" data-a="close">Done${kb("Esc")}</button>`);
 }
@@ -9030,7 +10745,7 @@ function tourFound(s, a, n, ok) {
   return [
     row(ok ? "ok" : "bad", "Library", ok ? `${s.library_root} · ${n} show${n === 1 ? "" : "s"}` : s.library_root ? `${s.library_root} · can't be read` : "no folder chosen yet", "", ok ? "" : "Not set"),
     toolJobRow(s, "mpv", "Player") || row(s.tools?.mpv ? "ok" : "bad", "Player", s.tools?.mpv ? `mpv${s.mpv_version ? " " + s.mpv_version : ""} found` : "mpv not found — install it to play files", "", s.tools?.mpv ? "" : "Not found"),
-    toolJobRow(s, "ani-cli", "Online episodes") || row(s.tools?.["ani-cli"] ? "ok" : "opt", "Online episodes", s.tools?.["ani-cli"] ? aniLine(s) : "not set up, optional"),
+    toolJobRow(s, "ani-cli", "Online episodes") || (aniState(s).broken && s.tools?.["ani-cli"] && !isPhone() ? row("bad", "Online episodes", aniLine(s), aniBtn(s), aniState(s).old ? "Too old" : "Update needed") : row(s.tools?.["ani-cli"] ? "ok" : "opt", "Online episodes", s.tools?.["ani-cli"] ? aniLine(s) : "not set up, optional")),
     tourAcct(a, T),
   ].join("");
 }
@@ -9260,7 +10975,7 @@ function recGap(m) {
    hub is the phone; a phone showing the PC's hub talks about the PC. */
 const recEps = () => (S.rec.res.marks || []).reduce((sum, m) => sum + m.episodes, 0);
 const recPoster = (mid, sid) => {
-  const e = S.data?.spine?.entries?.find((x) => x.id === mid), s = S.data?.shows?.find((x) => x.id === (sid || e?.local_show_id));
+  const e = S.data?.spine?.entries?.find((x) => x.id === mid || x.media_id === mid), s = S.data?.shows?.find((x) => x.id === (sid || e?.local_show_id));
   return e?.poster || s?.poster || null;
 };
 function Rec() {
@@ -9296,37 +11011,80 @@ function Rec() {
     : n ? `These shows have a different status or score on ${A2} and on ${here()}. Pick what to keep.` : `What you watched on ${here()} went to ${A2}.`;
   const sw = n && eps ? `<div class="rcrow rcsw" style="--r:${r++}"><span class="rct"><b>Mark ${eps === 1 ? "it" : `these ${eps}`} watched here</b><small>Off leaves ${here()} as it is.</small></span><i class="rcl"></i>${pick("Mark watched here", "recmark", null, [["1", "On"], ["0", "Off"]], mark ? "1" : "0")}</div>` : "";
   const acts = n
-    ? dlFoot("", escBtn("recclose", "Skip") + `<button class="btn pri" data-a="recapply">Apply${kb("↵")}</button>`)
-    : eps ? dlFoot("", escBtn("recclose", "Leave as is") + `<button class="btn pri" data-a="recapply">Mark ${eps.toLocaleString("en")} watched${kb("↵")}</button>`)
+    ? dlFoot("", escBtn("recclose", "Skip") + `<button class="btn pri" data-a="recapply"><span>Apply</span>${kb("↵")}</button>`)
+    : eps ? dlFoot("", escBtn("recclose", "Leave as is") + `<button class="btn pri" data-a="recapply"><span>Mark ${eps.toLocaleString("en")} watched</span>${kb("↵")}</button>`)
     : dlFoot("", `<button class="btn pri" data-a="recclose">Close${kb("↵")}</button>`);
   return `${dlHead(title, note)}<div class="dlb rcsub"><p class="sub">${sub}</p></div>
   <div class="rcbody${n && eps && !mark ? " nomark" : ""}">${markRows ? cap(`ahead on ${A2}`) + markRows + sw : ""}${confRows ? cap("different status or score", `<span class="rcalls">all: ${all("anilist", A2)}${all("local", here(true))}</span>`) + confRows : ""}${factRows ? cap(`sent from ${here()}`) + factRows : ""}</div>
   ${acts}`;
 }
+/* A show's wide art by its AniList id: its list entry, the page you opened, or your folder's. */
+function dlArt(mid) {
+  const e = S.data?.spine?.entries?.find((x) => x.id === mid || x.media_id === mid), s = showById(e?.local_show_id) || S.data?.shows?.find((x) => x.meta?.anilist_id === mid || x.seasons?.some((n) => n.releases?.some((r) => r.id === mid))), p = frMemo.get(mid);
+  return e?.banner || s?.banner || p?.banner || e?.poster || s?.poster || null;
+}
 /* You finished a show (Decision 25 → 38): poster, the big title, rate it
    (1–10 pills) with ♥ beside, and what comes next in its franchise. */
 function Done() {
-  const c = S.modal.c, e = S.data?.spine?.entries?.find((x) => x.id === c.media_id) || null;
+  const c = S.modal.c, e = S.data?.spine?.entries?.find((x) => x.id === c.media_id || x.media_id === c.media_id) || null;
   const p = frMemo.get(c.media_id), nx = p ? p.entries.filter((x) => x.group === "main").find((x, i, all) => all[i - 1]?.id === c.media_id) || p.entries.find((x) => x.group === "extra" && !S.data.spine?.entries?.some((y) => y.id === x.id)) : null;
   const nxOn = nx && S.data.spine?.entries?.find((y) => y.id === nx.id);
   const facts = [e?.episodes ? `${e.episodes} of ${e.episodes}` : "", e?.format ? fmtName(e.format) : "", S.ani?.connected ? "marked Completed on " + acct() : "saved on " + here()].filter(Boolean).map(esc).join(" · ");
   /* The show's banner on top (its poster when it has none), the score as the main row, what comes next under it. */
-  return dlHead(esc(c.title || "a show"), facts, e?.banner || e?.poster || null, '<span class="dlcap">you finished</span>')
+  return dlHead(esc(c.title || "a show"), facts, dlArt(c.media_id), `<span class="dlcap${isPhone() ? "" : " dnc"}">${isPhone() ? "" : ico("check")}you finished</span>`)
     + dlBody(`${srow("How was it?", "", `<div class="scrow"><div class="score" id="dn-pills" role="radiogroup" aria-label="Score">${Array.from({ length: 10 }, (_, i) => `<button role="radio" aria-checked="false" data-a="dnscore" data-v="${i + 1}">${i + 1}</button>`).join("")}</div>${isMal() ? "" : favPill(false, 'id="dn-fav" data-a="dnfav"')}</div>`, "wide")}<div id="dn-fine" hidden>${scoreSlider("dnfine", 0)}</div>
     <input type="hidden" id="dn-score" value=""><input type="hidden" id="dn-status" value="COMPLETED"><span id="dn-max" hidden></span>
-    ${nx ? `<div class="group"><h3>Next in this franchise</h3>${srow(esc(nx.title || nx.label), esc(nx.format_label || ""), pkdo(nxOn ? dotTxt("On your list") : `<button class="btn" data-a="dnplan" data-v="${nx.id}">Add to Planning</button>`))}</div>` : ""}`)
-    + dlFoot("", `<button class="btn" data-a="dnskip">Skip${kb("Esc")}</button><button class="btn pri" data-a="dnsave">Done${kb("↵")}</button>`);
+    ${nx ? `<div class="group"><h3>Next in this franchise</h3>${srow(esc(nx.title || nx.label), esc(nx.format_label || ""), pkdo(nxOn ? dotTxt("On your list") : `<button class="btn" data-a="dnplan" data-v="${nx.id}"><span>Add to Planning</span></button>`))}</div>` : ""}`)
+    + dlFoot("", `<button class="btn" data-a="dnskip">Skip${kb("Esc")}</button><button class="btn pri" data-a="dnsave"><span>${isPhone() ? "Done" : "Save"}</span>${kb("↵")}</button>`);
 }
 /* The overlay is built once per dialog; later paints (tour steps, option picks) swap only the dialog body
    so the backdrop and entrance don't replay. A tour paint with no new page (a switch, a card) updates in
    place: nothing replays and focus stays. Closing fades out before the node is removed. */
+/* Pop-ups on the PC grow out of the button that opened them and go back into it (closed another way, or its
+   button is gone: they come from and go to the middle). Transform and opacity only; a close in the middle of
+   opening goes on from what shows. */
+let clickAt = null;
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.("button,a,[data-a]"), r = b && !b.closest("#modal") ? b.getBoundingClientRect() : null;
+  clickAt = r?.width ? { b, r, at: Date.now() } : null;
+}, true);
+const seenRect = (n) => { const r = n?.isConnected && n.getClientRects().length ? n.getBoundingClientRect() : null; return r && r.width && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth ? r : null; };
+function dlgFly(dlg, r, out) {
+  const was = out && dlg._fly ? { transform: getComputedStyle(dlg).transform, opacity: getComputedStyle(dlg).opacity } : { transform: "none", opacity: 1 };
+  dlg._fly?.cancel();
+  const z = dlg.getBoundingClientRect(), s = r ? Math.max(.16, Math.min(.6, r.width / z.width)) : .965;
+  const at = r ? `translate(${r.left + r.width / 2 - z.left - z.width / 2}px,${r.top + r.height / 2 - z.top - z.height / 2}px) scale(${s})` : `translateY(${out ? 6 : 12}px) scale(${s})`;
+  const an = dlg._fly = out ? dlg.animate(r ? [was, { opacity: .9, offset: .45 }, { transform: at, opacity: 0 }] : [was, { transform: at, opacity: 0 }], { duration: r ? 220 : 160, easing: r ? EZ : "cubic-bezier(.4,0,1,1)", fill: "forwards" })
+    : dlg.animate([{ transform: at, opacity: 0 }, { opacity: 1, offset: r ? .3 : .6 }, { transform: "none", opacity: 1 }], { duration: r ? 320 : 240, easing: EZ });
+  an.finished.then(() => { if (dlg._fly === an) dlg._fly = null; }, () => {});
+  return an;
+}
+/* The pop-up on its way out: a still copy nothing can find or press any more. `swap`: another one takes its place, the page behind stays dim. */
+function dlgLeave(o, r, swap) {
+  const dlg = o.querySelector(".dialog");
+  for (const n of [o, ...o.querySelectorAll("[id],[data-a]")]) { n.removeAttribute("id"); n.removeAttribute("data-a"); }
+  o.classList.add("leave", "fly"); o.classList.toggle("under", !!swap); o.inert = true; o._at = Date.now();
+  dlg._size?.cancel();
+  const an = swap ? dlg.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.985)" }], { duration: 130, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" }) : dlgFly(dlg, r, true);
+  an.finished.catch(() => {}).finally(() => { if (o._out === an) o.remove(); });
+  o._out = an;
+}
+/* The same dialog in another height or width eases to it instead of jumping. */
+function dlgSize(dlg, w0, h0) {
+  const w1 = dlg.offsetWidth, h1 = dlg.offsetHeight;
+  if (reduceMotion() || (Math.abs(w1 - w0) <= 1 && Math.abs(h1 - h0) <= 1)) return;
+  dlg.style.overflow = "hidden";
+  const an = dlg._size = dlg.animate([{ width: w0 + "px", height: h0 + "px" }, { width: w1 + "px", height: h1 + "px" }], { duration: 320, easing: "cubic-bezier(.2,.8,.2,1)" });
+  an.finished.catch(() => {}).finally(() => { if (dlg._size === an) { dlg._size = null; dlg.style.removeProperty("overflow"); } });
+}
 function paintModal(focus) {
   const m = S.modal, el = $("#modal");
   document.documentElement.classList.toggle("modal-open", !!m);
   document.body.classList.toggle("modal-open", !!m);
   if (!m) {
     const o = el.querySelector(".overlay:not(.leave)");
-    if (o) { o.classList.add("leave"); setTimeout(() => { if (!S.modal) el.innerHTML = ""; }, 200); }
+    if (o && fxOn()) dlgLeave(o, S.origin && seenRect(modalOpener()));
+    else if (o) { o.classList.add("leave"); setTimeout(() => { if (!S.modal) el.innerHTML = ""; }, 200); }
     return;
   }
   const body = (isPhone() && m.t !== "tour" ? grab : "") + { ani: AniDlg, mal: MalDlg, tour: Tour, rec: Rec, done: Done, src: SrcDlg, vpn: VpnDlg, skp: SkpDlg, tip: TipDlg, up: UpDlg, aniup: AniUpDlg, dl: DlDlg, dlsetup: DlSetupDlg, delep: DelEpDlg, pin: PinDlg, pln: PlNameDlg, plfd: PlFindDlg, fonts: FontDlg, subs: SubDlg, where: WhereDlg, peer: PeerDlg, recap: RecapDlg, nxt: NextDlg, entry: EntryDlg, match: MatchDlg }[m.t]();
@@ -9339,25 +11097,29 @@ function paintModal(focus) {
     dlg._html = body;
     if (!same) dlg.classList.remove("swap");
     if (same) { /* keep what shows */ }
-    else if ((m.t === "tour" || m.t === "aniup" || m.t === "dlsetup" || m.t === "rec") && !focus) morphHTML(dlg, body); // Update → Updating… → Ready, download setup, or a pick in Mark what you watched: the same page, its words change (TODO 249, 319)
+    else if ((m.t === "tour" || m.t === "aniup" || m.t === "dlsetup" || m.t === "rec") && !focus) dlgPicks(dlg, () => morphHTML(dlg, body)); // Update → Updating… → Ready, download setup, or a pick in Mark what you watched: the same page, its words change (TODO 249, 319)
     else {
       const w0 = dlg.offsetWidth, h0 = dlg.offsetHeight; // mid-ease on a quick click: start from what shows
       dlg._size?.cancel(); dlg._size = null; dlg.style.removeProperty("overflow");
-      dlg.innerHTML = body;
-      const w1 = dlg.offsetWidth, h1 = dlg.offsetHeight;
-      if (!reduceMotion()) {
-        dlg.classList.add("swap");
-        /* A new page eases to its size instead of jumping to it. */
-        if (Math.abs(w1 - w0) > 1 || Math.abs(h1 - h0) > 1) {
-          dlg.style.overflow = "hidden";
-          const an = dlg._size = dlg.animate([{ width: w0 + "px", height: h0 + "px" }, { width: w1 + "px", height: h1 + "px" }], { duration: 320, easing: "cubic-bezier(.2,.8,.2,1)" });
-          an.finished.catch(() => {}).finally(() => { if (dlg._size === an) { dlg._size = null; dlg.style.removeProperty("overflow"); } });
-        }
-      }
+      const flow = m.t === "match" && !isPhone(), stay = !flow && !focus && !isPhone(), turn = m.t === "tour" && !isPhone();
+      if (flow) matchFlow(dlg, body);
+      else if (stay) morphHTML(dlg, body); // PC: only what changed moves; the art, the focus and typed words stay
+      else dlg.innerHTML = body;
+      if (turn && !reduceMotion()) tourTurn(dlg);
+      else if (!flow && !stay && !reduceMotion()) dlg.classList.add("swap");
+      dlgSize(dlg, w0, h0); // a new page eases to its size
     }
   } else {
-    el.innerHTML = `<div class="overlay" data-t="${m.t}" ${m.t === "tour" ? "" : 'data-a="scrim"'}><div class="dialog ${m.t === "rec" ? "recon dl2" : m.t === "recap" || m.t === "plfd" ? m.t + " dl2" : m.t === "entry" || m.t === "match" ? m.t : DL2.has(m.t) ? "dl2" : ""}" role="dialog" aria-modal="true" aria-labelledby="dt" tabindex="-1">${body}</div></div>`;
+    const fx = fxOn(), gone = fx && (cur || [...el.querySelectorAll(".overlay.leave")].find((x) => Date.now() - x._at < 60)); // one pop-up hands over to the next
+    const html = `<div class="overlay" data-t="${m.t}" ${m.t === "tour" ? "" : 'data-a="scrim"'}><div class="dialog ${m.t === "rec" ? "recon dl2" : m.t === "recap" || m.t === "plfd" ? m.t + " dl2" : m.t === "entry" || m.t === "match" ? m.t : DL2.has(m.t) ? "dl2" : ""}" role="dialog" aria-modal="true" aria-labelledby="dt" tabindex="-1">${body}</div></div>`;
+    if (fx) {
+      if (gone) dlgLeave(gone, null, true);
+      el.insertAdjacentHTML("afterbegin", html);
+      el.firstElementChild.classList.add("fly", ...(gone ? ["stay"] : []));
+      dlgFly(el.querySelector(".dialog"), gone ? null : S.origin);
+    } else el.innerHTML = html;
     el.querySelector(".dialog")._html = body;
+    if (m.t === "tour") tourWas = S.tour.step;
     if (m.t === "dl") el.querySelector(".dialog")._dlTpl = dlLastSheetTpl;
   }
   if (m.t === "entry" && S.entry?.mid && !entryLoadedFor()) loadEntry(S.entry.mid); // the editor's own pick (Decision 83)
@@ -9368,11 +11130,58 @@ function paintModal(focus) {
   if (focus) mq("(pointer:coarse)") ? el.querySelector(".dialog")?.focus({ preventScroll: true }) : (el.querySelector("#plname") || el.querySelector(".pri") || el.querySelector("input") || el.querySelector(".dialog")).focus();
   ddReattach();
 }
-function openModal(m) { if ($("#cm")?.style.display === "block") { cmHide(true); ovClosed("cm"); } S.menu = null; S.opener = document.activeElement; S.modal = m; if (isPhone() && m.t !== "tour") ovOpen("modal", () => { if (S.modal) modalDismiss(); }); paintNav(); paintModal(true); }
+function openModal(m) { if ($("#cm")?.style.display === "block") { cmHide(true); ovClosed("cm"); } S.menu = null; modalFrom(); S.modal = m; m._was = modalDraft(m); if (isPhone() && m.t !== "tour") ovOpen("modal", () => { if (S.modal) modalDismiss(); }); paintNav(); paintModal(true); }
+/* What opened it: the button just clicked (a menu's row is gone by now: then what had the focus). One pop-up after another keeps the first one's. */
+function modalFrom() {
+  const by = clickAt && Date.now() - clickAt.at < 1500 ? clickAt : null, was = S.opener;
+  clickAt = null;
+  if (S.modal) return;
+  S.opener = by?.b.isConnected && by.b.getClientRects().length ? by.b : document.activeElement;
+  S.origin = by?.r || (S.opener === was && was !== document.body ? seenRect(was) : null);
+}
+function modalOpener() {
+  const o = S.opener;
+  if (!o || o === document.body) return null;
+  if (o.isConnected) return o;
+  const { a, v, k } = o.dataset || {}; // the page was rebuilt meanwhile: the same button in the new one
+  return a ? $$(`#app [data-a="${a}"]`).find((n) => n.dataset.v === v && n.dataset.k === k) || null : null;
+}
+/* Closing without the button that keeps it (Esc, a click beside it). On the PC something you typed or picked
+   isn't lost on the first try: the pop-up says so, a second one within 4 s closes it. */
+const modalDraft = (m) => (m.t === "pln" ? JSON.stringify([m.name || "", m.note || "", m.icon || "", m.color || ""]) : "");
+const MODAL_DIRTY = {
+  entry: () => !!edLost, done: (m) => !!m.touched, subs: (m) => !!m.batch, rec: () => !!S.rec?.touched,
+  ani: () => !!$("#tok")?.value.trim(), mal: () => !!$("#malurl")?.value.trim(),
+  pln: (m) => { plDlgRead(); return modalDraft(m) !== m._was; },
+};
+function modalAsk(key) {
+  const m = S.modal, note = $("#modal .actions .note2"), dlg = $("#modal .dialog");
+  if (isPhone() || !note || m.busy || !MODAL_DIRTY[m.t]?.(m) || (m._ask && Date.now() - m._ask < 4000)) return true;
+  const say = `Not saved yet. ${key ? "Esc" : "Click"} again to close anyway.`, was = [...note.childNodes];
+  m._ask = Date.now(); note.innerHTML = `<b class="askx">${say}</b>`; setSay(say);
+  if (fxOn()) {
+    dlg.animate([0, -6, 5, -3, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 320, easing: "ease-in-out" });
+    note.firstChild.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: EZ });
+  }
+  setTimeout(() => { if (note.isConnected && note.querySelector(".askx")) note.replaceChildren(...was); }, 4000);
+  return false;
+}
 /* Back gesture / swipe down on a dialog: the same as tapping beside it. */
-const modalDismiss = () => (S.modal?.t === "done" ? A.dnskip() : closeModal());
+function modalDismiss(key) {
+  if (!modalAsk(key)) return;
+  const t = S.modal?.t;
+  if (t === "done") A.dnskip(); else if (t === "rec") recDone(); else if (t === "nxt") A.nxstop(); else closeModal(); // each one's own "no"
+}
 function closeModal() {
-  S.modal = null; paintModal(); ovClosed("modal"); S.opener && S.opener.isConnected && S.opener.focus();
+  if (S.modal?.t === "entry" && !isPhone() && document.activeElement?.matches?.("#entrybox input")) document.activeElement.blur(); // a typed date is saved, not dropped
+  if (!isPhone()) S.cal = null;
+  const lost = edLost; edLost = null;
+  const peek = S.modal?.peek;
+  S.modal = null; paintModal();
+  if (peek) render(true); // a playlist's colour or icon was only tried on
+  ovClosed("modal");
+  if (lost && S.entry?.mid === lost.mid) { S.entry.f = null; loadEntry(lost.mid); toast("Your last change wasn't saved", "err"); } // the page shows what is really on the list
+  if (isPhone()) S.opener && S.opener.isConnected && S.opener.focus(); else modalOpener()?.focus({ preventScroll: true });
   if (S.entry?.svc) loadEntry(S.entry.mid); // the editor's pick closes: the page's line is the one in use again
 }
 function confetti() {
@@ -9380,6 +11189,14 @@ function confetti() {
   const f = $("#fx"), c = ["var(--accent)", "var(--accent-hi)", "var(--ok)", "var(--warn)", "var(--ink)"];
   f.innerHTML = Array.from({ length: 34 }, (_, i) => `<i class="cf" style="left:${35 + Math.random() * 30}%;top:30%;background:${c[i % 5]};border-radius:${i % 3 === 0 ? "50%" : "2px"};--dx:${(Math.random() - 0.5) * 680}px;--rot:${Math.random() * 720}deg;animation-delay:${Math.random() * 0.2}s"></i>`).join("");
   setTimeout(() => (f.innerHTML = ""), 2400);
+}
+/* You finished it (PC): the tick by "you finished" draws itself and one soft light goes over the art, once. */
+function dnShine() {
+  if (!fxOn()) return;
+  const h = $("#modal .dlh"); if (!h) return;
+  drawIn(h.querySelector(".dnc svg"), 260, 420);
+  const g = document.createElement("i"); g.className = "fxo dnl"; g.setAttribute("aria-hidden", "true"); h.append(g);
+  g.animate([{ opacity: 0, transform: "translateX(-60%)" }, { opacity: 1, offset: .35 }, { opacity: 0, transform: "translateX(60%)" }], { duration: 1100, delay: 220, easing: "cubic-bezier(.3,.1,.3,1)", fill: "both" }).finished.then(() => g.remove(), () => g.remove());
 }
 /* Small radial pop of dots from an element (favourite hearts). */
 function burstAt(el) {
@@ -9403,7 +11220,13 @@ async function aniStatusRefresh() {
   paintNav();
   if (S.ani.connected) maybeReconcile();
 }
-const setMsg = (t) => { const m = $("#animsg"); if (m) m.textContent = t; };
+const setMsg = (t, wait) => { const m = $("#animsg"); if (m) { m.textContent = t; m.classList.toggle("wait", !!wait); } }; // `wait`: under way, not a problem
+/* PC: the Connect button waits with you, ticks, then the pop-up closes. The sign-in page's tab can be opened again from the line below. */
+async function connectRun(b, job, name) {
+  const r = await setRun(b, job, { busy: `Waiting for ${name}…`, done: "Connected", back: false, ok: (x) => !!x?.st });
+  if (r?.st) accountConnected(r.st, name);
+}
+const waitMsg = (url, name) => { const m = $("#animsg"); if (m) { m.className = "msg wait"; m.innerHTML = `Approve in the tab that opened. <button class="lnk" data-a="ext" data-v="${esc(url)}">Open ${name} again ›</button>`; } };
 function maybeReconcile() {
   if (S.rec) return;
   api("/api/reconcile", {}).then((res) => { /* POST-only route: a GET is a 404 */
@@ -9429,7 +11252,7 @@ function maybeCompletion(c) {
   if (key === lastCompletionKey || S.modal) return;
   lastCompletionKey = key;
   openModal({ t: "done", c });
-  confetti();
+  if (isPhone()) confetti(); else dnShine();
   api("/api/entry?id=" + c.media_id).then((res) => {
     if (!res || res.error || !res.state || S.modal?.t !== "done") return;
     const st = res.state, e = st.entry || {}, max = st.score_max || 10;
@@ -9439,6 +11262,19 @@ function maybeCompletion(c) {
     if (e.score != null && e.score > 0) { sc.value = max === 10 && !dec ? Math.round(e.score) : e.score; dnPills(max === 10 ? (dec ? Math.floor(e.score) : Math.round(e.score)) : 0); }
     if (st.is_favourite && $("#dn-fav")) favSet($("#dn-fav"), true);
   }).catch(() => {});
+}
+/* PC: the button works, ticks, then the pop-up goes back; a failed save leaves your score there to send again. */
+async function dnKeep(c, patch, b) {
+  const m = S.modal;
+  if (m.busy) return;
+  m.busy = true;
+  const r = await setRun(b, () => entrySave(c.media_id, patch, $("#dn-fav") ? $("#dn-fav").classList.contains("on") : undefined).catch(() => ({ error: "Could not save — is the hub running?" })), { busy: "Saving…", done: "Saved", back: false, hold: 420, ok: (x) => !!x && !x.error });
+  m.busy = false;
+  if (!r || r.error) return toast(r?.error || "Could not save", "err");
+  api("/api/completion-seen", { media_id: c.media_id, count: c.count }).catch(() => {});
+  if (r.queued) toast(`Saved — will sync when ${acct()} is reachable`);
+  if (S.modal === m) closeModal();
+  refreshData();
 }
 /* A tour pick shows at once (Elias: the outline lagged a second behind the
    click); the saved settings replace the guess, a failed save puts it back.
@@ -9453,11 +11289,18 @@ function tourSave(body, apply) {
     if (n === tourSeq && S.modal?.t === "tour") paintModal();
   }).catch(() => fail());
 }
+/* The tour's page turns the way you go: Continue brings the next one from the right, Back the last one from the left. */
+let tourWas = 0;
+function tourTurn(dlg) {
+  const way = S.tour.step < tourWas ? -1 : 1;
+  tourWas = S.tour.step;
+  dlg.querySelectorAll(":scope>.dlh>.dlt,:scope>.dlb").forEach((n, i) => n.animate([{ opacity: 0, transform: `translateX(${28 * way}px)` }, { opacity: 1, transform: "none" }], { duration: 280, delay: i * 30, easing: EZ, fill: "backwards" }));
+}
 function finishTour(skipped) {
   setPost({ tour_done: true }).catch(() => {});
   if (S.settings) S.settings.tour_done = true;
   closeModal();
-  if (!skipped) nav("library");
+  if (!skipped) nav("library"); else if (S.tour?.step && !isPhone()) toast("Tour closed", undefined, "Replay it in Settings → System");
 }
 /* Asked once, on a start after the tour (Decision 58): never in the first run. */
 function maybeAskUpdates() {
@@ -9491,7 +11334,7 @@ async function pollOauth(want = "anilist") {
     await sleep(2000);
     if (S.modal?.t !== t) return;
     const st = await api("/api/auth/status").catch(() => null);
-    if (st?.connected && st.service === want) { accountConnected(st, name); return; }
+    if (st?.connected && st.service === want) { if (!isPhone() && !S.settings?.android) return { st }; accountConnected(st, name); return; }
   }
   if (S.modal?.t === t) setMsg(`Still not connected — the ${name} tab may have been closed. Try again, or paste ${want === "mal" ? "the address" : "a token"} below.`);
 }
@@ -9533,11 +11376,12 @@ function glide(box) {
   if (!on) return;
   const key = box.dataset.glide;
   let g = box.querySelector(":scope > .glide");
+  const kept = !!g; // still the same element: it goes on from where it is, a second paint mid-slide must not finish it
   if (!g) { g = document.createElement("i"); g.className = "glide"; box.prepend(g); }
   const to = { x: on.offsetLeft, y: on.offsetTop, w: on.offsetWidth, h: on.offsetHeight };
   const set = (r) => { g.style.setProperty("--gx", r.x + "px"); g.style.setProperty("--gy", r.y + "px"); g.style.setProperty("--gw", r.w + "px"); g.style.setProperty("--gh", r.h + "px"); };
   const from = glideMem[key];
-  if (from && !reduceMotion()) { g.style.transition = "none"; set(from); void g.offsetWidth; g.style.transition = ""; }
+  if (from && !kept && !reduceMotion()) { g.style.transition = "none"; set(from); void g.offsetWidth; g.style.transition = ""; }
   set(to); glideMem[key] = to;
 }
 /* Edge fades + arrow state for horizontally scrolling strips. */
@@ -9911,9 +11755,9 @@ const VIEW_TITLE = { home: "", library: "Library", browse: "Browse", history: "J
    their scroll. Runtime state the HTML doesn't carry survives: the image
    "ready" classes, applied tile art, sheen/tilt styles, glide indicators,
    and the boxes the page fills itself (#entrybox, #infobox, #airline, #wall). */
-const LIVE_CLASSES = ["ready", "focused", "tilting", "ml", "mr", "shoff", "ddon", "dd-picked", "dd-back", "setin"];
+const LIVE_CLASSES = ["ready", "going", "closing", "roll", "focused", "tilting", "ml", "mr", "shoff", "ddon", "dd-picked", "dd-back", "tickin", "tickout", "pickin", "pickout", "selin", "selout", "stuck", "setin", "flash", "seen", "typed", "pllit", "land"];
 const morphKey = (n) => (n.nodeType !== 1 ? null : n.id ? "#" + n.id : n.classList?.contains("pka") ? "pka|" + n.dataset.d : n.dataset?.a && n.dataset.v != null ? n.dataset.a + "|" + n.dataset.v : null);
-const liveOnly = (n) => n.nodeType === 1 && (n.classList.contains("glide") || n.classList.contains("rpl"));
+const liveOnly = (n) => n.nodeType === 1 && (n.classList.contains("glide") || n.classList.contains("rpl") || n.classList.contains("fxo"));
 function morphAttrs(a, b) {
   for (const { name } of [...a.attributes]) if (name !== "style" && !b.hasAttribute(name)) a.removeAttribute(name);
   for (const { name, value } of [...b.attributes]) {
@@ -9929,6 +11773,7 @@ function morphAttrs(a, b) {
 }
 function morphNode(a, b) {
   if (a.nodeType !== 1) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
+  if (a._run) return; // a button in the middle of its answer (setRun, askTwice) finishes it first
   if (a.dataset.bg !== undefined && a.dataset.bg !== b.dataset.bg) { a.removeAttribute("style"); a._bg = null; }
   const isCtl = a.tagName === "INPUT" || a.tagName === "SELECT", bv = isCtl ? b.value : null;
   morphAttrs(a, b);
@@ -9998,7 +11843,7 @@ function render(inPlace = false) {
   const morph = inPlace === true && !fresh && app._view === viewKey();
   /* An in-place update leaves the entrance animation running. */
   const railTop = !fresh && app._view === viewKey() ? $(".lnav")?.scrollTop : 0; // a click in the side list keeps its place
-  if (morph) morphHTML(app, html); else {
+  if (morph && S.view === "home") homeFx(() => morphHTML(app, html)); else if (morph && (S.view === "history" || S.view === "stats")) jrFx(() => morphHTML(app, html)); else if (morph && S.view === "year") yirFx(() => morphHTML(app, html)); else if (morph) morphHTML(app, html); else {
     if (S.backGrab) { S.backGrab.append(...app.childNodes); S.backGrab = null; } // the page you leave, kept for a back swipe (backSave)
     app.classList.toggle("nav-in", fresh && !S.navQuiet && !reduceMotion()); app.innerHTML = html;
   }
@@ -10014,12 +11859,12 @@ function render(inPlace = false) {
   if (railTop) { const r = $(".lnav"); if (r) r.scrollTop = railTop; }
   app._view = viewKey();
   if (S.view === "fr") frLastSig = frSig();
-  if (S.view === "library") { paintWall(!!S.fadeNext); S.fadeNext = false; startMetaWatch(); }
+  if (S.view === "library") { paintWall(S.fadeNext && "rise"); S.fadeNext = false; startMetaWatch(); }
   if (S.view === "browse") { if (!morph) wallLearn($("#brmain .brwall")); brWatch(); }
   lazyBg();
   $$("#app [data-glide]").forEach(glide);
-  histMount(); strips(); artDim();
-  setEnter();
+  histMount(); strips(); artDim(); frDescFit(); frScrim();
+  setEnter(); setFx();
   if (fresh && app.classList.contains("nav-in") && (S.view === "history" || S.view === "stats")) jCount();
   if (S.view === "year") yirMount(fresh); else { yirIO?.disconnect(); yirIO = null; }
   if (S.view === "settings" && (S.setFlash || S.setFlash === 0)) {
@@ -10032,10 +11877,10 @@ function render(inPlace = false) {
       morphHTML(app, Sett());
       r = find();
     }
-    if (r) { r.scrollIntoView({ block: "center" }); r.classList.add("flash"); }
+    if (r) { r.scrollIntoView({ block: "center" }); $$("#app .flash").forEach((x) => x.classList.toggle("flash", false)); void r.offsetWidth; r.classList.add("flash"); }
   }
   /* The strip opens on the next episode, with the one before it in view — whole tiles, never a cut one. */
-  if (fresh && (S.view === "fr" || S.view === "show")) { const st = $("#app .eps.strip"), t = st && (st.querySelector(".ep.resume") || (!st.querySelector(".ep:not(.watched):not(.held)") && st.querySelector(".ep.held"))), b = t?.previousElementSibling; /* all seen: the "More episodes are out" tile (TODO 323) */ if (st && t) st.scrollLeft = b ? b.offsetLeft - st.firstElementChild.offsetLeft : 0; }
+  if ((fresh || (S.frSwap && !isPhone())) && (S.view === "fr" || S.view === "show")) { const st = $("#app .eps.strip"), t = st && (st.querySelector(".ep.resume") || (!st.querySelector(".ep:not(.watched):not(.held)") && st.querySelector(".ep.held"))), b = t?.previousElementSibling; /* all seen: the "More episodes are out" tile (TODO 323) */ if (st && t) st.scrollLeft = b ? b.offsetLeft - st.firstElementChild.offsetLeft : 0; }
   const t = S.view === "show" ? showById(S.showId)?.title : S.view === "fr" ? S.fr?.page?.title || frEntry()?.title : VIEW_TITLE[S.view];
   document.title = t ? `${t} · Anime Hub` : "Anime Hub";
   paintPtitle(S.view === "home" ? dayWord(new Date().getHours()) : t);
@@ -10101,7 +11946,7 @@ function nav(view, fn, quiet) {
   const go = () => {
     const prev = S.view;
     backSave();
-    S.navIn = true; S.navQuiet = !!quiet; S.view = view; clearSearch(); fIdx = -1; S.jhX = 0;
+    S.navIn = true; S.navQuiet = !!quiet; S.view = view; clearSearch(); fIdx = -1; S.jhX = 0; S.jPick = null; S.jMo = 0;
     if (view === "library" && !quiet) S.fadeNext = true;
     if (fn) fn(prev);
     const page = prev === "fr" || prev === "show";
@@ -10193,9 +12038,9 @@ function patchShow(build = Det) {
      marking a season, Elias 2026-10-22). */
   for (const sel of [".hero .cta", ".eps-head .ctl", ".rels"]) {
     const as = cur.querySelectorAll(sel), bs = fresh.querySelectorAll(sel);
-    as.forEach((a, k) => (bs[k] ? morphNode(a, bs[k]) : a.remove()));
+    as.forEach((a, k) => (bs[k] ? btnFx(a, () => morphNode(a, bs[k])) : a.remove()));
   }
-  cur.querySelectorAll(".rels").forEach(glide); // the glide indicator follows the new active chip
+  cur.querySelectorAll(".rels,.eps-head .ctl .seg").forEach(glide); // the glide indicator follows the new active chip
   /* The now-playing badge (Loading → Playing) sits beside the art-free
      chips; only it moves — #airline keeps the text entryDraw put there. */
   const pa = cur.querySelector(".hero .meta .playing"), pb = fresh.querySelector(".hero .meta .playing");
@@ -10207,15 +12052,30 @@ function patchShow(build = Det) {
   const curTiles = [...cur.querySelectorAll(".ep[data-v]")], freshTiles = [...fresh.querySelectorAll(".ep[data-v]")];
   const next = new Map(freshTiles.map((el) => [el.dataset.v, el]));
   const sameCount = curTiles.length === freshTiles.length;
+  const sb = cur.querySelector(".eps.strip")?.getBoundingClientRect(), seenTile = (t) => { const b = t.getBoundingClientRect(); return !sb || (b.right > sb.left && b.left < sb.right); };
+  let turned = 0; // the ticks on screen follow each other; the rest just change
   curTiles.forEach((tile, idx) => {
     const el = next.get(tile.dataset.v) || (sameCount ? freshTiles[idx] : null);
     if (!el) return;
     const art = tile.querySelector(".epimg");
-    tile.className = el.className;
+    /* What turns on this tile: seen, the select circle, its tick. The class
+       starts the movement (CSS), --tk its place in the row; what goes away
+       stays on as .fxo until it has left. */
+    const has = (c) => [tile.classList.contains(c), el.classList.contains(c)], fx = [];
+    if (fxOn()) for (const [c, k] of [["watched", "tick"], ["pick", "pick"], ["sel", "sel"]]) { const [o, n] = has(c); if (o !== n && !(c === "sel" && has("pick")[0] !== has("pick")[1])) fx.push([k, n]); }
+    if (!fx.length && tile._fx) { morphChildren(tile, el); if (tile.className !== el.className) tile.className = el.className + " " + tile._fx; tile.dataset.v = el.dataset.v; tile.dataset.a = el.dataset.a; return; } // a poll in the middle of it
+    const gone = fx.filter(([, n]) => !n).map(([k]) => k === "tick" ? tile.querySelector(".tick:not(.fxo)") : k === "pick" ? tile.querySelector(".selbox:not(.fxo)") : tile.querySelector(".selbox:not(.fxo) .ico"));
+    if (fx.length) tile.style.setProperty("--tk", (seenTile(tile) ? Math.min(turned++, 10) * 45 : 0) + "ms");
+    const cls = fx.map(([k, n]) => k + (n ? "in" : "out")).join(" ");
+    tile.className = el.className + (cls ? " " + cls : "");
     tile.dataset.v = el.dataset.v;
     tile.dataset.a = el.dataset.a;
     tile.innerHTML = el.innerHTML;
     if (art) tile.querySelector(".epimg")?.replaceWith(art);
+    if (!fx.length) return;
+    for (const g of gone) if (g) { g.classList.add("fxo"); (g.classList.contains("ico") ? tile.querySelector(".selbox") : tile.querySelector(".epa"))?.append(g); }
+    tile._fx = cls; clearTimeout(tile._fxt);
+    tile._fxt = setTimeout(() => { tile._fx = ""; tile.classList.remove(...cls.split(" ")); tile.querySelectorAll(".fxo").forEach((n) => n.remove()); }, 1100);
   });
   paintPortals();
   /* Keep keyboard focus on the control that acted (its node may be new). */
@@ -10260,6 +12120,7 @@ function metaTick() {
     Object.assign(S.data, { meta_running: true, meta_pending: m.pending, meta_total: m.total, meta_current: m.current, meta_phase: m.phase, meta_matching: m.matching || [] });
     if (matched) { reload(); metaWatch = setTimeout(metaTick, 2500); return; }
     if (S.view === "library") for (const n of $$(".mload")) { if (S.data.meta_pending > 0) loadPatch(n, metaLoadState()); else n.remove(); }
+    if (S.view === "library") scanPaint();
     /* Franchise cards fold together as the background build reaches them. */
     if (m.phase === "franchises" && S.view === "library" && byFranchise() && Date.now() - metaFold > 15e3) { metaFold = Date.now(); reload(); }
     metaWatch = setTimeout(metaTick, 2500);
@@ -10397,14 +12258,14 @@ async function pollNow() {
       S.data.vpn = now.vpn; // the VPN chip follows the connection, not only reloads
       if (vpnMoved && S.modal?.t === "nxt") paintModal(); // the row and the buttons follow the VPN
       /* "Turn it on and this starts by itself": a VPN coming up continues what waited for it. */
-      if (vpnMoved && now.vpn.active && S.modal?.t === "nxt") A.nxgo();
-      else if (vpnMoved && now.vpn.active && S.modal?.t === "vpn" && !S.modal.pc) A.vpngo();
-      else if (vpnMoved && now.vpn.active && S.modal?.t === "skp" && !S.modal.pc) A.skpgo();
+      if (vpnMoved && now.vpn.active && S.modal?.t === "nxt") vpnThen(A.nxgo);
+      else if (vpnMoved && now.vpn.active && S.modal?.t === "vpn" && !S.modal.pc) vpnThen(A.vpngo);
+      else if (vpnMoved && now.vpn.active && S.modal?.t === "skp" && !S.modal.pc) vpnThen(A.skpgo);
       /* A show page waiting on one ("More episodes are out", TODO 183) asks again: the hub now loads them. */
       else if (vpnMoved && now.vpn.active && S.view === "fr" && S.fr && (S.fr.page?.vpn_held || []).includes(S.fr.eid)) frLoad(S.fr.eid);
     }
     if (now.notice && now.notice.ts !== lastNotice) { lastNotice = now.notice.ts; toast(now.notice.msg); }
-    loadToast(now);
+    loadToast(now); homePlayTick(now);
     if (!S.playBusy) {
       const nl = now.playing && now.loading ? now.episode_id : null;
       if (nl !== S.loadingEp) { S.loadingEp = nl; if (was === now.playing) pagePatch(); }
@@ -11263,6 +13124,7 @@ async function play(id, version = 0, mode, asked, fromStart, skipOk, where, rewa
   if (skipOk === undefined && aniskipAsk()) return openModal({ t: "skp", go: (ok) => play(id, version, mode, true, fromStart, ok, undefined, rewatch) });
   S.playBusy = true;
   if (online) markLoading(id);
+  homePlay(id, "busy");
   const ctx = findEpContext(id);
   loadShown = id; toast(online ? `Finding ${ctx ? ctx.s.title + " · " + epCode(ctx.sea, ctx.ep) : "the episode"} online…` : `Loading ${ctx ? ctx.s.title + " · " + epCode(ctx.sea, ctx.ep) : "the episode"}`, "busy");
   const body = { id, version };
@@ -11274,8 +13136,9 @@ async function play(id, version = 0, mode, asked, fromStart, skipOk, where, rewa
   if (accent) body.accent = accent;
   const res = await api("/api/play", body).catch(() => ({ error: "Could not reach the hub." }));
   S.playBusy = false;
+  if (homeGo) homeGo.at = Date.now();
   if (res.error) {
-    markLoading(null); loadShown = null;
+    markLoading(null); loadShown = null; homePlay(id, "err");
     if (res.anicli_update) { toastDone(); return openAniUp({ err: res.error, retryLabel: "Play now", retry: () => play(id, version, mode, true, fromStart, skipOk, where, rewatch) }); }
     toast(res.error, "err");
   }
@@ -11347,6 +13210,7 @@ async function download(mid, eps, asked, where) {
   }
   toast(r.queued ? `Downloading ${r.queued} episode${r.queued === 1 ? "" : "s"}` : "Already downloaded or downloading");
   pollSoon(250);
+  return true;
 }
 /* Queue downloads on the paired PC from the Android app (TODO 250).
    The PC checks its own VPN first (like pcPlay, TODO 274). */
@@ -11362,41 +13226,72 @@ async function pcDownload(mid, eps, ans = {}) {
   pcPoll();
   pollSoon(300);
 }
-async function upCheck(tell) {
-  S.upBusy = true; if (S.view === "settings") render(true);
-  const r = await api("/api/update-check", {}).catch(() => ({ error: "Could not reach the hub." }));
+async function upCheck(tell, b) {
+  if (S.upBusy) return;
+  S.upBusy = true; if (S.view === "settings" && !b) render(true);
+  const r = await setRun(b, () => api("/api/update-check", {}).catch(() => ({ error: "Could not reach the hub." })), { busy: "Checking…", done: "Checked" });
   S.upBusy = false; await loadSettings();
   if (S.view === "settings") render(true);
   if (tell) toast(r.error || (r.found ? `${upName(r.found)} is out` : r.anicli ? `ani-cli ${r.anicli.version} is out` : "You have the latest version"), r.error ? "err" : undefined);
 }
 async function setToggle(key, on) {
   const wasOn = key === "recap_ask" ? S.settings?.recap_ask !== false : key === "upscale_banners" ? !!S.settings?.upscale?.on : false;
-  const r = await setPost({ [key]: on }).catch(() => null);
-  /* The switch moved on click; a failed save repaints it back. */
-  if (!r || r.error) { toast(r?.error || "Could not save — is the hub running?"); if (S.view === "settings") render(true); if (S.modal?.t === "tour") paintModal(); if (S.menu === "sr") paintNav(); return; }
   if (on && !wasOn && key === "recap_ask") foldSet("recap", true, true);
   if (on && !wasOn && key === "upscale_banners") foldSet("upscale", true, true);
+  const r = await setSave({ [key]: on });
+  if (!r || r.error) { if (S.modal?.t === "tour") paintModal(); if (S.menu === "sr") paintNav(); return; } // setSave put it back and said so
   if (key === "hide_spoilers" && S.data) S.data.hide_spoilers = on;
   if (key === "update_check" && on) upCheck(false);
   if (key === "auto_catch_up" && on) reload();
   if (key === "notify_enabled" && on && S.settings?.android && S.settings?.notify?.permission === false) {
     window.AnimeHubApp?.askNotify?.();
   }
-  if (S.view === "settings") render(true);
   if (S.modal?.t === "tour") paintModal();
 }
-function commitMatch(id, aid) {
+async function commitMatch(id, aid, b = $("#modal .match .actions .pri")) {
   const m = mst(id);
-  m.busy = true; m.err = ""; paintMatch(id);
-  api("/api/match", { show_id: id, anilist_id: aid }).then((r) => {
-    m.busy = false;
-    if (r && r.error) { m.err = r.error; paintMatch(id); return; }
-    delete S.match[id];
-    const c = (m.cands || []).find((x) => x.id === aid);
-    toast(c ? `Matched to ${candLabel(c)}` : `Matched to AniList #${aid}`);
-    matchAdvance(id);
-    reload();
-  }).catch(() => { m.busy = false; m.err = "Could not save — is the hub running?"; paintMatch(id); });
+  if (m.saving) return;
+  m.saving = true; matchErr(id, "");
+  let r;
+  const job = () => api("/api/match", { show_id: id, anilist_id: aid });
+  try { r = b ? await btnRun(b, job, { busy: "Matching", done: "Matched", fail: "Not matched" }) : await job(); }
+  catch { r = { error: "Could not save — is the hub running?" }; }
+  m.saving = false;
+  if (r?.error) { matchErr(id, r.error); return; }
+  delete S.match[id];
+  const c = (m.cands || []).find((x) => x.id === aid);
+  toastUndo(c ? `Matched to ${candLabel(c)}` : `Matched to AniList #${aid}`, () => matchUndo(id, "/api/match", { show_id: id, anilist_id: null }));
+  matchGone(id);
+}
+function matchErr(id, text) {
+  mst(id).err = text;
+  const e = S.modal?.t === "match" && S.modal.id === id && $("#modal .mbody .msg");
+  if (!e) return text ? toast(text) : undefined;
+  e.textContent = text;
+  if (text && fxOn()) e.animate([{ opacity: 0, transform: "translateY(-5px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: EZ });
+}
+async function matchUndo(id, path, body) {
+  const r = await api(path, body).catch(() => null);
+  if (!r || r.error) { toast(r?.error || "Could not undo it — is the hub running?"); return; }
+  await libCounts(reload);
+}
+/* A folder is settled: the dialog moves on, its card leaves the wall behind it and the counts follow. */
+async function matchGone(id) {
+  matchAdvance(id);
+  if (!S.modal && fxOn()) await sleep(180); // let the dialog go first, so you see it leave
+  cardLeave($(`#app .mwall [data-show="${CSS.escape(id)}"]`), ".mwall");
+  await libCounts(reload);
+}
+function cardLeave(c, box) {
+  const w = c?.closest(box);
+  if (w) cardFlow(w, () => c.remove());
+}
+/* Numbers that a job changes roll on to what they are now. */
+async function libCounts(job) {
+  const at = () => new Map([...$$("#app .lnav>button .n"), ...$$("#app .lh .n")].map((n) => [n.closest("button")?.dataset.v || "head", n])), num = (n) => (n.querySelector(".o") ? n.lastElementChild : n).textContent;
+  const was = new Map([...at()].map(([k, n]) => [k, num(n)]));
+  await job();
+  for (const [k, n] of at()) { const now = num(n), old = was.get(k); if (old != null && old !== now && !n.querySelector(".o")) { n.textContent = old; txtRoll(n, now, +now > +old ? 1 : -1); } }
 }
 
 /* The dialog moves on to the next folder still to look at, or closes. */
@@ -11412,25 +13307,36 @@ function matchAdvance(done) {
 
 /* ---------- actions ---------- */
 const A = {
-  strip: (v, t) => { const st = t.closest("section")?.querySelector(".strip") || $("#app .strip"); st && st.scrollBy({ left: +t.dataset.d * st.clientWidth * 0.8, behavior: reduceMotion() ? "auto" : "smooth" }); },
-  fclear: () => { clearFilters(); saveLib(); if ($(".fsheet .filters")) return fltRepaint(); S.fadeNext = true; render(); },
-  airgo: (v) => {
+  strip: (v, t) => { const st = t.closest("section")?.querySelector(".strip") || $("#app .strip"); if (st?.closest(".home2.wide")) return homePage(st, +t.dataset.d); st && st.scrollBy({ left: +t.dataset.d * st.clientWidth * 0.8, behavior: reduceMotion() ? "auto" : "smooth" }); },
+  fclear: () => { clearFilters(); saveLib(); if ($(".fsheet .filters")) return fltRepaint(); if (isRail() && S.view === "library") return libFiltered(); S.fadeNext = true; render(); },
+  airgo: (v) => airTurn(+v, () => {
     const c = S.airCal;
-    c.stepDir = +v;
     if (c.mode === "week") { const d = new Date(`${c.sel}T00:00:00`); d.setDate(d.getDate() + 7 * v); c.sel = airKey(d); c.y = d.getFullYear(); c.m = d.getMonth(); }
     else { const d = new Date(c.y, c.m + +v, 1); c.y = d.getFullYear(); c.m = d.getMonth(); }
     render(true);
+  }),
+  airtoday: () => A.airto(airKey(new Date())),
+  /* To a day, from the side it lies on; already there: today answers in place. */
+  airto: (v) => {
+    const c = S.airCal, d = new Date(`${v}T00:00:00`), mon = (x) => +new Date(x.getFullYear(), x.getMonth(), x.getDate() - (x.getDay() + 6) % 7);
+    const cur = c.mode === "week" ? mon(new Date(`${c.sel}T00:00:00`)) : +new Date(c.y, c.m, 1), tgt = c.mode === "week" ? mon(d) : +new Date(d.getFullYear(), d.getMonth(), 1);
+    const go = () => { Object.assign(c, { y: d.getFullYear(), m: d.getMonth(), sel: v }); render(true); };
+    if (tgt !== cur) return airTurn(tgt > cur ? 1 : -1, go);
+    airPick(go);
+    if (fxOn()) $("#app .is-today :is(.airn,b)")?.animate([{ transform: "none" }, { transform: "scale(1.16)", offset: .4 }, { transform: "none" }], { duration: 340, easing: EZ });
   },
-  airtoday: () => {
-    const d = new Date(), c = S.airCal;
-    const cur = c.mode === "week" ? new Date(`${c.sel}T00:00:00`).getTime() : new Date(c.y, c.m, 1).getTime();
-    const tgt = c.mode === "week" ? new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() : new Date(d.getFullYear(), d.getMonth(), 1).getTime();
-    c.stepDir = tgt === cur ? 0 : tgt > cur ? 1 : -1;
-    Object.assign(c, { y: d.getFullYear(), m: d.getMonth(), sel: airKey(d) });
-    render(true);
+  airday: (v) => airPick(() => { S.airCal.sel = v; render(true); }),
+  airscope: (v) => { if (S.airCal.scope !== v) airTurn(0, () => { S.airCal.scope = v; render(true); }); },
+  airretry: async (v, t) => {
+    if (S.airAgain) return;
+    const box = t.closest(".airsum,.airnil");
+    S.airAgain = box._own = true; // the line stays while it asks
+    if (S.sched?.state === "failed") S.sched = null;
+    await btnRun(t, loadSched, { busy: "Asking…", ok: () => S.sched && S.sched.state !== "failed", hold: 380 });
+    if (S.sched?.state === "failed") await waitMs(1500);
+    S.airAgain = box._own = false;
+    if (S.view === "week") airTurn(0, () => render(true)); // the week lands calmly over the message
   },
-  airday: (v) => { S.airCal.sel = v; render(true); },
-  airscope: (v) => { S.airCal.scope = v; render(true); },
   /* The phone's day strip: to that day, or the next one something airs. */
   agjump: (v) => {
     const days = [...document.querySelectorAll("#app .agday")], el = days.find((x) => x.id.slice(3) >= v);
@@ -11438,7 +13344,7 @@ const A = {
     if (el.id.slice(3) !== v) toast("Nothing airs that day");
     el.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "start" });
   },
-  airmode: (v) => { S.airCal.mode = v; lsSet("airMode", v); render(true); },
+  airmode: (v) => { if (S.airCal.mode !== v) airTurn(0, () => { S.airCal.mode = v; lsSet("airMode", v); render(true); }); },
   gmore: () => { S.genOpen = !S.genOpen; render(); },
   fpick: (v, t) => {
     const k = t.dataset.k, d = t.closest(".fdrop"), multi = FMULTI.has(k);
@@ -11446,6 +13352,7 @@ const A = {
     else S.lib[k] = v;
     saveLib();
     if (k === "group" || isPhone()) { fltRepaint(); return; } // phones: the sheet, its counts and the bar follow
+    if (isRail()) return libFiltered();
     paintWall(true); syncFilters();
     const opts = FOPTS()[k];
     for (const b of d.querySelectorAll(".fopt")) { const bv = b.dataset.v, on = multi ? (bv === "all" ? S.lib[k] === "all" : fpicked(k).includes(bv)) : b === t; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }
@@ -11453,6 +13360,7 @@ const A = {
   },
   fdrop: (v, t) => {
     const d = t.closest(".fdrop"), open = !d.classList.contains("open");
+    if (inRailFold(d)) { foldGo(d, open); if (open) d.querySelector(".fpanel input, .fpanel .fopt.on")?.focus({ preventScroll: true }); return; }
     fdropClose(d); d.classList.remove("closing"); d.classList.toggle("open", open); t.setAttribute("aria-expanded", open);
     if (open) {
       if (d.closest(".lib2 .filters")) {
@@ -11469,6 +13377,7 @@ const A = {
     const on = !S.lib.genres.includes(v);
     S.lib.genres = on ? [...S.lib.genres, v] : S.lib.genres.filter((g) => g !== v);
     if (isPhone()) { saveLib(); fltRepaint(); return; }
+    if (isRail()) return libFiltered();
     for (const b of $$(`[data-a=genre][data-v="${CSS.escape(v)}"]`)) { b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }
     const gd = $('.fdrop[data-k="genres"]');
     if (gd) { gd.classList.toggle("set", S.lib.genres.length > 0); gd.querySelector(".fdb b").textContent = genLabel(); }
@@ -11515,7 +13424,10 @@ const A = {
     if (v === "PLAYLISTS" && S.lib.tab === v && isRail()) return history.state?.plTab ? history.back() : A.tab(plFrom && plFrom !== v ? plFrom : $(".lnav button[data-a=tab]:not([data-v=PLAYLISTS])")?.dataset.v || "ALL");
     const step = v === "PLAYLISTS" && S.lib.tab !== v && S.view === "library";
     if (step) { navKeep(); plFrom = S.lib.tab; }
-    S.lib.tab = v; if (v === "PLAYLISTS") S.lib.pl = null; saveLib(); S.fadeNext = true; render(true); // the side list stays put
+    S.lib.tab = v; if (v === "PLAYLISTS") S.lib.pl = null; saveLib(); S.fadeNext = true;
+    const from = railAt();
+    render(true); // the side list stays put
+    if (from != null) { railGlide(from); if (scrollY > 8) scrollTo({ top: 8, behavior: "instant" }); } // another list starts at its top
     if (isPhone()) scrollTo(0, 0); // another list starts at its title (TODO 239)
     if (step) history.pushState({ ...navSnap(), inApp: true, plTab: true }, "", navUrl()); else navKeep();
   },
@@ -11525,8 +13437,8 @@ const A = {
   lrev: (v) => { S.lib.rev = v === "1"; saveLib(); S.fadeNext = true; render(true); },
   lgroup: () => { S.lib.group = byFranchise() ? "all" : "fr"; saveLib(); S.fadeNext = true; render(true); },
   lview: (v) => { if (libView() === v) return; S.lib.view = v; saveLib(); S.fadeNext = true; render(true); },
-  srev: () => { S.lib.rev = !S.lib.rev; saveLib(); paintWall(true); $$(".srev").forEach((b) => { b.classList.toggle("on", S.lib.rev); b.setAttribute("aria-pressed", S.lib.rev); }); },
-  filt: (v, t) => { S.lib[t.dataset.k] = v; saveLib(); if (t.dataset.k === "group") { S.fadeNext = true; return render(); } paintWall(true); syncFilters(); },
+  srev: () => { S.lib.rev = !S.lib.rev; saveLib(); paintWall(true); $$(".srev").forEach((b) => { b.classList.toggle("on", S.lib.rev); b.setAttribute("aria-pressed", S.lib.rev); }); srevSay(); },
+  filt: (v, t) => { S.lib[t.dataset.k] = v; saveLib(); if (t.dataset.k === "group") { S.fadeNext = true; return render(); } paintWall(true); srevSay(); syncFilters(); },
   jtab: (v) => {
     const was = S.jTab; S.jTab = v; lsSet("jTab", v);
     if (!$("#app .jr2.phone .jpages")) return render(true);
@@ -11534,13 +13446,45 @@ const A = {
     const tb = $("#app .jr2.phone .jtabs"); // switched while far down: back to the tabs, the other tab starts at its top
     if (was !== v && tb && tb.getBoundingClientRect().top < 0) scrollTo({ top: scrollY + tb.getBoundingClientRect().top - 70, behavior: "smooth" });
   },
-  hrange: (v) => { S.histRange = v; S.histMax = 120; S.jhX = 0; lsSet("histRange", v); render(true); histIn(); }, // in place: kept bars glide to their new heights, new ones grow
-  yiropen: () => { nav("year"); loadYearReview(); },
-  yiryear: (v) => { loadYearReview(+v, true); },
+  hrange: (v) => { if (S.histRange === v && !S.jPick) return; S.histRange = v; S.histMax = 120; S.jhX = 0; S.jPick = null; S.jAct = true; lsSet("histRange", v); render(true); if (isPhone()) histIn(); }, // in place: kept bars glide to their new heights, new ones grow
+  /* A day (or month, or year) for History; the same again gives the range back. */
+  jpick: (v, t) => {
+    const off = S.jPick === v, box = (el) => el?.getBoundingClientRect(), bar = (el) => (el?.matches(".jb") ? el.querySelector("i") : el);
+    const seat = () => [...$$(`#app :is(.heat,.jch) [data-a="jpick"][data-v="${v}"]`)].map((b) => box(bar(b))).find((r) => r.bottom > 60 && r.top < innerHeight - 40), from = off ? box($("#app .jpk")) : t && !t.matches(".btn") ? box(bar(t)) : null;
+    S.jPick = off ? null : v; S.jhX = 0; S.histMax = 120; S.jAct = true;
+    jTip(); jTip.hold = true;
+    render(true);
+    const card = $("#app .jh"), chip = $("#app .jpk"), r = card?.getBoundingClientRect(), low = innerHeight - 44;
+    if (off) return from && jFly(from, seat());
+    if (r && (r.top < 76 || r.bottom > low)) scrollBy({ top: r.top < 76 || r.height > low - 76 ? r.top - 84 : r.bottom - low + 12, behavior: reduceMotion() ? "auto" : "smooth" }); // what the click brought is on screen
+    else if (chip && from) { chip.style.opacity = 0; jFly(from, box(chip), () => { chip.style.opacity = ""; }); }
+  },
+  jmonth: (v) => {
+    const old = $("#app .heat"), g = fxOn() && old?.cloneNode(true), at = old && `position:absolute;left:${old.offsetLeft}px;top:${old.offsetTop}px;width:${old.offsetWidth}px`;
+    S.jMo = (S.jMo || 0) + +v; S.jAct = true; jTip(); jTip.hold = true;
+    render(true);
+    const now = $("#app .heat");
+    if (!g || !now) return;
+    g.querySelectorAll(".jtip").forEach((x) => x.remove()); g.classList.add("fxo"); g.inert = true; g.removeAttribute("data-glide"); g.style.cssText = at; now.after(g);
+    fxOut(g, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-28 * v}px)` }], 160);
+    now.animate([{ opacity: 0, transform: `translateX(${28 * v}px)` }, { opacity: 1, transform: "none" }], { duration: 300, delay: 60, easing: EZ, fill: "backwards" });
+  },
+  jlist: (v) => { S.lib.tab = v; clearFilters(); saveLib(); nav("library"); },
+  jretry: (v, t) => btnRun(t, () => loadJournal()),
+  yiropen: (v, t) => { const r = fxOn() && t?.getBoundingClientRect(); nav("year"); loadYearReview(); if (r) yirGrow($("#app .yir-hero"), r, false); },
+  /* Back into the card it came from, while the top of the page is on screen. */
+  yirback: () => {
+    const h = $("#app .yir-hero"), r = h && fxOn() && h.getBoundingClientRect(), g = r && r.bottom > 160 && h.cloneNode(true);
+    nav("history");
+    const to = g && $("#app .yir-entry");
+    if (to) yirGrow(g, to.getBoundingClientRect(), r);
+  },
+  yiryear: (v) => { if (+v === (S.yirYear || S.yir?.year)) return; loadYearReview(+v, true); $$("#app .yir-years button").forEach((b) => b.classList.toggle("on", b.dataset.v === v)); $$("#app .yir-years[data-glide]").forEach(glide); },
+  yirretry: (v, t) => btnRun(t, () => loadYearReview(S.yirYear, true)),
   histmore: () => {
-    const had = $$("#app .jhc").length, st = $("#app .jhs");
+    const had = new Set($$("#app .jhc")), st = $("#app .jhs");
     if (st) { st.style.scrollSnapType = "none"; st.addEventListener("scroll", () => { st.style.scrollSnapType = ""; }, { once: true }); } // stays put while it grows, snaps again from the next move on
-    S.histMax += 200; render(true); histIn(had);
+    S.histMax += 200; render(true); if (!fxOn() || isPhone()) histIn(had); // the PC's jrFx brings the new days in itself
   },
   play: (v, t) => play(v, 0, undefined, undefined, undefined, undefined, undefined, t?.dataset?.rw === "1"), playep: (v, t, e) => (t.classList.contains("ep") && (S.sel?.show === selKey() || e?.ctrlKey || e?.metaKey)) ? selToggle(v, e?.shiftKey) : play(v, +t.dataset.ver || 0),
   rwstart: async (v) => { if (await rwSet(v, true)) toast("Rewatch started"); },
@@ -11584,29 +13528,32 @@ const A = {
     if (k === "bar") requestAnimationFrame(() => $$("[data-glide]").forEach(glide)); // the tabs moved
     $$(`[data-a=look][data-k="${k}"]`).forEach((b) => { const on = b.dataset.v === v; b.classList.toggle("on", on); b.setAttribute(b.getAttribute("role") === "radio" ? "aria-checked" : "aria-pressed", on); });
     paintCanvas();
-    if (S.view === "settings") render(true); // the row's ‹ value › and preview follow
+    if (S.view === "settings") { render(true); setSaved(k, "look"); } // the row's ‹ value › and preview follow
   },
   font: (v, t) => {
     const k = t.dataset.k;
     lsSet("font_" + k, v); applyFonts();
     $$(`[data-a=font][data-k="${k}"]`).forEach((b) => { const on = b.dataset.v === v; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
-    if (S.view === "settings") render(true);
+    if (S.view === "settings") { render(true); setSaved(k, "font"); }
   },
   fontfile: (v, t) => fontImport(t.files?.[0], t),
   fontpick: () => fontPickOpen(),
   fontadd: (v) => fontAdd(v),
-  fontdel: async (v) => {
+  fontdel: async (v, t) => {
     let r;
+    if (!isPhone() && !askTwice(t, "Remove?")) return;
     try { r = await api("/api/fonts/delete", { id: v }); } catch { r = { error: "Could not reach the hub." }; }
     if (!r.ok) return toast(r.error || "Could not remove the font.");
     for (const k of ["text", "title", "num"]) if (fontGet(k) === "u:" + v) lsSet("font_" + k, "default");
     applyFonts();
     if (S.settings) { S.settings.fonts = r.fonts; if (S.settings.mpv?.sub_font === "u:" + v) S.settings.mpv.sub_font = "own"; }
+    const chip = t?.closest?.(".fchip");
+    if (chip && fxOn()) { chip.inert = true; await chip.animate([{ width: chip.offsetWidth + "px", opacity: 1, overflow: "hidden" }, { width: 0, paddingLeft: 0, paddingRight: 0, marginRight: "-8px", opacity: 0, overflow: "hidden" }], { duration: 220, easing: EZ }).finished.catch(() => {}); }
     toast("Font removed");
     if (S.view === "settings") render(true);
   },
   zoomin: () => zoomSet(zoomStep(zoomGet(), 1)),
-  zoompick: (v) => { zoomSet(+v); if (S.view === "settings") render(true); },
+  zoompick: (v) => { zoomSet(+v); if (S.view === "settings") { render(true); setSaved("", "zoompick"); } },
   advset: (v, t) => { if (S.settings) setToggle(t.dataset.k, v === "on"); }, // a setting's ‹ On › (Decision 73)
   zoomout: () => zoomSet(zoomStep(zoomGet(), -1)),
   /* online episodes (ani-cli) */
@@ -11616,18 +13563,19 @@ const A = {
   },
   slsearch: () => { const text = ($("#slq")?.value || "").trim(); if (text && S.modal?.t === "src") slSearch(S.modal.mid, text, []); },
   slpick: (v) => { const st = slst(S.modal.mid); st.pick = +v; paintModal(); },
-  sllink: async () => {
+  sllink: async (v, t) => {
     const mid = S.modal.mid, st = slst(mid), r = st.res?.[st.pick];
     if (!r || st.busy) return;
+    const b = isPhone() ? null : t || $("#modal [data-a=sllink]");
     st.busy = "Loading its episodes…"; st.err = ""; paintModal();
-    const res = await api("/api/stream/link", { media_id: mid, query: st.q, title: r.title, index: r.index, display: S.modal.title }).catch(() => null);
+    const m = S.modal, res = await setRun(b, () => api("/api/stream/link", { media_id: mid, query: st.q, title: r.title, index: r.index, display: m.title }).catch(() => null), { busy: "Loading episodes…", done: "Updated", back: false, hold: 420, ok: (x) => !!x && !x.error });
     st.busy = "";
     if (!res || res.error) {
       if (res?.anicli_update) return openAniUp({ err: res.error, retryLabel: "Try again", retry: () => { openModal({ t: "src", mid, title: S.modal?.title || st.q }); A.sllink(); } });
       st.err = res?.error || "Could not reach the hub."; paintModal(); return;
     }
     delete S.slink[mid];
-    closeModal();
+    if (S.modal === m || !b) closeModal(); // closed while it worked: nothing of the next pop-up goes
     toast("Episodes updated");
     await refreshData();
     if (S.view === "fr") frLoad(S.fr.eid);
@@ -11688,9 +13636,11 @@ const A = {
   delepgo: async () => {
     const m = S.modal;
     if (!m || m.t !== "delep" || m.busy) return;
-    m.busy = true; paintModal();
-    const r = await api("/api/delete-files", { episode_ids: m.ids }).catch(() => null);
-    if (!r || !r.ok) { m.busy = false; paintModal(); return toast(r?.error || "Could not delete the file.", "err"); }
+    m.busy = true;
+    const b = $("#modal [data-a=delepgo]"); if (!b) paintModal();
+    const r = await btnRun(b, () => api("/api/delete-files", { episode_ids: m.ids }).catch(() => null), { busy: "Deleting…", done: "Deleted", min: 900, ok: (x) => !!x?.ok });
+    if (!r || !r.ok) { m.busy = false; if (!b) paintModal(); return toast(r?.error || "Could not delete the file.", "err"); }
+    if (S.modal !== m) { m.after?.(); return void reload(); } // closed while it worked
     const after = m.after;
     closeModal();
     after?.();
@@ -11700,12 +13650,14 @@ const A = {
     if (S.view === "show" && !showById(S.showId)) nav("library");
   },
   dlsheet: () => openModal({ t: "dl" }),
-  dlfold: (v) => {
+  dlfold: (v, t) => {
     const mid = Number(v), { list, lead } = dlView();
     const js = list.filter((j) => j !== lead && j.media_id === mid);
     if (js.length <= 1) return;
     dlFold.set(mid, !dlIsFolded(mid, js));
+    dlFresh.fold = mid;
     paintNav();
+    if (t?.closest("#nr")) $(`#nr .dqg[data-g="${mid}"] .dqg-btn`)?.focus({ preventScroll: true, focusVisible: false });
   },
   dlwhere: (v) => { lsSet("dlWhere", v === "pc" ? "pc" : null); render(true); paintNav(); },
   dlsetlib: () => { closeModal(); S.setTab = "library"; nav("settings"); },
@@ -11736,19 +13688,22 @@ const A = {
     setTimeout(poll, 1200);
   },
   obox: () => { S.menu = S.menu === "ob" ? null : "ob"; S.obItems = null; S.obErr = ""; paintNav(); if (S.menu) obLoad(); },
-  obcancel: (v) => {
+  obcancel: (v, t) => {
+    t.disabled = true;
     api("/api/outbox/cancel", { id: +v }).then((r) => {
-      if (r && r.error) return toast(r.error);
-      S.outbox = r.left; toast(`Cancelled — ${acct()} won't get this change`);
-      if (!r.left) S.menu = null;
-      S.obItems = (S.obItems || []).filter((it) => it.id !== +v); paintNav();
-    }).catch(() => toast("Could not reach the hub — is it running?"));
+      if (r && r.error) { t.disabled = false; return toast(r.error); }
+      toast(`${acct()} won't get this change`, "ok", "It stays changed here");
+      const wait = dlOut(t.closest(".dqr"));
+      S.outbox = r.left; S.obItems = (S.obItems || []).filter((it) => it.id !== +v);
+      setTimeout(() => { if (!r.left && S.menu === "ob") S.menu = null; paintNav(); }, wait);
+    }).catch(() => { t.disabled = false; toast("Could not reach the hub — is it running?"); });
   },
   dlcancel: (v, t) => {
     const id = +v, pc = dlWhere() === "pc", isHead = !!t?.closest(".dqh");
     // Queued rows vanish immediately so the next episode's × lands under the same spot (Chrome-tab rapid cancel, zero horizontal overflow/lag).
     const wait = isHead ? dlOut(t.closest(".dqh")) : 0;
     dlGone.add(id);
+    dlFresh.snap = !isHead;
     if (wait) setTimeout(paintNav, wait); else paintNav();
     const back = () => { dlGone.delete(id); paintNav(); };
     api(pc ? "/api/peer" : "/api/download/cancel", pc ? { op: "download_cancel", id } : { id }).then((r) => {
@@ -11774,18 +13729,18 @@ const A = {
   dlcancelmany: (v) => {
     const ids = String(v || "").split(",").map((x) => +x).filter((n) => Number.isInteger(n) && n > 0);
     if (!ids.length) return;
-    const pc = dlWhere() === "pc";
+    const pc = dlWhere() === "pc", wait = dlOutAll(ids);
     for (const id of ids) dlGone.add(id);
-    paintNav();
+    if (wait) setTimeout(paintNav, wait); else paintNav();
     const back = () => { for (const id of ids) dlGone.delete(id); paintNav(); };
     api(pc ? "/api/peer" : "/api/download/cancel", pc ? { op: "download_cancel", ids } : { ids }).then((r) => {
       if (r?.error) { toast(r.error, "err"); back(); }
       if (pc) pcPoll(); pollSoon(200);
     }).catch(() => { back(); toast(pc ? "Could not reach the PC" : "Could not reach the hub — is it running?", "err"); });
   },
-  dlcancelall: () => {
+  dlcancelall: (v, t) => {
     const ids = dlView().list.filter(dlLive).map((j) => j.id);
-    if (ids.length) A.dlcancelmany(ids.join(","));
+    if (ids.length && dlSure(t, `Stop ${ids.length} downloads?`)) A.dlcancelmany(ids.join(","));
   },
   /* A finished download plays its own episode (the file on disk; the paired
      PC's pick in the app); no episode found yet → its show page. */
@@ -11795,28 +13750,38 @@ const A = {
     if (ep) play(ep.id, 0, undefined, false, false, undefined, dlWhere() === "pc" ? "pc" : undefined);
     else openFranchise(+mid);
   },
-  dlretry: (v, t) => { const [mid, tok] = v.split(":"); t.classList.add("busy"); download(+mid, [tok]).finally(() => t.classList.remove("busy")); },
+  dlretry: (v, t) => { const [mid, tok] = v.split(":"); t.classList.remove("bfail"); t.classList.add("busy"); download(+mid, [tok]).then((ok) => { if (!ok && !S.modal) t.classList.add("bfail"); }).finally(() => t.classList.remove("busy")); },
   tipgo: () => { const go = S.modal?.go; S.settings.play_tip_done = true; setPost({ play_tip_done: true }).catch(() => {}); closeModal(); go?.(); },
   hkset: (v) => { S.hkWait = S.hkWait === v ? null : v; render(true); },
-  hkclear: (v) => { const [a, n] = hkSlot(v), over = hkMoved(); hkPut(over, a, n, ""); hkSave(over); },
+  hkclear: (v) => {
+    const [a, n] = hkSlot(v), over = hkMoved(), m = S.settings.mpv, k = hkShow((n === 2 ? m.keys2 : m.keys)?.[a]);
+    hkPut(over, a, n, ""); hkSave(over, `${k} removed from ${hkLabel(a)}`, v);
+  },
   subbg: (v) => {
     lsSet("sub_pv_bg", v);
-    const cur = $(".subprev");
-    if (cur && S.settings?.mpv) cur.outerHTML = subPreview(S.settings.mpv);
+    const cur = $(".subprev"), fr = cur?.querySelector(".sp-frame");
+    if (!fr || !S.settings?.mpv) return;
+    const g = fr.cloneNode(true), t = document.createElement("template"); t.innerHTML = subPreview(S.settings.mpv);
+    morphChildren(cur, t.content.firstElementChild);
+    if (!fxOn()) return;
+    g.querySelector(".sp-stage")?.remove(); g.className += " fxo spold"; g.setAttribute("aria-hidden", "true"); fr.querySelectorAll(":scope>.spold").forEach((n) => n.remove()); fr.prepend(g);
+    fxOut(g, [{ opacity: 1 }, { opacity: 0 }], 240); // the old backdrop fades off the new one
   },
   pf: (v, t) => {
     const kind = t.dataset.k;
     if (v === "__custom__") return profileSavePop(kind, t);
-    if (v && v !== "custom") profileRun(kind, { op: "apply", id: v });
+    if (!v || v === "custom") return;
+    const own = profileState(kind).cur === "custom", name = profileState(kind).name(v);
+    profileRun(kind, { op: "apply", id: v }, own ? `${name} replaced your own mix` : "", own ? profileBack() : null);
   },
   pfsave: (kind, t) => profileSavePop(kind, t),
   pfdel: (kind) => {
     const P = profileState(kind), p = P.saved.find((x) => x.id === P.cur);
-    if (p) profileRun(kind, { op: "delete", id: p.id }, `Deleted profile “${p.name}”`);
+    if (p) profileRun(kind, { op: "delete", id: p.id }, `Deleted profile “${p.name}”`, () => profileRun(kind, { op: "save", name: p.name }));
   },
   pfreset: (kind) => {
     const P = profileState(kind);
-    profileRun(kind, { op: "reset" }, `${PROFILES[kind].reset} ${P.name(P.def)}`);
+    profileRun(kind, { op: "reset" }, `${PROFILES[kind].reset} ${P.name(P.def)}`, P.cur === "custom" ? profileBack() : null);
   },
   foldtog: (v, t) => {
     if (!v) return;
@@ -11827,25 +13792,33 @@ const A = {
   spref: (v, t) => {
     if (v === "__custom__") return t.dataset.k === "mpv_sub_size" ? subSizePick(t) : subColorPick(t.dataset.k, t);
     const wasEr = t.dataset.k === "mpv_sub_easy_read" && S.settings?.mpv?.sub_easy_read === "on";
-    setPost({ [t.dataset.k]: v }).then((r) => {
-      if (!r || r.error) return toast(r?.error || "Could not save — is the hub running?");
-      if (t.dataset.k === "mpv_sub_easy_read" && v === "on" && !wasEr) foldSet("er", true, true);
-      if (S.view === "settings") render(true);
-      if (t.dataset.k === "update_channel" && r.update?.check) upCheck(false);
-    }).catch(() => toast("Could not save — is the hub running?"));
+    const k = t.dataset.k;
+    if (k === "mpv_sub_easy_read" && v === "on" && !wasEr) foldSet("er", true, true);
+    setSave({ [k]: v }).then((r) => { if (k === "update_channel" && r?.update?.check) upCheck(false); });
   },
   sync: () => {
-    toast(`Syncing with ${acct()}…`);
-    api("/api/outbox/flush", {}).then((r) => {
-      if (!r || r.error) return toast(r?.error || "Could not sync — try again.", "err"); // an error answer synced nothing
-      S.outbox = r.left; if (S.menu === "ob") obLoad(); paintNav();
+    if (S.syncing) return;
+    const t0 = Date.now();
+    S.syncing = true; paintNav(); // the chip and the button show it
+    if (isPhone()) toast(`Syncing with ${acct()}…`);
+    api("/api/outbox/flush", {}).then(async (r) => {
+      if (fxOn()) await waitMs(Math.max(0, 600 - (Date.now() - t0)));
+      S.syncing = false;
+      if (!r || r.error) { paintNav(); return toast(r?.error || "Could not sync — try again.", "err"); } // an error answer synced nothing
+      S.outbox = r.left; if (S.menu === "ob") { if (r.left) obLoad(); else S.menu = null; } paintNav();
       toast(!r.left ? `All changes synced to ${acct()}` : r.left < r.before ? `Synced ${r.before - r.left} — ${r.left} still waiting`
         : `${acct()} is still unreachable — your changes are saved and will sync when it's back.`);
-    }).catch(() => toast("Could not reach the hub — is it running?"));
+    }).catch(() => { S.syncing = false; paintNav(); toast("Could not reach the hub — is it running?"); });
   },
   ext: (v, t, e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return; e.preventDefault(); openExternal(v); },
   menu: (v) => { S.menu = S.menu === v ? null : v; paintNav(); },
-  rescan: (v, t) => { if (t.disabled) return; t.disabled = true; t.classList.add("busy"); toast("Rescanning + fetching metadata…"); refreshAndWatch(); },
+  rescan: (v, t) => {
+    if (t.dataset.scan) return libScan();
+    if (t.disabled || t.dataset.st) return;
+    toast("Rescanning + fetching metadata…");
+    if (!isPhone() && t.querySelector(":scope>.i-refresh")) return void setRun(t, refreshAndWatch, { busy: "Rescanning…", done: "Rescanned", ok: () => true });
+    t.disabled = true; t.classList.add("busy"); refreshAndWatch();
+  },
   adopt: (v, t) => { t.disabled = true; api("/api/adopt-root", {}).then((r) => { if (!r.ok) { toast(r.error || "Could not connect the folder."); t.disabled = false; return; } toast("Library folder connected."); loadSettings().then(reload); }).catch(() => { t.disabled = false; }); },
   /* The local title list answers at once (Decision 68): rows with the
      list's title, format and year ("stub"). AniList then adds posters and
@@ -11869,11 +13842,11 @@ const A = {
         if (S.alq !== mine || S.q.trim() !== mine) return;
       }
     } catch { /* the hub's older than this page: AniList's own search */ }
-    let res;
-    try { const r = await api("/api/match-candidates", { query: mine, fuzzy: true }); res = r && r.error ? [] : r || []; }
-    catch { res = []; }
+    let res, err = "";
+    try { const r = await api("/api/match-candidates", { query: mine, fuzzy: true }); err = r?.error || ""; res = err ? [] : r || []; }
+    catch { res = []; err = "Couldn't reach the hub."; }
     if (S.alq !== mine || late()) return;
-    S.alBusy = S.alMore = false;
+    S.alBusy = S.alMore = false; S.alErr = err && !local ? { q: mine, why: err } : null;
     if (local && !res.length) return void (srW.on && paintSr()); // AniList busy or offline: the list's rows stay
     S.alres = res; S.alresq = mine.toLowerCase();
     if (S.q.trim() === mine) paintSr();
@@ -11885,10 +13858,15 @@ const A = {
   },
   /* AniList entry panel */
   eadd: (v, t) => { t.disabled = true; entryPatch({ status: "PLANNING" }); },
-  eset: (v, t) => {
-    const k = t.dataset.k;
-    if (k === "status") { if (v) entryPatch({ status: v }); return; }
-    if (k === "score") { const n = parseFloat(v), max = S.entry?.f?.score_max || 10; if (Number.isNaN(n)) return; entryPatch({ score: Math.max(0, Math.min(max, n)) }); return; }
+  eset: (v, t, e) => {
+    const k = t.dataset.k, keys = !isPhone() && e?.detail === 0 && t.tagName === "BUTTON" ? 450 : 0; // the arrows run over the ones between: only where they stop is saved
+    if (k === "status") { if (v && (isPhone() || v !== S.entry?.f?.status)) entryPatch({ status: v }, undefined, keys); return; }
+    if (k === "score") {
+      const n = parseFloat(v), max = S.entry?.f?.score_max || 10; if (Number.isNaN(n)) return;
+      if (!isPhone() && t.tagName === "BUTTON" && t.getAttribute("aria-checked") === "true") { if (e?.detail === 1 && Date.now() - (S.scoreAt || 0) > 500) entryPatch({ score: 0 }); return; } // the picked one again takes the score off; the second half of a double click doesn't
+      S.scoreAt = Date.now();
+      entryPatch({ score: Math.max(0, Math.min(max, n)) }, undefined, keys); return;
+    }
     const d = parseDateIn(v);
     if (d === null) { toast("Couldn't read that date — try YYYY-MM-DD"); t.value = S.entry?.f?.[k] || ""; return; }
     if (d !== (S.entry?.f?.[k] || "")) entryPatch({ [k]: d });
@@ -11931,6 +13909,11 @@ const A = {
     let n = Math.max(0, (f[k === "progress" ? "progress" : "repeat"] ?? 0) + +t.dataset.d);
     const cap = f.media?.episodes;
     if (k === "progress" && cap) n = Math.min(n, cap);
+    if (!isPhone() && n === (f[k] ?? 0)) { // at the end: the number says no
+      const b = t.closest(".stepper")?.querySelector("b");
+      if (b && fxOn() && !b.getAnimations().length) b.animate([0, 4, -3, 2, 0].map((x) => ({ transform: `translateX(${x * Math.sign(+t.dataset.d)}px)` })), { duration: 240, easing: "ease-in-out" });
+      return;
+    }
     entryPatch({ [k === "progress" ? "progress" : "repeat"]: n }, undefined, 450);
   },
   frcheck: () => {
@@ -12096,15 +14079,16 @@ const A = {
     paintModal();
   },
   subbclr: () => { if (S.modal?.t === "subs") { S.modal.batch = null; S.modal.err = ""; paintModal(); } },
-  subbgo: () => subCommitBatch(),
+  subbgo: (v, t) => subCommitBatch(isPhone() ? null : t),
   sublbl: async (v, t) => {
     const id = t.dataset.id, lbl = (v || "").trim();
     if (!id || !lbl) return;
     try {
       const r = await api("/api/subtitles/update", { id, label: lbl });
-      if (!r.ok) return toast(r.error || "Could not rename subtitle.");
       const it = S.modal?.items?.find((x) => x.id === id);
+      if (!r.ok) { if (it && !isPhone()) t.value = it.label; return toast(r.error || "Could not rename subtitle.", "err"); }
       if (it) it.label = r.subtitle.label;
+      if (fxOn()) t.animate([{ boxShadow: "inset 0 -2px 0 var(--ok)" }, { boxShadow: "inset 0 -2px 0 transparent" }], { duration: 900, easing: "ease-in" }); // saved
       subRefreshViews();
     } catch { toast("Could not reach the hub."); }
   },
@@ -12112,21 +14096,18 @@ const A = {
     const id = t.dataset.id, it = S.modal?.items?.find((x) => x.id === id);
     if (!it) return;
     const next = Math.round(((it.delay || 0) + +v) * 100) / 100;
-    it.delay = Math.max(-60, Math.min(60, next));
-    paintModal();
-    api("/api/subtitles/update", { id, delay: it.delay }).catch(() => {});
+    subDelay(it, Math.max(-60, Math.min(60, next)));
   },
   subdel0: async (v, t) => {
     const id = t.dataset.id, it = S.modal?.items?.find((x) => x.id === id);
     if (!it) return;
-    it.delay = 0;
-    paintModal();
-    api("/api/subtitles/update", { id, delay: 0 }).catch(() => {});
+    subDelay(it, 0);
   },
-  subrm: async (v) => {
+  subrm: async (v, t) => {
     try {
-      const r = await api("/api/subtitles/remove", { id: v });
-      if (!r.ok) return toast(r.error || "Could not remove subtitle.");
+      const m = S.modal, r = await setRun(isPhone() ? null : t, () => api("/api/subtitles/remove", { id: v }), { min: 260, hold: 120, back: false, ok: (x) => !!x?.ok });
+      if (!r.ok) return toast(r.error || "Could not remove subtitle.", "err");
+      if (!isPhone() && S.modal === m && m.items) { subGone([v]); m.items = m.items.filter((x) => x.id !== v); paintModal(); $("#modal .dialog")?.focus({ preventScroll: true }); }
       subToastUndo("Subtitle removed", r.undo_token);
       subRefreshViews();
       if (S.modal?.t === "subs") subReloadModal();
@@ -12142,15 +14123,16 @@ const A = {
       subRefreshViews();
     } catch { toast("Could not reach the hub."); }
   },
-  subrmall: async () => {
+  subrmall: async (v, t) => {
     const m = S.modal;
     if (!m || m.t !== "subs") return;
     const body = m.mode === "ep"
       ? (m.slot ? { slot: m.slot } : { ep_id: m.epId })
       : (m.mediaId ? { media_id: m.mediaId } : { show_id: m.showId });
     try {
-      const r = await api("/api/subtitles/remove", body);
-      if (!r.ok) return toast(r.error || "Could not remove subtitles.");
+      const r = await setRun(isPhone() ? null : t, () => api("/api/subtitles/remove", body), { busy: "Removing…", done: "Removed", back: false, hold: 300, ok: (x) => !!x?.ok });
+      if (!r.ok) return toast(r.error || "Could not remove subtitles.", "err");
+      if (!isPhone() && S.modal === m && m.items) { subGone(m.items.map((x) => x.id)); m.items = []; paintModal(); $("#modal .dialog")?.focus({ preventScroll: true }); }
       subToastUndo(r.count === 1 ? "Subtitle removed" : `${r.count} subtitles removed`, r.undo_token);
       subRefreshViews();
       subReloadModal();
@@ -12169,16 +14151,23 @@ const A = {
   skpgo: () => { const go = S.modal?.go; closeModal(); go?.(true); },
   skpno: () => { const go = S.modal?.go; closeModal(); go?.(false); },
   folder: (v) => api("/api/open-folder", { show_id: v }).then((r) => { if (!r.ok) toast(r.error || "Could not open the folder"); }).catch(() => toast("Could not open the folder — is the hub running?")),
-  edit: () => { if (S.view === "fr" || S.view === "show") openModal({ t: "entry" }); },
+  edit: () => {
+    if (S.view !== "fr" && S.view !== "show") return;
+    delete glideMem.edst; delete glideMem.edsvc;
+    openModal({ t: "entry" });
+    const sw = !isPhone() && $("#modal .edsvc"); if (sw) glide(sw);
+  },
   frmore: (v, t) => { const r = t.getBoundingClientRect(); frMore(r.left, r.bottom + 6, t); },
   eretry: () => { const e = S.entry?.err; if (e && !e.checking) { clearInterval(entryErrTimer); loadEntry(S.entry.mid); } },
-  efav: () => { if (S.entry?.f) entryPatch(undefined, !S.entry.f.favourite); },
+  efav: (v, t) => { if (S.entry?.f && t && !isPhone()) lblRoll(t, favWord(!S.entry.f.favourite)); if (S.entry?.f) entryPatch(undefined, !S.entry.f.favourite); },
+  edagain: () => { const j = edLost; if (j && S.entry?.mid === j.mid) { entryPatch(j.patch, j.fav); $("#modal .actions .btn")?.focus(); } },
   /* Edit on AniList or MyAnimeList (Decision 83): remembered for next time. */
   esvc: (v) => {
     if (!SVC_NAME[v] || v === svcPick()) return;
     lsSet("entrySvc", v);
     for (const b of $$(".edsvc button")) { b.classList.toggle("on", b.dataset.v === v); b.setAttribute("aria-checked", b.dataset.v === v); }
-    const f = $("#edfoot"); if (f) f.textContent = edFoot(v);
+    const f = $("#edfoot"); if (f) { f._st = undefined; clearTimeout(edSayT); f.textContent = edFoot(v); }
+    const sw = !isPhone() && $("#modal .edsvc"); if (sw) glide(sw);
     calClose();
     if (S.entry?.mid) loadEntry(S.entry.mid);
   },
@@ -12188,6 +14177,7 @@ const A = {
     /* From the list: every folder in turn, starting at this one. From a folder's own page: just that one. */
     const all = unmatchedShows().map((x) => x.id), list = all.includes(v) && !t?.closest?.(".mtease") ? all : [v];
     autoSuggest(list.map(showById).filter(Boolean));
+    if (!mst(v).cands && !mst(v).busy) runSearch(v, showById(v)?.title || ""); // the one you look at doesn't wait in line
     openModal({ t: "match", id: v, list });
   },
   mnext: () => { const M = S.modal; if (M?.t !== "match") return; M.id = M.list[(M.list.indexOf(M.id) + 1) % M.list.length]; paintModal(true); },
@@ -12210,22 +14200,25 @@ const A = {
       if (!Number.isInteger(n) || n < 0 || n > 9999) { card.querySelector(".msg").textContent = "Episode numbers are whole numbers from 0."; i.focus(); return; }
       numbers[i.dataset.ep] = n;
     }
-    t.disabled = true;
-    api("/api/episode-numbers", { show_id: v, numbers }).then((r) => {
-      if (!r || r.error) { t.disabled = false; card.querySelector(".msg").textContent = r?.error || "Could not save — is the hub running?"; return; }
-      toast("Episode numbers saved"); reload();
-    }).catch(() => { t.disabled = false; card.querySelector(".msg").textContent = "Could not save — is the hub running?"; });
+    const msg = card.querySelector(".msg"); msg.textContent = "";
+    btnRun(t, () => api("/api/episode-numbers", { show_id: v, numbers }), { busy: "Saving", done: "Saved", fail: "Not saved", ok: (r) => !!r && !r.error }).then(async (r) => {
+      if (!r) return;
+      if (r.error) { msg.textContent = r.error; return; }
+      toast("Episode numbers saved"); cardLeave(card, ".mgrid"); await libCounts(reload);
+    }).catch(() => { msg.textContent = "Could not save — is the hub running?"; });
   },
   mrefresh: (v) => { const m = mst(v); if (!m.busy) runSearch(v, m.q || showById(v)?.title || "", true); },
   keeplocal: (v, t) => {
     const keep = t.dataset.k === "true";
-    t.disabled = true;
-    api("/api/keep-local", { show_id: v, keep }).then((r) => {
-      if (r && r.error) { t.disabled = false; toast(r.error); return; }
-      toast(keep ? `Kept on ${here()} only — you can still match it from its page` : "Back in Needs a look");
-      if (keep) matchAdvance(v); else paintModal();
-      reload();
-    }).catch(() => { t.disabled = false; toast("Could not save — is the hub running?"); });
+    matchErr(v, "");
+    btnRun(t, () => api("/api/keep-local", { show_id: v, keep }), { busy: keep ? "Keeping it here" : "Bringing it back", done: keep ? "Kept" : "It's back", fail: "Not saved" }).then(async (r) => {
+      if (!r) return;
+      if (r.error) { matchErr(v, r.error); return; }
+      toastUndo(keep ? `Kept on ${here()} only` : "Back in Needs a look", () => matchUndo(v, "/api/keep-local", { show_id: v, keep: !keep }));
+      if (keep) return matchGone(v);
+      btnState(t, "idle");
+      await libCounts(reload); if (S.modal?.t === "match") paintModal();
+    }).catch(() => matchErr(v, "Could not save — is the hub running?"));
   },
   /* settings + account */
   adv: (v, t) => { if (!S.settings) return; const on = t.getAttribute("aria-checked") !== "true"; t.setAttribute("aria-checked", String(on)); setToggle(v, on); }, // the switch knows its state: some live under s.mpv
@@ -12324,11 +14317,16 @@ const A = {
       else S.br.f[v] = v === "score" ? "all" : "";
       brSave(); return fltRepaint();
     }
-    if (v === "genres") S.lib.genres = []; else if (v !== "src" || !srcLocked()) S.lib[v] = "all"; saveLib(); fltRepaint();
+    if (v === "genres") S.lib.genres = []; else if (v !== "src" || !srcLocked()) S.lib[v] = "all"; saveLib(); if (isRail()) return libFiltered(); fltRepaint();
   },
-  rmton: () => remoteSet({ on: !S.remote?.on }),
-  rmtcode: () => remoteSet({ new_code: true }),
-  rmtdel: (v) => remoteSet({ remove: Number(v) }),
+  rmton: async () => { const r = await remoteSet({ on: !S.remote?.on }); r.error ? setShake("", "rmton") : setSaved("", "rmton"); },
+  rmtcode: (v, t) => (t?.querySelector(".ico") && !isPhone() ? setRun(t, () => remoteSet({ new_code: true }, false), { hold: 0 }).then(remotePaint) : remoteSet({ new_code: true })),
+  rmtdel: async (v, t) => {
+    if (isPhone()) return remoteSet({ remove: Number(v) });
+    if (!askTwice(t, "Really remove?")) return;
+    const r = await setRun(t, () => remoteSet({ remove: Number(v) }, false), { busy: "Removing…", done: "Removed", hold: 380, back: false });
+    if (!r.error) remotePaint();
+  },
   rmtfw: async () => {
     S.fwBusy = true; render(true);
     try {
@@ -12372,7 +14370,8 @@ const A = {
     S.ani = r; S.alData = null; toast(`Lists from ${acct()}`); paintNav(); render(true); pollSoon(300); maybeReconcile();
   },
   mal: () => { openModal({ t: "mal" }); if (isMal() && !S.alData) api("/api/anilist").then((r) => { if (r?.user) { S.alData = r; if (S.modal?.t === "mal") paintModal(); } }).catch(() => {}); },
-  maloauth: async () => {
+  maloauth: async (v, t) => {
+    if (t && !isPhone() && !S.settings?.android) return void connectRun(t, () => A.maloauth(), "MyAnimeList");
     /* As anioauth: the tab opens inside the click; the shell hands the
        address to the system browser. */
     if (S.settings?.android) return appOauth("/api/auth/mal/start");
@@ -12380,7 +14379,7 @@ const A = {
       const r0 = await api("/api/auth/mal/start", {}).catch(() => null);
       if (!r0 || r0.error) return setMsg(r0?.error || "Could not reach the hub.");
       openExternal(r0.url);
-      setMsg("Waiting for MyAnimeList — approve in your browser…");
+      isPhone() ? setMsg("Waiting for MyAnimeList — approve in your browser…") : waitMsg(r0.url, "MyAnimeList");
       return pollOauth("mal");
     }
     const win = window.open("about:blank", "_blank");
@@ -12388,39 +14387,41 @@ const A = {
     let r = null;
     try { r = await api("/api/auth/mal/start", {}); } catch {}
     if (!r || r.error) { win?.close(); return setMsg(r?.error || "Could not reach the hub."); }
-    if (win) { win.location = r.url; setMsg("Waiting for MyAnimeList — approve in the tab that opened…"); }
+    if (win) { win.location = r.url; isPhone() ? setMsg("Waiting for MyAnimeList — approve in the tab that opened…") : waitMsg(r.url, "MyAnimeList"); }
     else { const m = $("#animsg"); if (m) m.innerHTML = `Popup blocked — <a href="${esc(r.url)}" target="_blank" rel="noopener">open MyAnimeList</a> to continue.`; }
     return pollOauth("mal");
   },
   malpaste: async (v, t) => {
     const url = ($("#malurl")?.value || "").trim();
-    if (!url) return;
-    t.disabled = true;
-    const r = await api("/api/auth/mal/paste", { url }).catch(() => null);
-    t.disabled = false;
+    if (!url) return void (isPhone() || $("#malurl")?.focus());
+    const b = isPhone() ? null : t; if (b) setMsg(""); else t.disabled = true;
+    const r = await setRun(b, () => api("/api/auth/mal/paste", { url }).catch(() => null), { busy: "Checking…", done: "Connected", back: false, ok: (x) => !!x && !x.error });
+    if (!b) t.disabled = false;
     if (!r || r.error) return setMsg(r?.error || "Could not reach the hub.");
     const st = await api("/api/auth/status").catch(() => null);
     const out = st ? { ...st, discarded: st.discarded || r.discarded } : { connected: true, service: "mal", user: r.user, discarded: r.discarded };
     accountConnected(out, "MyAnimeList");
   },
-  aniout: async (v) => {
+  aniout: async (v, t) => {
     const which = v === "mal" ? "mal" : "anilist";
-    const r = await api("/api/auth/logout", { service: which }).catch(() => null);
+    if (t && !isPhone() && !askTwice(t, "Really disconnect?")) return;
+    const r = await setRun(isPhone() ? null : t, () => api("/api/auth/logout", { service: which }).catch(() => null), { busy: "Disconnecting…", done: "Disconnected", ok: (x) => x && !x.error });
     if (!r || r.error) return toast(r?.error || "Could not disconnect — try again.", "err");
     toast(`${which === "mal" ? "MyAnimeList" : "AniList"} disconnected`); S.alData = null; closeModal(); await aniStatusRefresh(); reload();
   },
   anitoken: async (v, t) => {
     const tok = ($("#tok")?.value || "").trim();
-    if (!tok) return;
-    t.disabled = true;
-    const r = await api("/api/auth/token", { token: tok }).catch(() => null);
-    t.disabled = false;
+    if (!tok) return void (isPhone() || $("#tok")?.focus());
+    const b = isPhone() ? null : t; if (b) setMsg(""); else t.disabled = true;
+    const r = await setRun(b, () => api("/api/auth/token", { token: tok }).catch(() => null), { busy: "Checking…", done: "Connected", back: false, ok: (x) => !!x && !x.error });
+    if (!b) t.disabled = false;
     if (!r || r.error) return setMsg(r?.error || "Could not reach the hub.");
     const st = await api("/api/auth/status").catch(() => null);
     const out = st ? { ...st, discarded: st.discarded || r.discarded } : { connected: true, service: "anilist", user: r.user, discarded: r.discarded };
     accountConnected(out, "AniList");
   },
-  anioauth: async () => {
+  anioauth: async (v, t) => {
+    if (t && !isPhone() && !S.settings?.android) return void connectRun(t, () => A.anioauth(), "AniList");
     /* Open the tab inside the click so the browser keeps popup permission.
        In shell mode window.open would spawn a SECOND app window showing
        anilist.co — send the authorize URL to the system browser instead. */
@@ -12429,7 +14430,7 @@ const A = {
       const r0 = await api("/api/auth/start", {}).catch(() => null);
       if (!r0 || r0.error) return setMsg(r0?.error || "Could not reach the hub.");
       openExternal(r0.url);
-      setMsg("Waiting for AniList — approve in your browser…");
+      isPhone() ? setMsg("Waiting for AniList — approve in your browser…") : waitMsg(r0.url, "AniList");
       return pollOauth();
     }
     const win = window.open("about:blank", "_blank");
@@ -12437,7 +14438,7 @@ const A = {
     let r = null;
     try { r = await api("/api/auth/start", {}); } catch {}
     if (!r || r.error) { win?.close(); return setMsg(r?.error || "Could not reach the hub."); }
-    if (win) { win.location = r.url; setMsg("Waiting for AniList — approve in the tab that opened…"); }
+    if (win) { win.location = r.url; isPhone() ? setMsg("Waiting for AniList — approve in the tab that opened…") : waitMsg(r.url, "AniList"); }
     else { const m = $("#animsg"); if (m) m.innerHTML = `Popup blocked — <a href="${esc(r.url)}" target="_blank" rel="noopener">open AniList</a> to continue.`; }
     return pollOauth();
   },
@@ -12453,7 +14454,7 @@ const A = {
   dirnewopen: () => dirNewOpen(),
   dirnewcancel: () => dirNewCancel(true),
   dircreate: () => dirCreate(),
-  xremove: (v) => extraRemove(+v),
+  xremove: (v, t) => extraRemove(+v, isPhone() ? null : t),
   dirclose: () => dirClose(),
   diruse: () => {
     const p = S.dir, cur = S.settings?.library_root;
@@ -12467,15 +14468,18 @@ const A = {
   upask: async (v) => {
     const on = v !== "0";
     closeModal();
-    await setPost({ update_check: on, update_vpn_only: v === "vpn", update_asked: true }).catch(() => null);
+    const r = await setPost({ update_check: on, update_vpn_only: v === "vpn", update_asked: true }).catch(() => null);
+    if (!isPhone() && (!r || r.error)) return toast("Your answer wasn't saved", "err", "It asks again at the next start");
     if (on) upCheck(false);
   },
-  upcheck: () => upCheck(true),
+  upcheck: (v, t) => upCheck(true, isPhone() ? null : t),
   upopen: () => { setClear(); S.setTab = "data"; nav("settings"); },
   upnotes: () => { const f = S.settings?.update?.found; if (f?.url) openExternal(f.url); },
   upinstall: async () => {
+    const u = S.settings?.update; // the row answers the click, not the hub's reply
+    if (u && !isPhone() && S.view === "settings") { u.job = { ...u.job, state: "working", percent: 0 }; render(true); }
     const r = await api("/api/update-install", {}).catch(() => ({ error: "Could not reach the hub." }));
-    if (r.error) return toast(r.error, "err");
+    if (r.error) { if (u && !isPhone()) { u.job = { ...u.job, state: "idle" }; if (S.view === "settings") render(true); } return toast(r.error, "err"); }
     do {
       await loadSettings();
       if (S.view === "settings") render(true);
@@ -12488,8 +14492,9 @@ const A = {
      a hub that started later answers (update.started). */
   uprestart: async () => {
     const was = S.settings?.update?.started;
+    if (!isPhone()) { S.upRestart = true; if (S.view === "settings") render(true); }
     const r = await api("/api/update-restart", {}).catch(() => ({ error: "Could not reach the hub." }));
-    if (r.error) return toast(r.error, "err");
+    if (r.error) { S.upRestart = false; if (S.view === "settings" && !isPhone()) render(true); return toast(r.error, "err"); }
     S.upRestart = true;
     if (S.view === "settings") render(true);
     let down = false; // a hub that went away and answers again is the new one too
@@ -12532,21 +14537,49 @@ const A = {
     if (!r.error && S.view === "fr" && S.fr?.eid) frLoad(S.fr.eid);
   },
   aniopen: () => openAniUp(),
+  gofolder: () => { S.setTab = "library"; A.go("settings"); },
+  /* Home's notice updates right there (PC); the dialog only opens when it can't, or it failed. */
+  anibar: async (v, t) => {
+    const a = aniState(), bar = t.closest(".ani-bar");
+    if (a.busy) return;
+    if (!a.can) return openAniUp();
+    S.aniBarHold = true; bar._own = true;
+    const free = () => { S.aniBarHold = false; bar._own = false; if (S.view === "home") render(true); };
+    const ok = await btnRun(t, () => A.aniupgrade(), { busy: "Updating…", done: "Updated", ok: (x) => x === true });
+    if (ok !== true) { setTimeout(free, 1700); return openAniUp({ err: S.settings?.stream?.upgrade_job?.error || "" }); }
+    setTimeout(free, 900);
+  },
   anidismiss: () => { S.aniBannerDismissed = true; if (S.view === "home") render(true); },
   aninotes: () => { const u = S.settings?.stream?.update?.url; if (u) openExternal(u); },
-  anicheck: async () => {
+  anicheck: async (v, t) => {
     if (S.aniCheck) return;
-    S.aniCheck = true; if (S.view === "settings") render(true);
-    const r = await api("/api/anicli-check", {}).catch(() => ({ error: "Could not reach the hub." }));
+    const b = !isPhone() && t?.closest?.(".setmain") ? t : null;
+    S.aniCheck = true; if (S.view === "settings" && !b) render(true);
+    const r = await setRun(b, () => api("/api/anicli-check", {}).catch(() => ({ error: "Could not reach the hub." })), { busy: "Checking…", done: "Checked" });
     S.aniCheck = false; await loadSettings();
     if (S.view === "settings" || S.view === "home" || S.view === "fr") render(true); else paintNav();
     if (S.modal?.t === "aniup") paintModal();
     toast(r.error || (r.found ? `ani-cli ${r.found.version} is out` : `ani-cli ${r.current || ""} is up to date`), r.error ? "err" : undefined);
   },
+  /* The dialog's own button (PC): it works, ticks, and only then the dialog says it is ready. */
+  aniupgo: async (v, t) => {
+    const m = S.modal;
+    if (m?.t !== "aniup" || m.run || aniState().busy) return;
+    m.run = m.tried = true; m.err = "";
+    const ok = await setRun(t, () => A.aniupgrade(), { busy: "Updating…", done: "Updated", back: false, ok: (x) => x === true });
+    if (ok !== true) await waitMs(fxOn() ? 1650 : 0); // the button's own cross first
+    m.run = false;
+    if (S.modal !== m) return;
+    const d = $("#modal .dialog"); d._html = null; paintModal();
+    if (ok === true) $("#modal .actions .pri")?.focus();
+  },
   aniupgrade: async () => {
     if (aniState().busy) return;
+    const st = S.settings?.stream, job = st?.upgrade_job, mine = st && !isPhone() && S.view === "settings" && !S.modal;
+    if (mine) { st.upgrade_job = { ...job, state: "working" }; render(true); }
     const r = await api("/api/anicli-upgrade", {}).catch(() => ({ error: "Could not reach the hub." }));
-    if (r.error) { toast(r.error, "err"); if (S.modal?.t === "aniup") { S.modal.err = r.error; paintModal(); } return; }
+    if (r.error && mine) { st.upgrade_job = job; render(true); }
+    if (r.error) { if (!S.modal?.run) toast(r.error, "err"); if (S.modal?.t === "aniup") { S.modal.err = r.error; paintModal(); } return false; }
     const paint = () => {
       if (S.modal?.t === "aniup" || S.modal?.t === "tour") paintModal();
       if (S.view === "settings" || S.view === "home" || S.view === "fr") render(true); else paintNav();
@@ -12560,12 +14593,13 @@ const A = {
     const j = S.settings?.stream?.upgrade_job || {};
     if (j.state === "done") {
       if (S.modal?.t === "aniup") S.modal.done = true;
-      toast(j.changed === false ? `You already have the latest ani-cli (${j.version || S.settings?.stream?.version || ""})` : `ani-cli ${j.version || S.settings?.stream?.version || ""} is ready`);
+      if (!S.modal?.run) toast(j.changed === false ? `You already have the latest ani-cli (${j.version || S.settings?.stream?.version || ""})` : `ani-cli ${j.version || S.settings?.stream?.version || ""} is ready`);
     } else if (j.state === "failed") {
-      toast(j.error || "Could not update ani-cli.", "err");
+      if (!S.modal?.run) toast(j.error || "Could not update ani-cli.", "err"); // the dialog says it itself
     }
     paint();
     if (j.state === "done" && S.view === "fr" && S.fr?.eid) frLoad(S.fr.eid);
+    return j.state === "done";
   },
   anirecheck: async () => {
     if (S.aniRecheck) return;
@@ -12590,7 +14624,13 @@ const A = {
   },
   tourpick: (v) => { S.tour.choice = v; paintModal(); },
   askfiles: () => window.AnimeHubApp?.askFiles?.(),
-  copy: (v) => { (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => toast("Copied"), () => toast("Couldn't copy. Select the text instead.")); },
+  copy: (v, t) => {
+    const go = () => (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()), no = () => toast("Couldn't copy. Select the text instead.");
+    if (isPhone() || !t?.querySelector?.(":scope>.i-copy")) return void go().then(() => toast("Copied"), no);
+    const code = t.closest(".tcmd,.srow")?.querySelector("code"); // the button says it; the text that went along lights up once
+    setRun(t, () => go().then(() => ({}), () => ({ error: 1 })), { min: 0, done: "Copied", hold: 900 }).then((r) => { if (r?.error) no(); });
+    if (code && fxOn()) code.animate([{ backgroundColor: "color-mix(in srgb,var(--accent) 38%,transparent)" }, { backgroundColor: "transparent" }], { duration: 700, easing: "ease-out" });
+  },
   /* Android (Decision 88): ask for the Termux permission if needed, read ani-cli again, show the result. */
   termuxcheck: async () => {
     if (S.termuxBusy) return;
@@ -12620,17 +14660,18 @@ const A = {
      Elias: choosing connect on page 2 skipped page 3 entirely — the old
      handoff closed the tour before the summary ever showed. */
   tourconnect: (v) => { setPost({ tour_done: true }).catch(() => {}); if (S.settings) S.settings.tour_done = true; closeModal(); openModal({ t: v === "mal" ? "mal" : "ani" }); },
-  recset: (v, t) => { S.rec.pick[t.dataset.k || t.dataset.m] = v; paintModal(); },
-  recall: (v) => { for (const k of Object.keys(S.rec.pick)) S.rec.pick[k] = v; paintModal(); },
-  recmark: (v) => { S.rec.mark = v === "1"; paintModal(); }, // ‹ On / Off › (TODO 226; was a switch)
+  recset: (v, t) => { S.rec.touched = true; S.rec.pick[t.dataset.k || t.dataset.m] = v; paintModal(); },
+  recall: (v) => { S.rec.touched = true; for (const k of Object.keys(S.rec.pick)) S.rec.pick[k] = v; paintModal(); },
+  recmark: (v) => { S.rec.touched = true; S.rec.mark = v === "1"; paintModal(); }, // ‹ On / Off › (TODO 226; was a switch)
   recclose: () => recDone(),
   /* Settings → Account → Refresh lists (Decision 121): force-fetch AniList/MAL lists + catch up. */
-  alrefresh: async () => {
+  alrefresh: async (v, t) => {
     if (S.alRefreshing) return;
     if (!S.ani?.connected) return toast("Connect an account first.");
-    S.alRefreshing = true; if (S.view === "settings") render(true);
+    const b = !isPhone() && t?.closest?.(".setmain") ? t : null;
+    S.alRefreshing = true; if (S.view === "settings" && !b) render(true);
     try {
-      const r = await api("/api/anilist/refresh", { force: true });
+      const r = await setRun(b, () => api("/api/anilist/refresh", { force: true }), { busy: "Refreshing…", done: "Refreshed", ok: (x) => x?.ok });
       if (!r || !r.ok) { toast(r?.error || `Could not refresh ${acct()} lists.`, "err"); }
       else {
         if (r.stamp) S.lists = { ...(S.lists || {}), stamp: r.stamp, loading: undefined };
@@ -12659,22 +14700,44 @@ const A = {
     }).catch((e) => { done(); toast(e?.message || "Could not compare — is the hub running?"); });
   },
   recapply: (v, t) => {
-    if (t) t.disabled = true; /* one apply, however fast the clicks */
+    const b = isPhone() ? null : t, m0 = S.modal;
+    if (b?.dataset.st || (m0?.busy && b)) return;
+    if (b) m0.busy = true; else if (t) t.disabled = true; /* one apply, however fast the clicks */
     const list = Object.entries(S.rec.pick).map(([m, w]) => ({ media_id: Number(m), winner: w }));
-    api("/api/reconcile/apply", { decisions: list, mark_watched: S.rec.mark && recEps() > 0 }).then((r) => {
+    setRun(b, () => api("/api/reconcile/apply", { decisions: list, mark_watched: S.rec.mark && recEps() > 0 }), { busy: "Saving…", done: "Saved", back: false, hold: 300 }).finally(() => { if (b) m0.busy = false; }).then((r) => {
       if (r && r.error) { if (t) t.disabled = false; return toast(r.error); }
       const done = [list.length ? `${r.applied ?? list.length} shows updated` : "", r.marked ? `${r.marked} episode${r.marked === 1 ? "" : "s"} marked watched` : ""].filter(Boolean).join(" · ");
       if (done) toast(done);
       /* The marked episodes light up before the dialog goes. */
       const dlg = $(".dialog.recon"), lit = r.marked && dlg && !reduceMotion();
       if (lit) dlg.classList.add("lit");
-      setTimeout(() => { S.rec = null; S.alData = null; closeModal(); reload(); setTimeout(reload, 3000); }, lit ? 520 : 0);
+      setTimeout(() => { S.rec = null; S.alData = null; if (S.modal === m0) closeModal(); reload(); setTimeout(reload, 3000); }, lit ? 520 : 0);
     }).catch(() => { if (t) t.disabled = false; toast("Could not apply — is the hub running?"); });
   },
-  dnscore: (v) => { $("#dn-score").value = v; dnPills(+v); },
+  dnscore: (v, t, e) => {
+    const sc = $("#dn-score"), off = !isPhone() && +sc.value === +v; // the picked one again takes it off
+    if (off && (e?.detail !== 1 || Date.now() - (S.scoreAt || 0) < 500)) return;
+    S.scoreAt = Date.now(); S.modal.touched = true;
+    sc.value = off ? "" : v; dnPills(off ? 0 : +v);
+  },
   dnfine: () => {}, // the input listener above already set #dn-score; it saves on Done
   recopen: (v) => openFranchise(+v),
-  recadd: (v, t) => {
+  recnot: (v) => {
+    const id = +v, r = (S.recs?.items || []).find((x) => x.id === id), set = (l) => { S.recsNo = l.slice(0, 500); lsSet("recsNo", S.recsNo); if (S.view === "home") render(true); };
+    set([id, ...recsNo().filter((x) => x !== id)]);
+    toastUndo(r?.title || "Show", () => { S.homeLit = "rec-" + id; set(recsNo().filter((x) => x !== id)); }, "Won't be recommended again");
+  },
+  recadd: async (v, t) => {
+    if (t.closest(".home2.wide")) {
+      const card = t.closest(".rec"), name = card.querySelector(":scope>b")?.textContent;
+      card._own = true; // a repaint while it works leaves the button alone
+      const r = await btnRun(t, () => entrySave(+v, { status: "PLANNING" }).catch(() => null), { busy: "Adding…", done: "Added", ok: (x) => !!x && !x.error });
+      if (!r || r.error) { setTimeout(() => { card._own = false; }, 1900); return toast(r?.error || "Could not add it — try again", "err"); }
+      card._own = false; (S.recsAdded ||= new Set()).add(+v);
+      if (S.view === "home") render(true);
+      toast(name || "Added", undefined, "Added to Planning");
+      return refreshData();
+    }
     t.disabled = true; t.classList.add("busy");
     entrySave(+v, { status: "PLANNING" }).then((r) => {
       if (!r || r.error) throw 0;
@@ -12682,13 +14745,20 @@ const A = {
       const card = t.closest(".rec"); card?.classList.add("gone"); setTimeout(() => { refreshData(); if (S.view === "home") render(); }, reduceMotion() ? 0 : 320);
     }).catch(() => { t.disabled = false; t.classList.remove("busy"); toast("Could not add it — try again"); });
   },
-  dnplan: (v, t) => { t.disabled = true; const say = (ok) => { t.outerHTML = ok ? dotTxt("On Planning") : dotTxt("Could not add", "warn"); }; entrySave(+v, { status: "PLANNING" }).then((r) => { say(r && !r.error); refreshData(); }).catch(() => say(false)); },
-  dnfav: (v, t) => { const on = !t.classList.contains("on"); favSet(t, on); t.classList.remove("pop1"); void t.offsetWidth; t.classList.add("pop1"); if (on) burstAt(t); },
+  dnplan: async (v, t) => {
+    if (!isPhone()) {
+      const r = await setRun(t, () => entrySave(+v, { status: "PLANNING" }).catch(() => null), { busy: "Adding…", done: "On Planning", back: false, ok: (x) => !!x && !x.error });
+      if (!r || r.error) return toast(r?.error || "Could not add it — try again", "err");
+      return void refreshData();
+    }
+    t.disabled = true; const say = (ok) => { t.outerHTML = ok ? dotTxt("On Planning") : dotTxt("Could not add", "warn"); }; entrySave(+v, { status: "PLANNING" }).then((r) => { say(r && !r.error); refreshData(); }).catch(() => say(false)); },
+  dnfav: (v, t) => { S.modal.touched = true; const on = !t.classList.contains("on"); if (!isPhone()) lblRoll(t, favWord(on)); favSet(t, on); t.classList.remove("pop1"); void t.offsetWidth; t.classList.add("pop1"); if (on) burstAt(t); },
   dnskip: () => { const c = S.modal.c; api("/api/completion-seen", { media_id: c.media_id, count: c.count }).catch(() => {}); closeModal(); },
   dnsave: (v, t) => {
     const c = S.modal.c, patch = { status: $("#dn-status").value }, sc = $("#dn-score").value;
     delete entryMemo[c.media_id];
     if (sc !== "") patch.score = parseFloat(sc);
+    if (!isPhone()) return void dnKeep(c, patch, t);
     t.disabled = true;
     entrySave(c.media_id, patch, $("#dn-fav") ? $("#dn-fav").classList.contains("on") : undefined).then((res) => {
       if (res && res.error) { toast(res.error); t.disabled = false; return; }
@@ -12701,9 +14771,11 @@ const A = {
   frsel: (v) => {
     const mid = +v;
     if (!S.fr || mid === S.fr.eid) return;
+    const out = frLeave(mid);
     S.fr.eid = mid; S.sel = null; paintSel();
     history.replaceState(navSnap(), "", navUrl());
-    render();
+    S.frSwap = true; render(); S.frSwap = false;
+    out();
     $("#app .eps-head .on")?.scrollIntoView({ block: "nearest", inline: "center" }); // the phone's tabs are one sideways row
     frLoad(mid); // the hub starts this entry's online list and stills
   },
@@ -12716,18 +14788,18 @@ const A = {
   castlang: (v) => { S.castLang = v; const e = frEntry(); if (e) aboutPaint(e.id); },
   tagspoil: (v) => { (S.tagsOpen ||= {})[v] = true; aboutPaint(+v); },
   tagsmore: (v, t) => { t.closest(".about")?.classList.add("tagsopen"); t.closest(".tgm")?.setAttribute("hidden", ""); },
-  descx: (v, t) => { if (isPhone()) t.classList.toggle("open"); }, // phones: the summary opens in place
+  descx: (v, t) => { const w = t.closest(".descw"); if (w) descToggle(w); else if (isPhone()) t.classList.toggle("open"); }, // phones: the summary opens in place
   frbulk: (v, t) => { const e = frEntry(); if (e) frMark(e, null, t.dataset.w === "true"); },
   frahead: (v) => { const e = frEntry(); if (e) frMark(e, JSON.parse(v), true); },
   /* Opening a playlist is a step back can undo (Elias: back quit the Library):
      it gets its own history entry, and ‹ Playlists goes back through it. */
-  plgo: (v) => { navKeep(); const swap = !!plCurrent(); S.lib.pl = +v; S.plq = ""; S.plJust2 = null; saveLib(); S.fadeNext = true; render(true); plSlide("plin"); scrollTo(0, 0);
+  plgo: (v) => { navKeep(); const swap = !!plCurrent(), land = !swap && plStep0(+v); S.lib.pl = +v; S.plq = ""; S.plJust2 = null; saveLib(); S.fadeNext = true; render(true); scrollTo(0, 0); land ? land() : plSlide("plin");
     /* From inside a layer (the playlist menu): the playlist takes the layer's entry, like pushNav, so the menu's close can't step back off it (M21). */
     const inOv = !!history.state?.ov; if (inOv) OV.length = 0;
     history[swap || inOv ? "replaceState" : "pushState"]({ ...navSnap(), inApp: true, plStep: true }, "", navUrl()); }, // from one playlist to another (the side list): back still leads to the overview
   plback: () => {
     if (history.state?.plStep && history.state.pl === S.lib.pl) return history.back(); // the list we came from, scrolled where it was
-    S.lib.pl = null; S.plq = ""; S.plJust2 = null; saveLib(); S.fadeNext = true; render(true); plSlide("plout"); navKeep();
+    const land = plStep0(null); S.lib.pl = null; S.plq = ""; S.plJust2 = null; saveLib(); S.fadeNext = true; render(true); land(); navKeep();
   },
   plopen: (v) => {
     const { show } = plFind(v), id = v.startsWith("aid:") ? +v.slice(4) : null;
@@ -12736,6 +14808,16 @@ const A = {
   },
   plmove: async (v, t) => { if (await plPost({ op: "move", id: S.lib.pl, ref: v, by: +t.dataset.d })) render(); },
   plremove: (v) => { const p = plCurrent(); if (p) plRemove(p, v); },
+  pltop: (v) => plMoveTo(v, 0),
+  /* The first show on an empty playlist: its poster flies from the suggestion to its row. */
+  plfirst: async (v, t) => {
+    const p = plCurrent();
+    if (!p || t.dataset.st) return;
+    t.dataset.st = "busy";
+    const r = await plPost({ op: "add", id: p.id, item: { ref: v, title: t.dataset.t, poster: t.dataset.p || null } });
+    delete t.dataset.st;
+    if (r) plFx(() => render(true), { lit: v, from: t.querySelector(".poster").getBoundingClientRect() });
+  },
   plrow: (v, t) => { const r = t.getBoundingClientRect(); plRowMenu(v, r.right - 8, r.bottom + 4, t.closest(".plit")); },
   pllayout: (v, t) => {
     if (cmHide.was === "pllay" && Date.now() - cmHide.at < 300) return; // a second click on Layout closes it (Elias); this click already did
@@ -12744,7 +14826,7 @@ const A = {
   plset: async (v) => {
     const p = plCurrent(), [k, raw] = v.split(":"), val = k === "dim" ? !p?.dim : raw; // dim is a switch: each press flips it
     if (!p || p[k] === val) return;
-    p[k] = val; render(true); // at once; the save follows
+    p[k] = val; plLook(k, () => render(true)); // at once; the save follows
     $$("#cm .plseg button").forEach((b) => { const on = b.dataset.v.split(":")[0] !== k ? b.classList.contains("on") : b.dataset.v === v; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
     $$("#cm .plseg").forEach((g) => { const i = [...g.querySelectorAll("button")].findIndex((b) => b.classList.contains("on")); if (i >= 0) g.style.setProperty("--si", i); });
     $$("#cm .pltog, #cm .pltog .switch").forEach((b) => b.setAttribute("aria-checked", !!p.dim));
@@ -12799,21 +14881,39 @@ const A = {
   },
   /* Add from the find section; a second click takes it off again. The box keeps its focus and words. */
   plfadd: async (v, t) => {
-    const p = plCurrent(), just = (S.plJust2 ||= new Set());
-    if (!p) return;
-    const typing = document.activeElement?.id === "plq";
-    if (plHolds(p, v)) { if (!(await plPost({ op: "remove", id: p.id, ref: v }))) return; just.delete(v); }
-    else { if (!(await plPost({ op: "add", id: p.id, item: { ref: v, title: t.dataset.t, poster: t.dataset.p || null } }))) return; just.add(v); }
-    const y = $("#plres")?.scrollTop || 0; // the list keeps its place while you add several
-    render(true); plResPaint();
-    const box = $("#plres"); if (box) box.scrollTop = y;
-    if (typing) $("#plq")?.focus({ preventScroll: true });
+    const p = plCurrent(), just = (S.plJust2 ||= new Set()), key = "f" + v;
+    if (!p || plBusy.has(key)) return;
+    const typing = document.activeElement?.id === "plq", off = plHolds(p, v), fx = fxOn(), a = t.querySelector(".plfa");
+    plBusy.add(key);
+    const slow = fx && setTimeout(() => icoSwap(a, '<i class="spin"></i>'), 160); // only when the hub takes its time
+    const r = await plPost(off ? { op: "remove", id: p.id, ref: v } : { op: "add", id: p.id, item: { ref: v, title: t.dataset.t, poster: t.dataset.p || null } });
+    clearTimeout(slow); plBusy.delete(key);
+    if (!r) { if (fx) { icoSwap(a, ico(off ? "check" : "plus")); a.classList.remove("bfail"); void a.offsetWidth; a.classList.add("bfail"); } return; }
+    off ? just.delete(v) : just.add(v);
+    if (isPhone()) {
+      const y = $("#plres")?.scrollTop || 0; // the list keeps its place while you add several
+      render(true); plResPaint();
+      const box = $("#plres"); if (box) box.scrollTop = y;
+    } else {
+      /* The row answers in place: + turns into a drawn tick, the word and the count roll, the show joins the list behind. */
+      t.classList.toggle("added", !off); t.setAttribute("aria-pressed", !off); a.title = off ? "Add" : "Added · click to take it off";
+      if (a.isConnected) { icoSwap(a, ico(off ? "plus" : "check"), !off); lblRoll(a, off ? "Add" : "Added"); }
+      t.closest(".dialog") && $("#modal .dialog") && ($("#modal .dialog")._html = plFindHTML(plCurrent()));
+      plFx(() => { render(true); const c = $("#modal .dls"), h = plFindSum(plCurrent()); if (c) morphHTML(c, h); }, off ? { gone: v } : { lit: v });
+    }
+    if (typing) { const q = $("#plq"); q?.focus({ preventScroll: true }); if (!isPhone() && !off) q?.select(); } // type the next name right away
   },
   plflip: (v, t) => { const st = t.closest(".plstack"); if (st) plFlip(st, 1); },
-  cwhide: async (v) => { const s = showById(v); if (await contHide(v, true)) toastUndo(s?.title || "Show", () => contHide(v, false), "Removed until you play it again"); },
+  cwhide: async (v) => {
+    const s = showById(v), cards = isPhone() ? [] : $$("#app [data-cw]").filter((n) => n.dataset.cw === v);
+    cards.forEach((n) => n.classList.add("going")); // it dims at once, the hub's answer takes it away
+    const ok = await contHide(v, true);
+    cards.forEach((n) => { n.classList.remove("going"); if (!ok && fxOn()) n.animate([{ translate: "0" }, { translate: "-5px" }, { translate: "4px" }, { translate: "-2px" }, { translate: "0" }], { duration: 360, easing: "ease-in-out" }); });
+    if (ok) toastUndo(s?.title || "Show", () => contHide(v, false), "Removed until you play it again");
+  },
   plpin: async (v) => {
     const p = plById(v) || plCurrent();
-    if (p && await plPost({ op: "edit", id: p.id, pinned: !p.pinned })) { render(true); toast(p.pinned ? "Taken off Home" : "Pinned to Home"); }
+    if (p && await plPost({ op: "edit", id: p.id, pinned: !p.pinned })) { plFx(() => render(true)); toast(p.pinned ? "Taken off Home" : "Pinned to Home"); }
   },
   plgoto: (v) => { S.lib.tab = "PLAYLISTS"; S.lib.pl = v ? +v : null; S.plq = ""; saveLib(); S.fadeNext = true; nav("library"); },
   plnew: (v) => openModal({ t: "pln", item: v === "item" ? S.plItem : null, name: "", note: "", icon: "", color: null }),
@@ -12827,7 +14927,8 @@ const A = {
     S.modal.icon = v || "";
     const pv = $("#modal .pnt");
     if (!pv) { plDlgRead(); return paintModal(); }
-    pv.innerHTML = v && LUCIDE[v] ? lu(v) : ico("list");
+    if (fxOn()) icoSwap(pv, v && LUCIDE[v] ? lu(v) : icoL("list")); else pv.innerHTML = v && LUCIDE[v] ? lu(v) : icoL("list");
+    plPeek();
     if (!reduceMotion()) pv.animate([{ transform: "scale(.8)" }, { transform: "scale(1)" }], { duration: 260, easing: "cubic-bezier(.3,1.45,.5,1)" });
     for (const b of $$("#modal .plicons .pic")) { const on = b.dataset.v === (v || ""); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }
   }, // the list is long: stay where the click was
@@ -12837,53 +14938,92 @@ const A = {
     const w = $("#modal .pnw");
     if (!w) return paintModal();
     for (const [el, k] of [[w, "--plk"], [$("#modal .dlh"), "--glow"]]) if (el) { if (v) el.style.setProperty(k, v); else el.style.removeProperty(k); }
+    plPeek();
+    if (!reduceMotion()) $("#modal .pnt").animate([{ transform: "scale(.92)" }, { transform: "none" }], { duration: 260, easing: "cubic-bezier(.3,1.45,.5,1)" });
     for (const b of document.querySelectorAll(".plcols .sw")) { const on = b.dataset.v === (v || ""); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }
   },
   plsave: async () => {
-    const m = S.modal;
+    const m = S.modal, btn = $('#modal [data-a="plsave"]');
     if (m?.t !== "pln" || m.busy) return;
-    plDlgRead(); m.busy = true; m.err = ""; paintModal();
-    const looks = { note: m.note, icon: m.icon, color: m.color };
-    const r = await api("/api/playlists", m.id ? { op: "edit", id: m.id, name: m.name, ...looks } : { op: "create", name: m.name, looks, ...(m.item ? { item: m.item } : {}) }).catch(() => ({ error: "Could not reach the hub." }));
+    plDlgRead();
+    const looks = { note: m.note, icon: m.icon, color: m.color }, pc = !isPhone(), no = (err) => {
+      m.busy = false; m.err = err;
+      if (!pc) return paintModal();
+      const e = $("#modal .plerr"), n = $("#plname"); if (!e) return;
+      e.textContent = err; n.focus();
+      if (fxOn()) { n.classList.remove("bfail"); void n.offsetWidth; n.classList.add("bfail"); e.animate([{ opacity: 0, transform: "translateX(-6px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: EZ }); }
+    };
+    if (pc && !m.name.trim()) return no("Give the playlist a name.");
+    const send = () => api("/api/playlists", m.id ? { op: "edit", id: m.id, name: m.name, ...looks } : { op: "create", name: m.name, looks, ...(m.item ? { item: m.item } : {}) }).catch(() => ({ error: "Could not reach the hub." }));
+    m.busy = true; m.err = "";
+    let r;
+    if (pc) {
+      $("#modal .plerr").textContent = "";
+      r = await btnRun(btn, async () => { const x = await send(); if (!x.error) btn.insertAdjacentHTML("beforeend", `<span class="pltk" aria-hidden="true">${ico("check")}</span>`), fxOn() && drawIn(btn.querySelector(".pltk .ico"), 160, 240); return x; }, { busy: m.id ? "Saving" : "Creating", done: m.id ? "Saved" : "Created", min: 160, hold: 380 });
+    } else { paintModal(); r = await send(); }
     m.busy = false;
-    if (r.error) { m.err = r.error; paintModal(); return; }
+    if (r.error) return S.modal === m ? no(r.error) : toast(r.error, "err");
     S.data.playlists = r.playlists;
-    closeModal();
+    if (S.modal === m) { m.peek = false; closeModal(); }
     if (m.item) toast(`Added to ${m.name.trim()}`);
-    else if (r.created) { S.lib.tab = "PLAYLISTS"; S.lib.pl = r.created; saveLib(); }
-    if (S.view === "library" || S.view === "home") render(true);
+    else if (r.created) {
+      if (pc && S.view === "library" && S.lib.tab === "PLAYLISTS" && !plCurrent()) { plFx(() => render(true)); return A.plgo(r.created); } // it takes its place, then opens out of it
+      S.lib.tab = "PLAYLISTS"; S.lib.pl = r.created; saveLib();
+    }
+    if (S.view === "library" || S.view === "home") plFx(() => render(true));
   },
   /* No "are you sure?": the popup's Undo brings it back whole, in its place. */
   pldelete: async (v) => {
     const p = plById(v) || plCurrent(), at = (S.data.playlists || []).indexOf(p), wasOpen = S.lib.pl === p?.id;
-    if (!p || !(await plPost({ op: "delete", id: p.id }))) return;
-    if (wasOpen) { S.lib.pl = null; saveLib(); S.fadeNext = true; render(); } else render(true);
+    if (!p || plBusy.has("d" + p.id)) return;
+    plBusy.add("d" + p.id);
+    const top = plOn() && wasOpen && $("#app .lmain :is(.plhero,.plcover2)"), out = plGoing(top || (plOn() && !wasOpen ? $(`#wall>.plbox[data-pl="${p.id}"]`) : null)), r = await plPost({ op: "delete", id: p.id });
+    plBusy.delete("d" + p.id);
+    await out(!!r);
+    if (!r) return;
+    if (wasOpen) {
+      if (top) top.remove(); // gone for good: the overview's heading must not be made of it
+      const step = history.state?.plStep && history.state.pl === p.id;
+      S.lib.pl = null; saveLib(); S.fadeNext = true; render(true); scrollTo(0, 0); if (fxOn()) plSlide("plout");
+      if (step) history.back(); else navKeep(); // the step that opened it is spent
+    } else plFx(() => render(true), { goneList: p.id });
     toastUndo(`Deleted ${p.name}`, async () => {
       const r = await plPost({ op: "create", name: p.name, looks: { color: p.color, note: p.note, icon: p.icon, pinned: p.pinned, head: p.head, view: p.view, dim: !!p.dim }, items: p.items, at });
       if (!r) return;
-      if (wasOpen && S.view === "library") { S.lib.pl = r.created; saveLib(); render(); } else render(true);
+      if (wasOpen && S.view === "library" && S.lib.tab === "PLAYLISTS" && !plCurrent()) A.plgo(r.created); else plFx(() => render(true), { lit: r.created });
     });
   },
   undo: () => { const u = S.undo; S.undo = null; $("#toast").classList.remove("on"); u?.(); },
   pinopen: (v, t) => openModal({ t: "pin", show: t.dataset.s, season: t.dataset.k, label: t.dataset.l, pick: t.dataset.g || null }),
   pinpick: (v) => { S.modal.pick = v; paintModal(); },
-  pinsave: async () => {
-    const m = S.modal, body = { show_id: m.show, season: m.season };
+  pinsave: async (v, t) => {
+    if (S.modal?.busy) return;
+    const b = isPhone() ? null : t, m = S.modal, body = { show_id: m.show, season: m.season };
     if (m.pick === "none") body.none = true; else if (m.pick !== "auto") body.anilist_id = +m.pick;
-    m.busy = true; paintModal();
-    const r = await api("/api/season-match", body).catch(() => null);
+    m.busy = true; m.err = ""; paintModal();
+    const r = await setRun(b, () => api("/api/season-match", body).catch(() => null), { busy: "Saving…", done: "Saved", back: false, hold: 420, ok: (x) => !!x && !x.error });
     m.busy = false;
-    if (!r || r.error) { m.err = r?.error || "Could not reach the hub."; paintModal(); return; }
-    closeModal();
+    if (!r || r.error) { m.err = r?.error || "Could not reach the hub."; if (S.modal === m) paintModal(); return; }
+    if (S.modal === m) closeModal();
     toast(r.cleared ? "The hub matches this folder by itself again" : r.anilist_id ? `Now counted as ${r.title || "that entry"}` : "Kept as other files");
     await refreshData();
     if (S.view === "fr") frLoad(S.fr.eid);
   },
-  close: () => closeModal(), scrim: (v, t, e) => { if (e.target === t) S.modal?.t === "done" ? A.dnskip() : closeModal(); }, /* a backdrop dismissal is a Skip (Decision 25: once per event) */
+  close: () => closeModal(), scrim: (v, t, e) => { if (e.target === t) modalDismiss(); }, /* a backdrop dismissal is a Skip (Decision 25: once per event) */
 };
 Object.assign(A, BR_A); // Browse (TODO 260)
 
 const plBusy = new Set();
+/* On the show (or playlist) the keys are on: Alt+↑↓ moves it, Delete takes it off. Both have a way back. */
+function plKey(e) {
+  if (S.modal || S.menu || isPhone() || S.view !== "library" || S.lib.tab !== "PLAYLISTS" || $("#cm").style.display === "block" || isField(e.target)) return false;
+  const up = e.key === "ArrowUp", mv = e.altKey && !e.ctrlKey && (up || e.key === "ArrowDown"), del = e.key === "Delete" && !e.altKey && !e.ctrlKey && !e.shiftKey;
+  const n = (mv || del) && (e.target.closest?.("#wall>*") || $("#wall .focused")?.closest("#wall>*")), key = n && (n.dataset.ref || n.dataset.pl);
+  if (!key) return false;
+  if (mv) plMoveTo(key, [...n.parentNode.children].filter((x) => !x.classList.contains("fxo")).indexOf(n) + (up ? -1 : 1));
+  else if (n.dataset.ref) A.plremove(key); else A.pldelete(key);
+  return true;
+}
 /* ---------- events ---------- */
 const isField = (t) => /^(SELECT|INPUT)$/.test(t.tagName);
 document.addEventListener("click", (e) => {
@@ -12894,13 +15034,14 @@ document.addEventListener("click", (e) => {
     if (inCm && t) { cmFire(t, e); return; }
     if (!inCm && !cm.classList.contains("closing")) { cmHide(); ovClosed("cm"); }
   }
-  if (S.menu && !e.target.closest(".rel,#srb,#pal .pbox")) { S.menu = null; paintNav(); }
+  if (S.menu && !e.target.closest(".rel,#srb,#pal .pbox,#toast")) { S.menu = null; paintNav(); }
   if (S.cal && !e.target.closest(".datef")) calClose();
   if (t && !t.disabled && !isField(t) && A[t.dataset.a]) A[t.dataset.a](t.dataset.v, t, e);
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && ["plname", "plnote"].includes(e.target.id)) { e.preventDefault(); A.plsave(); }
   else if (e.key === "Enter" && e.target.dataset?.a === "plopen" && e.target.closest?.(".plstack")) { e.preventDefault(); e.stopPropagation(); A.plopen(e.target.dataset.v); }
+  else if (plKey(e)) { e.preventDefault(); e.stopPropagation(); }
   else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && e.target.classList?.contains("plbox") && e.target.querySelector(".plstack[data-n]")) { e.preventDefault(); plFlip(e.target.querySelector(".plstack[data-n]"), e.key === "ArrowUp" ? 1 : -1); }
   else if (e.key === "Enter" && e.target.classList?.contains("plbox") && e.target.dataset.pl) { e.preventDefault(); A[e.target.dataset.a](e.target.dataset.v); }
   else if (e.target.id === "plq") {
@@ -12909,11 +15050,12 @@ document.addEventListener("keydown", (e) => {
       e.preventDefault();
       const n = (cur + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % (rows.length || 1);
       rows.forEach((r, k) => r.classList.toggle("sel", k === n));
-    } else if (e.key === "Enter" && rows.length) { e.preventDefault(); const b = rows[Math.max(0, cur)]; A.plfadd(b.dataset.v, b); }
-    else if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); if (e.target.value) { S.plq = ""; e.target.value = ""; plResPaint(); } else closeModal(); }
+    } else if (e.key === "Enter" && rows.length) { e.preventDefault(); const b = rows[Math.max(0, cur)]; if (isPhone() || !b.classList.contains("added")) A.plfadd(b.dataset.v, b); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); const q = e.target; if (q.value && q.selectionEnd - q.selectionStart < q.value.length) { S.plq = ""; e.target.value = ""; plResPaint(); } else closeModal(); }
   }
 }, true);
 document.addEventListener("input", (e) => {
+  if (e.target.id === "plname") { const er = $("#modal .plerr"); if (er) er.textContent = ""; }
   if (e.target.id === "plq") { S.plq = e.target.value; plResPaint(); }
   else if (e.target.id === "fontq" && S.modal?.t === "fonts") { S.modal.q = e.target.value; $("#fontlist").innerHTML = fontListRows(); }
 });
@@ -13525,9 +15667,9 @@ document.addEventListener("animationstart", (e) => { if (shimIO && e.animationNa
 addEventListener("focus", () => pollSoon(0));
 addEventListener("error", (e) => { const t = e.target; if (t.tagName === "IMG" && t.parentElement?.classList.contains("poster")) { shimIO?.unobserve(t.parentElement); t.parentElement.classList.remove("hasimg", "shoff"); t.remove(); } }, true);
 $("#brand").addEventListener("click", () => nav("home"));
-/* ripple on primary controls */
+/* ripple on primary controls: phones only. On the PC the button gives way and its icon moves; a disc over that is noise. */
 document.addEventListener("pointerdown", (e) => {
-  if (reduceMotion() || e.button) return;
+  if (!isPhone() || reduceMotion() || e.button) return;
   const t = e.target.closest(".btn,.pill,.dl-btn,.choice");
   if (!t || t.disabled) return;
   const r = t.getBoundingClientRect(), d = Math.max(r.width, r.height) * 2.2, s = document.createElement("span");
@@ -13713,7 +15855,7 @@ function paintPtitle(t) {
 }
 
 /* keyboard: / search · Esc back · j/k/h/l or arrows move focus · Enter opens */
-const focusables = () => $$("#app .hc, #app .twb, #app .twr, #app .rc, #app .rcv, #app .card, #app .ep, #app .ev").filter((el) => el.offsetParent);
+const focusables = () => $$("#app .hc, #app .twb, #app .twr, #app .rc, #app .rcv, #app .card, #app .ep, #app .ev, #wall .plbox, #wall .plr, #wall .plpc").filter((el) => el.offsetParent);
 function applyFocus() {
   if (fIdx < 0) return; // nothing picked with the keys: no need to measure every card on the page (it runs after each draw)
   const els = focusables();
@@ -13745,12 +15887,23 @@ document.addEventListener("keydown", (e) => {
       else if (n) { m.sel = (m.sel + (e.key === "ArrowDown" ? 1 : n - 1)) % n; paintMres(); }
       return;
     }
-    if (e.key === "Escape") { e.preventDefault(); const t = S.modal.t; t === "tour" ? finishTour(true) : t === "rec" ? recDone() : t === "done" ? A.dnskip() : closeModal(); }
-    else if (e.key === "Tab") {
-      const f = $$("#modal :is(button,select,input:not([hidden]):not([type=hidden]),textarea,a[href]):not(:disabled)"), i = f.indexOf(document.activeElement);
+    if (e.key === "Escape") {
+      e.preventDefault();
+      if (S.cal && !isPhone()) { const k = S.cal.k; calClose(); $(`#entrybox .dpk[data-v="${k}"]`)?.focus(); } // the calendar first, then the editor
+      else if (S.modal.t === "tour") finishTour(true); else modalDismiss(true);
+    } else if (e.key === "Tab") {
+      const f = $$("#modal .overlay:not(.leave) :is(button,select,input:not([hidden]):not([type=hidden]),textarea,a[href]):not(:disabled)").filter((n) => n.getClientRects().length), i = f.indexOf(document.activeElement);
       if (!f.length) { e.preventDefault(); return; }
       if (e.shiftKey && i <= 0) { f[f.length - 1].focus(); e.preventDefault(); } else if (!e.shiftKey && i === f.length - 1) { f[0].focus(); e.preventDefault(); }
     } else if (e.key === "Enter" && document.activeElement.id === "tok") { e.preventDefault(); $("[data-a=anitoken]")?.click(); }
+    else if (e.key === "Enter" && document.activeElement.id === "malurl") { e.preventDefault(); $("#modal [data-a=malpaste]")?.click(); }
+    else if (!isPhone() && !inInput && /^Arrow/.test(e.key) && e.target.closest?.("[role=radiogroup]")) { // one choice of several: the arrows go through them
+      const r = [...e.target.closest("[role=radiogroup]").querySelectorAll("[role=radio]")], n = r[r.indexOf(e.target.closest("[role=radio]")) + (/Right|Down/.test(e.key) ? 1 : -1)];
+      e.preventDefault(); if (n) { n.focus(); n.click(); }
+    }
+    else if (!isPhone() && e.key === "Enter" && !e.repeat && S.modal.t !== "match" && document.activeElement.matches("body,.dialog,[type=range],[role=radio][aria-checked=true]")) { // the ↵ on the button is true wherever you are
+      const b = $("#modal .actions .pri:not(:disabled)"); if (b) { e.preventDefault(); b.click(); }
+    }
     else if (e.key === "Enter" && document.activeElement.id === "libpath-tour") { e.preventDefault(); A.dirbrowse(null, document.activeElement); }
     else if (e.key === "Enter" && document.activeElement.id === "slq") { e.preventDefault(); A.slsearch(); }
     else if (S.modal.t === "match" && !inInput && !e.ctrlKey && !e.altKey && !e.metaKey && /^[1-9]$/.test(e.key)) { const b = $$("#modal .moth")[+e.key - 1]; if (b) { e.preventDefault(); b.click(); } }
@@ -13786,6 +15939,10 @@ document.addEventListener("keydown", (e) => {
       const b = e.key === "o" ? $('#app .upn[data-a="open"]') : e.key === "Enter" && fIdx < 0 && !document.activeElement.closest?.("#app [data-a]") ? $('#app .upn [data-a="play"]') : null;
       if (b) { e.preventDefault(); b.click(); return; }
     }
+    if (S.view === "week" && $("#app .airp2")) { // Google Calendar's keys
+      const sel = { p: '[data-a="airgo"][data-v="-1"]', n: '[data-a="airgo"][data-v="1"]', t: '[data-a="airtoday"]', m: '[data-a="airmode"][data-v="month"]', w: '[data-a="airmode"][data-v="week"]' }[e.key], b = sel && $(`#app ${sel}`);
+      if (b) { e.preventDefault(); b.click(); return; }
+    }
     if (S.view === "fr" || S.view === "show") {
       const hit = (sel) => { const b = $(`#app ${sel}`); if (!b || b.disabled) return false; e.preventDefault(); b.click(); return true; };
       if (e.key === "e" && hit('[data-a="edit"]')) return;
@@ -13800,14 +15957,15 @@ document.addEventListener("keydown", (e) => {
     if (S.sel && !inInput) { selEnd(); return; }
     if (S.q) { clearSearch(); paintNav(); q.blur(); return; }
     if (inInput) { document.activeElement.blur(); return; }
-    if (S.view === "show" || S.view === "fr") A.back(); else if (S.view === "year") nav("history"); else if (S.view === "browse" && S.br.list !== "over") { if (brOn()) A.bclear(); else brGo("over"); } else if (S.view !== "home") nav("home");
+    if (S.view === "settings" && S.setQ && !isPhone()) { setClear(); render(true); return; } // first out of the search, then out of Settings
+    if (S.view === "show" || S.view === "fr") A.back(); else if (S.view === "year") A.yirback(); else if (S.view === "history" && S.jPick && !isPhone()) A.jpick(S.jPick); else if (S.view === "library" && S.lib.tab === "PLAYLISTS" && plCurrent()) A.plback(); else if (S.view === "browse" && S.br.list !== "over") { if (brOn()) A.bclear(); else brGo("over"); } else if (S.view !== "home") nav("home");
     return;
   }
   if (inInput || S.menu === "keys") return; // the keys sheet covers the page: no moving around behind it
   const dirs = { j: "down", k: "up", h: "left", l: "right", ArrowDown: "down", ArrowUp: "up", ArrowLeft: "left", ArrowRight: "right" }, dir = dirs[e.key];
   if (dir) { e.preventDefault(); if (fIdx < 0) { fIdx = 0; applyFocus(); } else moveFocus(dir); }
   else if (e.key === "Enter" && fIdx >= 0) focusables()[fIdx]?.click();
-  else if (e.key === "Enter" && document.activeElement.classList.contains("ep")) document.activeElement.click();
+  else if (e.key === "Enter" && document.activeElement.matches(".ep,.hc,.twb")) document.activeElement.click();
 });
 
 /* ---------- back gesture and swipes (Decision 44; Elias 2026-10-27: "a
@@ -13938,7 +16096,7 @@ function peekAs(to, f) {
 }
 /* What a copy shows: its page, and for the Library the wall's first screenful. */
 function peekHTML(to) {
-  return peekAs(to, () => PEEK_PAGE[to]() + (to === "library" ? wallCards(libModel()).slice(0, 24).join("") : ""));
+  return peekAs(to, () => PEEK_PAGE[to]() + (to === "library" ? wallBatch(libModel()).slice(0, 24).join("") : ""));
 }
 /* The copy of a tab, up to date: rebuilt only when what it shows changed. */
 function peekFresh(to) {
@@ -14467,7 +16625,8 @@ function pushNav() {
 function applyNav(h, quiet) {
   frOpenTok++; // back/forward wins over a show page still waiting to open
   const stay = (S.view === "library" && h.view === "library") || (S.view === "browse" && h.view === "browse"); // a step inside the Library or Browse: the side list stays put (Elias)
-  const wasPl = stay && !!plCurrent();
+  const wasPl = stay && !!plCurrent(), step = stay && fxOn() && S.view === "library" && S.lib.tab === "PLAYLISTS" && h.lt === "PLAYLISTS";
+  const land = step && plStep0((S.data.playlists || []).some((p) => p.id === h.pl) ? h.pl : null); // out of its card, or back into it
   S.navIn = !stay; S.view = VIEWS.includes(h.view) || h.view === "show" || (h.view === "fr" && h.fr) ? h.view : "home"; S.showId = h.showId ?? null; S.seasonIdx = h.seasonIdx || 0; S.showBack = h.back || "home";
   if (S.view === "fr") S.fr = { eid: h.fr, page: frKnown(h.fr), err: null };
   if (S.view === "browse" && h.bl) {
@@ -14479,7 +16638,7 @@ function applyNav(h, quiet) {
     S.lib.tab = h.lt; if (h.pl !== undefined) S.lib.pl = h.pl; S.plq = ""; S.plJust2 = null; saveLib(); S.fadeNext = true;
   }
   clearSearch(); S.wallTo = h.scroll || 0; S.navQuiet = !!quiet; render(stay); S.wallTo = 0;
-  if (stay && wasPl !== !!plCurrent()) plSlide(wasPl ? "plout" : "plin");
+  if (land) { scrollTo(0, h.scroll || 0); land(); } else if (stay && wasPl !== !!plCurrent()) plSlide(wasPl ? "plout" : "plin");
   if (S.view === "fr") frLoad(h.fr);
   history.replaceState(h, "", navUrl());
   scrollTo(0, h.scroll || 0);

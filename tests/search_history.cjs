@@ -13,10 +13,10 @@ function block(start, end) {
   return source.slice(from, to);
 }
 
-function context(stored = [], shows = []) {
+function context(stored = [], shows = [], next = []) {
   const ls = { srShows: stored };
   const ctx = vm.createContext({
-    ls, S: { q: "" }, esc: (x) => String(x).replace(/"/g, "&quot;"), ico: (n) => `[${n}]`, alSearchable: () => false,
+    ls, S: { q: "", data: {} }, esc: (x) => String(x).replace(/"/g, "&quot;"), ico: (n) => `[${n}]`, alSearchable: () => false,
     lsGet: (k, d) => ls[k] ?? d, lsSet: (k, v) => { ls[k] = v; },
     showById: (id) => shows.find((x) => x.id === id) || null, spineOf: () => null, statusLabel: (x) => x, epTotal: () => 12,
     poster: (t, u) => `<img alt="${t}" src="${u}">`,

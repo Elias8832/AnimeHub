@@ -292,6 +292,24 @@ class YearReviewTests(unittest.TestCase):
         self.assertEqual(out["top"][0], {"id": "401", "episodes": 50, "seasons": 1})
         self.assertEqual(out["first"], {"id": "401", "date": "2026-06-29"})
 
+    def test_no_account_names_streamed_shows_and_counts_a_show_once(self):
+        # Streamed shows have no folder row: they stood there as blank "aid:601" cards, and a show both streamed and
+        # in the library was there twice.
+        with database.write_db() as c:
+            c.execute("INSERT INTO shows_meta(show_id, anilist_id, title, poster) VALUES('s1', 602, 'Blue Box', 'p2')")
+            for mid, title in ((601, "Solo Leveling"), (602, "Blue Box")):
+                c.execute("INSERT INTO media(id, ts, data) VALUES(?, 0, ?)", (mid, json.dumps({"id": mid, "title": {"english": title}, "coverImage": {"extraLarge": f"c{mid}"}, "bannerImage": f"b{mid}"})))
+            for eid, sid, d in (("e1", "aid:601", "05-01"), ("e2", "s1", "05-02"), ("e3", "aid:602", "05-03"), ("e4", "aid:999", "05-04")):
+                c.execute("INSERT INTO episodes(id, watched, duration, last_played, show_id) VALUES(?, 1, 1440, ?, ?)", (eid, f"2026-{d}T20:00:00", sid))
+            c.execute("INSERT INTO curation(ref, status, finished_at) VALUES('aid:601', 'COMPLETED', '2026-05-01')")
+        with mock.patch.object(journal.anilist, "service", return_value="anilist"), \
+             mock.patch.object(journal.anilist, "load_anilist_username", return_value=None):
+            out = journal.year_review(2026, today=dt.date(2026, 12, 13))
+        self.assertEqual(out["top"][0], {"id": "s1", "episodes": 2, "seasons": 1})
+        self.assertEqual((out["shows"], out["episodes"], out["completed"]), (3, 4, ["aid:601"]))
+        self.assertEqual((out["media"]["aid:601"]["title"], out["media"]["aid:601"]["poster"], out["media"]["aid:601"]["banner"]), ("Solo Leveling", "c601", "b601"))
+        self.assertEqual(next(m["title"] for k, m in out["media"].items() if k == "aid:999"), "Unknown show")  # never the bare id
+
     def test_mal_mode_uses_list_dates_and_local_days(self):
         entries = [_entry(501, "MAL Show", 12, started_at="2026-05-01", completed_at="2026-05-04", genres=["Comedy"])]
         with database.write_db() as c:

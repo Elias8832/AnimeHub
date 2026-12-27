@@ -295,6 +295,38 @@ class TabSwitch(unittest.TestCase):
         self.assertIn(":root[data-p-anim=off] .lnav,:root[data-p-anim=off] .home2.wide .hstrip,:root[data-p-anim=off] .sp2 .eps.strip{-webkit-mask:none;mask:none}", CSS)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+
+    def test_without_frosted_glass_menus_are_solid(self):
+        """Fast mode takes the blur away: a see-through menu then shows the page through its text.
+        Every surface's glass-off colour is solid and outranks each rule that gives it another one."""
+        def spec(sel):  # (ids, classes, elements); :is()/:not() count as their strongest part, :where() as nothing
+            total = [0, 0, 0]
+            def group(m):
+                if m[1] != "where":
+                    for i, n in enumerate(max(spec(x) for x in split(m[2]))): total[i] += n
+                return ""
+            sel = re.sub(r"::[\w-]+", " x", sel)
+            while re.search(r":(is|not|where|has)\(", sel):
+                sel = re.sub(r":(is|not|where|has)\(((?:[^()]|\([^()]*\))*)\)", group, sel, count=1)
+            total[0] += len(re.findall(r"#[\w-]+", sel))
+            total[1] += len(re.findall(r"\.[\w-]+|\[[^\]]*\]|(?<!:):[\w-]+", sel))
+            total[2] += len(re.findall(r"(?:^|[\s>+~])[a-z]\w*", re.sub(r"\[[^\]]*\]", "", sel)))
+            return tuple(total)
+        split = lambda s: [x.strip() for x in re.split(r",(?![^(]*\))", s) if x.strip()]
+        css = re.sub(r"/\*.*?\*/", "", CSS, flags=re.S)
+        rules = [(sel, body) for sels, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css) for sel in split(sels)]
+        paints = lambda body: re.search(r"(?:^|;)\s*background(?:-color)?:([^;]+)", body)
+        for surface in ("#cm", "#ddm", "#keys", "#selbar", "#tside", ".pop", ".subpop", ".cal", ".rbar"):
+            ends = re.compile(re.escape(surface) + r"(?![\w-])[^\s>+~]*$")  # the surface itself, not what's in it
+            off = [(spec(s), paints(b)[1]) for s, b in rules if s.startswith(":root[data-p-glass=off]") and paints(b)
+                   and (ends.search(s) or surface in split(s[s.find(":is(") + 4:-1]))]
+            self.assertTrue(off, surface)
+            best, colour = max(off)
+            self.assertRegex(colour, r"^#[0-9a-f]{6}$", surface)
+            for sel, body in rules:
+                if ends.search(sel) and "::" not in sel and not re.search(r":(before|after)$", sel) and "data-p-glass" not in sel and paints(body):
+                    self.assertGreater(best, spec(sel), f"{sel} shows through without frosted glass")
+
     def test_performance_settings_presets_and_overrides(self):
         """Settings -> Performance presets sync the four On/Off effect rows,
         Auto steps Quality -> Balanced -> Fast on stutter (or straight to Fast
@@ -368,7 +400,7 @@ class TabSwitch(unittest.TestCase):
         self.assertIn(".brwall)>.card{content-visibility:auto;contain-intrinsic-size:auto 151px auto 290px;overflow-clip-margin:content-box 40px}", rule)
         self.assertIn(".brwall)>.card.full{content-visibility:visible}", rule)
         wall = APP.split("function paintWall(", 1)[1].split("\n}\n", 1)[0]
-        self.assertEqual(wall.count("wallLearn(w"), 4)  # the first screenful, down to where you were, each batch, a short wall
+        self.assertEqual(wall.count("wallLearn(w"), 5)  # each batch; the first screenful, down to where you were, a short wall; after a filter: its head
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_back_to_the_library_builds_down_to_where_you_were(self):
@@ -403,7 +435,7 @@ class TabSwitch(unittest.TestCase):
           let html = [], ph = 7, more = { firstElementChild: {}, remove() { more = null; } }, learnt = null;
           const wall = { dataset: { k: "all" }, getElementsByClassName: (c) => c === "brc" ? { length: html.length } : Array.from({ length: ph }, () => ({ remove() { ph--; } })),
             insertAdjacentHTML: (_, s) => { html.push(...(s.match(/<c\\d+>/g) || [])); ph += (s.match(/P/g) || []).length; } };
-          const $ = (q) => q.endsWith("brwall") ? wall : more;
+          const $ = (q) => q.endsWith("brwall") ? wall : more, fxOn = () => false;
           const brKey = (k) => k, brSpec = () => "all", brStatus = () => 0, brWatch = () => {}, BR_PH = "P", wallLearn = (w, n) => { learnt = n; };
           const brCards = (c, st, from) => c.items.slice(from).map((i) => `<c${i}>`).join("");
           """ + code + """

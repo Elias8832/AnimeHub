@@ -112,7 +112,7 @@ class PhoneLayout(unittest.TestCase):
         self.assertIn("#toast .tm{min-width:0;", CSS)
         self.assertIn("#toast .tact{flex:none;white-space:nowrap;", CSS)
         self.assertIn('toastUndo(s?.title || "Show", () => contHide(v, false), "Removed until you play it again")', APP)
-        self.assertIn('toastUndo(item.title, async () => { if (await plPost({ op: "add", id: p.id, item, at })) render(true); }, `Removed from ${p.name}`)', APP)
+        self.assertIn('toastUndo(item.title, async () => { if (await plPost({ op: "add", id: p.id, item, at })) plFx(() => render(true), { lit: ref }); }, `Removed from ${p.name}`)', APP)
 
 
 class TouchSmoothness(unittest.TestCase):
@@ -173,7 +173,7 @@ class BackAndSwipes(unittest.TestCase):
         from elsewhere, back goes where you came from."""
         # from one playlist to another (the side list) the step is replaced, so back still lands on the overview
         self.assertIn('history[swap || inOv ? "replaceState" : "pushState"]({ ...navSnap(), inApp: true, plStep: true }, "", navUrl()); },', APP)
-        self.assertIn('const swap = !!plCurrent(); S.lib.pl = +v;', APP)
+        self.assertIn('const swap = !!plCurrent(), land = !swap && plStep0(+v); S.lib.pl = +v;', APP)
         self.assertIn('if (step) history.pushState({ ...navSnap(), inApp: true, plTab: true }, "", navUrl()); else navKeep();', APP)
         # on the overview, a second click on the side list's Playlists goes back to the tab before
         self.assertIn('if (v === "PLAYLISTS" && S.lib.tab === v && isRail()) return history.state?.plTab ? history.back() : A.tab(plFrom', APP)
@@ -219,7 +219,7 @@ class ShowPagePhone(unittest.TestCase):
         # .hp is also the old 3 px progress bar class: the poster must not be clipped by it
         self.assertIn(".sp2.frpage .hp{display:block;grid-column:1;grid-row:1/3;align-self:end;width:auto;height:auto;overflow:visible", CSS)
         self.assertIn(".sp2.frpage .eps.strip{flex-direction:row", CSS)
-        self.assertIn('descx: (v, t) => { if (isPhone()) t.classList.toggle("open"); }', APP)
+        self.assertIn('else if (isPhone()) t.classList.toggle("open"); }', APP)
         self.assertIn("body.pg-sfr .cv-art{opacity:0}", CSS)
 
     def test_select_bar_sits_on_the_dock(self):
@@ -426,7 +426,7 @@ class PhoneLibrary(unittest.TestCase):
         self.assertIn(".sp2.frpage .about .top{display:none}", CSS)
         self.assertIn(".sp2.frpage .about dt.tgk{order:10;", CSS)
         self.assertNotIn("border-radius:999px;background:rgba(255,255,255,.07);font:600 12.5px var(--ui);color:var(--ink-2)}", CSS)
-        self.assertIn('k === "format" || k === "year" || k === "score" ? \' class="top"\' : ""', APP)
+        self.assertIn('k === "format" || k === "year" || k === "score" ? \' class="top"\' : k === "status" ? \' class="st"\' : ""', APP)
         # the AniList score sits in the top line right after the year, with its dots (Elias)
         self.assertIn("${factLine(facts, e, count)}", APP)
         self.assertIn('<span class="epsh"> eps</span>', APP)  # "12 episodes" was too long on the phone (Elias)
@@ -638,7 +638,7 @@ class PhoneRound4(unittest.TestCase):
         self.assertIn(".pal2.touch.up .plist{display:flex;flex-direction:column-reverse;", CSS)
         self.assertIn('"srtop art" + fresh', APP)
         self.assertIn('<div class="srscope">', APP)
-        self.assertIn('srplan: (v, t) => {', APP)
+        self.assertRegex(APP, r'srplan: (async )?\(v, t\) => \{')
         self.assertIn("return l?.closest(\".up\") ? { scrollTop: l.scrollHeight - l.clientHeight + l.scrollTop } : l;", APP)  # pull-to-close only from the visual top
 
     def test_search_field_is_a_dock_pill(self):

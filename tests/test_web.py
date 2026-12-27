@@ -37,7 +37,7 @@ const S = {{ lib: {{ tab: "ALL", src: "all", fmt: "all", air: "all", year: "all"
 {region("lib")}
 {region("crumbs")}
 const srcLocked = () => false;
-console.log(JSON.stringify((() => {{ {body} }})()));
+Promise.resolve((() => {{ {body} }})()).then((r) => console.log(JSON.stringify(r)));
 """
     # Fed on stdin: as a `-e` argument the regions outgrow Windows' 32K command line.
     out = subprocess.run(["node", "-"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=20)
@@ -306,10 +306,28 @@ class BrowseTab(unittest.TestCase):
         self.assertIn('api("/api/catalog")', APP)
         self.assertIn('"/api/catalog?" + new URLSearchParams', APP)
 
+    def test_a_card_says_your_list_first(self):
+        """The list status leads the line under the poster, no Add button then; what kind of show it is waits for the pointer."""
+        code = APP[APP.index("function brCard("):APP.index("/* The side list's filters")]
+        out = run_js("""
+          const aniMode = () => true, isPhone = () => false, poster = () => "", fmtName = (f) => f, statusLabel = () => "Planning", ico = () => "";
+          """ + code + """
+          const x = { id: 1, title: "A", format: "TV", year: 2020, genres: ["Action", "Drama", "Comedy", "Music"] };
+          return [brCard(x, 0, { st: new Map([[1, "PLANNING"]]) }), brCard({ ...x, genres: [] }, 0, { st: new Map() })];""")
+        self.assertIn('data-g="Planning · Action, Drama, Comedy"><b class="brst">Planning</b> · TV · 2020</div>', out[0])
+        self.assertNotIn("badd", out[0])
+        self.assertIn('<div class="m">TV · 2020</div>', out[1])
+        self.assertIn('data-a="badd"', out[1])
+
+    def test_a_retry_keeps_the_message_until_the_answer(self):
+        """Try now works in place: no jump to ghosts and back when AniList still doesn't answer."""
+        self.assertIn("if (!o?.data || o.again) return o?.err || o?.again ? brErr(", APP)
+        self.assertIn("if (c.again || (!c.items.length && c.err)) body = brErr(c);", APP)
+
     def test_filters_fold_down_in_the_side_list(self):
         # the Library's own fold-down filters (fdrop), never a popup (Elias, Library polish)
         self.assertIn('return fdrop("br" + k, label,', APP)
-        self.assertIn('<aside class="lnav brnav">', APP)
+        self.assertIn('<aside class="lnav brnav" data-glide="brnav">', APP)
 
     def test_a_failed_read_waits_for_try_again(self):
         # no retry loop: a failure stays until the button asks again
@@ -341,6 +359,24 @@ class BrowseTab(unittest.TestCase):
 
 
 class WeekSection(unittest.TestCase):
+    def test_on_air_now_needs_a_stated_length(self):
+        """"On air now" only while a stated episode length runs; no length, no claim."""
+        code = APP[APP.index("const airLive = "):APP.index("const airTime = ")]
+        self.assertEqual(run_js(code + """
+          const x = (duration, start) => ({ t: 1e6, start, e: { duration } }), m = 60e3;
+          return [airLive(x(24), 1e6), airLive(x(24), 1e6 + 23 * m), airLive(x(24), 1e6 + 24 * m), airLive(x(24), 1e6 - 1), airLive(x(null), 1e6 + m), airLive(x(24, true), 1e6 + m)];"""),
+          [True, True, False, False, False, False])
+
+    def test_a_failed_schedule_can_be_asked_again(self):
+        """The first answer that fails is said on the page; an older schedule stays."""
+        code = APP[APP.index("function loadSched() {"):APP.index("/* Date key")]
+        run = lambda sched: run_js("""
+          let next; const api = () => ({ then: (ok) => ({ catch: (no) => { try { ok({ error: "x" }); } catch (e) { no(e); } } }) }),
+            render = () => {}, isPhone = () => false;
+          S.view = "week"; S.sched = """ + sched + ";" + code + "loadSched(); return [S.sched.state, S.sched.items.length, S.schedBusy];")
+        self.assertEqual(run("null"), ["failed", 0, False])
+        self.assertEqual(run('{ state: "ready", items: [1] }'), ["ready", 1, False])
+
     def test_calendar_context_only_states_facts(self):
         self.assertIn('const airTag = (x) => (x.start || x.ep === 1 ? "Premiere" : x.ep && x.ep === x.e.episodes ? "Finale" : "");', APP)
         self.assertIn("const airSeen = (x) => !x.start && (x.e.progress || 0) >= x.ep;", APP)
@@ -350,7 +386,7 @@ class WeekSection(unittest.TestCase):
         """Empty days still read as days, today's rail marks now, one summary for both views."""
         self.assertIn('`<div class="airnone"><i></i></div>`', APP)  # a quiet empty slot, no plain text (a calendar mark drawn in CSS: sharp at 125 %)
         self.assertIn('<div class="airnow"><span>now ', APP)
-        self.assertIn('<div class="sum airsum">${sum}</div>', APP)  # month and week alike
+        self.assertIn('<div class="sum airsum">${known ? sum : ""}', APP)  # month and week alike
         self.assertIn('l.length ? "has" : ""', APP)  # empty month days sit back
         self.assertIn('${l.length === 1 ? air1(l[0]) : ""}', APP)  # one show: name and time beside the poster
         self.assertIn("@container airts (max-width:150px){", (support.ROOT / "web" / "style.css").read_text(encoding="utf-8"))  # narrow days drop the text
@@ -367,7 +403,7 @@ class WeekSection(unittest.TestCase):
         side = css.split(".airside{", 1)[1].split("}", 1)[0]
         self.assertNotIn("backdrop-filter", side)  # no box behind the panel
         self.assertIn('<span class="airnav"><button class="i" data-a="airgo" data-v="-1"', APP)  # ‹ Today › in one pill
-        self.assertIn('<span class="airtabs" role="group" aria-label="View">', APP)  # views look like the top bar's tabs
+        self.assertIn('<span class="airtabs" data-glide="airmode" role="group" aria-label="View">', APP)  # views look like the top bar's tabs
         self.assertIn(".airtabs button.on{color:var(--ink);background:var(--pick)}", css)
 
     def test_keys_sheet(self):
@@ -498,7 +534,7 @@ console.log(JSON.stringify({{ closed, opened }}));
         self.assertIn("S.metaNow = now.meta || null;", APP)  # every poll
         self.assertEqual(APP.count("S.listsAsked = Date.now();"), 1)
         self.assertIn("accountConnected(out, \"AniList\")", APP)  # manual token paste uses accountConnected too
-        self.assertIn('S.ani?.connected && !S.lists?.loading ? `<span class="st">', APP)  # not "synced" while it reads
+        self.assertIn('S.ani?.connected && !S.lists?.loading ? `<span class="st done">', APP)  # not "synced" while it reads
         self.assertIn("#work.on{opacity:1", CSS)
         # The phone's pill: a ring that fills, and what it does beside it (Elias, 2026-12-16).
         self.assertIn('<svg class="wring" viewBox="0 0 16 16"', APP)
@@ -561,13 +597,27 @@ class LibraryCards(unittest.TestCase):
         self.assertIn('["popularity", "Popularity"]', APP)
         self.assertIn('popularity: ["Most popular first", "Least popular first"]', APP)
 
-    def test_a_filter_change_replays_the_cards_rise_in(self):
-        """TODO 210: every filter, the sort and the reverse button paint the
-        wall with its opening animation; a range only once it's let go."""
+    def test_a_filter_change_moves_the_cards(self):
+        """TODO 210: every filter, the sort and the reverse button move the wall
+        to its new answer: what stays glides, what goes leaves (cardFlow, PC);
+        phones replay the opening animation. A range moves as you drag."""
+        flow = APP[APP.index("function cardFlow("):APP.index("function paintWall(")]
+        self.assertIn("if (!fxOn() || !w?.isConnected) return paint();", flow)  # Motion off: just the answer
+        self.assertNotIn('fill: "both"', flow)  # no card keeps a layer of its own (TODO 333)
+        wall = APP.split("function paintWall(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('!mq("(pointer:coarse)")', wall.split("const flow = ", 1)[1].split(";", 1)[0])
+        self.assertIn('rngFrame = setTimeout(() => { paintWall("live");', APP)
         self.assertIn("filt: (v, t) => { S.lib[t.dataset.k] = v; saveLib(); if (t.dataset.k === \"group\") { S.fadeNext = true; return render(); } paintWall(true);", APP)
         self.assertIn("srev: () => { S.lib.rev = !S.lib.rev; saveLib(); paintWall(true);", APP)
         self.assertIn('if (e.target.closest?.(".rng input")) { clearTimeout(rngFrame); saveLib(); if (e.target.closest(".fsheet")) return fltRepaint(); paintWall(true);', APP)
         self.assertNotIn("saveLib(); paintWall(); syncFilters();", APP)
+
+    def test_a_side_list_filter_stays_open_and_clears_alone(self):
+        """A repaint (a poll, another list) used to shut the filter you had open."""
+        self.assertIn('open = lib && fltOpen.has(k) && isRail();', APP)
+        self.assertIn('<button class="fdx" data-a="foff" data-v="${k}"', APP)
+        self.assertIn("if (inRailFold(d)) { if (except !== null) foldGo(d, false); continue; }", APP)  # a click elsewhere isn't eaten for it
+        self.assertIn(".fdx{display:none}", CSS)  # narrow windows and phones have their own ways
 
 
 class Library(unittest.TestCase):
@@ -577,7 +627,7 @@ class Library(unittest.TestCase):
         self.assertIn('l: "On disk only"', APP)
         self.assertIn('l: "Needs a look"', APP)
         self.assertIn('<button class="card mcard" style="--i:${Math.min(i, 24)}" data-a="mopen"', APP)
-        self.assertIn('data-a="match" data-v="${esc(s.id)}"${m.busy ? " disabled" : ""}>Yes, that\'s it', APP)
+        self.assertIn('data-a="match" data-v="${esc(s.id)}"${m.busy ? " disabled" : ""}>${ph ? "" : ico("check")}<span>Yes, that\'s it</span>', APP)
         # The background waits for a rest on the poster; the accent follows at once.
         self.assertIn('accentFrom(art.blur, art.color);', APP)
         self.assertIn('}, 450) };', APP)
@@ -633,7 +683,7 @@ class Journal(unittest.TestCase):
         self.assertIn('const TABS = [["home", "Home"], ["library", "Library"], ["browse", "Browse"], ["history", "Journal"], ["week", "Calendar"]];', APP)
         self.assertIn('const J_RANGES = [["7d", "This week"], ["1mo", "Month"], ["1y", "Year"], ["all", "All time"]];', APP)
         self.assertIn('if (!embed) return Hist();', APP)  # #stats lands on the Journal
-        self.assertIn('<div class="jside">${most}${genres}${heat}${st.side}</div>', APP)  # all time in the same two columns
+        self.assertIn('<div class="jside">${most}${genres}${JMonth(all, c(), wait)}${st.side(c())}</div>', APP)  # all time in the same two columns
         self.assertIn('const VIEWS = ["home", "library", "browse", "history", "stats", "year", "settings", "week"];', APP)
 
 
@@ -650,7 +700,7 @@ class SearchPalette(unittest.TestCase):
         self.assertIn('<div id="pal" role="dialog" aria-label="Search">', HTML)
         self.assertIn('<button class="search" id="srb" data-a="sropen"', HTML)
         self.assertIn('const tabs = SET_TABS.filter(([k]) => (k !== "phone" || !s.phone || s.android) && (k !== "notify" || !wifiPhone(s)))', APP)
-        self.assertIn('<nav class="snav" aria-label="Settings sections">${isPhone() ? "" : setSearch()}${tabs.map(', APP)
+        self.assertIn('<nav class="snav" aria-label="Settings sections"${isPhone() ? "" : \' data-glide="snav"\'}>${isPhone() ? "" : setSearch()}${tabs.map(', APP)
         self.assertIn("r.classList.add(\"flash\")", APP)
 
 
@@ -722,7 +772,42 @@ class SettingsLayout(unittest.TestCase):
     def test_changing_a_setting_keeps_the_page(self):
         # A plain render() rebuilt the page and replayed its entrance on every switch.
         self.assertEqual(re.findall(r'S\.settings = r;[^\n]*render\(\)', APP), [])
-        self.assertIn('  if (S.view === "settings") render(true);\n  if (S.modal?.t === "tour") paintModal();', APP)
+        for fn in ("setSave", "remotePaint", "hkSave"):
+            self.assertNotIn("render()", fn_src(fn))
+            self.assertIn("render(true)", fn_src(fn))
+
+    def test_a_pick_shows_at_once_and_a_refused_one_goes_back(self):
+        # Quick clicks add up while the hub is still writing, and only the last answer decides.
+        code = re.search(r"const setWait = [\s\S]*?\n(?=const setCtl)", APP).group(0)
+        out = node_js("""
+const S = { view: "settings", settings: { mpv: { volume: "a" }, update: { channel: "stable" } } }, said = [], calls = [];
+const render = () => {}, toast = (m) => said.push(m), setSaved = (k) => said.push("saved " + k), setShake = (k) => said.push("shake " + k);
+const setPost = (b) => new Promise((ok) => calls.push((r) => { if (!r.error) S.settings = { mpv: { volume: "a" }, update: { channel: "stable" }, ...r }; ok(r); }));
+""" + code + """
+(async () => {
+  const one = setSave({ mpv_volume: "b" }), two = setSave({ mpv_volume: "c" }), at = [S.settings.mpv.volume];
+  calls[0]({ mpv: { volume: "b" } }); await one; at.push(S.settings.mpv.volume, said.length); // the older answer doesn't pull it back
+  calls[1]({ error: "no" }); await two; at.push(S.settings.mpv.volume, ...said.splice(0)); // refused: what the hub has
+  const three = setSave({ update_channel: "unstable" }); at.push(S.settings.update.channel);
+  calls[2]({ update: { channel: "unstable" } }); await three; at.push(S.settings.update.channel, ...said);
+  console.log(JSON.stringify(at));
+})();""")
+        self.assertEqual(out, ["c", "c", 0, "b", "no", "shake mpv_volume", "unstable", "unstable", "saved update_channel"])
+
+    def test_taking_something_away_asks_twice_or_can_be_undone(self):
+        for act in ("rmtdel", "fontdel", "aniout"):
+            i = APP.index(f"  {act}: async (v, t) => {{")
+            self.assertIn("askTwice(t, ", APP[i:i + 400], act)
+        for fn in ("extraRemove", "profileRun", "hkSave"):
+            self.assertIn("toastUndo(", fn_src(fn), fn)
+
+    def test_the_phone_keeps_its_plain_buttons(self):
+        code = re.search(r"const actBtn = [\s\S]*?const pcTxt = .*", APP).group(0)
+        out = node_js("let ph = true; const isPhone = () => ph, ico = (n) => `<svg ${n}>`, esc = String;\n" + code + """
+const a = [actBtn("rescan", "refresh", "Rescan"), pcTxt("pc", "phone")]; ph = false;
+console.log(JSON.stringify([...a, actBtn("rescan", "refresh", "Rescan"), pcTxt("pc", "phone")]));""")
+        self.assertEqual(out, ['<button class="btn" data-a="rescan">Rescan</button>', "phone",
+                               '<button class="btn" data-a="rescan"><svg refresh><span>Rescan</span></button>', "pc"])
 
     def test_a_switch_flips_from_what_it_shows(self):
         # mpv_marks lives in s.mpv.marks, so !S.settings[key] could only ever turn it on.
@@ -904,7 +989,9 @@ class Polish(unittest.TestCase):
 const S = { data: { stream_ready: true, spine: { entries: [{ id: 1, title: "Air", banner: "b1", poster: "p1", color: "#50aee4" }, { id: 2, title: "Film", format: "MOVIE" }, { id: 3, title: "Old" }] } } };
 let JOBS = [];
 const dlJobs = () => JOBS, dlWhere = () => "local", esc = (x) => String(x), ico = (n, c) => `<i class="${c || n}"></i>`, cssUrl = (u) => `url(${u})`;
-const showById = () => null, allShows = () => [], colorOfId = () => null, accentGet = () => "follow", hexAccent = (c) => c && "hsl(1 2% 3%)", mq = () => false;
+const showById = () => null, allShows = () => [], colorOfId = () => null, accentGet = () => "follow", hexAccent = (c) => c && "hsl(1 2% 3%)", mq = () => false, isPhone = () => false, epCode = (sea, ep) => "E" + ep.number, streamEp = (ep) => ep.id.startsWith("stream:");
+let NEXT = [];
+const keepWatching = () => NEXT.map((id) => ({ s: { title: "Air", poster: "p1" }, t: { ep: { id, number: 4 }, sea: {} } }));
 """
         run = """
 const j = (id, mid, token, status, extra = {}) => ({ id, media_id: mid, token, status, show: ["", "Air", "Film", "Old"][mid], percent: 0, ...extra });
@@ -915,6 +1002,7 @@ JOBS = [j(1, 2, "1", "failed", { error: "No links" }), j(2, 2, "1", "queued")];
 out.retried = dlView().list.map((x) => x.id);
 JOBS = [j(1, 3, "2", "done")]; out.allDone = dlPop();
 JOBS = []; out.empty = dlPop();
+NEXT = ["stream:1:4", "file9"]; out.next = dlPop(); NEXT = [];
 JOBS = [j(10, 1, "1", "running", { percent: 12 }), j(11, 1, "2", "queued"), j(12, 1, "3", "queued"), j(13, 1, "4", "queued"), j(14, 1, "5", "queued"), j(15, 1, "6", "failed", { error: "No links" })];
 out.manyFolded = dlPop();
 dlFold.set(1, false);
@@ -945,6 +1033,9 @@ console.log(JSON.stringify(out));
         self.assertIn('data-a="dlclear"', out["allDone"])
         self.assertIn("Nothing downloading.", out["empty"])
         self.assertNotIn('data-a="dlclear"', out["empty"])
+        # ... and offers the next online episodes to keep; one that is a file already isn't offered
+        self.assertEqual(out["next"].count("dqr nxt"), 1)
+        self.assertIn('data-a="dlmany" data-v="1" data-eps="["4"]"', out["next"])
         # > 3 episodes in one show start collapsed with a status summary; tapping expands all rows
         self.assertIn('class="dqg folded" data-g="1"', out["manyFolded"])
         self.assertIn('data-a="dlfold" data-v="1" aria-expanded="false"', out["manyFolded"])
@@ -953,9 +1044,29 @@ console.log(JSON.stringify(out));
         self.assertIn('aria-expanded="true"', out["manyExpanded"])
         self.assertIn("<small>5 episodes</small>", out["manyExpanded"])
         self.assertEqual(out["manyExpanded"].count('class="dqr'), 5)
-        self.assertIn('data-a="dlcancelmany" data-v="11,12,13,14">Cancel 4 waiting</button>', out["manyExpanded"])
-        self.assertIn('data-a="dlcancelall">Cancel all</button>', out["manyFolded"])
+        self.assertIn('data-a="dlcancelmany" data-v="11,12,13,14"><span>Cancel 4 waiting</span></button>', out["manyExpanded"])
+        self.assertIn('data-a="dlcancelall"><span>Cancel all</span></button>', out["manyFolded"])
         self.assertNotIn('data-a="dlcancelall"', out["allDone"])
+
+    def test_cancel_all_asks_once_in_place(self):
+        # it throws away half-downloaded files: the PC's button turns into the question, a second click does it
+        code = APP[APP.index("  dlcancelall: "):APP.index("/* A finished download plays")]
+        out = node_js(fn_src("dlSure") + """
+const cls = new Set(), said = [], ran = [];
+const t = { textContent: "Cancel all", isConnected: true, classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c), contains: (c) => cls.has(c) } };
+const dlView = () => ({ list: [{ id: 1, live: 1 }, { id: 2, live: 1 }, { id: 3 }] }), dlLive = (j) => j.live, lblRoll = (b, x) => said.push(x), setTimeout = () => {};
+let phone = false; const isPhone = () => phone;
+const A = {""" + code + """ dlcancelmany: (v) => ran.push(v) };
+A.dlcancelall("", t); const first = ran.length; A.dlcancelall("", t);
+cls.clear(); phone = true; A.dlcancelall("", t);
+console.log(JSON.stringify({ first, said, ran }));""")
+        self.assertEqual(out, {"first": 0, "said": ["Stop 2 downloads?"], "ran": ["1,2", "1,2"]})
+
+    def test_command_keys_match_the_tabs(self):
+        # Journal and Calendar still said 3 and 4 after Browse became the third tab
+        tabs = [n for _, n in re.findall(r'\["(\w+)", "(\w+)"\]', re.search(r"const TABS = (.*);", APP).group(1))]
+        shown = dict(re.findall(r'\["Go to (\w+)", [^\]]*?"(\d)"[,\]]', APP))
+        self.assertEqual(shown, {n: str(i + 1) for i, n in enumerate(tabs)})
 
     def test_journal(self):
         # built on AniList activity when connected (what you watched anywhere), else this device
@@ -992,7 +1103,7 @@ console.log(JSON.stringify(out));
         and reduceMotion() leave it alone."""
         import re
         blocks = re.findall(r"@media \(prefers-reduced-motion:reduce\)\{(.*?)\}\}", CSS)
-        self.assertEqual(len(blocks), 8)
+        self.assertEqual(len(blocks), 10)
         for block in blocks:
             for rule in block.split("}"):
                 for sel in rule.split("{")[0].split(","):
@@ -1033,7 +1144,7 @@ console.log(JSON.stringify(out));
         dialog (rows rose in again, the list jumped to the top); it updates
         in place now. On a phone it never says "This PC"."""
         paint = APP.split("function paintModal(", 1)[1].split("\nfunction ", 1)[0]
-        self.assertIn('m.t === "rec") && !focus) morphHTML(dlg, body);', paint)
+        self.assertIn('m.t === "rec") && !focus) dlgPicks(dlg, () => morphHTML(dlg, body));', paint)
         for act in ("recset", "recall", "recmark"):
             self.assertRegex(APP, act + r": \([^)]*\) => \{[^\n]*paintModal\(\); \}")
         rec = APP.split("function Rec()", 1)[1].split("\nfunction ", 1)[0]
@@ -1044,7 +1155,7 @@ console.log(JSON.stringify(out));
 
     def test_a_tour_setting_does_not_reload_the_dialog(self):
         """A switch or card updates in place; only a new page animates."""
-        self.assertIn('if ((m.t === "tour" || m.t === "aniup" || m.t === "dlsetup" || m.t === "rec") && !focus) morphHTML(dlg, body);', APP)
+        self.assertIn('if ((m.t === "tour" || m.t === "aniup" || m.t === "dlsetup" || m.t === "rec") && !focus) dlgPicks(dlg, () => morphHTML(dlg, body));', APP)
         self.assertIn("tourback: () => { S.tour.step--; paintModal(true); }", APP)
         self.assertIn("if (T.step < tourBlocks().length - 1) { T.step++; return paintModal(true); }", APP)
 
@@ -1102,7 +1213,7 @@ console.log(JSON.stringify(out));
         self.assertIn('j.state === "working" && (st === "wait" || st === "working")', fn)
         self.assertIn('dotTxt("Installing…", "live")', fn)
         self.assertIn('toolJobRow(s, "mpv", "Player") || row(', APP)
-        self.assertIn('toolJobRow(s, "ani-cli", "Online episodes") || row(', APP)
+        self.assertIn('toolJobRow(s, "ani-cli", "Online episodes") || (aniState(s).broken && ', APP)
 
     def test_home_recommendations(self):
         self.assertIn('api("/api/recommendations")', APP)
@@ -1134,7 +1245,7 @@ class NextSource(unittest.TestCase):
         self.assertIn('escBtn("nxstop", "Stop here") + go', APP)
         self.assertIn('<button class="btn pri" data-a="nxgo">${noVpn ? "Stream anyway" : "Continue"}', APP)
         self.assertIn('skpBtns("nxgo", "nxno"', APP)  # with AniSkip on: Use / Without AniSkip (D39)
-        self.assertIn('if (vpnMoved && now.vpn.active && S.modal?.t === "nxt") A.nxgo();', APP)  # starts by itself once a VPN is up
+        self.assertIn('if (vpnMoved && now.vpn.active && S.modal?.t === "nxt") vpnThen(A.nxgo);', APP)  # starts by itself once a VPN is up
         self.assertIn("play(id, 0, undefined, true, undefined, true)", APP)  # the popup already showed the VPN state (also the AniSkip yes, D39)
         self.assertIn("const errKey = now.error ? (now.error_id ?? now.error) : null;", APP)
         self.assertIn('toast(now.error, "err")', APP)
@@ -1258,11 +1369,38 @@ class DeviceMarks(unittest.TestCase):
         self.assertEqual((t["count"], t["pct"]), ("0 / 2", 0))
 
     def test_metadata_line_sits_in_the_side_list(self):
-        """TODO 199: no bar over the page; on the PC it sits beside the grid's title."""
+        """TODO 199: no bar over the page; on the PC it is the line under the
+        side list's title, whose room is always there."""
         self.assertNotIn("note-bar metanote", APP)
-        self.assertIn('`<div class="filters">${lhead}${mrow}', APP)  # beside the grid's title: the side list no longer jumps (Elias)
+        self.assertIn('<h1 class="hd">Library</h1>${scanLine()}</div>', APP)  # nothing comes or goes: the side list never jumps (Elias)
         self.assertNotIn("libRail(m, sum, loading, fetching)", APP)
         self.assertIn('<div class="lload mload inl">', APP)
+
+    def scan(self, body):
+        code = APP[APP.index("function scanView() {"):APP.index("const SCAN_TIP")] + re.search(r"async function libScan\(\) \{.*?\n\}\n", APP, re.S).group(0)
+        return run_js("""
+          const epTotal = (x) => x.n, here = () => "the PC", scanNote = () => null, fxOn = () => false, isRail = () => true;
+          const metaLoadState = (d = S.data) => ({ now: d.meta_current, count: "1 / 4", pct: 25, tip: "t" });
+          const seen = [], toast = () => {}, $ = () => ({}), sleep = async () => {}, scanPaint = () => seen.push(scanView().text);
+          let after = 10, up = true; const libCounts = (f) => f(), reload = async () => { S.data = { shows: [{ n: after }] }; };
+          const refreshAndWatch = async () => up, api = async () => ({});
+          S.view = "library"; S.scan = null; S.data = { shows: [{ n: 10 }] };
+          """ + code + "return (async () => {" + body + "})();")
+
+    def test_rescan_says_what_it_found(self):
+        """The line under the title goes: count, looking, the result, the new
+        count. A figure is only ever the difference of two real counts."""
+        out = self.scan("""
+          const run = async (n, ok = true) => { after = n; up = ok; seen.length = 0; await libScan(); return [...seen]; };
+          return [await run(12), await run(12), await run(11), await run(11, false)];""")
+        self.assertEqual(out[0], ["Looking for new files", "2 new episodes", "<b>12</b> episodes on the PC"])
+        self.assertEqual(out[1][1], "Nothing new")
+        self.assertEqual(out[2][1], "1 episode gone")
+        self.assertEqual(out[3][1], "Couldn't reach the hub")
+
+    def test_the_metadata_pass_uses_the_same_line(self):
+        self.assertEqual(self.scan("""S.data = { shows: [], meta_running: true, meta_pending: 3, meta_current: "Mugen Train" };
+          const v = scanView(); return [v.st, v.text, v.count, v.pct];"""), ["busy", "Mugen Train", "1 / 4", 25])
 
     def test_names_the_account_service(self):
         """Decision 75: with MyAnimeList as the account, the line names it."""
@@ -1281,7 +1419,7 @@ class DeviceMarks(unittest.TestCase):
             self.assertNotIn(old, APP)
 
     def test_history_is_always_this_device(self):
-        self.assertIn('<b>History</b><span>on ${here()}</span>', APP)
+        self.assertIn('<span>${own || !more ? `on ${here()}` : `from ${acct()}`}</span>', fn_src("HistStrip"))  # a picked day may also have the account's
         self.assertIn("const hev = jDevEvents()", APP)
 
     def test_android_says_phone_not_pc(self):
@@ -1411,7 +1549,7 @@ class ShowPageRedo(unittest.TestCase):
     def test_favourite_pill(self):
         """The heart is a pill that says what it is (Elias picked B's pill in A's place, 2026-11-11)."""
         a = APP.index("const favWord")
-        js = ('const ico = (n) => `<i data-ico="${n}"></i>`;' + APP[a:APP.index("function favSet", a)]
+        js = ('const icoL = (n) => `<i data-ico="${n}"></i>`;' + APP[a:APP.index("function favSet", a)]
               + 'console.log(JSON.stringify([favPill(true, \'data-a="efav"\'), favPill(false, \'id="dn-fav"\')]));')
         out = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=20)
         self.assertEqual(out.returncode, 0, out.stderr)
@@ -1444,6 +1582,7 @@ class ShowPageRedo(unittest.TestCase):
 
     def stats(self, f, fe, tablet=True):
         pre = ("const frEntry = () => (" + json.dumps(fe) + "); const showById = () => null; const epTotal = () => 0; const epWatched = () => 0;"
+               "const shortDay = (v) => v;"
                f"function aheadLine() {{ return ''; }} const isPhone = () => false; const isTabletP = () => {str(tablet).lower()};")
         return self.run_fn("entryStats", "entryStats(" + json.dumps(f) + ", false)", pre)
 
@@ -1499,6 +1638,8 @@ class Node {
     });
   }
   get id() { return this._attrs.get("id") || ""; }
+  get textContent() { return this.nodeType === 3 ? this.nodeValue : this.childNodes.map((c) => c.textContent).join(""); }
+  querySelector(sel) { return this.find((n) => n.nodeType === 1 && n.classList.contains(sel.slice(1))); } // one class is all entryPaint asks for
   get firstChild() { return this.childNodes[0] || null; }
   get nextSibling() {
     if (!this.parentNode) return null;
@@ -1574,6 +1715,7 @@ const isPhone = () => false, isTabletP = () => tablet;
 let fe = { id: 161645, episodes: 24, rewatch: { done: [1,2,3,4,5,6,7,8] }, slots: Array.from({ length: 24 }, (_, i) => ({ number: i + 1, watched: true, local: { id: "ep" + i } })) };
 const S = { view: "fr", data: { rewatches: {} }, entry: { mid: 161645, svc: null } };
 const frEntry = () => fe, showById = () => null, epTotal = () => 0, epWatched = () => 0;
+const btnFx = (root, paint) => paint(), shortDay = (v) => v, rolls = [], cntRoll = (el, was) => rolls.push(was + " > " + el.textContent);
 const st = new Node(1, "DIV"), acts = new Node(1, "SPAN");
 st.setAttribute("id", "entrystats"); acts.setAttribute("id", "entryacts");
 const $ = (sel) => sel === "#entrystats" ? st : sel === "#app #entryacts" ? acts : null;
@@ -1595,6 +1737,7 @@ entryPaint({ ...f, score: 10 }, true);
 const bar3 = st.find((n) => n.nodeType === 1 && n.nodeName === "I" && n.parentNode?.classList.contains("tline"));
 assert.strictEqual(bar3, bar1, "progress and score update reuses the same bar element instead of restarting growx");
 assert.equal(bar3.getAttribute("style"), "width:37.5%");
+assert.deepEqual(rolls, ["8/24 > 9/24"], "only a changed count rolls");
 
 // 3. Portrait tablet ticks: updating progress reuses all tick nodes
 tablet = true;
@@ -1611,6 +1754,104 @@ assert.equal(ticks2[9].getAttribute("class"), "s");
 """
         proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+
+    def test_page_answers_every_click(self):
+        """TODO 338: the summary, dates and buttons of the PC show page; phones keep theirs."""
+        js = lambda phone, call: json.loads(subprocess.run(["node", "-e",
+            f"const isPhone = () => {phone}, reduceMotion = () => false, esc = (x) => String(x), document = {{ addEventListener() {{}} }};"
+            + APP[APP.index("const knob = "):APP.index("function frDescFit(")]
+            + APP[APP.index("function shortDay("):APP.index('/* "5/12"')]
+            + f"console.log(JSON.stringify({call}));"], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout)
+        txt = '"A mage walks. (Source: Crunchyroll)"'
+        pc = js("false", f"descBox({txt})")
+        self.assertIn(">A mage walks.</p>", pc)  # who wrote it isn't part of the story
+        self.assertIn('class="dmore"', pc)
+        self.assertEqual(js("true", f"descBox({txt})"), '<p class="desc" data-a="descx">A mage walks. (Source: Crunchyroll)</p>')
+        self.assertEqual(js("true", 'shortDay("2026-10-17")'), "2026-10-17")
+        self.assertNotIn("2020-", js("false", 'shortDay("2020-10-17")'))
+        self.assertIn("2020", js("false", 'shortDay("2020-10-17")'))  # another year says so
+        self.assertEqual(js("false", 'shortDay("soon")'), "soon")
+        self.assertEqual(js("true", 'knob("ssrc")'), "")
+
+    def test_small_icons_are_sharp_and_answer(self):
+        """A PC draws its small icons on the 16 grid; a click plays the icon's own movement, whatever the button does."""
+        src = APP[APP.index("const ICONS = {"):APP.index("/* Lucide icons")] + APP[APP.index("const ICON_ACT ="):APP.index("const drawIn =")]
+        run = lambda pc: json.loads(subprocess.run(["node", "-e", f"globalThis.matchMedia = () => ({{ matches: {pc} }});" + src
+            + 'console.log(JSON.stringify([ico("trash"), ico("rew"), icoL("trash"), Object.keys(ICON16).filter((n) => !ICONS[n]), Object.keys(ICON_MOVE).filter((n) => !ICON16[n])]));'],
+            capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout)
+        bin_, rew, large, unknown, still = run("true")
+        self.assertIn('viewBox="0 0 16 16"', bin_)
+        self.assertIn('class="lid"', bin_)  # the part that opens
+        for x in (rew, large, run("false")[0]):  # not drawn for 16 px, 20 px and up, touch screens
+            self.assertIn('viewBox="0 0 24 24"', x)
+        self.assertEqual((unknown, still), ([], []))
+        acts = APP[APP.index("const ICON_MOVE ="):APP.index("const drawIn =")]
+        for n in ("play", "download", "edit", "dots", "trash", "refresh"):
+            self.assertIn(n + ":", acts)
+
+    def test_a_click_moves_every_icon_from_the_pose_it_is_in(self):
+        """Each icon with a movement plays it, on parts it really has, added to its hover pose (no jump in or out)."""
+        src = APP[APP.index("const ICONS = {"):APP.index("/* Lucide icons")] + APP[APP.index("const ICON_ACT ="):APP.index('document.addEventListener("click", (e) => { const b = e.target.closest?.("button,a"); if (b && !b.disabled')]
+        out = json.loads(subprocess.run(["node", "-e", "globalThis.matchMedia = () => ({ matches: true }); const EZ = '';" + src + """
+const bad = [];
+for (const n of Object.keys(ICON_MOVE)) {
+  const html = ico(n), ran = [], el = (c) => ({ c, animate: (f, o) => ran.push([f, o]), getTotalLength: () => 9 });
+  const kids = [...html.matchAll(/<(path|rect|circle)([^>]*)>/g)].map((m) => el(/class="([^"]*)"/.exec(m[2])?.[1] || ""));
+  const svg = { ...el(""), children: kids, getAttribute: () => /class="([^"]*)"/.exec(html)[1], querySelector: (q) => kids.find((k) => k.c.split(" ").includes(q.slice(1))) || null, querySelectorAll: () => kids };
+  iconAct({ dataset: {}, querySelector: () => svg });
+  const move = ran.filter(([f]) => f.some((x) => x.transform));
+  if (!move.length) bad.push(n + " stands still");
+  if (move.some(([f, o]) => o.composite !== "add" || f.some((x) => /undefined|NaN/.test(x.transform)))) bad.push(n + " jumps");
+  if (move.some(([f]) => f.some((x) => x.offset != null && !(x.offset > 0 && x.offset < 1)))) bad.push(n + " has a bad offset");
+}
+console.log(JSON.stringify(bad));"""], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout)
+        self.assertEqual(out, [])
+
+    def test_a_saved_setting_ticks_in_the_arrow_that_was_pressed(self):
+        """Not beside the row's line: in the pressed ‹ or ›, once the stepping stopped; a key row lights its key."""
+        src = APP[APP.index("function rowTick("):APP.index("/* For a screen reader; the tick says")]
+        out = json.loads(subprocess.run(["node", "-e", """
+let pkWay = null, fx = true; const fxOn = () => fx, setSay = () => {}, ico = () => "", drawIn = () => {}, fxOut = (n) => n.remove(), T = []; let made = [];
+globalThis.setTimeout = (f, ms) => (T.push([f, ms]), T.length); globalThis.clearTimeout = (i) => { if (i) T[i - 1] = null; };
+globalThis.document = { createElement: () => ({ setAttribute() {}, classList: { add(c) { this.off = c; } }, remove() { made = made.filter((x) => x !== this); } }) };
+const arrow = (d) => ({ dataset: { a: "spref", k: "vol", d }, isConnected: true, matches: () => true, append(t) { made.push(Object.assign(t, { at: d })); } });
+const l = arrow("-1"), r = arrow("1"), row = { querySelectorAll: (q) => q.startsWith(".svd") ? made.slice() : q.includes('"-1"') ? [l] : [r], querySelector: (q) => q.includes('"1"') ? r : null };
+const run = () => { const t = T.splice(0).filter(Boolean); t.forEach(([f]) => f()); return t.map((x) => x[1]); }, res = [];
+pkWay = { a: "spref", k: "vol", d: -1, at: Date.now() }; rowTick(row); res.push(made.length); const w = run(); res.push(w[0] > 0, made.map((x) => x.at)); run(); res.push(made.length);
+pkWay = null; rowTick(row); run(); res.push(made.map((x) => x.at));
+console.log(JSON.stringify(res));
+""".replace("const run", src + "\nconst run")], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout)
+        self.assertEqual(out, [0, True, ["-1"], 0, ["1"]])
+
+    def test_a_button_lives_through_its_job(self):
+        """btnRun: working, then done or back again; the answer comes through, a second click does nothing."""
+        src = APP[APP.index("async function btnRun("):APP.index("/* The summary at the top")]
+        out = json.loads(subprocess.run(["node", "-e", """
+const seen = [], fxOn = () => false, waitMs = () => Promise.resolve();
+const btnState = (b, st, l) => { seen.push(st + (l ? ":" + l : "")); if (st === "idle") delete b.dataset.st; else b.dataset.st = st; };
+""" + src + """
+(async () => {
+  const b = { dataset: {} }, o = { busy: "Deleting…", done: "Deleted" }, out = [];
+  const one = btnRun(b, async () => ({ ok: 1 }), o), two = await btnRun(b, async () => { throw 1; }, o);
+  out.push(await one, two === undefined, seen.splice(0));
+  delete b.dataset.st; out.push(await btnRun(b, async () => ({ error: "no" }), o)); await new Promise((r) => setTimeout(r, 5)); out.push(seen.splice(0));
+  await btnRun({ dataset: {} }, async () => { throw new Error("gone"); }).catch((e) => out.push(e.message));
+  console.log(JSON.stringify(out));
+})();"""], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout)
+        self.assertEqual(out, [{"ok": 1}, True, ["busy:Deleting…", "done:Deleted"], {"error": "no"}, ["busy:Deleting…", "err", "idle"], "gone"])
+
+    def test_button_change_animates_and_cleans_up(self):
+        """btnFx: only what changed moves, nothing moves on phones, and a repaint keeps what is leaving."""
+        fx = APP[APP.index("const fxOut ="):APP.index("/* The summary at the top")]
+        self.assertIn('if (!root || !fxOn() || !root.closest(".sp2")) return paint();', fx)
+        self.assertIn("if (!icNew && !txNew)", fx)
+        self.assertIn('b.querySelectorAll(":scope>.fxo").forEach((n) => n.remove());', fx)
+        self.assertIn('n.classList.contains("fxo")', APP[APP.index("const liveOnly"):APP.index("function morphAttrs")])
+        for c in ("tickin", "tickout", "pickin", "selin", "selout"):
+            self.assertIn(f'"{c}"', APP.split("const LIVE_CLASSES", 1)[1].split("\n", 1)[0])
+        self.assertIn('const fxOn = () => !isPhone() && !reduceMotion() && document.documentElement.dataset.pAnim !== "off";', APP.replace('const EZ = "cubic-bezier(.32,.72,0,1)", fxOn', "const fxOn"))
+        self.assertNotIn("showlab", APP + CSS)  # the tuning panel is gone
+        self.assertNotIn("data-sp-", CSS)
 
     def test_about_and_top_line(self):
         a = APP.index("function Fran()")
@@ -1636,7 +1877,7 @@ class TabEntrances(unittest.TestCase):
 
     def test_settings_section_builds_in_once(self):
         # in-place updates keep the class until the build-in ends; a search never builds in
-        self.assertIn('"setin"]', APP.split("const LIVE_CLASSES", 1)[1].split("\n", 1)[0])
+        self.assertIn('"setin"', APP.split("const LIVE_CLASSES", 1)[1].split("\n", 1)[0])
         enter = APP[APP.index("function setEnter()"):APP.index("const viewKey")]
         self.assertIn('c.dataset.sec !== "find"', enter)
         self.assertIn('!mq("(pointer:coarse)")', enter)  # Decision 44: no per-row entrances on touch
@@ -1661,7 +1902,7 @@ class TabEntrances(unittest.TestCase):
 
     def test_journal_builds_in(self):
         """Elias, 2026-11-20: the Journal's opening wasn't on par: cards popped in, bars crawled for ~2.4 s."""
-        for part in ("#app.nav-in .jr2 .jband>.n{", "#app.nav-in .jr2 .jcols .jcard{", "#app.nav-in .jr2 .heat i{", "#app.nav-in .jr2 .tl .ev{"):
+        for part in ("#app.nav-in .jr2 .jband>.n{", "#app.nav-in .jr2 .jcols .jcard{", "#app.nav-in .jr2 .heat :is(i:not(.glide),.d){", "#app.nav-in .jr2 .tl .ev{"):
             self.assertIn(part, CSS)
         # a chart's wave lasts as long whatever its number of bars: by place (--t), not by index × step
         self.assertIn("--t:${items.length > 1 ?", APP)
@@ -1756,7 +1997,7 @@ class PopupFrame(unittest.TestCase):
         self.assertIn("dlHead(`Remember ${esc(p.label)}?`", rc)
         self.assertIn('data-a="recapoff">Don’t show this again</button>`, escBtn()', rc)
         self.assertNotIn("rcpf", APP + CSS)
-        self.assertIn('dlHead("Add shows", `to ${esc(p.name)}`', APP)
+        self.assertIn('dlHead("Add shows", plFindSum(p)', APP)
         self.assertIn('dotTxt("Added") : "Add<b>›</b>"', APP)
         self.assertIn(':is(.dl2,.match,.entry) .actions .btn.pri', CSS)
         self.assertNotIn('<span class="cap">your entry</span>', APP)
@@ -1773,7 +2014,7 @@ class ContextMenuPolish(unittest.TestCase):
         self.assertIn('m.setAttribute("role", "menu")', APP)
         self.assertIn('m.setAttribute("role", "dialog")', APP)
         self.assertIn('role="menuitem"', APP)
-        self.assertIn("font:500 12px/1 var(--ui);color:rgba(243,243,241,.38)", CSS)  # plain letters in the UI font: O and 0 stay distinct
+        self.assertIn("font:500 12px/1 var(--ui);color:rgba(243,243,241,.6)", CSS)  # plain letters in the UI font: O and 0 stay distinct
         self.assertIn("animation:cmRowIn .15s cubic-bezier(.22,1,.36,1) backwards", CSS)  # never blocks :active scale
         self.assertIn("z-index:35;", CSS)  # desktop #cm sits below modal .overlay (40); 61 only while no dialog is open (above the toast)
         self.assertIn("#cm .plseg-gl{", CSS)  # gliding segment pill in Layout popover
@@ -1824,13 +2065,16 @@ class ArrowButtonsPolish(unittest.TestCase):
         self.assertNotIn(".home2.wide .hsec .arr:disabled{opacity:0", CSS)
         self.assertNotIn(".hsec .arr{width:32px;height:32px;border-radius:999px;", CSS)
         # Directional hover nudge and press response on .arr, Calendar .airnav, and date picker
-        self.assertIn('.arr:is([data-d="-1"],[data-v="-1"]):not(.plarr):hover:not(:disabled) .ico{transform:translateX(-2px)}', CSS)
-        self.assertIn('.arr:is([data-d="1"],[data-v="1"]):not(.plarr):hover:not(:disabled) .ico{transform:translateX(2px)}', CSS)
+        # (one rule for every arrow: a second one on the svg made > move further than <)
+        self.assertIn(">.i-chevr>*{transform:translateX(1.5px)}", CSS)
+        self.assertIn(">.i-chevl>*{transform:translateX(-1.5px)}", CSS)
+        self.assertNotRegex(CSS, r"\.(arr|pka|cal-h button|airnav \.i)[^{}]*:(hover|active)[^{}]*\.ico\{transform")
         self.assertIn(".airnav{display:inline-flex;align-items:center;gap:2px;height:34px}", CSS)
         # Browse season and Calendar titles slide in the step direction (including return via Today & async repaint)
         self.assertIn("S.br.stepDir = +v; S.br.stepAt = performance.now();", APP)
-        self.assertIn("c.stepDir = +v;", APP)
-        self.assertIn("c.stepDir = tgt === cur ? 0 : tgt > cur ? 1 : -1;", APP)
+        self.assertIn("airgo: (v) => airTurn(+v, ", APP)
+        self.assertIn("if (tgt !== cur) return airTurn(tgt > cur ? 1 : -1, go);", APP)
+        self.assertIn(".airp2>.airold{position:absolute;", CSS)  # the leaving page stands where it stood: .airwk's own position must not win
         self.assertIn("@keyframes stepInR{from{opacity:.45;transform:translateX(8px)}}", CSS)  # never blinks out on fast clicks
         self.assertIn(".sp2 .eps-head .ctl .arr{color:rgba(243,243,241,.92);background:var(--glass);", CSS)  # readable on bright art
         # Date picker: fixed 6-row height (0px jump), 34px targets, in-place month patch preserves focus
@@ -2017,8 +2261,11 @@ const srow = (t, h, c) => `[${{t}}|${{h}}|${{c}}]`;
 const pick = (label, act, k, opts, cur) => `${{label}}:${{act}}:${{k}}:${{cur}}:${{opts.map((o) => o[0]).join(",")}}`;
 const SUB_PRESET_LIST = [["own", "My config"], ["animehub", "Anime Hub"]];
 const PLAYER_PRESET_LIST = [["own", "My config"], ["animehub", "Anime Hub"], ["mpv", "Plain mpv"]];
+let phone = true; const isPhone = () => phone;
 {parts}
-return {{ fresh: profileRow("player", {{}}),
+const pc = (m) => {{ phone = false; const x = profileRow("player", m); phone = true; return x; }};
+return {{ pcFresh: pc({{}}), pcTweaked: pc({{ player_profile: "custom", player_default_profile: "animehub", player_profiles: [] }}),
+   fresh: profileRow("player", {{}}),
   tweaked: profileRow("player", {{ player_profile: "custom", player_default_profile: "animehub", player_profiles: [] }}),
   saved: profileRow("player", {{ player_profile: "p_1", player_default_profile: "animehub", player_profiles: [{{ id: "p_1", name: "Desk" }}] }}) }};""")
         self.assertIn("Player profile:pf:player:animehub:own,animehub,mpv,__custom__", r["fresh"]["row"])
@@ -2029,6 +2276,10 @@ return {{ fresh: profileRow("player", {{}}),
         self.assertIn('data-a="pfdel" data-v="player"', r["saved"]["row"])
         self.assertNotIn("pfdef", r["saved"]["row"])
         self.assertIn("Reset to Anime Hub", r["saved"]["reset"])
+        # On the PC the row always has its line, with the ways back in it: nothing below moves.
+        self.assertIn("|Sets everything below", r["pcFresh"]["row"])
+        self.assertRegex(r["pcTweaked"]["row"], r"\|Your own mix\..*Save as profile.*Reset to Anime Hub")
+        self.assertEqual(r["pcTweaked"]["reset"], "")
 
 
 class PlayerKeysTwoSlotsUI(unittest.TestCase):
@@ -2083,7 +2334,7 @@ class AniCliUpgradeNoticeUI(unittest.TestCase):
         self.assertIn('const same = dlg._html === body && m.t !== "entry";', paint)
         self.assertIn('el.querySelector(".dialog")._html = body;', paint)
         self.assertLess(paint.index("if (same)"), paint.index("dlg.innerHTML = body;"))
-        self.assertIn('else if ((m.t === "tour" || m.t === "aniup" || m.t === "dlsetup" || m.t === "rec") && !focus) morphHTML(dlg, body);', paint)  # Updating… changes in place
+        self.assertIn('else if ((m.t === "tour" || m.t === "aniup" || m.t === "dlsetup" || m.t === "rec") && !focus) dlgPicks(dlg, () => morphHTML(dlg, body));', paint)  # Updating… changes in place
 
     def test_notice_surfaces_and_dialog_wired(self):
         self.assertIn('"aniup"', APP.split("const DL2 = new Set(", 1)[1].split(")", 1)[0])
@@ -2206,11 +2457,12 @@ const api = (url, body) => new Promise((res) => pend.push(() => res({ v: body.v 
     def test_keys_sheet_and_phone_player_are_modal_for_keys(self):
         self.assertIn('<div id="keys" role="dialog" aria-modal="true" aria-label="Keys" tabindex="-1"></div>', HTML)
         self.assertIn("#keys:focus{outline:none}", CSS)
+        self.assertIn("body.modal-open{overflow:visible}", CSS)  # PC: only <html> is held still, so sticky lists don't jump under a dialog
         self.assertIn('if (S.menu === "keys" && e.key === "Tab") {', APP)
         self.assertIn('if (!inInput && !e.ctrlKey && !e.altKey && !e.metaKey && S.menu !== "keys") {', APP)
         handler = APP[APP.index('if (PP.id && !PP.closing && $("#pp")) {'):]
         self.assertLess(handler.index("return;"), handler.index('if (e.key === "/" && !inInput) { e.preventDefault(); openSearch(); return; }'))
-        self.assertIn('$$("#modal :is(button,select,input:not([hidden]):not([type=hidden]),textarea,a[href]):not(:disabled)")', APP)
+        self.assertIn('$$("#modal .overlay:not(.leave) :is(button,select,input:not([hidden]):not([type=hidden]),textarea,a[href]):not(:disabled)")', APP)
         self.assertIn("if (!f.length) { e.preventDefault(); return; }", APP)
         # number keys and / still jump away from the sheet (Decision 84): they sit before the guard
         keys = APP[APP.index("const tab = TABS[+e.key - 1];"):]
@@ -2288,7 +2540,8 @@ class JournalHistoryStrip(unittest.TestCase):
     """Decision 125: the PC's History is one sideways row of scenes, day by day."""
 
     def js(self, body):
-        return node_js(STUBS + "const code = %s;\n" % json.dumps("\n".join(map(fn_src, ("histDays", "epsLabel", "HistStrip")))) + """
+        return node_js(STUBS + "const code = %s;\n" % json.dumps("\n".join(map(fn_src, ("histDays", "epsLabel", "HistStrip", "jhNone", "jSpan", "daySpan", "jElsewhere")))) + """
+const base = { JH_GHOST: "", J_SPAN: { "1mo": "last 30 days" }, jDevEvents: () => [], acct: () => "AniList", aniMode: () => true, isMal: () => false, watchKind: (k) => k !== "plan" };
 const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 const at = (day, h, m = 0) => new Date(2026, 9, day, h, m);
 const ev = (show, code, when, more = {}) => ({ show, title: show, code, at: when, kind: "watch", art: "/a.jpg", open: ["open", show], ...more });
@@ -2310,7 +2563,7 @@ console.log(JSON.stringify(days.map((d) => [d.at.getDate(), d.shows.map((g) => [
     def test_the_strip_escapes_titles_and_offers_what_is_left(self):
         out = self.js("""
 const defs = { dayKey, S: { data: { spine: { entries: [{ local_show_id: "m", episodes: 1, format: "SPECIAL" }] } }, histMax: 2, histRange: "all" },
-  esc: (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"), dayLabel: () => "Monday", fmtTime: String, ico: (n) => `[${n}]`, here: () => "the PC" };
+  esc: (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"), dayLabel: () => "Monday", fmtTime: String, ico: (n) => `[${n}]`, here: () => "the PC", ...base };
 const f = (l) => runWith(code, { ...defs, l }, "HistStrip(l)");
 const html = f([ev('<b>"x', "S1E1", at(7, 20), { stopped: 60, dur: 120 }), ev("m", "E1", at(7, 19)), ev("c", "E1", at(6, 19))]);
 console.log(JSON.stringify([html, f([])]));""")
@@ -2320,8 +2573,55 @@ console.log(JSON.stringify([html, f([])]));""")
         self.assertIn('<span class="w">Special</span>', full)
         self.assertIn("<span>1 more</span>", full)
         self.assertEqual(full.count('<section class="jhd'), 1)
-        self.assertIn("Nothing watched yet.", empty)
+        self.assertIn("Nothing watched yet", empty)
         self.assertNotIn('data-a="strip"', empty)
+
+    def test_escape_steps_out_of_an_open_playlist_first(self):
+        esc = APP[APP.index('A.yirback(); else if (S.view === "history"'):]
+        self.assertLess(esc.index("plCurrent()) A.plback()"), esc.index('nav("home")'))
+
+    def test_a_picked_day_says_what_came_from_where(self):
+        # Decision 65: History is what was played here; a picked day adds the account's own part, named as such.
+        out = self.js("""
+const defs = { ...base, dayKey, S: { data: { spine: { entries: [] } }, histMax: 9, histRange: "1mo" }, esc: String, dayLabel: () => "Monday", fmtTime: String, ico: () => "", here: () => "the PC", jDevEvents: () => [{ at: at(6, 19) }] };
+const run = (expr, more = {}) => runWith(code, { ...defs, ...more }, expr);
+const pick = run("jSpan(daySpan(d))", { d: at(7, 12) }), al = (fkey, from, to, kind = "watch") => ({ fkey, title: fkey, from, to, eps: to - from + 1, kind, at: at(7, 20), open: ["recopen", fkey] });
+const all = [al("a", 1, 2), al("b", 5, 6), al("b", 3, 4), { ...al("c", 1, 1), at: at(8, 1) }, al("p", 1, 1, "plan")];
+const more = run("jElsewhere(all, own, pick)", { all, pick, own: [{ fkey: "a" }] });
+console.log(JSON.stringify([pick.day, more, run("jElsewhere(all, [], pick)", { all, pick, isMal: () => true }), run("HistStrip([], pick, more)", { pick, more }), run("HistStrip([], pick)", { pick })]));""")
+        day, more, mal, strip, none = out
+        self.assertTrue(day)
+        self.assertIn("E3–6", more)
+        self.assertIn("from AniList", more)
+        self.assertEqual(more.count("<button"), 1)  # not the show played here too, not another day's, not a planned one
+        self.assertEqual(mal, "")
+        self.assertIn("<span>from AniList</span>", strip)
+        self.assertIn('data-a="jpick"', strip)  # the way back
+        self.assertIn("Not played on the PC", none)
+        self.assertIn("Show that day", none)
+
+    def test_a_picked_day_adds_the_episodes_seen_elsewhere_of_a_show_played_here(self):
+        # E1 here and E2-5 on the TV: the whole show was left out, so E2-5 were nowhere.
+        out = self.js("""
+const pick = { day: true, f: +at(7, 0), t: +at(8, 0), v: "x" }, al = (mid, from, to, more = {}) => ({ fkey: "f", mid, title: "m" + mid, from, to, eps: to - from + 1, kind: "watch", at: at(7, 20), open: ["recopen", mid], total: 12, ...more });
+const done = { eps: 0, from: null, to: null, kind: "finish" }, own = (num, emid = 1) => ({ fkey: "f", num, emid });
+const f = (all, mine) => { const h = runWith(code, { ...base, esc: String, ico: () => "", all, mine, pick }, "jElsewhere(all, mine, pick)"); return [...h.matchAll(/<b>(m\\d)<\\/b><small>(.*?)<\\/small>/g)].map((m) => m[1] + " " + m[2].replace(/<[^>]*>/g, "")); };
+console.log(JSON.stringify([
+  f([al(1, 1, 5)], [own(1)]), f([al(1, 1, 3)], [own(1), own(2), own(3)]), f([al(1, 2, 5)], [own(1, null)]),
+  f([al(2, 1, 2)], [own(12)]), f([al(1, 12, 12), al(1, 0, 0, done)], [own(12)]), f([al(1, 0, 0, done)], [own(3)]), f([al(1, 11, 11), al(2, 1, 1)], [])]));""")
+        self.assertEqual(out, [["m1 E2–5"], [], [], ["m2 E1–2"], [], ["m1 Finished"], ["m1 E11", "m2 E1"]])  # third: the files name no entry, nothing is guessed
+
+    def test_the_range_starts_where_its_chart_does(self):
+        # "last 12 months" counted the days before the first bar too, so its number was more than its bars.
+        out = node_js(STUBS + """
+const now = new Date(2026, 11, 22, 15).getTime();
+class FDate extends Date { constructor(...a) { a.length ? super(...a) : super(now); } }
+const day = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`, code = %s;
+console.log(JSON.stringify(["1mo", "1y"].map((histRange) => {
+  const d = { Date: FDate, S: { histRange }, weekStart: () => 0, dayKey: day, DAYS: [] };
+  return [day(new Date(runWith(code, d, "jCutoff()"))), day(new Date(+runWith(code, d, "jRangeBars([], [])")[0][4].split("-")[0]))];
+})));""" % json.dumps(next(l for l in APP.split("\n") if l.startswith("const jCutoff")) + "\n" + fn_src("jRangeBars") + "\n" + fn_src("jMonths")))
+        self.assertEqual(out, [["2026-10-23"] * 2, ["2026-0-1"] * 2])
 
     def test_it_keeps_its_place(self):
         self.assertIn("histMount(); strips(); artDim();", APP)
@@ -2500,6 +2800,7 @@ const A = {""" + act + """};
                                            "updateRows", "toolsFold", "easyReadRows", "lengthRow", "upscaleRow", "discordRow"))
         code += re.search(r"const bgRows = [\s\S]*?\n(?=function )", APP).group(0)
         code += re.search(r"const wifiPhone = .*", APP).group(0) if "const wifiPhone" in APP else ""
+        code += "\n" + re.search(r"const actBtn = [\s\S]*?const pcTxt = .*", APP).group(0)
         out = node_js(STUBS + """
 const keys = (h) => [...new Set(String(h).match(/\\[[a-z_0-9]+\\]/g) || [])].map((x) => x.slice(1, -1));
 const defs = { S: { settings: {}, ani: {}, data: {} },
@@ -2533,7 +2834,7 @@ console.log(JSON.stringify({ pc: pc.keys, wifi: wifi.keys, app: app.keys, wifiBt
 const toasts = [], patched = [], refused = { error: "a phone can't change this — use the PC" };
 const S = { outbox: 3, menu: "ob", view: "show" }, acct = () => "AniList", esc = (x) => String(x), ico = () => "";
 const toast = (m, k) => toasts.push([m, k || ""]), paintNav = () => {}, frFind = () => null, watchPatch = (ids) => patched.push(...ids);
-const obChange = () => "", obState = () => "";
+const obChange = () => "", obState = () => "", isPhone = () => true, fxOn = () => false, waitMs = () => {};
 let answer = refused;
 const api = () => Promise.resolve(answer);
 const A = {""" + sync + reset + """};
@@ -2558,17 +2859,13 @@ console.log(JSON.stringify([k("@", { ctrlKey: true, altKey: true }, true), k("a"
 
     def test_journal_day_bars_follow_the_calendar_on_dst_days(self):
         # W2-3: a day's bar was midnight + 24 h, so the 25-hour autumn day lost its last hour (Berlin, 25 Oct 2026).
-        code = fn_src("Hist")
+        code = fn_src("jRangeBars")
         js = STUBS + """
 const FIXED = new Date(2026, 9, 27, 12).getTime();
 class FDate extends Date { constructor(...a) { a.length ? super(...a) : super(FIXED); } static now() { return FIXED; } }
-let bars = null;
 const ev = [new Date(2026, 9, 25, 23, 30), new Date(2026, 9, 26, 0, 30), new Date(2026, 9, 24, 12)].map((at) => ({ at, kind: "watch", eps: 1, fkey: "a", key: "a", genres: [], title: "A" }));
-const defs = { Date: FDate, S: { histRange: "1mo" }, J_RANGES: [["7d", "This week"], ["1mo", "30 days"]], jEvents: () => ev, jCutoff: () => 0,
-  streaksOf: () => ({ cur: 0, best: 0 }), jTotals: () => ({ hours: 0, eps: 0, done: 0, mean: 0 }), watchKind: (k) => k === "watch",
-  dayKey: (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`, DAYS: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-  jBars: (b) => { bars ||= b; return ""; }, esc: (x) => String(x) };
-try { runWith(%s, defs, "Hist()"); } catch (e) { if (!bars) throw e; } // only the chart matters here
+const defs = { Date: FDate, S: { histRange: "1mo" }, dayKey: (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`, DAYS: [], ev };
+const bars = runWith(%s, defs, "jRangeBars(ev, ev)");
 const by = Object.fromEntries(bars.map(([l, n]) => [l, n]));
 console.log(JSON.stringify({ d24: by["24"], d25: by["25"], d26: by["26"], total: bars.reduce((a, b) => a + b[1], 0) }));""" % json.dumps(code)
         out = subprocess.run(["node", "-"], input=js, capture_output=True, text=True, encoding="utf-8", timeout=20,
@@ -2703,7 +3000,7 @@ class ReviewFixRegressions(unittest.TestCase):
     episodes on the phone never waits long on a stalled stop report (W3-4)."""
 
     def test_streak_counts_up_like_the_other_figures(self):
-        self.assertIn('<b class="v"${cnt(cur)}>${cur}<small>', APP)
+        self.assertIn('`streak · <em>best ${best}</em>`, cnt(cur))', fn_src("JPage"))
 
     def test_a_stalled_stop_report_never_holds_the_next_episode(self):
         body = APP[APP.index("async function phonePlay("):]
@@ -2780,7 +3077,7 @@ runWith(%s + "; ctx.ppReport = ppReport;", Object.assign(defs, { ctx: defs }), "
         # empty redacted file paths, and Account Connect/Manage/Compare/Lists-from (keeping Refresh),
         # while obPop hides the blocked Cancel button and keeps Sync now.
         code = "".join(fn_src(n) for n in ("setSections", "accountGroup", "filesFold", "obPop"))
-        code += re.search(r"const wifiPhone = .*", APP).group(0)
+        code += re.search(r"const wifiPhone = .*", APP).group(0) + "\n" + re.search(r"const actBtn = [\s\S]*?const pcTxt = .*", APP).group(0)
         out = node_js(STUBS + """
 const defs = { S: { settings: { phone: true, port: 8787, window: "browser", config_path: null, data_dir: null, tools: {}, mpv: {}, update: {}, stream: {} },
     ani: { connected: true, service: "anilist", accounts: { anilist: { user: "Elias", connected: true }, mal: { user: "EliasM", connected: true } } },
