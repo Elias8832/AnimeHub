@@ -4737,11 +4737,11 @@ function iconAct(b) {
 document.addEventListener("click", (e) => { const b = e.target.closest?.("button,a"); if (b && !b.disabled && fxOn()) iconAct(b); }, true);
 const fxOut = (n, frames, duration, delay = 0) => n.animate(frames, { duration, delay, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" }).finished.then(() => n.remove(), () => n.remove());
 function btnFx(root, paint) {
-  if (!root || !fxOn() || !root.closest(".sp2")) return paint();
+  if (!root || !fxOn() || !root.closest(".sp2,.setmain")) return paint();
   const bits = (b) => [b.querySelector(":scope>:is(.ico,.spin):not(.fxo)"), b.querySelector(":scope>span:not(.fxo,.rpl)")];
   const all = () => [...root.querySelectorAll(".btn,.gb")].filter((b) => !b.classList.contains("fxo"));
   const was = all().map((b) => { const [ic, tx] = bits(b), q = ic?.getBoundingClientRect(), z = b.getBoundingClientRect();
-    return { sm: b.querySelector(":scope>small"), at: q && `left:${q.left - z.left}px;top:${q.top - z.top}px;width:${q.width}px;height:${q.height}px`, b, w: b.offsetWidth, next: b.nextElementSibling, up: b.parentNode, ic, icH: ic?.outerHTML, tx: tx?.textContent, a: b.dataset.a, x: tx?.offsetLeft,
+    return { sm: b.querySelector(":scope>small"), at: q && `left:${q.left - z.left}px;top:${q.top - z.top}px;width:${q.width}px;height:${q.height}px`, b, w: b.offsetWidth, gap: root.closest(".setmain") && parseFloat(getComputedStyle(b.parentNode).columnGap), next: b.nextElementSibling, up: b.parentNode, ic, icH: ic?.outerHTML, tx: tx?.textContent, a: b.dataset.a, x: tx?.offsetLeft,
       busy: Math.max(0, ...(ic?.getAnimations?.({ subtree: true }) || []).map((n) => { const t = n.effect.getComputedTiming(); return Number.isFinite(t.endTime) ? t.endTime - (n.currentTime || 0) : 0; })) }; });
   paint();
   const now = all(), kept = new Set(now);
@@ -4751,7 +4751,7 @@ function btnFx(root, paint) {
       if (!o.up?.isConnected || !o.w) continue;
       b.classList.add("fxo"); b.inert = true; b.removeAttribute("data-a");
       o.up.insertBefore(b, o.next?.parentNode === o.up ? o.next : null);
-      fxOut(b, [{ width: o.w + "px", opacity: 1 }, { width: 0, minWidth: 0, padding: 0, opacity: 0 }], 260, Math.min(o.busy, 360));
+      fxOut(b, [{ width: o.w + "px", opacity: 1 }, { width: 0, minWidth: 0, padding: 0, opacity: 0, ...(o.gap && { marginRight: -o.gap + "px" }) }], 260, Math.min(o.busy, 360));
       continue;
     }
     const [ic, tx] = bits(b), w = b.offsetWidth, icNew = ic?.outerHTML !== o.icH, txNew = tx?.textContent !== o.tx;
@@ -4832,10 +4832,34 @@ async function btnRun(b, job, o = {}) {
   btnState(b, "busy", o.busy);
   try { r = await job(); } catch (e) { err = e; }
   if (fx) await waitMs(Math.max(0, (o.min ?? 420) - (Date.now() - t0))); // long enough to see it work
+  if (!err && o.turns?.(r)) return r; // it becomes something else: the caller repaints it, still working until then
   if (!err && (o.ok ? o.ok(r) : !r?.error)) { btnState(b, "done", o.done); if (fx) await waitMs(o.hold ?? 560); if (o.back) btnState(b, "idle"); }
   else { btnState(b, "err", o.fail); setTimeout(() => btnState(b, "idle"), fx ? 1500 : 0); }
   if (err) throw err;
   return r;
+}
+/* The Version row changes in place (PC): btnFx moves its buttons (Check now draws in to its icon, Install becomes
+   Installing…), what is new opens beside them, and the line makes room for the build's name. */
+function upPaint() {
+  const paint = () => render(true), row = $("#app .setmain [data-a=upcheck],#app .setmain [data-a=upnotes]")?.closest(".srow");
+  if (!row || !fxOn()) return paint();
+  const ln = row.querySelector(":scope>.sline"), l0 = ln.offsetWidth, sig = () => row.querySelector(":is(.supd,.swarn)")?.textContent, name = sig(), old = new Set(row.querySelectorAll(".btn"));
+  const chk = row.querySelector("[data-a=upcheck]"), tx = chk?.querySelector(":scope>span:not(.fxo)"), word = tx?.textContent, x = tx?.offsetLeft;
+  btnFx(row, paint);
+  if (!row.isConnected) return;
+  if (word && chk.isConnected && !chk.querySelector(":scope>span:not(.fxo)")) {
+    const g = document.createElement("span"); g.className = "fxo fxt"; g.setAttribute("aria-hidden", "true"); g.textContent = word; g.style.left = x + "px"; chk.append(g);
+    fxOut(g, [{ opacity: 1, transform: "none", filter: "none" }, { opacity: 0, transform: "translateY(-7px)", filter: "blur(2px)" }], 140);
+    chk.animate([{ paddingLeft: "12px" }, { paddingLeft: "9px" }], { duration: 320, delay: 100, easing: EZ, fill: "backwards" });
+  }
+  for (const n of row.querySelectorAll(".btn")) if (!old.has(n)) { // in step with the button that draws in
+    const o = { duration: 320, delay: 100, easing: EZ, fill: "backwards" }, gap = parseFloat(getComputedStyle(n.parentNode).columnGap) || 0;
+    n.animate([{ width: 0, paddingLeft: 0, paddingRight: 0, marginLeft: -gap + "px", overflow: "clip" }, { width: n.offsetWidth + "px", marginLeft: 0, overflow: "clip" }], o);
+    n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, delay: 220, easing: "ease-out", fill: "backwards" });
+  }
+  const now = row.querySelector(":is(.supd,.swarn)"), l1 = ln.offsetWidth;
+  if (now && sig() !== name) now.animate([{ opacity: 0, transform: "translateX(-6px)" }, { opacity: 1, transform: "none" }], { duration: 280, delay: 140, easing: EZ, fill: "backwards" });
+  if (l0 && l1 && l0 !== l1) ln.animate([{ transform: `scaleX(${l0 / l1})`, transformOrigin: "100% 50%" }, { transform: "none", transformOrigin: "100% 50%" }], { duration: 260, easing: EZ });
 }
 /* Home changes without jumping (PC; render() calls it around every in-place update): what stays slides to its
    new place, what left fades where it stood, what is new grows in. A card you brought back (S.homeLit) lights up
@@ -6927,7 +6951,7 @@ const upName = (f) => f.label || "v" + f.version;
 /* New versions (Decision 58): how to get one depends on how this copy got here. */
 function updateRows(s) {
   const u = s.update || {}, f = u.found, j = u.job || {}, one = !!u.installable, busy = j.state === "working", done = j.state === "done";
-  const more = f?.url ? `<button class="btn" data-a="upnotes">What's new</button>` : "";
+  const more = f?.url && (j.state !== "failed" || isPhone()) ? `<button class="btn" data-a="upnotes" data-v="1">What's new</button>` : "";
   const how = done ? (u.kind === "android" ? "Downloaded. Android asks you to install it: tap Update. Your data stays." : S.upRestart ? "Restarting… the page reloads when the new version answers." : `Updated. Restart AnimeHub to start the new version.${j.note ? " " + esc(j.note) : ""}`)
     : busy ? (u.kind === "git" ? "Getting it with git…" : `Downloading… ${j.percent || 0}%`)
     : j.state === "failed" ? esc(j.error || "Nothing changed.")
@@ -6948,9 +6972,17 @@ function updateRows(s) {
       : a.bad ? "Missing features Anime Hub needs for online episodes."
       : `You have ${esc(a.st.version || "an older version")}.`,
     pkdo((a.upd?.url ? `<button class="btn" data-a="aninotes">What's new</button>` : "") + `<button class="btn pri" data-a="aniopen"${a.busy ? " disabled" : ""}>${a.busy ? "Updating…" : "Update ani-cli"}</button>`), "", rowProg(a.busy)) : "";
-  return srow("Version", ver, pkdo(actBtn("upcheck", "refresh", S.upBusy ? "Checking…" : "Check now", { off: S.upBusy })))
-    + (f ? srow(`${esc(upName(f))} is out${j.state === "failed" ? swarn("Failed") : ""}`, how, pkdo(more + (one && !done ? actBtn("upinstall", "download", busy ? "Installing…" : j.state === "failed" ? "Try again" : "Install", { cls: "pri", off: busy })
-      : done && u.kind !== "android" ? `<button class="btn pri" data-a="uprestart"${S.upRestart ? " disabled" : ""}>${S.upRestart ? "Restarting…" : "Restart now"}</button>` : "")), "", rowProg(busy || S.upRestart, busy && u.kind !== "git" ? j.percent || 0 : null)) : "")
+  const act = more + (one && !done ? actBtn("upinstall", "download", busy ? "Installing…" : j.state === "failed" ? "Try again" : "Install", { v: "1", cls: "pri", off: busy, title: busy || j.state === "failed" || isPhone() ? "" : how })
+      : done && u.kind !== "android" ? `<button class="btn pri" data-a="uprestart"${S.upRestart ? " disabled" : ""}>${S.upRestart ? "Restarting…" : "Restart now"}</button>` : "");
+  const prog = rowProg(busy || S.upRestart, busy && u.kind !== "git" ? j.percent || 0 : null), check = actBtn("upcheck", "refresh", S.upBusy ? "Checking…" : "Check now", { v: "1", off: S.upBusy });
+  /* PC: one row. A found build stands beside "Version", and Check now is only its icon next to Install (upPaint
+     moves it there). The line under it stays your version, unless there is something to do or to know. */
+  const app = !f ? srow("Version", ver, pkdo(check))
+    : isPhone() ? srow("Version", ver, pkdo(check)) + srow(`${esc(upName(f))} is out${j.state === "failed" ? swarn("Failed") : ""}`, how, pkdo(act), "", prog)
+    : srow(`Version ${j.state === "failed" ? swarn(`${esc(upName(f))} failed`) : `<span class="supd">${esc(upName(f))} is ${done ? "installed" : "out"}</span>`}`,
+      busy || done || j.state === "failed" ? how : one ? ver : `${ver}<br>${how}`,
+      pkdo((busy || done ? "" : `<button class="btn upre" data-a="upcheck" data-v="1" title="Check again" aria-label="Check again"${S.upBusy ? " disabled" : ""}>${ico("refresh")}</button>`) + act), "", prog);
+  return app
     + aniUpRow
     + srow("Updates from", chan, pick("Updates from", "spref", "update_channel", [["stable", "Stable"], ["unstable", "Unstable"]], u.channel || "stable"))
     + srow("Tell me about new versions", "Asks GitHub once a day for AnimeHub and ani-cli. GitHub sees your IP address, nothing else.", onoff("update_check", "Tell me about new versions", u.check));
@@ -8802,7 +8834,7 @@ async function setRun(b, job, o) {
   b._run = true;
   let r;
   try { r = await btnRun(b, job, { back: true, ...o }); } finally { b._run = false; }
-  if (b.dataset.st) { b._run = true; setTimeout(() => { b._run = false; }, 1600); } // it failed: btnRun shows that a moment
+  if (b.dataset.st && !o?.turns?.(r)) { b._run = true; setTimeout(() => { b._run = false; }, 1600); } // it failed: btnRun shows that a moment
   return r;
 }
 function askTwice(b, q) {
@@ -13942,8 +13974,23 @@ async function pcDownload(mid, eps, ans = {}) {
 }
 async function upCheck(tell, b) {
   if (S.upBusy) return;
+  const had = S.settings?.update?.found, news = (r) => !!r?.found && upName(r.found) !== (had && upName(had));
   S.upBusy = true; if (S.view === "settings" && !b) render(true);
-  const r = await setRun(b, () => api("/api/update-check", {}).catch(() => ({ error: "Could not reach the hub." })), { busy: "Checking…", done: "Checked" });
+  const r = await setRun(b, () => api("/api/update-check", {}).catch(() => ({ error: "Could not reach the hub." })), { busy: "Checking…", done: "Checked", turns: news });
+  if (b && news(r)) { // the row itself says what was found
+    b._run = true; await loadSettings(); b._run = false; S.upBusy = false;
+    const ic = b.querySelector(":scope>.ico"), m = ic && new DOMMatrix(getComputedStyle(ic).transform), at = m ? (Math.atan2(m.b, m.a) * 180 / Math.PI + 360) % 360 : 0;
+    ic?.getAnimations({ subtree: true }).forEach((n) => n.cancel()); // the click's own turn: btnFx would wait for it
+    delete b.dataset.st; b.style.minWidth = b._was?.mw || ""; b._was = null;
+    if (S.view === "settings") upPaint();
+    if (!b.isConnected) return;
+    /* the ring becomes a tick while the button draws in, and is a ring again once that was seen */
+    b._run = true; b._was = { ico: ic?.outerHTML, mw: "" };
+    btnState(b, "done");
+    if (fxOn()) ic?.animate([{ transform: `rotate(${at}deg)` }, { transform: `rotate(${at + 70}deg)` }], 130); // it leaves still turning
+    setTimeout(() => { btnState(b, "idle"); b._run = false; }, 1500);
+    return;
+  }
   S.upBusy = false; await loadSettings();
   if (S.view === "settings") render(true);
   if (tell) toast(r.error || (r.found ? `${upName(r.found)} is out` : r.anicli ? `ani-cli ${r.anicli.version} is out` : "You have the latest version"), r.error ? "err" : undefined);
@@ -15235,16 +15282,16 @@ const A = {
   upnotes: () => { const f = S.settings?.update?.found; if (f?.url) openExternal(f.url); },
   upinstall: async () => {
     const u = S.settings?.update; // the row answers the click, not the hub's reply
-    if (u && !isPhone() && S.view === "settings") { u.job = { ...u.job, state: "working", percent: 0 }; render(true); }
+    if (u && !isPhone() && S.view === "settings") { u.job = { ...u.job, state: "working", percent: 0 }; upPaint(); }
     const r = await api("/api/update-install", {}).catch(() => ({ error: "Could not reach the hub." }));
-    if (r.error) { if (u && !isPhone()) { u.job = { ...u.job, state: "idle" }; if (S.view === "settings") render(true); } return toast(r.error, "err"); }
+    if (r.error) { if (u && !isPhone()) { u.job = { ...u.job, state: "idle" }; if (S.view === "settings") upPaint(); } return toast(r.error, "err"); }
     do {
       await loadSettings();
-      if (S.view === "settings") render(true);
+      if (S.view === "settings") upPaint();
       await sleep(600);
     } while (S.settings?.update?.job?.state === "working");
     await loadSettings();
-    if (S.view === "settings") render(true);
+    if (S.view === "settings") upPaint();
   },
   /* The hub starts its new version in its own place; the page reloads once
      a hub that started later answers (update.started). */
