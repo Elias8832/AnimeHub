@@ -114,7 +114,16 @@ NO_FILES = ("Downloads are saved into your library folder, so Anime Hub needs An
 NO_LIBRARY = "Choose a library folder in Settings first — downloads are saved there."
 
 
-def download_enqueue(media_id, tokens):
+def active_numbers(media_id):
+    """Episode numbers of a release that are queued or downloading now."""
+    with _dl_cv:
+        return {streaming._stream_num(j["token"]) for j in _downloads
+                if j["media_id"] == media_id and j["status"] in ("queued", "running")}
+
+
+def download_enqueue(media_id, tokens, auto=False):
+    """Queue episodes. auto=True: nobody clicked (autodl.py); additive in the
+    payload, and a new try takes the place of its failed row."""
     if system.ANDROID:
         if not android.files_ok():
             return {"error": NO_FILES, "dl_setup": "files"}
@@ -148,11 +157,15 @@ def download_enqueue(media_id, tokens):
             if token not in link["episodes"] or (media_id, token) in busy or streaming._stream_num(token) in on_disk:
                 continue
             busy.add((media_id, token))
+            if auto:
+                _downloads[:] = [j for j in _downloads if not (
+                    j["media_id"] == media_id and j["token"] == token and j["status"] == "failed")]
             _dl_state["seq"] += 1
             _downloads.append({"id": _dl_state["seq"], "media_id": media_id, "token": token,
                                "mode": link["mode"],
                                "show": title, "show_id": f"aid:{media_id}", "dest": str(dest),
-                               "status": "queued", "percent": 0, "error": None})
+                               "status": "queued", "percent": 0, "error": None,
+                               **({"auto": True} if auto else {})})
             added += 1
         if added and _dl_state["worker"] is None:
             _dl_state["worker"] = threading.Thread(target=_dl_loop, daemon=True)
@@ -166,31 +179,37 @@ def download_cancel(job_id):
         job = next((j for j in _downloads if j["id"] == job_id), None)
         if not job:
             return {"error": "unknown download"}
-        if job["status"] == "queued":
+        waiting = job["status"] == "queued"
+        if waiting:
             job["status"] = "cancelled"
         elif job["status"] == "running":
             job["cancel"] = True
             if job.get("proc"):
                 _dl_stop(job, job["proc"])
+    if waiting:
+        _settled(job, "cancelled")
     return {"ok": True}
 
 
 def download_cancel_many(job_ids):
     """Cancel several queued/running downloads in one atomic pass (TODO 249)."""
     want = set(job_ids)
-    cancelled = 0
+    cancelled, waiting = 0, []
     with _dl_cv:
         for job in _downloads:
             if job["id"] not in want:
                 continue
             if job["status"] == "queued":
                 job["status"] = "cancelled"
+                waiting.append(job)
                 cancelled += 1
             elif job["status"] == "running":
                 job["cancel"] = True
                 if job.get("proc"):
                     _dl_stop(job, job["proc"])
                 cancelled += 1
+    for job in waiting:
+        _settled(job, "cancelled")
     return {"ok": True, "cancelled": cancelled}
 
 
@@ -226,9 +245,22 @@ def _remaining_for_show(media_id, exclude_job=None):
     )
 
 
+def _settled(job, status):
+    """Tell the automatic downloads how an episode ended. True: a failed one
+    is tried again by itself."""
+    from . import autodl  # it imports this module
+    return autodl.on_end(job, status)
+
+
 def _notify_download(job, ok, remaining):
     try:
         from . import notify
+        if _settled(job, "done" if ok else "failed"):
+            ok = None  # nothing to tell yet
+            with _dl_cv:
+                row = next((j for j in _downloads if j["id"] == job["id"]), None)
+                if row and row["status"] == "failed":
+                    row["error"] = f"{(row.get('error') or 'It failed').rstrip('.')}. Trying again later."
         notify.on_download_event(job, ok, remaining_for_show=remaining)
     except Exception as e:
         util.log("download notify failed: %s" % e)
@@ -520,6 +552,8 @@ def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None,
             snap = dict(job)
     if snap is not None:
         _notify_download(snap, False, rem)
+    else:
+        _settled(job, "cancelled")
 
 
 def _dl_adopt(media_id, dest):

@@ -104,6 +104,7 @@ def _entry_facts(m, banners=None):
             "next_airing": {"episode": nxt.get("episode"), "at": nxt.get("airingAt")} if nxt else None,
             "year": (m.get("startDate") or {}).get("year") or m.get("seasonYear"),
             "season": m.get("season"), "start_date": m.get("startDate"),  # additive: {year,month,day}, parts may be null
+            "end_date": m.get("endDate"),  # additive, the same shape
             "score": m.get("averageScore"),
             "duration": m.get("duration"), "overview": anilist.strip_html(m.get("description")),
             "poster": (m.get("coverImage") or {}).get("extraLarge"),

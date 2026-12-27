@@ -13,7 +13,7 @@ from . import anilist, database, library, mapping, pages, streaming, util
 # page draws for it, plus the typed relation edges the franchise is built
 # from. tests/record_fixtures.py records the test fixtures with this query.
 FRANCHISE_FIELDS = """id idMal title{romaji english native} synonyms format status episodes duration averageScore
-season seasonYear startDate{year month day} nextAiringEpisode{episode airingAt}
+season seasonYear startDate{year month day} endDate{year month day} nextAiringEpisode{episode airingAt}
 coverImage{extraLarge color} bannerImage description
 relations{edges{relationType node{id type format status startDate{year month day} title{romaji english} coverImage{extraLarge}}}}
 streamingEpisodes{title thumbnail}"""

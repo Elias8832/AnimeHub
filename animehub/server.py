@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import LOADED_AT, alpics, android, anicli, anilist, artsize, background, catalog, database, discord, downloader, firewall, fonts, franchise, journal, lengths, library, mal, mapping, metadata, notify, pages, peersync, phoneplay, player, playlists, progress, recap, recommend, schedule, remote, settings, streaming, subtitles, sync, system, tools, upscale, update, util
+from . import LOADED_AT, alpics, android, anicli, anilist, artsize, autodl, background, catalog, database, discord, downloader, firewall, fonts, franchise, journal, lengths, library, mal, mapping, metadata, notify, pages, peersync, phoneplay, player, playlists, progress, recap, recommend, schedule, remote, settings, streaming, subtitles, sync, system, tools, upscale, update, util
 from .config import config, APP_BROWSERS, CONFIG_PATH, CONFIG_WARNINGS, WEB
 
 
@@ -797,6 +797,8 @@ class Handler(BaseHTTPRequestHandler):
             # Additive (Decision 75): the lists' stamp and, while they are
             # read, how far — the page reloads itself when they arrive.
             lists = anilist.lists_status()
+            # Additive (Decision 133): what each automatic download waits for.
+            auto_dl = autodl.payload()
             with player._active_lock:
                 if not player._active:
                     payload = {"playing": False}
@@ -828,6 +830,7 @@ class Handler(BaseHTTPRequestHandler):
                         payload["notice"] = notice
                     # Additive: the VPN chip follows the connection live.
                     payload["vpn"] = vpn
+                    payload["auto_dl"] = auto_dl
                     if meta:
                         payload["meta"] = meta
                     if art:
@@ -841,7 +844,7 @@ class Handler(BaseHTTPRequestHandler):
                 a = next(iter(player._active.values()))
                 payload = {"playing": True, "show": a["show_title"], "label": a["label"],
                            "percent": a.get("percent") or 0, "episode_id": a["ep_id"],
-                           "loading": bool(a.get("loading")), "vpn": vpn}
+                           "loading": bool(a.get("loading")), "vpn": vpn, "auto_dl": auto_dl}
                 if meta:
                     payload["meta"] = meta
                 if phone_now:
@@ -865,6 +868,8 @@ class Handler(BaseHTTPRequestHandler):
                 if art:
                     payload["art"] = art
                 self.send_json(payload)
+        elif route == "/api/autodl":
+            self.send_json({"shows": autodl.payload()})
         elif route == "/api/downloads":
             self.send_json({"jobs": downloader.downloads_payload()})
         elif route == "/api/franchise":
@@ -1309,6 +1314,14 @@ class Handler(BaseHTTPRequestHandler):
             if notify_keys:
                 notify.on_settings_changed(notify_keys, prev_enabled=prev_notify_enabled)
             self.send_json(self._settings_response(ok=True))
+        elif route == "/api/autodl":  # new episodes download by themselves (Decision 133)
+            if not self._fields(body, ints=("media_id",)):
+                return
+            if not isinstance(body.get("on"), bool) or body["media_id"] <= 0:
+                self._bad("'on' must be a boolean and 'media_id' a positive integer")
+                return
+            r = autodl.switch(body["media_id"], body["on"])
+            self.send_json({**r, "shows": autodl.payload()}, 400 if r.get("error") else 200)
         elif route == "/api/notify/test":
             r = notify.send_test()
             self.send_json(r, 200 if r.get("ok") else 400)
@@ -2440,6 +2453,8 @@ def main():
     downloader.recover()
     threading.Thread(target=update.loop, daemon=True).start()
     threading.Thread(target=notify.loop, daemon=True).start()
+    if not system.ANDROID:
+        threading.Thread(target=autodl.loop, daemon=True).start()
     if system.ANDROID:
         # Termux's ani-cli may have changed since the last start (Decision 88).
         threading.Thread(target=android.fetch_anicli, kwargs={"force": True}, daemon=True).start()

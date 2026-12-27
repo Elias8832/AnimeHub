@@ -797,6 +797,7 @@ code{background:var(--s2);padding:1px 6px;border-radius:6px;font:400 13px var(--
 .sp2 .meta .epsh{display:none}
 .sp2 .meta .alk{color:var(--accent);font-weight:650;text-decoration:none;transition:color .45s}.sp2 .meta .alk:hover{text-decoration:underline;text-underline-offset:3px}
 .sp2 .meta .live-t:empty{display:none}.sp2 .meta .live-t{color:var(--ink);font:600 12px var(--ui)}
+.sp2 .meta .adl{display:inline-flex;align-items:center;gap:6px;margin-left:6px;color:var(--ink-2);font:600 12px var(--ui)}.sp2 .meta .adl svg{width:16px;height:16px}.sp2 .meta .adl.warn{color:var(--warn)} /* new episodes download by themselves (Decision 133) */
 .sp2 .meta .playing{display:inline-flex;align-items:center;gap:7px;background:none;border:0;padding:0;backdrop-filter:none;font:600 12px var(--ui);color:var(--ink)}
 .sp2 .led{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent);animation:led 2.2s ease-in-out infinite;display:inline-block}
 .sp2 h1{font:700 clamp(54px,6.6vw,108px)/.92 var(--display);text-transform:uppercase;letter-spacing:.004em;margin:14px 0 16px;max-width:1000px;text-wrap:balance;text-shadow:0 4px 40px rgba(0,0,0,.35)}
@@ -3831,7 +3832,7 @@ body.pp-open #modal{z-index:70}
   .sp2.frpage .hero .meta{grid-column:2;grid-row:2;align-self:start;flex-wrap:wrap;gap:4px 6px;font-size:11.5px;line-height:1.4}
   .sp2.frpage .hero .meta{align-items:baseline}
   .sp2.frpage .hero .meta .topfacts{flex:1 1 0} /* beside the badge, wrapping inside, never pushed under it */
-  .sp2.frpage .hero .meta .live-t,.sp2.frpage .hero .meta .playing{flex-basis:100%;margin:8px 0 0} /* "E6 airs in…" on its own line, a little apart (Elias) */
+  .sp2.frpage .hero .meta .live-t,.sp2.frpage .hero .meta .adl,.sp2.frpage .hero .meta .playing{flex-basis:100%;margin:8px 0 0} /* "E6 airs in…" on its own line, a little apart (Elias) */
   .sp2.frpage .hero .meta .epsh{display:inline}.sp2.frpage .hero .meta .epln{display:none}.sp2.frpage .hero .meta .scr{display:inline}.sp2.frpage .hero .meta .scr b{color:var(--accent);font-weight:700}
   .sp2.frpage .hero .desc{grid-column:1/-1;margin:16px 0 0;font-size:13.5px;line-height:1.5;color:var(--ink-2);-webkit-line-clamp:3;cursor:pointer}
   .sp2.frpage .hero .desc.open{-webkit-line-clamp:unset;display:block}

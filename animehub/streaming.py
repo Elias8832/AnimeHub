@@ -115,15 +115,15 @@ def _stream_miss(media_id, missed):
 
 
 RELEASE_QUERY = """query($id:Int){Media(id:$id,type:ANIME){id title{romaji english native} synonyms
-format status episodes averageScore popularity seasonYear startDate{year} nextAiringEpisode{episode airingAt}
+format status episodes averageScore popularity seasonYear startDate{year} endDate{year month day} nextAiringEpisode{episode airingAt}
 coverImage{extraLarge color} bannerImage description streamingEpisodes{title thumbnail}}}"""
 
 
-def release_meta(media_id):
+def release_meta(media_id, max_age=3 * 3600):
     """One AniList release with what matching needs (all titles, synonyms,
     aired count). Cached briefly: airing counts move weekly."""
     key = f"release:v1:{media_id}"
-    cached = database.cache_get(key, 3 * 3600)
+    cached = database.cache_get(key, max_age)
     if cached is not None:
         return cached.get("media")
     try:
