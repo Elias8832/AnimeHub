@@ -954,6 +954,14 @@ def spine_build_local(scan, curations, streams=()):
     return {"entries": out, "untracked": [], "mode": "local"}
 
 
+def _auto_dl():
+    try:
+        from . import autodl
+        return autodl.payload()
+    except Exception:
+        return {}
+
+
 def _notify_prefs():
     try:
         from . import notify
@@ -1059,6 +1067,8 @@ def _full_library():
             "source_prefs": {str(k): v for k, v in streaming.source_prefs_all().items()},
             # Additive: per-entry notification override ('on' / 'mute').
             "notify_prefs": _notify_prefs(),
+            # Additive: shows whose new episodes download by themselves.
+            "auto_dl": _auto_dl(),
             # Scan health (TODO 23): state = ok/partial/missing/unconfigured;
             # root = ok/changed (configured root differs from the indexed one).
             "scan": dict(scan_state),

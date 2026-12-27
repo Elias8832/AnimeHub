@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests import support  # noqa: F401  (throwaway dirs, before animehub)
-from animehub import backup, database, library, metadata, playlists, remote, server, settings, subtitles, system
+from animehub import autodl, backup, database, library, metadata, playlists, remote, server, settings, subtitles, system
 from animehub.config import CONFIG, apply_config, config
 
 FONT = (support.ROOT / "web" / "fonts" / "jetbrains-mono-latin.woff2").read_bytes()
@@ -144,6 +144,19 @@ class RoundTrip(Case):
         self.assertEqual(settings.get_setting("tour_done"), "0")       # the tour goes on
         self.assertNotEqual(settings.get_setting("phone_remote"), "1")  # nothing opens to the Wi-Fi unasked
         self.assertFalse(config.ANILIST_TOKEN_FILE.exists())
+
+    def test_automatic_downloads_come_back_as_they_were(self):
+        """Also the episodes cancelled there: a restore must not fetch them again."""
+        with database.db() as c:
+            c.execute("INSERT INTO auto_downloads VALUES(9, 3, 'Show', '2026-12-27')")
+            c.execute("INSERT INTO auto_download_eps VALUES(9, 4, 'skipped', 1, 0, 0)")
+        path = self.make()
+        autodl.switch(9, False)
+        autodl._state[9] = {"state": "busy", "ep": 5, "msg": ""}
+        self.addCleanup(autodl._state.clear)
+        self.bring(path)
+        self.assertEqual(autodl.payload(), {"9": {"title": "Show", "state": "idle", "ep": None, "msg": ""}})
+        self.assertEqual(autodl._eps(9)[4]["state"], "skipped")
 
     def test_a_restore_keeps_this_pcs_logins_pairings_and_unsent_changes(self):
         self.fill()

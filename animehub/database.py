@@ -497,12 +497,25 @@ def migration_36(c):
         PRIMARY KEY(kind, key))""")
 
 
+def migration_37(c):
+    """Shows whose new episodes download by themselves (autodl.py), and how
+    far each of their episodes got."""
+    c.execute("""CREATE TABLE IF NOT EXISTS auto_downloads(
+        media_id INTEGER PRIMARY KEY, from_ep INTEGER NOT NULL, title TEXT NOT NULL,
+        created TEXT NOT NULL)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS auto_download_eps(
+        media_id INTEGER NOT NULL, ep INTEGER NOT NULL, state TEXT NOT NULL,
+        tries INTEGER NOT NULL DEFAULT 0, next_at REAL NOT NULL DEFAULT 0, since REAL NOT NULL,
+        PRIMARY KEY(media_id, ep))""")
+
+
 MIGRATIONS = [migration_1, migration_2, migration_3, migration_4, migration_5, migration_6, migration_7,
               migration_8, migration_9, migration_10, migration_reserved, migration_reserved,
               migration_reserved, migration_reserved, migration_15, migration_16, migration_17,
               migration_18, migration_19, migration_20, migration_21, migration_22, migration_23, migration_24, migration_25,
               migration_26, migration_27, migration_28, migration_29, migration_30, migration_31, migration_32,
-              migration_33, migration_34, migration_35, migration_36]
+              migration_33, migration_34, migration_35, migration_36,
+              migration_37]
 
 
 def snapshot_before(target_version):

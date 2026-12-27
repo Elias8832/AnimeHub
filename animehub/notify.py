@@ -332,6 +332,11 @@ def _can_download_action():
     return bool(anicli.anicli_path())
 
 
+def _downloads_itself(media_id):
+    from . import autodl
+    return autodl.is_on(media_id)
+
+
 def _alarm_id(media_id, ep):
     """One id per episode, shared by Android's alarm and its notification."""
     return ((media_id * 10000) + (ep % 10000)) & 0x7FFFFFFF
@@ -442,7 +447,7 @@ def check_airing(now=None):
         actions = []
         if d["kind"] == "ep":
             actions.append(("play", "Play"))
-            if _can_download_action():
+            if _can_download_action() and not _downloads_itself(d["media_id"]):
                 actions.append(("download", "Download"))
         send(
             title=d["title"],
@@ -539,7 +544,8 @@ def refresh_android_schedule():
 def on_download_event(job, ok, remaining_for_show=0):
     """Called by downloader when a job completes, fails or (ok=None) is cancelled.
     Batches multi-episode downloads for the same show into one summary; a
-    cancelled episode isn't counted, but can be the one the summary waited for."""
+    cancelled episode isn't counted, but can be the one the summary waited for.
+    The same goes for a failed one that is tried again by itself (autodl.py)."""
     mid = int(job.get("media_id") or 0)
     if not (settings.automation_enabled("notify_enabled") and settings.automation_enabled("notify_downloads")):
         with _lock:
@@ -553,7 +559,9 @@ def on_download_event(job, ok, remaining_for_show=0):
     with _lock:
         b = _dl_batches.setdefault(mid, {"show": show, "ok": [], "fail": []})
         b["show"] = show
-        if ok:
+        if ok is None:
+            pass
+        elif ok:
             b["ok"].append(tok)
         elif ok is not None:
             b["fail"].append((tok, err))

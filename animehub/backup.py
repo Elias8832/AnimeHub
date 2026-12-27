@@ -53,7 +53,7 @@ MAX_ENTRIES = 50_000
 # Every table is in one of these two: a test fails for a new one in neither.
 KEEP = ("settings", "episodes", "shows_meta", "curation", "tombstones", "completion_events", "stream_links",
         "season_releases", "episode_numbers", "track_prefs", "playlists", "playlist_items", "continue_hidden",
-        "rewatches", "custom_subtitles", "source_prefs", "notify_prefs", "notify_sent",
+        "rewatches", "custom_subtitles", "source_prefs", "notify_prefs", "notify_sent", "auto_downloads", "auto_download_eps",
         # Fetched, but they say which entry a folder's season is, and asking
         # AniList for hundreds again takes many minutes.
         "media", "franchises", "franchise_members")
@@ -826,13 +826,14 @@ def _apply_config(m):
 
 def _refresh():
     """What the hub keeps in memory about the rows just replaced."""
-    from . import discord, peersync, progress
+    from . import autodl, discord, peersync, progress
     library._scan_memo["sig"] = None
     with progress._completion_lock:
         progress._completion_pending.clear()
         progress._completion_loaded = False
     with subtitles._lock:
         subtitles._undo.clear()
+    autodl.forget()
     discord.refresh()
     peersync.changed()
     peersync.soon()

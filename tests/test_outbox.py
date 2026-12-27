@@ -629,7 +629,7 @@ class OutboxRouteTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(body, {"playing": True, "show": "Frieren", "label": "E3",
                                 "percent": 42, "episode_id": "e1", "loading": False,
-                                "vpn": vpn, "outbox": 1})
+                                "vpn": vpn, "auto_dl": {}, "outbox": 1})
 
     def test_completion_popup_writes_queue_too(self):
         """The completion popup saves through the same route — an offline
