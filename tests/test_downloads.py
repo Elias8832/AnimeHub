@@ -345,6 +345,18 @@ class DeleteEpisodeFiles(unittest.TestCase):
             row = c.execute("SELECT watched FROM episodes WHERE id=?", (ep["id"],)).fetchone()
         self.assertEqual(row[0], 1)
 
+    def test_storage_says_what_deleting_frees(self):
+        """Decision 136: Library → Storage. One size per episode, its .vtt
+        included, and the drive counted once."""
+        self._add("Show A", "Show A Episode 1.mp4", b"a" * 500)
+        self._add("Show A", "Show A Episode 1.vtt", b"WEBVTT\n")
+        self._add("Show A", "Show A Episode 2.mp4", b"b" * 700)
+        eps = {e["number"]: e["id"] for e in library.scan_library()[0]["seasons"][0]["episodes"]}
+        got = library.storage()
+        self.assertEqual(got["episodes"], {eps[1]: 507, eps[2]: 700})
+        self.assertEqual(got["total"], shutil.disk_usage(self.lib).total)
+        self.assertEqual(library.delete_episode_files([eps[1]], dry_run=True)["bytes"], 507)
+
     def test_delete_keeps_other_episodes_and_folder(self):
         v1 = self._add("Show A", "Show A Episode 1.mp4", b"a" * 500)
         v2 = self._add("Show A", "Show A Episode 2.mp4", b"b" * 700)

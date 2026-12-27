@@ -995,6 +995,16 @@ def outbox_trim_saved(media_id, fields, account, progress=None):
     return changed
 
 
+def outbox_drop_media(media_id, account):
+    """The entry was taken off this account's list: what still waits for it
+    there would only put it back."""
+    with database.db() as c:
+        rows = c.execute("SELECT id, account_id FROM outbox WHERE media_id=?", (media_id,)).fetchall()
+        gone = [(i,) for i, acc in rows if acc is None or str(acc) == str(account)]
+        c.executemany("DELETE FROM outbox WHERE id=?", gone)
+    return len(gone)
+
+
 def outbox_queue_progress(media_id, progress, verify=None):
     """Watched up to `progress` while rows for the entry wait: raise the
     newest plain progress row, else queue the progress as its own row

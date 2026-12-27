@@ -845,6 +845,11 @@ def skip_prefs():
     return out
 
 
+def _backup_payload():
+    from . import backup  # backup.py needs this module
+    return backup.payload()
+
+
 def _update_payload():
     from . import update  # update.py needs this module
     return update.payload()
@@ -1034,6 +1039,8 @@ def _settings_payload():
         # additive (Decision 126): what friends see in Discord, {ok, on, state, text}
         "discord": _discord_payload(),
         "discord_status": automation_enabled("discord_status"),
+        # additive (Decision 134): backup and restore — {ok, dir, at, error, undo}
+        "backup": _backup_payload(),
         # additive (Decision 87): Windows installs its tools on a click — can / missing / job
         "tools_install": _tools_payload(),
     }

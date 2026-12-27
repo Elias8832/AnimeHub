@@ -322,6 +322,14 @@ def check(now=None):
                 _again[show["media_id"]] = now + ASK_AGAIN
 
 
+def forget():
+    """The rows were replaced (a restored backup): what was noted about the
+    old ones is gone too, and the new ones are looked at now."""
+    _state.clear()
+    _again.clear()
+    _wake.set()
+
+
 def payload():
     """{media id: {title, state, ep, msg}} for /api/library."""
     return {str(s["media_id"]): {"title": s["title"], **(_state.get(s["media_id"]) or {"state": "idle", "ep": None, "msg": ""})}

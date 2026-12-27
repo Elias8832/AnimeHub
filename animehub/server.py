@@ -11,6 +11,7 @@ import mimetypes
 import traceback
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -23,7 +24,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import LOADED_AT, alpics, android, anicli, anilist, artsize, autodl, background, catalog, database, discord, downloader, firewall, fonts, franchise, journal, lengths, library, mal, mapping, metadata, notify, pages, peersync, phoneplay, player, playlists, progress, recap, recommend, schedule, remote, settings, streaming, subtitles, sync, system, tools, upscale, update, util
+from . import LOADED_AT, alpics, android, anicli, anilist, artsize, autodl, background, backup, catalog, database, discord, downloader, firewall, fonts, franchise, journal, lengths, library, mal, mapping, metadata, notify, pages, peersync, phoneplay, player, playlists, progress, recap, recommend, schedule, remote, settings, streaming, subtitles, sync, system, tools, upscale, update, util
 from .config import config, APP_BROWSERS, CONFIG_PATH, CONFIG_WARNINGS, WEB
 
 
@@ -233,7 +234,7 @@ def _no_constant(name):
 
 
 # Changes the Android app hands to its PC soon after (Decision 91).
-SYNC_SOON = ("/api/watched", "/api/bulk-watched", "/api/entry-watched", "/api/playlists", "/api/entry", "/api/reset",
+SYNC_SOON = ("/api/watched", "/api/bulk-watched", "/api/entry-watched", "/api/playlists", "/api/entry", "/api/entry-remove", "/api/reset",
              "/api/continue-hide", "/api/rewatch")
 
 # Settings a paired Wi-Fi phone may not change: PC lifecycle, background jobs,
@@ -267,6 +268,7 @@ def _remote_settings_payload(data):
                             for e in (data.get("library_extra") or ())]
     out["data_dir"] = None
     out["config_path"] = None
+    out["backup"] = {"ok": False}
     if isinstance(data.get("tools"), dict):
         out["tools"] = {k: (k if v else None) for k, v in data["tools"].items()}
     if isinstance(data.get("upscale"), dict):
@@ -680,6 +682,10 @@ class Handler(BaseHTTPRequestHandler):
             with anilist.using(which):
                 self._entry_get(mid)
 
+        elif route == "/api/storage":
+            # Additive (Decision 136): sizes per local episode and drive space.
+            self.send_json(library.storage())
+
         elif route == "/api/journal":
             # Additive (Elias, 2026-10-24): the Journal from your AniList activity.
             try:
@@ -1002,6 +1008,13 @@ class Handler(BaseHTTPRequestHandler):
             # app should sync, or ~15 s pass. ?since=<mark from the last answer>.
             since = (qs.get("since") or [""])[0]
             self.send_json(peersync.wait_payload(since[:64]))
+        elif route == "/api/backup/file":
+            # Additive (Decision 134): the backup POST /api/backup just made, as a download.
+            try:
+                path, name = backup.download_file((qs.get("t") or [""])[0])
+                self.send_download(path, name)
+            except (backup.BackupError, OSError):
+                self.send_error(404)
         elif route == "/api/peer":
             # Settings → PC in the Android app (Decision 91).
             self.send_json(peersync.status())
@@ -1085,6 +1098,33 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def send_download(self, path, name):
+        """A file the browser saves instead of showing."""
+        with open(path, "rb") as f:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+            self.send_header("Content-Disposition", 'attachment; filename="%s"' % name)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            shutil.copyfileobj(f, self.wfile, 1 << 20)
+
+    def _backup_upload(self):
+        """POST /api/backup/check: the chosen file as it is (JSON would need
+        it whole in memory). Its type keeps other sites out as JSON's does:
+        a page elsewhere can't send it without asking first."""
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            length = -1
+        try:
+            if system.ANDROID:
+                raise backup.BackupError("Backups are on the PC.")
+            self.send_json(backup.receive(self.rfile, length))
+        except backup.BackupError as e:
+            self.close_connection = True
+            self.send_json({"error": str(e)}, 400)
+
     def _drain(self):
         """Read the body of a refused POST: Windows resets a connection that
         closes with unread data, and the client loses the refusal itself
@@ -1107,11 +1147,14 @@ class Handler(BaseHTTPRequestHandler):
         # "text/plain; note=application/json" through — the classic
         # cross-site "simple POST" trick.
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        route = urlparse(self.path).path
+        if route == "/api/backup/check" and ctype == "application/octet-stream":
+            self._backup_upload()
+            return
         if ctype != "application/json":
             self.send_json({"error": "expected application/json"}, 415)
             self._drain()
             return
-        route = urlparse(self.path).path
         try:
             length = int(self.headers.get("Content-Length", 0))
         except ValueError:
@@ -1692,6 +1735,30 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(r, 400 if r.get("error") else 200)
             if r.get("ok"):
                 threading.Thread(target=stop_serving, daemon=True).start()
+        elif route in ("/api/backup", "/api/backup/restore", "/api/backup/undo", "/api/backup/auto", "/api/backup/look"):
+            # Additive (Decision 134): {look} → a download token / {token, look} / {} → what Undo brings back /
+            # {dir: folder or null} / {look}.
+            try:
+                if system.ANDROID:
+                    raise backup.BackupError("Backups are on the PC.")
+                if route == "/api/backup":
+                    self.send_json(backup.download(body.get("look")))
+                elif route == "/api/backup/undo":
+                    self.send_json(backup.undo_check())
+                elif route == "/api/backup/look":
+                    backup.set_look(body.get("look"))
+                    self.send_json({"ok": True})
+                elif route == "/api/backup/auto":
+                    if body.get("dir") is not None and not isinstance(body["dir"], str):
+                        raise backup.BackupError("'dir' must be a folder or null")
+                    backup.set_auto(body.get("dir"))
+                    self.send_json({"ok": True, "backup": backup.payload()})
+                else:
+                    r = backup.restore(body.get("token"), body.get("look"), playing())
+                    self.send_json(r)
+                    threading.Thread(target=anilist.background_work(metadata.refresh_meta), daemon=True).start()
+            except ValueError as e:  # BackupError, or a folder that isn't one
+                self.send_json({"error": str(e)}, 400)
         elif route == "/api/playlists":
             # Additive (Decision 64): one route, {op: create/rename/delete/add/remove/move}.
             try:
@@ -2012,6 +2079,27 @@ class Handler(BaseHTTPRequestHandler):
             # the editor's own pick — instead of the one in use.
             with anilist.using(which):
                 self._entry_post(body, patch, fav, ref, cpatch)
+        elif route == "/api/entry-remove":
+            # Additive (Decision 136): off the AniList / MyAnimeList list.
+            if not self._fields(body, ints=("media_id",)):
+                return
+            mid = body["media_id"]
+            if mid <= 0:
+                self._bad("'media_id' must be a positive integer")
+                return
+            if not anilist.account_present():
+                self.send_json({"error": "No account connected."}, 400)
+                return
+            account = anilist.account_id()
+            try:
+                with sync.media_save_lock(mid):
+                    res = anilist.anilist_entry_remove(mid)
+                    if res.get("ok"):
+                        res["dropped"] = sync.outbox_drop_media(mid, account)
+                        library.curation_set("aid:%d" % mid, {"status": None, "score": None})
+                self.send_json(res, 200 if res.get("ok") else 502)
+            except Exception as e:
+                self.send_json({"error": anilist.friendly_error(e)}, 502)
         elif route == "/api/anilist/refresh":
             # Additive (Decision 121): refresh AniList / MyAnimeList lists on
             # demand (force=True) or when returning to the app (force=False,
@@ -2358,6 +2446,14 @@ class RemoteHandler(Handler):
 _serving = {"server": None}
 
 
+def playing():
+    """Why a restore has to wait, or None: the player keeps saving where it is."""
+    with player._active_lock:
+        if player._active:
+            return "Something is playing. Close the player, then restore."
+    return "The phone is playing. Stop it, then restore." if phoneplay.now() else None
+
+
 def restart_busy():
     """What a restart would cut off, in words, or None."""
     with player._active_lock:
@@ -2405,7 +2501,9 @@ def main():
     steps = [("loading", time.monotonic())]
     for d in (config.DATA, config.CACHE, config.POSTERS, config.EPIMGS):
         d.mkdir(parents=True, exist_ok=True)
+    saved = backup.before_update()
     database.init_db()
+    backup.updated(saved)
     steps.append(("database", time.monotonic()))
     try:
         database.cache_prune()
@@ -2455,6 +2553,7 @@ def main():
     threading.Thread(target=notify.loop, daemon=True).start()
     if not system.ANDROID:
         threading.Thread(target=autodl.loop, daemon=True).start()
+        threading.Thread(target=backup.loop, daemon=True).start()
     if system.ANDROID:
         # Termux's ani-cli may have changed since the last start (Decision 88).
         threading.Thread(target=android.fetch_anicli, kwargs={"force": True}, daemon=True).start()

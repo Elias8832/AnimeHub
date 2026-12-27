@@ -774,6 +774,15 @@ _meta_lock = threading.Lock()
 _meta_rerun = False
 
 
+def _relink(scan):
+    """A restored show in another folder finds its files (Decision 134)."""
+    from . import backup  # backup.py needs this module
+    try:
+        backup.relink(scan)
+    except Exception as e:
+        util.log("restored episodes not matched: %s" % e)
+
+
 def refresh_meta():
     global _meta_rerun
     with _meta_lock:
@@ -813,6 +822,7 @@ def refresh_meta():
             _meta_status["phase"] = "episode art"
             try:
                 library.merge_db(scan)  # seasons map onto the franchises just built
+                _relink(scan)
                 mapping.refresh_entry_art(scan)
             except Exception as e:
                 util.log("episode art failed: %s" % e)

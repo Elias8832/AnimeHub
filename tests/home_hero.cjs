@@ -608,3 +608,48 @@ test("an empty Home offers the next step as a button", () => {
   assert.doesNotMatch(html({}), /data-v="browse"/); // no ani-cli: nothing to find online
   assert.match(html({ stream_ready: true }), /data-v="browse"/);
 });
+
+/* TODO 344: a show you're caught up with counts down instead of offering a rewatch, and Home knows your list. */
+const release = (id, title, n, watched) => ({ ...show(title, Array.from({ length: n }, (_, i) => ({ ...episode(`${id}-${i + 1}`, i < watched ? latest : null, i < watched, 0), number: i + 1 }))), id: `aid:${id}`, kind: "stream", meta: { anilist_id: id } });
+const listed = (id, o) => ({ id, media_id: id, title: `T${id}`, status: "CURRENT", airing: "FINISHED", stream_show_id: `aid:${id}`, updated: 1, ...o });
+const soon = Math.floor(Date.now() / 1000) + 4 * 86400;
+const airs = { airsIn: (n, now = Date.now()) => (n?.at ? n.at - now / 1000 : null) };
+
+test("caught up with an airing show: the countdown, no Rewatch, nothing to press", () => {
+  const s = release(7, "Blue Box", 11, 11);
+  const app = Object.assign(homepage({ shows: [], streams: [s], continue: [], history: [{ ...s.seasons[0].episodes[10] }],
+    spine: { entries: [listed(7, { airing: "RELEASING", progress: 11, episodes: 12, next_episode: { number: 12, at: soon } })] } }), airs);
+  const t = app.pickTarget(s);
+  assert.equal(t.wait.n, 12);
+  assert.equal(app.playBtnOf(t), null);
+  const html = app.heroHTML(app.nextUpInfo(), true);
+  assert.match(html, /all caught up/);
+  assert.match(html, /class="btn big waitb">.*E12 in soon</);
+  assert.doesNotMatch(html, /Rewatch|data-a="play"/);
+});
+
+test("what it waits for: aired but not here, the finale, no date, hiatus; a finished show is a rewatch", () => {
+  const app = Object.assign(homepage({ shows: [], spine: { entries: [listed(1, { progress: 11, episodes: 12 }), listed(2, { status: "COMPLETED", progress: 12, episodes: 12 })] } }), airs);
+  const say = (...a) => { const w = app.waitNext(...a); return w && app.waitText(w); };
+  assert.equal(say(9, 11, { status: "RELEASING", next: { number: 13, at: soon } }), "E12 isn't here yet");
+  assert.equal(say(9, 11, { status: "RELEASING", next: { number: 12, at: 5 } }), "E12 isn't here yet"); // aired since the last read
+  assert.equal(say(9, 11, { status: "RELEASING" }), "More to come");
+  assert.equal(say(9, 11, { status: "HIATUS" }), "On hiatus");
+  assert.equal(say(1, 11, {}), "E12 isn't here"); // FINISHED the moment the finale aired
+  assert.equal(say(1, 12, {}), null);
+  assert.equal(say(2, 7, {}), null); // completed on your list: the 7 files are a rewatch
+  assert.equal(say(9, 12, { status: "FINISHED", episodes: 24 }), null); // not on your list: no claim
+});
+
+test("Continue watching has your Watching list, in the order it changed, and what you finished elsewhere is gone", () => {
+  const a = release(1, "Played here", 12, 3), b = release(2, "From the list", 12, 0), c = release(3, "Done elsewhere", 12, 0);
+  c.seasons[0].episodes[0] = { ...c.seasons[0].episodes[0], last_played: earlier, position: 300 };
+  const app = Object.assign(homepage({ shows: [], streams: [a, b, c], continue: [], history: [a.seasons[0].episodes[2], c.seasons[0].episodes[0]],
+    spine: { entries: [listed(1, { progress: 3, episodes: 12 }), listed(2, { progress: 4, episodes: 12, updated: 4e9 }), listed(3, { status: "COMPLETED", progress: 12, episodes: 12, updated: 4e9 }), listed(4, { progress: 2, episodes: 12, stream_show_id: null })] } }, { ani: true }), airs);
+  const row = app.keepWatching().map((x) => `${x.s.title} ${x.t.ep.number}`);
+  assert.deepEqual([...row], ["From the list 5", "Played here 4"]); // the list's progress, not this app's
+  assert.deepEqual([...app.listElsewhere([]).map((x) => x.e.id)], [4]); // nothing here to play: a tile that opens the show
+  assert.doesNotMatch(app.newCard(app.listElsewhere([])[0], 0), /newtag|data-a="play"/);
+  app.S.data.continue_hidden = { "aid:2": "2099-01-01 00:00:00" };
+  assert.deepEqual([...app.keepWatching().map((x) => x.s.title)], ["Played here"]); // "Remove from Home" holds
+});

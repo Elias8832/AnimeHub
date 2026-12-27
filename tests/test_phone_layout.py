@@ -42,9 +42,9 @@ class PhoneLayout(unittest.TestCase):
     def test_fixed_bits_live_outside_the_animated_page(self):
         """The entrance animation leaves a transform on #app's children, so
         fixed elements inside it would scroll with the page."""
-        self.assertIn('const b = $("#app .sp2 .cta .btn.pri"), more = $("#app .frpage .cta [data-a=frmore]");', APP)
+        self.assertIn('const b = $("#app .sp2 .cta .btn.pri") || $("#app .sp2 .cta .waitb"), more = $("#app .frpage .cta [data-a=frmore]");', APP)
         self.assertIn("paintPortals();\n  pagerStale();\n}\n/* Background refreshes", APP)
-        self.assertIn("body.has-pbar .sp2 .cta .btn.pri{display:none}", CSS)
+        self.assertIn("body.has-pbar .sp2 .cta :is(.btn.pri,.waitb){display:none}", CSS)
         self.assertIn(".fsheet .filters{display:flex", CSS)
 
     def test_discover_is_a_feed(self):
@@ -196,7 +196,7 @@ class ShowPagePhone(unittest.TestCase):
 
     def test_s2(self):
         self.assertIn(".sp2.frpage .hero .cta{grid-column:1/-1;display:block!important", CSS)
-        self.assertIn(".sp2.frpage .hero .cta>.btn.pri{display:none}", CSS)  # Play lives in the dock
+        self.assertIn(".sp2.frpage .hero .cta>:is(.btn.pri,.waitb){display:none}", CSS)  # Play lives in the dock
         self.assertNotIn(".frpage .cta .grp .gb:not([data-a=frmore])", APP)  # no longer copied into ⋯
         self.assertIn("#cm{z-index:48;left:0!important;right:0;top:auto!important;bottom:0;", CSS)
 
@@ -284,8 +284,8 @@ class PhonePolish(unittest.TestCase):
 
     def test_home_new_episodes_in_continue_watching(self):
         # like the PC: episodes that are out sit first in Continue watching, This week only counts down (TODO 236)
-        self.assertIn("const tiles = [...out.map(newStill), ...L.filter((x) => !outIds.has(showKey(x.s))).map(contStill)];", APP)  # one tile per show, disk or online (TODO 265)
-        self.assertIn('<span class="newtag">${behind} new</span><em>E${n}</em>', APP)
+        self.assertIn("const tiles = [...out.map(newStill), ...L.filter((x) => !outIds.has(showKey(x.s))).map(contStill), ...(aniMode() ? listElsewhere(out).map(newStill) : [])];", APP)  # one tile per show, disk or online (TODO 265)
+        self.assertIn('${behind ? `<span class="newtag">${behind} new</span>` : ""}<em>E${n}</em>', APP)
         self.assertIn("!out.some((x) => x.e.id === e.id && airAt(e, now) <= now)", APP)
         self.assertIn(".cc-art .newtag{position:absolute", CSS)
         self.assertIn(".cc-art:has(.ccbar) .cc-go{bottom:22px}", CSS)  # play sits above the bar (Elias: "clipping")
@@ -350,7 +350,7 @@ class PhoneLibrary(unittest.TestCase):
 
     def test_posters_or_rows(self):
         self.assertIn('lview: (v) => { if (libView() === v) return; S.lib.view = v; saveLib();', APP)  # remembered
-        self.assertIn('const lv = isPhone() && (m.cold || S.lib.tab !== "PLAYLISTS") ? " lv-" + libView() : "";', APP)
+        self.assertIn('const lv = isPhone() && (m.cold || !["PLAYLISTS", "STORAGE"].includes(S.lib.tab)) ? " lv-" + libView() : "";', APP)
         self.assertNotIn(".lib2 .wall.lv-posters .card h3,.lib2 .wall.lv-posters .card .m{display:none}", CSS)  # posters keep their title again (Elias, TODO 236)
         self.assertIn(".lib2 .wall.lv-rows .card{width:100%;display:grid;grid-template-columns:56px minmax(0,1fr)", CSS)
 
@@ -359,7 +359,7 @@ class PhoneLibrary(unittest.TestCase):
         self.assertIn('r("lgroup", "", "One card per franchise", byFranchise())', APP)  # was "show: each show" in the filters
 
     def test_lists_sheet_and_tab_again(self):
-        self.assertIn('const SIDE = { PLAYLISTS: "list", UNTRACKED: "folder", MATCH: "search" };', APP)
+        self.assertIn('const SIDE = { PLAYLISTS: "list", UNTRACKED: "folder", MATCH: "search", STORAGE: "disk" };', APP)
         # phones too, like the PC, and the filters go too (Elias, TODO 236)
         self.assertIn('if (v === "library" && same && (S.lib.tab !== "ALL" || filtersActive())) {', APP)
         self.assertIn('S.lib.tab = "ALL"; clearFilters(); saveLib();', APP)
@@ -712,7 +712,7 @@ class PlayOnTheOtherSide(unittest.TestCase):
         self.assertIn('if (isPhone() && (S.view === "show" || S.view === "fr") && !document.body.classList.contains("rmt-on")) {', APP)
         self.assertIn('if (!document.body.classList.contains("rmt-on")) { document.body.classList.add("rmt-on"); paintPortals(); }', APP)
         self.assertIn('<button class="btn ic ctamore" aria-label="More" data-a="frmore">${ico("dots")}</button>', APP)
-        self.assertIn("body.rmt-on .sp2.frpage .hero .cta:has(>.btn.pri){display:grid!important;grid-template-columns:1fr 48px;", CSS)
+        self.assertIn("body.rmt-on .sp2.frpage .hero .cta:has(>:is(.btn.pri,.waitb)){display:grid!important;grid-template-columns:1fr 48px;", CSS)
         self.assertIn("const still = ctx ? epThumbOf(ctx.sea.thumbs, ctx.ep) : null, tsrc = still || s?.poster;", APP)
         self.assertIn(".rbar img,.rbar .rph{width:46px;height:46px;border-radius:50%;box-shadow:var(--edge)}", CSS)
 
