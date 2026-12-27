@@ -5,7 +5,20 @@
 const $ = (q) => document.querySelector(q);
 const $$ = (q) => [...document.querySelectorAll(q)];
 const lsGet = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
-const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} if (LOOK_SAVED.has(k)) lookPush(); };
+/* Appearance picks live in this browser; the hub gets a copy, so its own
+   weekly backups hold them too (Decision 134). */
+const LOOK_SAVED = new Set(["accent", "motion", "art", "bar", "fan", "glow", "grain", "font_text", "font_title", "font_num", "hubZoom"]);
+const lookNow = () => Object.fromEntries([...LOOK_SAVED].map((k) => [k, lsGet(k, null)]).filter(([, v]) => v != null));
+let lookT = null;
+function lookPush() {
+  clearTimeout(lookT);
+  lookT = setTimeout(() => {
+    const look = lookNow(), sig = JSON.stringify(look);
+    if (!S.settings?.backup?.ok || lsGet("lookSent", "{}") === sig) return;
+    api("/api/backup/look", { look }).then((r) => { if (r.ok) lsSet("lookSent", sig); }).catch(() => {});
+  }, 1500);
+}
 
 const S = {
   data: null, view: "home", showId: null, seasonIdx: 0, showBack: "home", cat: null,
@@ -6392,7 +6405,7 @@ function setSections(s) {
     data: s.android ? g("Updates", updateRows(s)) + g("About", srow("Data folder", `<code>${esc(s.data_dir)}</code>`, ""))
       + g("Help", srow("First-run tour", "Walk through your account and Termux again.", pkdo('<button class="btn" data-a="tour">Replay tour</button>')))
     : g("Updates", updateRows(s)) + (s.background_ok && !wifiPhone(s) ? g("When you close the window", bgRows(s)) : "")
-      + g("Tools & files", toolsFold(s) + filesFold(s))
+      + backupGroup(s) + g("Tools & files", toolsFold(s) + filesFold(s))
       + (wifiPhone(s) ? "" : g("Help", (isPhone() ? "" : srow("Keys", "Every shortcut. Press ? anywhere for this list.", pkdo('<button class="btn" data-a="menu" data-v="keys">Show keys</button>'))) + srow("First-run tour", "Walk through the library folder and your account again.", pkdo('<button class="btn" data-a="tour">Replay tour</button>')))),
   };
 }
@@ -6424,6 +6437,83 @@ function filesFold(s) {
     ctl: foldStat(rows.length === 1 ? "1 item" : `${rows.length} items`),
     body: rows.join(""),
   });
+}
+/* Settings → System → Backup (Decision 134): one file with everything that
+   lives only on this PC, and back. The file goes straight between the
+   browser and the hub; the dialog shows what is in it before anything changes. */
+const bkDay = (at) => new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "long", year: new Date(at).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+function backupGroup(s) {
+  const b = s.backup;
+  if (!b?.ok) return "";
+  const weekly = b.error ? `<span class="swarn">${esc(b.error)}</span>`
+    : b.dir ? `${b.at ? `Last one ${esc(bkDay(b.at * 1000))}. ` : ""}<code>${esc(b.dir)}</code>`
+    : "Into a folder you pick, best on another drive. Keeps the last 4.";
+  return `<div class="group"><h3>Backup</h3>
+    ${srow("Back up", "Your ticks, history, playlists and settings in one file. Logins stay out.", pkdo(actBtn("bksave", "download", "Back up")))}
+    ${srow("Restore", b.undo ? `Restored ${esc(bkDay(b.undo * 1000))}.` : "Replaces what's here. You see what's in the file first.", pkdo(`${b.undo ? '<button class="btn" data-a="bkundo">Undo</button>' : ""}<button class="btn" data-a="bkpick">Choose file</button>`))}
+    ${srow("Weekly backup", weekly, pkdo(`${b.dir ? '<button class="btn" data-a="bkoff">Turn off</button>' : ""}<button class="btn" id="dirbtn-backup" data-a="dirbrowse" aria-expanded="${S.dir?.ctx === "backup"}" aria-controls="dirpick-backup">${b.dir ? "Change" : "Choose folder"}</button>`))}${DirPick("backup")}
+    ${srow("Before an update", "Each new version saves a backup on its first start.", pkdo(dotTxt("Always on")))}</div>`;
+}
+function BackupDlg() {
+  const m = S.modal, i = m.info, row = (k, n) => n ? srow(k, "", pkdo(`<b>${n.toLocaleString()}</b>`)) : "";
+  if (m.err) return dlHead(m.undo ? "Undo the restore" : "Restore a backup") + dlBody(`<p class="sub">${esc(m.err)}</p>`)
+    + dlFoot("", escBtn("bkclose", "Close") + (m.undo ? "" : '<button class="btn pri" data-a="bkpick">Choose another file</button>'));
+  if (!i) return dlHead(m.undo ? "Undo the restore" : "Restore a backup") + dlBody(dotTxt("Reading the file…", "live")) + dlFoot("", escBtn("bkclose", "Cancel"));
+  const at = new Date(i.created);
+  return dlHead(m.undo ? "Undo the restore?" : "Restore this backup?", esc(`${bkDay(at)}, ${at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`))
+    + dlBody(`${row("Watched episodes", i.watched)}${row("Stopped partway", i.stopped)}${row("Playlists", i.playlists)}${row("Your subtitles", i.subtitles)}${row("Your fonts", i.fonts)}
+    <p class="sub">${m.undo ? "Puts back what was here before. What you watched since is lost." : `This replaces what's here. You can undo it for 7 days. Your logins and ${acct()} lists aren't touched.`}</p>`)
+    + dlFoot("", escBtn("bkclose", "Cancel") + `<button class="btn pri" data-a="bkgo"><span>${m.undo ? "Undo" : "Restore"}</span>${kb("↵")}</button>`);
+}
+function bkPick() {
+  const f = document.createElement("input");
+  f.type = "file"; f.accept = ".zip,application/zip";
+  f.addEventListener("change", () => { if (f.files?.[0]) bkCheck(f.files[0]); });
+  f.click();
+}
+function bkOpen(undo) {
+  const tour = S.modal?.t === "tour" || !!S.modal?.tour, m = { t: "backup", undo, tour };
+  openModal(m);
+  return (r) => {
+    if (S.modal !== m) return;
+    if (r.error) m.err = r.error; else Object.assign(m, { info: r.info, token: r.token });
+    paintModal(true);
+  };
+}
+async function bkCheck(file) {
+  const done = bkOpen(false);
+  let r;
+  try {
+    const res = await fetch("/api/backup/check", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+    r = await res.json();
+  } catch { r = { error: "Could not read the file. Try again." }; }
+  done(r);
+}
+async function bkGo(b) {
+  const m = S.modal, no = $("#modal [data-a=bkclose]");
+  if (m?.t !== "backup" || !m.token || m.busy) return;
+  m.busy = true; if (no) no.disabled = true; // once it runs there is no stopping it halfway
+  const r = await btnRun(b, () => api("/api/backup/restore", { token: m.token, look: lookNow() }).catch(() => ({ error: "Could not reach the hub." })),
+    m.undo ? { busy: "Undoing…", done: "Undone" } : { busy: "Restoring…", done: "Restored" });
+  if (r.error) { m.busy = false; m.err = r.error; if (S.modal === m) paintModal(true); return; }
+  clearTimeout(lookT);
+  for (const k of LOOK_SAVED) { try { localStorage.removeItem(k); } catch {} }
+  for (const [k, v] of Object.entries(r.look || {})) if (LOOK_SAVED.has(k)) lsSet(k, v);
+  clearTimeout(lookT);
+  try {
+    localStorage.removeItem("lookSent"); localStorage.removeItem("fontCss");
+    sessionStorage.setItem("bkDone", JSON.stringify({ undo: !!r.undo, tour: m.tour, tab: S.view === "settings" ? S.setTab : null, problems: r.problems || [] }));
+  } catch {}
+  location.reload(); // every page is built from what was just replaced
+}
+/* After the reload: say so, and let the tour go on at the folder. */
+function bkSay() {
+  let d;
+  try { d = JSON.parse(sessionStorage.getItem("bkDone")); sessionStorage.removeItem("bkDone"); } catch {}
+  if (!d) return;
+  if (d.tab && S.view === "settings") { S.setTab = d.tab; render(true); $("[data-a=bksave]")?.closest(".group")?.scrollIntoView({ block: "center" }); }
+  if (d.tour && S.modal?.t === "tour" && !S.settings?.library_root) { S.tour.step = 1; paintModal(true); toast("Restored. Now choose your anime folder."); }
+  else toast(d.undo ? "Undone. Everything is as it was." : d.problems?.length ? `Restored. Set these again: ${d.problems.join(", ")}.` : "Backup restored.");
 }
 /* Settings → Account (Decision 75): AniList and MyAnimeList can both stay
    logged in; "Lists from" picks the one in use, the other is paused. */
@@ -7720,7 +7810,7 @@ function DirPickBig(ctx, p) {
     : p.confirm ? `<span class="dp-note">Switch from <code>${esc(cur)}</code>? Watch history and AniList data are kept; shows that aren't in the new folder leave the library until their files are back.</span>`
     : p.created ? `<span class="dp-note ok">Created “${esc(p.created)}”.</span>`
     : `<span class="dp-note">${dirCount(p)}</span>`;
-  return `<div id="dirpick-${ctx}" class="dirpick big${fresh ? " in" : ""}" role="group" aria-label="${ctx === "extra" ? "Choose a folder to add" : "Choose your library folder"}"><div class="dp-well">
+  return `<div id="dirpick-${ctx}" class="dirpick big${fresh ? " in" : ""}" role="group" aria-label="${ctx === "extra" ? "Choose a folder to add" : ctx === "backup" ? "Choose a folder for backups" : "Choose your library folder"}"><div class="dp-well">
     <aside class="dp-side"><h5>Places</h5>${places.map((x) => `<button class="${x === place ? "on" : ""}" data-a="dirgo" data-v="${esc(x.path)}" title="${esc(x.path)}">${ico(x.icon)}<span>${esc(x.label)}</span></button>`).join("")}</aside>
     <div class="dp-main">
       <div class="dp-head"><button class="btn dp-up" data-a="dirgo" data-v="${esc(p.parent || "")}" ${p.parent ? "" : "disabled"} aria-label="Up one folder" title="Up one folder (Backspace)">${ico("chevl")}</button>
@@ -8166,6 +8256,7 @@ const SETTINGS_INDEX = [
   ["AniList", "anilist", "anilist account connect token login disconnect"], ["MyAnimeList", "anilist", "myanimelist mal account connect login disconnect"], ["Refresh lists", "anilist", "anilist mal refresh lists sync update progress now"], ["Send watched episodes", "anilist", "anilist progress sync track episodes", "auto_progress_sync"], ["Catch up watched episodes", "anilist", "anilist mal catch up sync watched episodes automatically", "auto_catch_up"], ["Add shows automatically", "anilist", "anilist add automatically watching", "auto_add_watch"], ["Show what you're watching", "anilist", "discord status rich presence activity friends share", "discord_status"],
   ["Phone remote", "phone", "phone remote mobile wifi pair qr android iphone ios control"], ["Sync with your PC", "phone", "sync pc computer desktop pair transfer watched history playlists"], ["Background sync on Wi-Fi", "phone", "background sync wifi android closed job periodic pc", "peer_bg_sync"], ["Keep the PC playing", "phone", "phone play both pc mpv stop", "phone_play_both"],
   ["Tell me about new versions", "data", "update updates version new release github", "update_check"], ["Updates from", "data", "update channel stable unstable beta nightly build"], ["Keep running after closing", "data", "keep running background server close phone tray", "keep_running"], ["Start at login", "data", "start login boot autostart server phone", "start_at_login"],
+  ["Back up", "data", "backup back up save export file move new pc data"], ["Restore", "data", "restore backup import undo bring back new pc"], ["Weekly backup", "data", "weekly automatic backup folder schedule drive"], ["Before an update", "data", "backup update automatic safe"],
   ["mpv", "data", "mpv ani-cli upscayl tools player detected"], ["Config file", "data", "config file data folder server port"], ["Keys", "data", "keys keyboard shortcuts hotkeys"], ["First-run tour", "data", "tour setup welcome"],
 ];
 const upChip = () => { const f = S.settings?.update?.found; return f ? `<button class="st up" data-a="upopen">${ico("download")}${esc(upName(f))} is out</button>` : ""; };
@@ -8952,7 +9043,7 @@ const dotTxt = (t, c = "ok") => `<span class="chip${c === "live" || c === "warn"
 const setLink = (tab, row, label) => `<button class="lnk" data-a="setgo" data-t="${tab}" data-v="${esc(row)}">${label} settings ›</button>`;
 const whoTxt = (u) => `<span class="who"><i class="avatar">${esc((u || "?")[0].toUpperCase())}</i>${esc(u || "")}</span>`;
 /* The pop-ups drawn this way (paintModal gives them the .dl2 frame). */
-const DL2 = new Set(["vpn", "skp", "nxt", "tip", "up", "aniup", "dl", "dlsetup", "delep", "where", "src", "pin", "ani", "mal", "tour", "pln", "fonts", "done", "peer", "subs"]);
+const DL2 = new Set(["vpn", "skp", "nxt", "tip", "up", "aniup", "dl", "dlsetup", "delep", "where", "src", "pin", "ani", "mal", "tour", "pln", "fonts", "done", "peer", "subs", "backup"]);
 
 /* ---------- custom subtitles (episode + whole-season batch) ---------- */
 const readB64 = (file) => new Promise((ok, no) => {
@@ -10930,7 +11021,7 @@ function Tour() {
   const toolsHere = !s.android && T.step === 3 && toolsShown(ti) && ti.job?.state !== "working";
   const steps = `<div class="steps">${b.map((_, i) => `<i class="${i === T.step ? "on" : i < T.step ? "done" : ""}"></i>`).join("")}</div>`;
   return dlHead(title, note, null, steps) + dlBody(body)
-    + dlFoot("", (T.step ? '<button class="btn" data-a="tourback">Back</button>' : `<button class="btn" data-a="tourskip">Skip${kb("Esc")}</button>`)
+    + dlFoot(!T.step && s.backup?.ok ? '<button class="lnk" data-a="bkpick">Restore a backup</button>' : "", (T.step ? '<button class="btn" data-a="tourback">Back</button>' : `<button class="btn" data-a="tourskip">Skip${kb("Esc")}</button>`)
       + (toolsHere ? `<button class="btn" data-a="tournext">Continue</button>${toolsBtn(ti, "btn pri")}` : `<button class="btn pri" data-a="tournext">${T.step === last ? "Open library" : "Continue"}${kb("↵")}</button>`));
 }
 /* The connect dialog (Decisions 14, 48, 75; polish TODO 191): rows like
@@ -11087,7 +11178,7 @@ function paintModal(focus) {
     else if (o) { o.classList.add("leave"); setTimeout(() => { if (!S.modal) el.innerHTML = ""; }, 200); }
     return;
   }
-  const body = (isPhone() && m.t !== "tour" ? grab : "") + { ani: AniDlg, mal: MalDlg, tour: Tour, rec: Rec, done: Done, src: SrcDlg, vpn: VpnDlg, skp: SkpDlg, tip: TipDlg, up: UpDlg, aniup: AniUpDlg, dl: DlDlg, dlsetup: DlSetupDlg, delep: DelEpDlg, pin: PinDlg, pln: PlNameDlg, plfd: PlFindDlg, fonts: FontDlg, subs: SubDlg, where: WhereDlg, peer: PeerDlg, recap: RecapDlg, nxt: NextDlg, entry: EntryDlg, match: MatchDlg }[m.t]();
+  const body = (isPhone() && m.t !== "tour" ? grab : "") + { ani: AniDlg, mal: MalDlg, tour: Tour, rec: Rec, done: Done, src: SrcDlg, vpn: VpnDlg, skp: SkpDlg, tip: TipDlg, up: UpDlg, aniup: AniUpDlg, dl: DlDlg, dlsetup: DlSetupDlg, delep: DelEpDlg, pin: PinDlg, pln: PlNameDlg, plfd: PlFindDlg, fonts: FontDlg, subs: SubDlg, where: WhereDlg, peer: PeerDlg, recap: RecapDlg, backup: BackupDlg, nxt: NextDlg, entry: EntryDlg, match: MatchDlg }[m.t]();
   const cur = el.querySelector(".overlay:not(.leave)");
   if (cur && cur.dataset.t === m.t) {
     const dlg = cur.querySelector(".dialog");
@@ -11170,7 +11261,7 @@ function modalAsk(key) {
 function modalDismiss(key) {
   if (!modalAsk(key)) return;
   const t = S.modal?.t;
-  if (t === "done") A.dnskip(); else if (t === "rec") recDone(); else if (t === "nxt") A.nxstop(); else closeModal(); // each one's own "no"
+  if (t === "done") A.dnskip(); else if (t === "rec") recDone(); else if (t === "nxt") A.nxstop(); else if (t === "backup") A.bkclose(); else closeModal(); // each one's own "no"
 }
 function closeModal() {
   if (S.modal?.t === "entry" && !isPhone() && document.activeElement?.matches?.("#entrybox input")) document.activeElement.blur(); // a typed date is saved, not dropped
@@ -14448,7 +14539,7 @@ const A = {
     if (S.dir?.ctx === ctx) { if (field) dirGo(typed); else dirClose(); return; } // Browse again = Cancel; Enter in the field walks there
     S.dir = { ctx, dirs: null };
     paintDir(ctx);
-    dirGo(typed || (ctx === "extra" ? "" : S.settings?.library_root) || "");
+    dirGo(typed || (ctx === "extra" ? "" : ctx === "backup" ? S.settings?.backup?.dir : S.settings?.library_root) || "");
   },
   dirgo: (v) => dirGo(v),
   dirnewopen: () => dirNewOpen(),
@@ -14461,6 +14552,7 @@ const A = {
     if (!p?.path) return;
     p.making = false; p.newName = "";
     if (p.ctx === "extra") return extraAdd(p.path);
+    if (p.ctx === "backup") return A.bkauto(p.path);
     if (cur && cur !== p.path) { p.confirm = true; paintDir(); return; } // switching an indexed root is a confirmed step (Decision 23.7)
     dirSet(p.path);
   },
@@ -14472,6 +14564,26 @@ const A = {
     if (!isPhone() && (!r || r.error)) return toast("Your answer wasn't saved", "err", "It asks again at the next start");
     if (on) upCheck(false);
   },
+  bksave: async (v, t) => {
+    if (S.bkBusy) return;
+    S.bkBusy = true;
+    const r = await setRun(t, () => api("/api/backup", { look: lookNow() }).catch(() => ({ error: "Could not reach the hub." })), { busy: "Saving…", done: "Saved" });
+    S.bkBusy = false;
+    if (r.error) return toast(r.error, "err");
+    location.href = "/api/backup/file?t=" + r.token; // a download: the page stays
+    toast("Backup saved", "ok", `${r.name}, in your Downloads`);
+  },
+  bkpick: () => bkPick(),
+  bkundo: async () => { const done = bkOpen(true); done(await api("/api/backup/undo", {}).catch(() => ({ error: "Could not reach the hub." }))); },
+  bkgo: (v, t) => bkGo(t),
+  bkclose: () => { const tour = S.modal?.tour; if (S.modal?.busy) return; closeModal(); if (tour) openModal({ t: "tour" }); },
+  bkauto: async (dir) => {
+    const r = await api("/api/backup/auto", { dir }).catch(() => ({ error: "Could not reach the hub." }));
+    if (r.error) { if (S.dir?.ctx === "backup") { S.dir.err = r.error; paintDir(); } else toast(r.error, "err"); return; }
+    S.dir = null; await loadSettings(); render(true);
+    if (dir && !r.backup?.error) toast("First backup saved");
+  },
+  bkoff: () => A.bkauto(null),
   upcheck: (v, t) => upCheck(true, isPhone() ? null : t),
   upopen: () => { setClear(); S.setTab = "data"; nav("settings"); },
   upnotes: () => { const f = S.settings?.update?.found; if (f?.url) openExternal(f.url); },
@@ -16680,7 +16792,7 @@ reload().then(() => {
   if (hashShow && showById(hashDec(hashShow[1]))) { S.showId = hashDec(hashShow[1]); S.view = "show"; const s = showById(S.showId), t = pickTarget(s); S.seasonIdx = t ? Math.max(0, s.seasons.indexOf(t.sea)) : 0; S.navIn = true; render(); }
   else if (hashSetTab) { S.setTab = hashSetTab[1]; S.setOpen = true; S.view = "settings"; S.navIn = true; render(); history.replaceState(navSnap(), "", navUrl()); }
   else if (hashView) { S.view = hashView[1]; S.navIn = true; render(); history.replaceState(navSnap(), "", navUrl()); }
-}).then(pollNow).then(loadSettings).then(maybeTour).then(maybeAskUpdates);
+}).then(pollNow).then(loadSettings).then(maybeTour).then(bkSay).then(maybeAskUpdates).then(lookPush);
 
 addEventListener("error", (e) => { if (e.target === window) toast("UI error: " + e.message); });
 addEventListener("unhandledrejection", (e) => toast("UI error: " + (e.reason?.message || e.reason)));
