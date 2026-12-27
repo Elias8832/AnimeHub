@@ -59,7 +59,8 @@ KEEP = ("settings", "episodes", "shows_meta", "curation", "tombstones", "complet
         "media", "franchises", "franchise_members")
 SKIP = ("remote_devices", "sync_peer", "sync_gone",  # pairings, and marks that belong to one
         "outbox",                                     # unsent changes: never sent from a backup
-        "catalog_cache", "season_thumbs", "stream_misses", "entry_art", "art_sources", "file_lengths")
+        "catalog_cache", "season_thumbs", "stream_misses", "entry_art", "art_sources", "file_lengths",
+        "file_checks", "file_marks")                  # about the very files on this disk
 JSON_COLUMNS = (("shows_meta", "episodes_meta"), ("media", "data"), ("stream_links", "episodes"), ("stream_links", "meta"),
                 ("curation", "prefs"), ("rewatches", "done"), ("track_prefs", "audio"), ("track_prefs", "sub"))
 # Settings that are about this PC or this run, not about the user.
