@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -821,6 +822,7 @@ def spine_build(entries, scan, streamed=frozenset(), online=False, missed=frozen
             cap = "none"
         out.append({"id": e["id"], "title": e.get("title"), "status": e.get("status"),
                     "progress": e.get("progress") or 0, "score": e.get("score") or 0,
+                    "score100": e.get("score100"),  # additive (Decision 136): exact in every score format
                     "average": e.get("average"),  # additive: AniList's community score
                     "popularity": e.get("popularity"),  # additive: AniList's member count
                     "episodes": e.get("episodes"), "format": e.get("format"),
@@ -997,6 +999,7 @@ def _full_library():
     if cached:
         spine = spine_build(cached["entries"], scan, {link["media_id"] for link in links},
                             bool(anicli.anicli_path()), streaming.stream_missed_ids(), spine_favourites(cached))
+        spine["score_format"] = cached.get("score_format") or "POINT_10"  # additive
     elif not connected:
         spine = spine_build_local(scan, curation_all(), streams)
     else:
@@ -1172,6 +1175,39 @@ def _prune_empty_dirs(folder, root):
         except OSError:
             return
         cur = cur.parent
+
+
+def storage():
+    """What the Library's Storage page shows (Decision 136): bytes on disk per
+    local episode (every version, plus its .vtt, exactly what deleting it
+    frees) and the space on the drives that hold the library folders. Each
+    drive counts once, however many folders sit on it."""
+    eps = {}
+    for s in scan_library():
+        for ep in eps_of(s):
+            rels = [f["rel"] for f in (ep.get("files") or []) if f.get("rel")] or \
+                ([ep["rel"]] if ep.get("rel") else [])
+            size = 0
+            for rel in rels:
+                p = abs_path(rel)
+                if p is None:
+                    continue
+                for x in (p, p.with_suffix(".vtt")):
+                    try:
+                        size += x.stat().st_size
+                    except OSError:
+                        pass
+            if size:
+                eps[ep["id"]] = size
+    drives = {}
+    for _, r in roots():
+        try:
+            u = shutil.disk_usage(r)
+            drives[r.stat().st_dev] = (u.total, u.free)
+        except OSError:
+            pass  # an unplugged drive
+    return {"ok": True, "episodes": eps, "total": sum(t for t, _ in drives.values()),
+            "free": sum(f for _, f in drives.values())}
 
 
 def delete_episode_files(episode_ids, dry_run=False):

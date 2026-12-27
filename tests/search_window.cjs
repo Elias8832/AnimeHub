@@ -20,7 +20,7 @@ function shelf(q, { shows = [], al = [], recent = [], alresq = q.toLowerCase(), 
     esc: (x) => String(x).replace(/"/g, "&quot;"), ico: (n) => `[${n}]`, fmtName: (x) => x, setTabName: (x) => x, poster: (t, u) => `<img src="${u}">`, hl: (t) => t,
     lsGet: (k, d) => ls[k] ?? d, lsSet: (k, v) => { ls[k] = v; }, showById: (id) => shows.find((x) => x.id === id) || null,
     alSearchable: () => true, aniMode: () => false, srEntry: () => null, spineOf: () => null, pickTarget: () => null, epWatched: () => 0, epTotal: () => 12,
-    candLabel: (x) => x.title.english, KIND_WORD: {}, setIco: () => "sliders",
+    candLabel: (x) => x.title.english, playBtnOf: () => null, setIco: () => "sliders",
     COMMANDS: [["Go to Home", "home start", null, "1", "home"], ["Open settings", "settings options", null, ",", "sliders"], ["Rescan library", "rescan scan refresh", null, "", "refresh"], ["Show keys", "keys", null, "?"]],
   });
   vm.runInContext(`${block("const srRank = ", "\n")}

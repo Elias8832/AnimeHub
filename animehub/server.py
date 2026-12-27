@@ -234,7 +234,7 @@ def _no_constant(name):
 
 
 # Changes the Android app hands to its PC soon after (Decision 91).
-SYNC_SOON = ("/api/watched", "/api/bulk-watched", "/api/entry-watched", "/api/playlists", "/api/entry", "/api/reset",
+SYNC_SOON = ("/api/watched", "/api/bulk-watched", "/api/entry-watched", "/api/playlists", "/api/entry", "/api/entry-remove", "/api/reset",
              "/api/continue-hide", "/api/rewatch")
 
 # Settings a paired Wi-Fi phone may not change: PC lifecycle, background jobs,
@@ -681,6 +681,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             with anilist.using(which):
                 self._entry_get(mid)
+
+        elif route == "/api/storage":
+            # Additive (Decision 136): sizes per local episode and drive space.
+            self.send_json(library.storage())
 
         elif route == "/api/journal":
             # Additive (Elias, 2026-10-24): the Journal from your AniList activity.
@@ -2062,6 +2066,27 @@ class Handler(BaseHTTPRequestHandler):
             # the editor's own pick — instead of the one in use.
             with anilist.using(which):
                 self._entry_post(body, patch, fav, ref, cpatch)
+        elif route == "/api/entry-remove":
+            # Additive (Decision 136): off the AniList / MyAnimeList list.
+            if not self._fields(body, ints=("media_id",)):
+                return
+            mid = body["media_id"]
+            if mid <= 0:
+                self._bad("'media_id' must be a positive integer")
+                return
+            if not anilist.account_present():
+                self.send_json({"error": "No account connected."}, 400)
+                return
+            account = anilist.account_id()
+            try:
+                with sync.media_save_lock(mid):
+                    res = anilist.anilist_entry_remove(mid)
+                    if res.get("ok"):
+                        res["dropped"] = sync.outbox_drop_media(mid, account)
+                        library.curation_set("aid:%d" % mid, {"status": None, "score": None})
+                self.send_json(res, 200 if res.get("ok") else 502)
+            except Exception as e:
+                self.send_json({"error": anilist.friendly_error(e)}, 502)
         elif route == "/api/anilist/refresh":
             # Additive (Decision 121): refresh AniList / MyAnimeList lists on
             # demand (force=True) or when returning to the app (force=False,

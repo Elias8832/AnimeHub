@@ -1564,7 +1564,7 @@ class ShowPageRedo(unittest.TestCase):
 
     def test_tenths_score_slider(self):
         """Decimal 10-point: pills plus a slider in tenths, so 1.7 can be scored (Elias 2026-11-10)."""
-        pre = ('const scoreTxt = (v) => v ? (Math.round(v * 10) / 10).toFixed(1) : "–";'
+        pre = ('const scoreTxt = (v) => v >= 10 ? "10" : v ? (Math.round(v * 10) / 10).toFixed(1) : "–";'
                'const sslFill = (v) => v ? `${Math.round(((v - 1) / 9) * 10000) / 100}%` : "0%";')
         sl = lambda sc: self.run_fn("scoreSlider", f'scoreSlider("escore", {sc})', pre)
         out = sl(1.7)
@@ -2022,6 +2022,15 @@ class ContextMenuPolish(unittest.TestCase):
         self.assertNotIn("cm-target", CSS + APP)  # no accent ring outline on menu triggers or right-clicked tiles
         self.assertNotIn("--cm-ring", CSS + APP)
         self.assertIn('.ep[data-a=playep], .ep[data-a=unavail]', APP)  # unavailable episodes right-click too
+
+    def test_add_to_playlist_goes_back(self):
+        """Elias: "If you hit Add to Playlist you can't go back from there." The
+        arrow, Esc, the left key and a phone's back return to the menu it came from."""
+        self.assertIn('data-a="plmback" aria-label="Back"', APP)
+        self.assertIn('ovOpen("cm", () => { if (!plMenuBack()) cmHide(); })', APP)
+        self.assertIn('(e.key === "Escape" || (e.key === "ArrowLeft" && !$("#plmq")?.value)) && plMenuBack(true)', APP)
+        hide = APP[APP.index("function cmHide("):]
+        self.assertIn("plMenu.back = null;", hide[:hide.index("\n}\n")])  # closed: the next one starts fresh
 
     def test_option_3_thumbnail_card(self):
         # Elias picked mockup 3 (2026-11-22): the first A's thumbnail card, sized for a mouse

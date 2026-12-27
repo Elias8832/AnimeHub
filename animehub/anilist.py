@@ -319,6 +319,23 @@ def list_cache_apply(media_id, state):
             util.log("catch-up mark not updated: %s" % e)
 
 
+def list_cache_drop(media_id):
+    """A removed entry leaves the cached lists at once, as list_cache_apply
+    folds a save in; a save from just before no longer comes back with the
+    next refresh either."""
+    with _list_cache_lock:
+        cached = anilist_cache_stale()
+        which = ("mal" if cached.get("service") == "mal" else "anilist") if cached else (service() or "anilist")
+        _recent_patches.get((which, str(account_id(which))), {}).pop(media_id, None)
+        if not cached:
+            return
+        cached["entries"] = [e for e in cached.get("entries") or [] if e.get("id") != media_id]
+        path = cache_path(which)
+        tmp = path.with_suffix(".patch.tmp")
+        tmp.write_text(json.dumps(cached), encoding="utf-8")
+        system.replace(tmp, path)
+
+
 def _list_refetch():
     try:
         anilist_user_data(force=True)
@@ -647,6 +664,28 @@ def anilist_entry_save(media_id, patch):
                  "score_max": _SCORE_MAX.get(fmt, 10), "entry": ent, "stale": True}
     list_cache_apply(media_id, fresh)
     return fresh
+
+
+def anilist_entry_remove(media_id):
+    """Take a show off the list in use (Decision 136). Files, watch history
+    and playlists stay. Never queued: a removal that ran days later could
+    take off a show added again since, so without a connection it fails and
+    says so. Already off the list counts as done. Auth, connection and
+    refusal errors raise, like a save."""
+    if service() == "mal":
+        mal.entry_remove(media_id)
+    else:
+        data = anilist_mutation("query($id:Int){Media(id:$id){mediaListEntry{id}}}", {"id": media_id})
+        if not data or not data.get("Media"):
+            return {"error": "AniList didn't answer"}
+        row = (data["Media"].get("mediaListEntry") or {}).get("id")
+        if row:
+            res = anilist_mutation("mutation($id:Int){DeleteMediaListEntry(id:$id){deleted}}", {"id": row})
+            if not ((res or {}).get("DeleteMediaListEntry") or {}).get("deleted"):
+                return {"error": "AniList didn't remove it"}
+    forget_entry_state(media_id)
+    list_cache_drop(media_id)
+    return {"ok": True}
 
 
 def anilist_favourite_set(media_id, want):
