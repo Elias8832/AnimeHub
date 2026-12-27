@@ -4792,7 +4792,7 @@ function btnState(b, st, label) {
   if (!b._was) { b._was = { ico: ic?.outerHTML, label: b.querySelector(":scope>span:not(.fxo,.rpl)")?.textContent, mw: b.style.minWidth }; b.style.minWidth = b.offsetWidth + "px"; } // a shorter word never pulls the button in
   b.setAttribute("aria-busy", String(st === "busy"));
   b.classList.remove("bfail");
-  if (st === "idle") { delete b.dataset.st; if (b._was.ico) icoSwap(b, b._was.ico); b.style.minWidth = b._was.mw; lblRoll(b, b._was.label); b._was = null; return; }
+  if (st === "idle") { if (b._was.ico) icoSwap(b, b._was.ico); lblRoll(b, b._was.label); delete b.dataset.st; b.style.minWidth = b._was.mw; b._was = null; return; }
   b.dataset.st = st;
   if (st === "busy" && ic && !LOOPS.test(ic.getAttribute("class"))) icoSwap(b, '<i class="spin"></i>');
   if (st === "done") icoSwap(b, ico("check"), true);
