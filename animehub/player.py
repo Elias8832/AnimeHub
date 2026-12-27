@@ -14,7 +14,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import anicli, database, fonts, library, mapping, pages, prepare, progress, settings, skips, streaming, subtitles, system, tracks, util
+from . import anicli, database, fonts, gpu, library, mapping, pages, prepare, progress, settings, skips, streaming, subtitles, system, tracks, util
 from .config import config, PLAYER_FONTS, PLAYER_LOOKS, PLAYER_MOUSE_LUA, PLAYER_THUMB_LUA, SKIP_CREDITS_LUA, SUB_EASYREAD_LUA
 
 
@@ -237,13 +237,17 @@ def _local_video_path(ep_id, version=0):
     return library.abs_path(files[idx]["path"])
 
 
-def load_custom_subs(sock_path, ep_id, state):
+def load_custom_subs(sock_path, ep_id, state, look=False):
     """Attach this episode's stored custom subtitles over mpv IPC (`sub-add`)
     and apply the primary custom subtitle's remembered delay. Works identically
     for local files, online streams, and pre-warmed episodes."""
     items = subtitles.for_episode(ep_id)
     if not items:
         return False
+    # `look`: a player that was kept (Decision 141) has them, and the pick is the user's.
+    tracks_now = (mpv_ipc(sock_path, ["get_property", "track-list"]) or {}).get("data") if look else None
+    there = {k for t in (tracks_now if isinstance(tracks_now, list) else ()) if t.get("external") and t.get("external-filename")
+             for k in _sub_path_keys(t["external-filename"])}
     for i, item in enumerate(items):
         p = item["path"]
         flag = "select" if i == 0 else "auto"
@@ -256,10 +260,13 @@ def load_custom_subs(sock_path, ep_id, state):
                 state["map"][k] = item["id"]
                 state["seen_ext"].add(k)
             state["delays"][item["id"]] = float(item.get("delay") or 0.0)
-        mpv_ipc(sock_path, cmd)
+        if not there.intersection(keys):
+            mpv_ipc(sock_path, cmd)
     first = items[0]
     with _active_lock:
         state["active"] = first["id"]
+    if there.intersection(_sub_path_keys(first["path"])):
+        return True
     if first.get("delay"):
         mpv_ipc(sock_path, ["set_property", "sub-delay", float(first["delay"])])
     return True
@@ -536,7 +543,10 @@ def control(action, value=None):
     try:
         if action == "next":
             system.ipc_marker(sock).touch()
-        mpv_ipc(sock, cmd)
+        if action == "stop":
+            close_player(sock)
+        else:
+            mpv_ipc(sock, cmd)
         if action in ("stop", "next"):
             return {"ok": True}
         live, data = read_live(sock)
@@ -1123,15 +1133,18 @@ def _send_skips(proc, ep_id, sock_path, duration, prefs):
 PREPARE_AT = 0.8
 
 
-def watch_process(proc, ep_id, sock_path, startup=15, failure=None):
+def watch_process(proc, ep_id, sock_path, startup=15, failure=None, keep=None):
     """Track one playback session over mpv's IPC socket. `startup` bounds
     the wait for the socket; `failure(rc)` words a session that ended
     before playback (stream sessions report ani-cli's own error).
+    `keep(position)`: takes over a player that hid instead of quitting
+    (keep-ready.lua). True when it did: the player outlives its session.
     Whatever goes wrong in here (a database error, a bug), the session
     never outlives its player: a ghost entry in _active would read as
     "playing" for good, and stop autoplay, preparing and the upscaler."""
+    kept = False
     try:
-        _watch(proc, ep_id, sock_path, startup, failure)
+        kept = bool(_watch(proc, ep_id, sock_path, startup, failure, keep))
     except Exception as exc:
         util.log("playback watcher for %s stopped: %s" % (ep_id, exc))
         try:
@@ -1139,11 +1152,15 @@ def watch_process(proc, ep_id, sock_path, startup=15, failure=None):
         except Exception:
             pass
     finally:
-        anicli.anicli_release(proc)
+        if not kept:
+            anicli.anicli_release(proc)
+            with _active_lock:
+                if _active.get(ep_id, {}).get("proc") is proc:
+                    _active.pop(ep_id, None)
+            _remove_ipc_files(sock_path)
         with _active_lock:
-            if _active.get(ep_id, {}).get("proc") is proc:
-                _active.pop(ep_id, None)
-        _remove_ipc_files(sock_path)
+            _closing.discard(sock_path)
+    return kept
 
 
 def _remove_ipc_files(sock_path):
@@ -1154,6 +1171,7 @@ def _remove_ipc_files(sock_path):
         system.ipc_eof(sock_path).unlink(missing_ok=True)
         system.ipc_played(sock_path).unlink(missing_ok=True)
         system.ipc_tried(sock_path).unlink(missing_ok=True)
+        system.ipc_kept(sock_path).unlink(missing_ok=True)
     except OSError:
         pass
 
@@ -1275,7 +1293,45 @@ def _handle_premature_exit(ep_id, last_time, duration, rc, seen, eof, expected_g
         _record_session_error(ep_id, f"The player stopped unexpectedly (exit code {rc}). See {log_name} in the data dir.")
 
 
-def _watch(proc, ep_id, sock_path, startup, failure):
+_closing = set()  # sockets of players that hid, until they are kept (or ended)
+
+
+def _hid(sock_path):
+    return system.ipc_kept(sock_path).exists()
+
+
+def _rest(proc, sock_path, seconds):
+    """Wait out a poll's interval. True when mpv exited or hid meanwhile."""
+    end = time.time() + seconds
+    while True:
+        try:
+            proc.wait(timeout=min(0.1, seconds))
+            return True
+        except subprocess.TimeoutExpired:
+            if _hid(sock_path):
+                return True
+            if time.time() >= end:
+                return False
+
+
+def await_closing(seconds=3):
+    """A click right after closing: let the closed player get to its place first."""
+    end = time.time() + seconds
+    while time.time() < end:
+        with _active_lock:
+            busy = bool(_closing) or any(a.get("sock") and _hid(a["sock"]) for a in _active.values())
+        if not busy:
+            return
+        time.sleep(0.02)
+
+
+def close_player(sock):
+    """The app's Stop: the way the player's own close button goes."""
+    keeps = (mpv_ipc(sock, ["get_property", "user-data/anime-hub/keeps"]) or {}).get("data")
+    mpv_ipc(sock, ["script-message", "anime-hub-close"] if keeps is True else ["quit"])
+
+
+def _watch(proc, ep_id, sock_path, startup, failure, keep=None):
     last_time = 0.0
     duration = 0.0
     # No position write until mpv has reported one: a stream (or a slow
@@ -1406,7 +1462,7 @@ def _watch(proc, ep_id, sock_path, startup, failure):
                 if not customs_loaded:
                     customs_loaded = True
                     try:
-                        has_custom_sub = load_custom_subs(sock_path, ep_id, custom_subs)
+                        has_custom_sub = load_custom_subs(sock_path, ep_id, custom_subs, look=bool(keep))
                     except Exception as exc:
                         util.log("custom subtitles load: %s" % exc)
                 # Paused, volume and tracks for the phone remote; the
@@ -1493,19 +1549,35 @@ def _watch(proc, ep_id, sock_path, startup, failure):
                     break
             # Wait out the interval, but wake the instant mpv exits —
             # sleeping through it would delay the next episode by up to 2s.
+            if keep:
+                if _rest(proc, sock_path, 2):
+                    break
+                continue
             try:
                 proc.wait(timeout=2)
                 break
             except subprocess.TimeoutExpired:
                 pass
+    hid = bool(keep and seen and _hid(sock_path) and proc.poll() is None and _session_state(ep_id, proc) == "own")
+    if hid:
+        with _active_lock:
+            _closing.add(sock_path)
+        try:
+            t = mpv_ipc(sock_path, ["get_property", "time-pos"])
+            if t and isinstance(t.get("data"), (int, float)):
+                last_time = t["data"]
+                save_position(ep_id, last_time, duration)
+        except OSError:
+            pass
     try:
         # A player handing over to the other language stays until the new
         # one plays (switch_audio ends it), and no longer than that.
-        rc = proc.wait(timeout=SWITCH_TIMEOUT + 30 if getattr(proc, "hub_handoff", False) else 10)
+        rc = 0 if hid else proc.wait(timeout=SWITCH_TIMEOUT + 30 if getattr(proc, "hub_handoff", False) else 10)
     except subprocess.TimeoutExpired:
         anicli.stop_process_group(proc, system.SIGKILL)
         rc = proc.wait()
-    anicli.anicli_release(proc)
+    if not hid:
+        anicli.anicli_release(proc)
     # Supersession (TODO 24): start_play terminates the replaced mpv with
     # SIGTERM, so returncode -SIGTERM means this watcher was retired — its
     # replacement owns tracking now, and this session must have no effects
@@ -1547,6 +1619,7 @@ def _watch(proc, ep_id, sock_path, startup, failure):
             duration = eof_dur
         last_time = max(last_time, eof_pos)
     done = False if premature_exit else bool((duration and duration - last_time <= 3) or marker.exists())
+    finished = False
     if not retired and not premature_exit:
         finished = finish_episode(ep_id, last_time, duration, done, segments=segs)
         if finished:
@@ -1581,7 +1654,46 @@ def _watch(proc, ep_id, sock_path, startup, failure):
         autoplay_next(ep_id, version, expected_gen=my_gen)
     elif do_premature:
         _handle_premature_exit(ep_id, last_time, duration, rc, seen, eof, expected_gen=my_gen)
+    if hid:
+        # Out of _active first: a click from here on takes the kept player.
+        if owned and not retired and not finished and keep(last_time):
+            return True
+        _end_hidden(proc, sock_path)
+    if (keep and seen and owned and not retired and not finished and not done and not picked and not eof
+            and not stop_after and rc in (0, 4) and idle and settings.automation_enabled("prepare_online")):
+        streaming.prepare_episode(ep_id, prepare.PAGE_DELAY)  # closed midway and not kept: ready again at that spot
     _remove_ipc_files(sock_path)
+    return False
+
+
+def _end_hidden(proc, sock_path):
+    """A player that hid and won't be kept."""
+    try:
+        mpv_ipc(sock_path, ["quit"])
+        proc.wait(timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        anicli.stop_process_group(proc, system.SIGKILL)
+
+
+def warm(ep_id):
+    """The mouse rests on an episode on disk: look at its format and read its
+    first and last piece, so a slow drive is awake and has them at the click."""
+    ep = library.episode_by_id(ep_id)[1]
+    path = library.abs_path((ep.get("files") or [{"path": ep["rel"]}])[0]["path"]) if ep else None
+    if path is None:
+        return
+    try:
+        looking = gpu.look(path)
+        with open(path, "rb") as f:
+            f.read(WARM_BYTES)
+            f.seek(max(0, os.fstat(f.fileno()).st_size - WARM_BYTES // 8))
+            f.read()
+        gpu.plain(looking)
+    except OSError:
+        pass
+
+
+WARM_BYTES = 16 * 1024 ** 2
 
 
 def save_position(ep_id, position, duration):
@@ -1783,6 +1895,7 @@ def start_play(ep_id, version=0, from_start=False, handoff=None, expected_gen=No
     path = library.abs_path(files[version]["path"])
     if path is None or not path.exists():
         return {"error": "file missing"}
+    looking = gpu.look(path)  # runs while the rest gets ready
     sock = ipc_socket_path()
     args = ["mpv", str(path), f"--input-ipc-server={sock}", *start_args(ep_id, from_start, handoff), *settings.mpv_flags()]
     # No --save-position-on-quit (TODO 24): the hub's IPC loop is the only
@@ -1794,6 +1907,7 @@ def start_play(ep_id, version=0, from_start=False, handoff=None, expected_gen=No
     args += easy_read_args()
     args += design_args()
     args += mouse_args()
+    args += gpu.args(plain_file=gpu.plain(looking))
     # One serialized transition (TODO 24): supersede → spawn → register.
     # Without the lock, concurrent play requests spawn two live mpv
     # processes and a watcher can reach auto-next mid-replacement.

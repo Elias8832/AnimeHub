@@ -6,10 +6,17 @@ ani-cli still starts mpv with its own referrer, subtitles and link, and the
 hub never sees any of them (Decisions 1 and 12). The flags that depend on
 the click (resume point, socket) reach mpv through the go file.
 
-One episode at a time, and nothing here reaches the site unless
-settings.site_ok() allows it, checked again at the click.
+Two places (Decision 140): NEXT for the episode a page or the player expects
+next, POINT for the one the mouse rests on, so pointing at an episode doesn't
+throw the expected one away. A click takes the run that fits and ends the
+other. A third place, KEPT, holds the player of an episode that was closed
+before its end (Decision 141). Nothing here reaches the site unless settings.site_ok() allows it,
+checked again at the click.
 
-Started ahead (TODO 214): a run made for the one slot also starts mpv the
+A run that ends by itself frees its place, and its caller hears why
+(on_fail): an outdated link is renewed there, before the click.
+
+Started ahead (TODO 214): a run made for one of the places also starts mpv the
 moment ani-cli hands it the episode, paused and without a picture, reading
 only a little ahead (ahead.lua). Opening the stream was most of the wait
 after the click; the click now only shows the picture, over mpv's socket.
@@ -110,16 +117,42 @@ end)
 # A site's link doesn't last for ever, and the end of an episode can be a
 # long way off from 80 %. A link that died anyway falls back to a normal start.
 TTL = 15 * 60
-PAGE_DELAY = 1.0  # opening a show and leaving at once prepares nothing
+POINT_TTL = 4 * 60  # pointed at and not clicked: a waiting mpv holds ~450 MB
+KEPT_TTL = 5 * 60  # an episode closed midway, with all it had loaded
+MEMORY_LOW = 1536 * 1024 ** 2  # less free than this: nothing waits hidden
+PAGE_DELAY = 0.5  # opening a show and leaving at once prepares nothing
+FAILED_WAIT = 3 * 60  # pages are read often: a run that failed isn't tried again at once
 AHEAD = 30  # seconds of the episode mpv may read before the click (his mpv.conf reads all of it)
 SHOW_WAIT = 10  # a click while mpv is still starting: how long the click waits for its socket
 
 _lock = threading.Lock()
 _sweep_lock = threading.Lock()
-_slot = None
-_want = None
-_timer = None
-_expiry = None
+
+
+class Place:
+    """Room for one prepared run: the run, the key asked for and not started
+    yet, and the two timers."""
+
+    def __init__(self, ttl):
+        self.ttl = ttl
+        self.slot = self.want = self.timer = self.expiry = None
+
+    def taken(self):
+        return self.slot is not None or self.want is not None
+
+    def clear(self):
+        """Empty it (under _lock); hands back the run to end, if any."""
+        slot, self.slot, self.want = self.slot, None, None
+        for t in (self.timer, self.expiry):
+            if t:
+                t.cancel()
+        self.timer = self.expiry = None
+        return slot
+
+
+NEXT, POINT, KEPT = Place(TTL), Place(POINT_TTL), Place(KEPT_TTL)
+PLACES = (NEXT, POINT, KEPT)
+_failed = {}  # key -> when its run failed
 _swept = False  # folders a hub that quit left behind
 
 
@@ -165,7 +198,7 @@ def end(slot):
         (slot["dir"] / "go.stop").touch()
     except OSError:
         pass
-    if slot.get("ahead") is not None and (slot["dir"] / "go.started").exists():
+    if slot.get("ahead") is not None and (slot.get("kept") or (slot["dir"] / "go.started").exists()):
         # An mpv that started ahead quits first: the user's own scripts end what
         # they started (thumbfast's helper player outlives a kill).
         try:
@@ -181,7 +214,8 @@ def end(slot):
     anicli.anicli_release(slot["proc"])
     sock = slot.get("sock")
     if sock:
-        for p in (system.ipc_eof(sock), system.ipc_played(sock), system.ipc_tried(sock)):
+        for p in (system.ipc_eof(sock), system.ipc_played(sock), system.ipc_tried(sock),
+                  system.ipc_kept(sock)):
             try:
                 p.unlink(missing_ok=True)
             except OSError:
@@ -218,33 +252,28 @@ def clean(slot):
 
 
 def discard():
-    global _slot, _want, _timer, _expiry
     with _lock:
-        slot, _slot, _want = _slot, None, None
-        if _timer:
-            _timer.cancel()
-        if _expiry:
-            _expiry.cancel()
-        _timer = _expiry = None
-    if slot:
-        end(slot)
+        slots = [p.clear() for p in PLACES]
+    for slot in slots:
+        if slot:
+            end(slot)
 
 
-def _expire(slot):
-    global _slot
+def _expire(place, slot):
     with _lock:
-        if _slot is not slot:
+        if place.slot is not slot:
             return
-        _slot = None
+        place.clear()
     end(slot)
 
 
 def spawn(key, link, token, mode, sock, mpv_env, ahead=None):
-    """Start a prepared run and hand it back, without taking the one slot:
+    """Start a prepared run and hand it back, without taking a place:
     the player's Sub/Dub switch (TODO 153) gets the other language ready
     while the episode keeps playing. None when it can't be. `ahead`: the
     flags the click would give mpv now; mpv then starts as soon as it can,
-    paused and hidden (TODO 214)."""
+    paused and hidden (TODO 214). Its ani-cli may use answers the site gave
+    a moment ago (anicli.kept_env)."""
     global _swept
     exe, script = system.find_program("mpv"), wait_script()
     if not exe or not script:
@@ -265,7 +294,7 @@ def spawn(key, link, token, mode, sock, mpv_env, ahead=None):
     extra = anicli.fallback_env(sock) if use_fallback else {}
     env = anicli.anicli_env(link, ANI_CLI_PLAYER=script, ANI_CLI_MODE=mode, ANI_CLI_LOG="0",
                             HUB_ANICLI_GO=system.shell_path(folder / "go"), HUB_ANICLI_MPV=system.shell_path(exe),
-                            HUB_ANICLI_WAIT=(TTL + 60) * 10, **mpv_env, **extra)
+                            HUB_ANICLI_WAIT=(TTL + 60) * 10, **mpv_env, **extra, **anicli.kept_env())
     err = folder / "stderr.log"
     try:
         run_flag = "--no-detach" if use_fallback else "--exit-after-play"
@@ -278,86 +307,177 @@ def spawn(key, link, token, mode, sock, mpv_env, ahead=None):
             "ahead": None if ahead is None else list(ahead)}
 
 
+def adopt(proc, sock, err, offset):
+    """A session that started the normal way, as a run that can wait (keep)."""
+    folder = config.DATA / "prepared" / uuid.uuid4().hex
+    try:
+        folder.mkdir(parents=True)
+    except OSError:
+        return None
+    return {"proc": proc, "dir": folder, "err": err, "offset": offset, "sock": sock, "shared_log": True}
+
+
 def ready(slot):
     """ani-cli has the episode's link and waits for the go: its player
     script has started."""
     return (slot["dir"] / "go.ready").exists()
 
 
-def _spawn(key, link, token, mode, sock, mpv_env, ahead=None):
-    global _slot, _expiry
-    slot = spawn(key, link, token, mode, sock, mpv_env, ahead)
-    if not slot:
-        return
-    _slot = slot
-    _expiry = threading.Timer(TTL, _expire, (slot,))
-    _expiry.daemon = True
-    _expiry.start()
+def _memory_low():
+    free = system.memory_free()
+    return free is not None and free < MEMORY_LOW
 
 
-def _fire(key, args):
-    global _slot, _want, _timer
-    old = None
+def _put(place, slot, on_fail=None):
+    """Put a waiting run in its (empty) place, under _lock."""
+    place.slot = slot
+    place.expiry = threading.Timer(place.ttl, _expire, (place, slot))
+    place.expiry.daemon = True
+    place.expiry.start()
+    threading.Thread(target=_mind, args=(place, slot, on_fail), daemon=True).start()
+
+
+def keep(slot):
+    """An episode closed before its end: its player hid (keep-ready.lua) and
+    waits here with all it had loaded. False when it can't stay: the caller
+    ends it."""
+    if _memory_low() or not settings.site_ok():
+        return False
+    try:
+        if _ipc(slot["sock"], ["script-message", "anime-hub-kept", str(KEPT_TTL + 30)])[0]:
+            return False
+    except OSError:
+        return False
+    system.ipc_kept(slot["sock"]).unlink(missing_ok=True)  # it said so once; its next session starts clean
     with _lock:
-        if _want != key:
+        old = KEPT.clear()
+        _put(KEPT, slot)
+    if old:
+        end(old)
+    return True
+
+
+def _spawn(place, key, link, token, mode, sock, mpv_env, ahead=None, on_fail=None):
+    slot = spawn(key, link, token, mode, sock, mpv_env, ahead)
+    if slot:
+        _put(place, slot, on_fail)
+
+
+def _mind(place, slot, on_fail):
+    """A run that ends while it still waits for its click: free the place, so
+    it can be prepared again, and say why it ended. Memory running low ends
+    it too."""
+    while True:
+        try:
+            slot["proc"].wait(timeout=15)
+            break
+        except subprocess.TimeoutExpired:
+            if place.slot is not slot:
+                return
+            if _memory_low():
+                _expire(place, slot)
+                return
+    with _lock:
+        if place.slot is not slot:
+            return  # clicked, replaced or expired
+        place.clear()
+        now = time.time()
+        for k in [k for k, ts in _failed.items() if now - ts > FAILED_WAIT]:
+            del _failed[k]
+        if not slot.get("kept"):
+            _failed[slot["key"]] = now
+    if slot.get("kept"):
+        end(slot)
+        return
+    try:
+        text = slot["err"].read_text(errors="replace")
+    except OSError:
+        text = ""
+    end(slot)
+    anicli.forget_kept()
+    if on_fail:
+        on_fail(text)
+
+
+def _fire(place, key, args):
+    with _lock:
+        if place.want != key:
             return
-        _want = _timer = None
-        if not settings.site_ok():
+        place.want = place.timer = None
+        if not settings.site_ok() or _memory_low():
             return
-        old, _slot = _slot, None
-        if _expiry:
-            _expiry.cancel()
-        _spawn(key, *args)
+        old = place.clear()
+        _spawn(place, key, *args)
     if old:
         end(old)
 
 
-def request(key, link, token, mode, sock, mpv_env, delay=0.0, ahead=None):
-    """Prepare this episode, in place of whatever was prepared. Asking for
+def request(key, link, token, mode, sock, mpv_env, delay=0.0, ahead=None, place=NEXT, on_fail=None):
+    """Prepare this episode, in place of whatever `place` held. Asking for
     the same one again does nothing: pages are read often. `ahead`: see
-    spawn. Android has no mpv to prepare (Decision 88): the phone player
-    asks when played."""
-    global _want, _timer
+    spawn. `on_fail` gets ani-cli's words when the run ends by itself.
+    Android has no mpv to prepare (Decision 88): the phone player asks when
+    played."""
     if system.ANDROID:
         return
     with _lock:
-        if key == _want or (_slot and _slot["key"] == key):
+        if any(key == p.want or (p.slot and p.slot["key"] == key) for p in PLACES):
             return
-        if _timer:
-            _timer.cancel()
-        _want = key
-        _timer = threading.Timer(delay, _fire, (key, (link, token, mode, sock, mpv_env, ahead)))
-        _timer.daemon = True
-        _timer.start()
+        if time.time() - _failed.get(key, 0) < FAILED_WAIT:
+            return
+        if place.timer:
+            place.timer.cancel()
+        place.want = key
+        place.timer = threading.Timer(delay, _fire, (place, key, (link, token, mode, sock, mpv_env, ahead, on_fail)))
+        place.timer.daemon = True
+        place.timer.start()
 
 
 def take(key):
     """The click: the prepared run for this episode, or None. Anything else
-    that is prepared ends here. A run that isn't done yet still counts: it
-    is ahead of a new one, and mpv starts the moment it gets there."""
-    global _slot, _want, _timer, _expiry
+    that is prepared ends here, but not an episode closed a moment ago. A
+    run that isn't done yet still counts: it is ahead of a new one, and mpv
+    starts the moment it gets there."""
+    fits, rest = None, []
     with _lock:
-        slot = _slot
-        fits = (slot is not None and slot["key"] == key and slot["proc"].poll() is None
-                and time.time() - slot["ts"] < TTL and settings.site_ok())
-        if fits:
-            _slot, _want = None, None
-            if _timer:
-                _timer.cancel()
-            if _expiry:
-                _expiry.cancel()
-            _timer = _expiry = None
-            return slot
-    discard()
-    return None
+        for p in PLACES:
+            if p is KEPT and p.slot and p.slot["key"] != key:
+                continue
+            slot = p.clear()
+            if slot is None:
+                continue
+            if (fits is None and slot["key"] == key and slot["proc"].poll() is None
+                    and time.time() - slot["ts"] < TTL and settings.site_ok()):
+                fits = slot
+            else:
+                rest.append(slot)
+    # What nobody will use goes in the background when there is something to
+    # show: ending an mpv takes up to a second.
+    if fits and rest:
+        threading.Thread(target=lambda: [end(slot) for slot in rest], daemon=True).start()
+    else:
+        for slot in rest:
+            end(slot)
+    return fits
+
+
+def drop(key):
+    """This episode plays now: a run asked for meanwhile has no use."""
+    with _lock:
+        slots = [p.clear() for p in PLACES if p.want == key or (p.slot and p.slot["key"] == key)]
+    for slot in slots:
+        if slot:
+            end(slot)
 
 
 def go(slot, flags):
     """Let a prepared run start mpv with these flags. False when it can't
     (the caller ends it and starts the episode afresh). A run whose mpv
     started ahead is shown instead; it must have the click's flags but for
-    where it starts."""
+    where it starts and the volume."""
     ahead = slot.get("ahead")
+    if slot.get("kept"):
+        return same_settings(flags, ahead) and show(slot, flags)
     if ahead is not None and _but_start(flags) != _but_start(ahead):
         return False  # a setting changed since: mpv can't take it any more
     tmp = slot["dir"] / "go.tmp"
@@ -380,9 +500,15 @@ def show(slot, flags):
         try:
             if system.ipc_ready(sock):
                 start = _start(flags)
-                if start != _start(slot["ahead"]) and _ipc(sock, ["seek", start, "absolute"])[0]:
+                kept = slot.get("kept")
+                # A kept one is at its spot already (--start says it in whole seconds).
+                moved = abs(start - slot["pos"]) > 2 if kept else start != _start(slot["ahead"])
+                if moved and _ipc(sock, ["seek", start, "absolute"])[0]:
                     _ipc(sock, ["set_property", "start", "%.2f" % start])  # not open yet: it starts there
-                _ipc(sock, ["script-message", "animehub-ahead-show"])
+                volume = _volume(flags)
+                if volume is not None and volume != _volume(slot["ahead"]):
+                    _ipc(sock, ["set_property", "volume", volume])  # changed since it was prepared
+                _ipc(sock, ["script-message", "anime-hub-back" if kept else "animehub-ahead-show"])
                 _playing(sock)
                 return True
         except OSError:
@@ -415,8 +541,20 @@ def _ipc(sock, command):
     return None, None
 
 
+def same_settings(a, b):
+    """Whether two starts differ only in what the player itself changes (its
+    volume, Easy-read) and where they start."""
+    own = ("--start=", "--volume=", "--script-opts-append=animehub_easyread-on=", "--script-opts-append=animehub_easyread-anchors=")
+    return [f for f in a if not f.startswith(own)] == [f for f in b if not f.startswith(own)]
+
+
+def _volume(flags):
+    return next((float(f.split("=", 1)[1]) for f in flags if f.startswith("--volume=")), None)
+
+
 def _but_start(flags):
-    return [f for f in flags if not f.startswith("--start=")]
+    """What an mpv that runs already can't take any more."""
+    return [f for f in flags if not f.startswith(("--start=", "--volume="))]
 
 
 def _start(flags):

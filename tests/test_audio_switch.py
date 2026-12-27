@@ -79,7 +79,7 @@ class ReadyLanguage(unittest.TestCase):
         self.addCleanup(prepare.end, slot)
         self.assertTrue(prepare.ready(slot))
         self.assertIsNone(slot["proc"].poll(), "it waits for the go")
-        self.assertIsNot(prepare._slot, slot, "the one prepare slot stays free")
+        self.assertFalse(any(p.slot is slot for p in prepare.PLACES), "the prepared places stay free")
 
     def test_no_dub_says_so(self):
         self.ani_cli(NO_DUB)

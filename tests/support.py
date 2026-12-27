@@ -55,6 +55,11 @@ find_upscayl_appimages = animehub.server.upscale._appimage_candidates
 animehub.server.upscale._appimage_candidates = lambda: []
 
 
+# Which driver the screens hang on (Decision 138) differs per computer: only
+# its own tests look, at made-up ones.
+animehub.server.player.gpu.DRM = TMP / "no-screens"
+
+
 # A prepared run starts the real ani-cli a moment later: only its own tests do that.
 settings.AUTOMATION_DEFAULTS["prepare_online"] = False
 
