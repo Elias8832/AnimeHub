@@ -137,6 +137,26 @@ class Pick(unittest.TestCase):
         self.assertNotIn("opengl", self.api("ten.m3u8"))
         self.assertNotIn("opengl", self.api("hdr.m3u8"))
 
+    def test_shaders_opengl_would_leave_out_mean_vulkan(self):
+        """Anime4K's Restore_CNN_UL reads 16 textures in one step: OpenGL
+        leaves the whole shader out, without a word."""
+        if not self.api("plain.mp4", plain=True).startswith("opengl"):
+            self.skipTest("this mpv takes no list for gpu-api")
+
+        def shader(name, binds, more=""):
+            path = self.dir / name
+            path.write_text("//!DESC a\n//!HOOK MAIN\n//!BIND HOOKED\n//!SAVE T\nvec4 hook() { return HOOKED_tex(HOOKED_pos); }\n"
+                            "//!DESC b\n//!HOOK MAIN\n" + "//!BIND T\n" * binds + more + "vec4 hook() { return T_tex(T_pos); }\n")
+            return str(path)
+        fine, much, compute = shader("fine.glsl", 15), shader("much.glsl", 16), shader("compute.glsl", 1, "//!COMPUTE 8 8\n")
+        for shaders, opengl in (([fine], True), ([fine, much], False), ([compute], False), ([str(self.dir / "gone.glsl")], False)):
+            got = self.api("plain.mp4", plain=True, extra=[f"--glsl-shaders-append={x}" for x in shaders])
+            self.assertEqual("opengl" in got, opengl, shaders)
+        # Picked while it plays
+        pick = self.dir / "pick.lua"
+        pick.write_text("mp.register_event('file-loaded', function() mp.commandv('change-list', 'glsl-shaders', 'append', %r) end)" % much)
+        self.assertNotIn("opengl", self.api("plain.mp4", plain=True, extra=[f"--script={pick}"]))
+
     def test_the_users_own_choice_wins(self):
         self.assertEqual(self.api("plain.mp4", plain=True, extra=["--gpu-api=vulkan"]), "vulkan")
         self.assertNotIn("opengl", self.api("plain.mp4", plain=True, extra=["--gpu-context=waylandvk"]))
