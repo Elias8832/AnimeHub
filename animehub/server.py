@@ -1251,7 +1251,7 @@ class Handler(BaseHTTPRequestHandler):
         elif route == "/api/settings":
             # TODO 15: automation toggles + tour dismissal (Decision 5).
             # Only known boolean keys; everything else is a structured 400.
-            keys = ("auto_progress_sync", "auto_add_watch", "auto_catch_up", "peer_bg_sync", "anilist_watched", "vpn_icon", "vpn_warn", "aniskip", "aniskip_vpn_warn", "tour_done", "play_tip_done",
+            keys = ("auto_progress_sync", "auto_add_watch", "auto_catch_up", "peer_bg_sync", "anilist_watched", "vpn_icon", "vpn_warn", "aniskip", "aniskip_vpn_warn", "aniskip_asked", "tour_done", "play_tip_done",
                     "upscale_banners", "hide_spoilers", "update_check", "update_vpn_only", "update_asked", "measure_lengths", "remember_tracks", "mpv_marks", "mpv_sub_sdh", "prepare_online", "phone_play_both",
                     "keep_running", "start_at_login", "recap_ask", "discord_status",
                     "notify_enabled", "notify_airing", "notify_downloads", "notify_updates")
@@ -1321,7 +1321,7 @@ class Handler(BaseHTTPRequestHandler):
             for key in keys:
                 if key not in body:
                     continue
-                if key in ("tour_done", "play_tip_done", "update_asked"):
+                if key in ("tour_done", "play_tip_done", "update_asked", "aniskip_asked"):
                     settings.set_setting(key, "1" if body[key] else "0")
                 elif key == "upscale_banners":
                     try:
@@ -1337,6 +1337,8 @@ class Handler(BaseHTTPRequestHandler):
                         return
                 else:
                     settings.set_automation(key, body[key])
+                    if key == "aniskip":
+                        settings.set_setting("aniskip_asked", "1")  # switched by hand: no offer after that
                     if key == "measure_lengths" and body[key]:
                         lengths.turned_on()
                     elif key == "auto_catch_up" and body[key]:

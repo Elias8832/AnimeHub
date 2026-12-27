@@ -150,7 +150,10 @@ def _scan():
     """{family: [(meta, path)]} for every installed TTF/OTF with Latin letters."""
     fams, seen = {}, set()
     for d in system_font_dirs():
-        if not d.is_dir():
+        try:
+            if not d.is_dir():
+                continue
+        except OSError:  # a folder this user can't look into (Python before 3.14 raises)
             continue
         for root, _, files in os.walk(d):
             for name in files:

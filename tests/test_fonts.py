@@ -6,6 +6,7 @@ import unittest
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 from unittest import mock
 
 from tests import support  # noqa: F401  (throwaway dirs, before animehub)
@@ -120,6 +121,17 @@ class Installed(unittest.TestCase):
 
     def test_listed_by_family(self):
         self.assertEqual(fonts.system_fonts(), [{"family": "Barlow Condensed", "styles": 1}, {"family": "Hanken Grotesk", "styles": 2}])
+
+    def test_a_folder_it_may_not_look_into_is_passed_over(self):
+        """Before Python 3.14, is_dir() raises there: adding a font answered 500."""
+        locked, is_dir = self.dir / "locked", Path.is_dir
+
+        def look(p, *a, **kw):
+            if p == locked:
+                raise PermissionError(13, "Permission denied")
+            return is_dir(p, *a, **kw)
+        with mock.patch.object(fonts, "system_font_dirs", lambda: [locked, self.dir]), mock.patch.object(Path, "is_dir", look):
+            self.assertEqual([x["family"] for x in fonts.system_fonts()], ["Barlow Condensed", "Hanken Grotesk"])
 
     def test_adding_copies_regular_and_bold(self):
         f = fonts.add_system_font("Hanken Grotesk")

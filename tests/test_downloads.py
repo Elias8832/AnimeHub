@@ -6,10 +6,13 @@ the folder's release is written down before AniList is asked, a finished
 episode keeps no pieces, and a download the last close cut off is tidied at
 the next start."""
 
+import http.server
 import json
 import os
 import shutil
+import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -162,6 +165,133 @@ class Pieces(Downloads):
         self.assertEqual(job["status"], "done", job)
         self.assertEqual(seen_tmp.read_text(), system.shell_path(dest))
         self.assertTrue((dest / "Test Show Episode 1.mp4").is_file())
+
+
+# What ani-cli 5.2 hands ffmpeg when the sound comes apart from the picture.
+def apart(url, out):
+    way = ["-extension_picky", "0", "-referer", "http://site/", "-headers", "Origin: http://site"]
+    return [*way, "-loglevel", "error", "-stats", "-i", url + "v.m3u8", *way, "-i", url + "a.m3u8", "-c", "copy", str(out)]
+
+
+class Holes(Downloads):
+    """The Ramparts of Ice E4 (Elias, 2026-12-27): 91 s of picture gone at
+    12:17, the ending's sound gone, downloaded as "done"; 10 of 14 episodes.
+    ffmpeg goes past the pieces it can't get, and ani-cli mutes it."""
+
+    def script(self, path, text):
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(text.encode())
+        path.chmod(0o755)
+
+    def shim(self, args, *dirs):
+        env = dict(os.environ, HUB_LOG=system.shell_path(self.lib.parent / "log.txt"), **system.script_env())
+        helper = anicli.anicli_ffmpeg_helper()
+        env["PATH"] = os.pathsep.join([str(helper.parent), *map(str, dirs), env["PATH"]])
+        return subprocess.run([*system.script_argv(str(helper)), *args], env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+
+    def fakes(self, ytdlp=True, ok=0):
+        """An ffmpeg and a yt-dlp that write down how they were called."""
+        d = self.lib.parent / "fakes"
+        self.script(d / "ffmpeg", '#!/bin/sh\nfor a; do printf "%s|" "$a"; o=$a; done >>"$HUB_LOG"\n'
+                                  'echo >>"$HUB_LOG"\necho video >"$o"\n')
+        if ytdlp:
+            self.script(d / "yt-dlp", '#!/bin/sh\nprintf "yt-dlp|" >>"$HUB_LOG"\nfor a; do printf "%%s|" "$a"; '
+                        '[ "$p" = -o ] && o=$a; p=$a; done >>"$HUB_LOG"\necho >>"$HUB_LOG"\n'
+                        'o=$(printf "%%s" "$o" | sed "s/%%%%/%%/g"); echo piece >"$o"; exit %d\n' % ok)
+        return d
+
+    def log(self):
+        return (self.lib.parent / "log.txt").read_text().splitlines()
+
+    def test_yt_dlp_gets_both_halves_and_ffmpeg_joins_them(self):
+        out = self.lib / "100% Show Episode 4.mp4"
+        r = self.shim(apart("http://127.0.0.1:9/", system.shell_path(out)), self.fakes())
+        self.assertEqual(r.returncode, 0, r.stdout)
+        sound, picture, join = self.log()
+        for line, url in ((sound, "a.m3u8"), (picture, "v.m3u8")):
+            self.assertTrue(line.startswith("yt-dlp|--referer|http://site/|--add-header|Origin: http://site|"), line)
+            self.assertIn("|--no-skip-unavailable-fragments|", line)
+            self.assertTrue(line.endswith("http://127.0.0.1:9/%s|" % url), line)
+        self.assertIn("100% Show Episode 4.picture.part|-i|", join)
+        self.assertNotIn("http", join)
+        self.assertEqual(os.listdir(self.lib), [out.name])
+
+    def test_ffmpeg_does_it_alone_when_it_must_and_says_what_it_skipped(self):
+        """No yt-dlp, or one that gave up. Files on disk are left as asked."""
+        out = self.lib / "Show Episode 4.mp4"
+        self.shim(apart("http://127.0.0.1:9/", system.shell_path(out)), self.fakes(ok=1))
+        self.assertEqual(self.log()[-1], "|".join(
+            "level+warning" if a == "error" else a for a in apart("http://127.0.0.1:9/", system.shell_path(out))) + "|")
+        self.assertEqual(os.listdir(self.lib), [out.name])
+        joined = system.shell_path(self.lib / "x.mkv")
+        self.shim(["-loglevel", "error", "-i", "a b.mp4", joined], self.fakes())
+        self.assertEqual(self.log()[-1], "-loglevel|error|-i|a b.mp4|%s|" % joined)
+
+    @unittest.skipUnless(system.find_program("ffmpeg"), "needs ffmpeg")
+    def test_a_real_ffmpeg_names_the_pieces_it_skipped(self):
+        """The words the hub looks for are ffmpeg's own."""
+        web = self.lib.parent / "web"
+        web.mkdir()
+        subprocess.run([system.find_program("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "sine=d=40", "-c:a", "aac",
+                        "-hls_time", "4", "-hls_playlist_type", "vod", "-hls_segment_filename", "a%d.ts", "a.m3u8"],
+                       cwd=web, check=True, stdin=subprocess.DEVNULL)
+        shutil.copy(web / "a.m3u8", web / "v.m3u8")
+
+        class Site(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *a):
+                super().__init__(*a, directory=str(web))
+
+            def do_GET(self):
+                if self.path in ("/a4.ts", "/a5.ts"):
+                    return self.send_error(503)
+                super().do_GET()
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        d = self.lib.parent / "no-yt-dlp"
+        self.script(d / "yt-dlp", "#!/bin/sh\nexit 1\n")
+        args = apart("http://127.0.0.1:%d/" % srv.server_port, system.shell_path(self.lib / "Show Episode 4.mp4"))
+        r = self.shim([a for a in args if a not in ("-extension_picky", "0")], d)  # an older ffmpeg doesn't know it
+        self.assertGreaterEqual(len(anicli.FFMPEG_HOLE_RE.findall(r.stdout.decode(errors="replace"))), 2, r.stdout)
+
+    def download(self, holes):
+        """A download whose ffmpeg skips a piece in the first `holes` runs."""
+        runs = self.lib.parent / "runs.txt"
+        script = self.lib.parent / "ani-cli-holes"
+        cp = b'    cp "$HUB_TEST_FILE" "$ANI_CLI_DOWNLOAD_DIR/Test Show Episode $episode.mp4"\n'
+        self.script(script, STAND_IN.replace(cp, cp + (
+            '    echo run >>"%s"\n'
+            '    [ "$(wc -l <"%s")" -gt %d ] || echo "[hls @ 0x1] [warning] Segment 7 of playlist 0 failed too many times, skipping"\n'
+            '    exit 0\n' % (system.shell_path(runs), system.shell_path(runs), holes)).encode()).decode())
+        clip = self.lib.parent / "clip.mp4"
+        clip.write_bytes(b"x" * 2000)
+        job = {"media_id": 900012, "token": "4", "mode": "sub", "show": "Test Show",
+               "dest": str(self.lib / "Test Show"), "status": "running", "percent": 0, "error": None}
+        link = {"media_id": 900012, "query": "Test Show", "title": "Test Show", "idx": 1,
+                "mode": "sub", "episodes": ["4"], "meta": {}}
+        with mock.patch.object(anicli, "anicli_path", return_value=str(script)), \
+                mock.patch.dict(os.environ, {"HUB_TEST_FILE": system.shell_path(clip)}), \
+                mock.patch.object(streaming, "stream_link_get", return_value=link), \
+                mock.patch.object(anicli, "can_fallback", return_value=False), \
+                mock.patch.object(downloader, "_dl_adopt"):
+            downloader._dl_run(job)
+        return job, len(runs.read_text().split())
+
+    def test_an_episode_with_holes_is_fetched_once_more(self):
+        job, runs = self.download(1)
+        self.assertEqual((job["status"], runs), ("done", 2), job)
+        self.assertEqual(os.listdir(self.lib / "Test Show"), ["Test Show Episode 4.mp4"])
+
+    def test_an_episode_that_keeps_its_holes_is_not_kept(self):
+        job, runs = self.download(9)
+        self.assertEqual((job["status"], runs), ("failed", 2), job)
+        self.assertIn("Parts of E4 didn't arrive", job["error"])
+        self.assertFalse((self.lib / "Test Show").exists())
 
 
 class Names(Downloads):

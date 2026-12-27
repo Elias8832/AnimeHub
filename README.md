@@ -175,7 +175,7 @@ Anime/
 
 - AnimeHub **contains no streaming, downloading or hosting of anime**, and no provider code.
 - It plays files you already own and gets info and artwork from AniList.
-- Online episodes and downloads are done by your own ani-cli. AnimeHub only starts it and mpv; it never contacts a video site itself.
+- Online episodes and downloads are done by your own ani-cli, with your yt-dlp and ffmpeg. It finds the video; AnimeHub starts it and mpv, and never searches a video site itself. When you watch an online episode on a phone or in the Android app, AnimeHub loads the video from the address ani-cli found and passes it on to the player.
 
 ## License
 

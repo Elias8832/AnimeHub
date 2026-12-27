@@ -399,6 +399,10 @@ def friendly_download_error(msg, code="this episode"):
     m = raw.lower()
     if "update ani-cli" in m or "termux" in m:
         return raw
+    if raw == MISSING:
+        # yt-dlp asks for a piece again until it comes; ffmpeg alone can't.
+        return f"Parts of {code} didn't arrive, so it wasn't kept. Try again" + (
+            "." if system.ANDROID or system.find_program("yt-dlp") else ", or install yt-dlp: it asks for them again.")
     if "not released" in m:
         return f"{code} isn't out yet."
     reach = streaming.reach_error(raw)
@@ -423,7 +427,10 @@ def friendly_download_error(msg, code="this episode"):
     return f"Couldn't download {code}."
 
 
-def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None, fallbacks=None):
+MISSING = "pieces are missing"
+
+
+def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None, fallbacks=None, again=False):
     # ani-cli hands ANI_CLI_PLAYER_FLAGS to yt-dlp/ffmpeg when downloading;
     # the user's (mpv) flags would break them. ANI_CLI_TMP_DIR keeps yt-dlp's
     # temp fragments (ani-cli 5.2+) in dest instead of the hub's CWD.
@@ -432,6 +439,10 @@ def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None,
     extra = {"ANI_CLI_QUALITY": quality} if quality else {}
     env = anicli.anicli_env(link, ANI_CLI_DOWNLOAD_DIR=dest_sh, ANI_CLI_TMP_DIR=dest_sh,
                             ANI_CLI_PLAYER_FLAGS="", ANI_CLI_MODE=mode, **extra)
+    if system.ANDROID:
+        env["HUB_ANICLI_FFMPEG"] = str(anicli.anicli_ffmpeg_helper())
+    elif system.find_program("ffmpeg"):
+        env["PATH"] = str(anicli.anicli_ffmpeg_helper().parent) + os.pathsep + env.get("PATH", "")
     try:
         proc = anicli.anicli_spawn(["-d", "-e", job["token"], link["query"]], env, subprocess.PIPE, subprocess.STDOUT,
                                    download_dest=dest)
@@ -442,7 +453,7 @@ def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None,
         job["proc"] = proc
         if job.get("cancel"):
             _dl_stop(job, proc)
-    tail, buf = [], b""
+    tail, buf, holes = [], b"", 0
     try:
         while True:
             chunk = proc.stdout.read1(65536)
@@ -451,6 +462,11 @@ def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None,
             *lines, buf = re.split(rb"[\r\n]", buf + chunk)
             for raw in lines:
                 line = raw.decode(errors="replace")
+                holes += bool(anicli.FFMPEG_HOLE_RE.search(line))
+                level = anicli.FFMPEG_LEVEL_RE.search(line)
+                if level and level.group(1) == "warning":
+                    continue
+                line = anicli.FFMPEG_LEVEL_RE.sub("", line, count=1)
                 m = anicli.DL_PERCENT_RE.search(line)
                 if m:
                     size, eta = anicli.DL_SIZE_RE.search(line), anicli.DL_ETA_RE.search(line)
@@ -481,6 +497,19 @@ def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None,
     with _dl_cv:
         job.pop("proc", None)
         cancelled = job.get("cancel")
+    if holes and not cancelled:
+        # ffmpeg went on without them, so the file has holes and its sound
+        # runs away from its picture (TODO 348): once more, else it failed.
+        util.log("download %s E%s: %d pieces missing" % (job["media_id"], job["token"], holes))
+        if not again:
+            _dl_cleanup(dest, job["token"], had_file, created)
+            dest.mkdir(parents=True, exist_ok=True)
+            with _dl_cv:
+                job["percent"] = 0
+            _dl_fetch(job, link, dest, had_file, created, rematched=rematched, quality=quality,
+                      fallbacks=fallbacks, again=True)
+            return
+        rc, tail, buf = 1, [MISSING], b""
     if not cancelled and rc == 0 and _dl_has_file(dest, job["token"]):
         _dl_sweep(dest, job["token"])
         if mode == "dub" and not had_file:
@@ -522,7 +551,7 @@ def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None,
             dest.mkdir(parents=True, exist_ok=True)
             with _dl_cv:
                 job["percent"] = 0
-            _dl_fetch(job, link, dest, had_file, created, rematched=rematched, quality=f"{nxt} >", fallbacks=rest)
+            _dl_fetch(job, link, dest, had_file, created, rematched=rematched, quality=f"{nxt} >", fallbacks=rest, again=again)
             return
     _dl_cleanup(dest, job["token"], had_file, created)
     with _dl_cv:

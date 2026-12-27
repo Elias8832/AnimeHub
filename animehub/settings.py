@@ -1003,6 +1003,8 @@ def _settings_payload():
         "tour_done": get_setting("tour_done") == "1",
         # additive: the first-play explainer has been seen
         "play_tip_done": get_setting("play_tip_done") == "1",
+        # Additive: the Android app's one-time offer of AniSkip was answered (TODO 348).
+        "aniskip_asked": get_setting("aniskip_asked") == "1",
         # additive: opening/ending skip modes, {"op": …, "ed": …}
         "skip": skip_prefs(),
         "library_root": str(config.LIBRARY) if config.LIBRARY else None,

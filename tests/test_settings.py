@@ -706,6 +706,16 @@ class SettingsRouteTests(unittest.TestCase):
         self.assertEqual(self.post({"play_tip_done": True})[1]["play_tip_done"], True)
         self.assertEqual(self.post({"play_tip_done": False})[1]["play_tip_done"], False)
 
+    def test_the_aniskip_offer_is_answered_once(self):
+        """TODO 348: the Android app offers AniSkip at the first play."""
+        self.post({"aniskip_asked": False})
+        self.addCleanup(self.post, {"aniskip": False})
+        r = self.post({"aniskip": False, "aniskip_asked": True})[1]
+        self.assertEqual((r["aniskip"], r["aniskip_asked"]), (False, True))
+        self.post({"aniskip_asked": False})
+        self.assertIs(self.post({"aniskip": True})[1]["aniskip_asked"], True)  # switched by hand is an answer too
+        self.assertEqual(self.post({"aniskip_asked": "yes"})[0], 400)
+
     def test_online_episodes_get_the_mpv_flags(self):
         from animehub import streaming
         self.assertIs(streaming.settings, settings)

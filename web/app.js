@@ -9590,7 +9590,7 @@ const dotTxt = (t, c = "ok") => `<span class="chip${c === "live" || c === "warn"
 const setLink = (tab, row, label) => `<button class="lnk" data-a="setgo" data-t="${tab}" data-v="${esc(row)}">${label} settings ›</button>`;
 const whoTxt = (u) => `<span class="who"><i class="avatar">${esc((u || "?")[0].toUpperCase())}</i>${esc(u || "")}</span>`;
 /* The pop-ups drawn this way (paintModal gives them the .dl2 frame). */
-const DL2 = new Set(["vpn", "skp", "nxt", "tip", "up", "aniup", "dl", "dlsetup", "delep", "where", "src", "pin", "ani", "mal", "tour", "pln", "fonts", "done", "peer", "subs", "backup"]);
+const DL2 = new Set(["vpn", "skp", "skoffer", "nxt", "tip", "up", "aniup", "dl", "dlsetup", "delep", "where", "src", "pin", "ani", "mal", "tour", "pln", "fonts", "done", "peer", "subs", "backup"]);
 
 /* ---------- custom subtitles (episode + whole-season batch) ---------- */
 const readB64 = (file) => new Promise((ok, no) => {
@@ -9861,6 +9861,13 @@ const vpnList = (pts) => pts.length ? `<ul class="vpn-pts">${pts.map((p) => `<li
 const skpBtns = (yes, no, key = "") => `<button class="btn" data-a="${no}">Without AniSkip</button><button class="btn pri" data-a="${yes}">Use AniSkip${key}</button>`;
 const escBtn = (a = "close", l = "Cancel") => `<button class="btn" data-a="${a}">${l}${kb("Esc")}</button>`;
 const aniskipAsk = () => S.settings?.aniskip === true && S.settings?.aniskip_vpn_warn !== false && !!S.data?.vpn?.known && !vpnOn();
+/* The Android app offers AniSkip once, at a play (TODO 348): it is off until asked for (Decision 39) and
+   the PC's switch doesn't reach the phone, so nothing said that skipping needs it. */
+const skipOffer = () => { const s = S.settings; return !!s?.android && s.aniskip === false && s.aniskip_asked === false && ["op", "ed"].some((k) => s.skip?.[k] !== "off"); };
+function SkOfferDlg() {
+  return dlHead("Skip openings and endings?") + dlBody('<p class="sub">The times come from AniSkip. It sees the episode, its length and your IP address.</p>')
+    + dlFoot(setLink("skipping", "Skip times from AniSkip", "Skipping"), `<button class="btn" data-a="skoff">No thanks</button><button class="btn pri" data-a="skon">Use AniSkip${kb("↵")}</button>`);
+}
 /* Once, before the very first play: the two things Enter does in mpv. */
 function TipDlg() {
   return dlHead("Enter in mpv") + dlBody(`
@@ -11725,7 +11732,7 @@ function paintModal(focus) {
     else if (o) { o.classList.add("leave"); setTimeout(() => { if (!S.modal) el.innerHTML = ""; }, 200); }
     return;
   }
-  const body = (isPhone() && m.t !== "tour" ? grab : "") + { ani: AniDlg, mal: MalDlg, tour: Tour, rec: Rec, done: Done, src: SrcDlg, vpn: VpnDlg, skp: SkpDlg, tip: TipDlg, up: UpDlg, aniup: AniUpDlg, dl: DlDlg, dlsetup: DlSetupDlg, delep: DelEpDlg, pin: PinDlg, pln: PlNameDlg, plfd: PlFindDlg, fonts: FontDlg, subs: SubDlg, where: WhereDlg, peer: PeerDlg, recap: RecapDlg, backup: BackupDlg, nxt: NextDlg, entry: EntryDlg, match: MatchDlg }[m.t]();
+  const body = (isPhone() && m.t !== "tour" ? grab : "") + { ani: AniDlg, mal: MalDlg, tour: Tour, rec: Rec, done: Done, src: SrcDlg, vpn: VpnDlg, skp: SkpDlg, tip: TipDlg, skoffer: SkOfferDlg, up: UpDlg, aniup: AniUpDlg, dl: DlDlg, dlsetup: DlSetupDlg, delep: DelEpDlg, pin: PinDlg, pln: PlNameDlg, plfd: PlFindDlg, fonts: FontDlg, subs: SubDlg, where: WhereDlg, peer: PeerDlg, recap: RecapDlg, backup: BackupDlg, nxt: NextDlg, entry: EntryDlg, match: MatchDlg }[m.t]();
   const cur = el.querySelector(".overlay:not(.leave)");
   if (cur && cur.dataset.t === m.t) {
     const dlg = cur.querySelector(".dialog");
@@ -12580,7 +12587,7 @@ function nav(view, fn, quiet) {
   frOpenTok++; // a show page still waiting to open (openFranchise) doesn't pull you back
   const from = S.view;
   if (TAB_AT[from] != null) tabScroll[from] = scrollY;
-  if (from === "browse" || from === "history" || (from === "library" && view !== from)) navKeep(); // back lands where you were in it
+  if (from !== "library" || view !== from) navKeep(); // back lands where you were in it (a step inside the Library keeps its own)
   if (from === "library") tabScroll.list = libAt();
   const go = () => {
     const prev = S.view;
@@ -13753,7 +13760,8 @@ async function play(id, version = 0, mode, asked, fromStart, skipOk, where, rewa
     const w = where || playWhere();
     if (!w) return openModal({ t: "where", go: (v) => play(id, version, mode, asked, fromStart, skipOk, v, rewatch) });
     if (w === "phone") {
-      if (online && !asked) return vpnGate((ok) => play(id, version, mode, true, fromStart, ok, "phone", rewatch), aniskipAsk());
+      if (skipOk === undefined && skipOffer()) return openModal({ t: "skoffer", go: (ok) => play(id, version, mode, asked, fromStart, ok, "phone", rewatch) });
+      if (online && !asked) return vpnGate((ok) => play(id, version, mode, true, fromStart, skipOk ?? ok, "phone", rewatch), skipOk === undefined && aniskipAsk());
       if (skipOk === undefined && aniskipAsk()) return openModal({ t: "skp", go: (ok) => play(id, version, mode, true, fromStart, ok, "phone", rewatch) });
       return phonePlay(id, version, fromStart, mode, skipOk, rewatch);
     }
@@ -14789,6 +14797,18 @@ const A = {
     if (n?.id) ppGo(n.id, n.source === "online" ? 0 : PP.version);
   },
   skpgo: () => { const go = S.modal?.go; closeModal(); go?.(true); },
+  /* Saved before it plays: the player asks for the times as soon as the episode loads. */
+  skoffer: async (on) => {
+    const m = S.modal; if (!m || m.busy) return;
+    m.busy = true;
+    const r = await setPost({ aniskip: on, aniskip_asked: true }).catch(() => null);
+    if (S.modal !== m) return;
+    closeModal();
+    const ok = r && !r.error;
+    if (!ok) toast("Couldn't save that, so it asks again next time.", "err");
+    m.go?.(!!(on && ok)); // an answer either way: this play never asks twice
+  },
+  skon: () => A.skoffer(true), skoff: () => A.skoffer(false),
   skpno: () => { const go = S.modal?.go; closeModal(); go?.(false); },
   folder: (v) => api("/api/open-folder", { show_id: v }).then((r) => { if (!r.ok) toast(r.error || "Could not open the folder"); }).catch(() => toast("Could not open the folder — is the hub running?")),
   edit: () => {
@@ -16648,6 +16668,7 @@ function ovOpen(name, close) {
   if (OV.some((o) => o.name === name)) return;
   OV.push({ name, close });
   if (ovLeaving.delete(name)) return;
+  history.replaceState({ ...history.state, scroll: scrollY }, "", location.href); // a show opened from the layer takes its entry: back lands here
   history.pushState({ ...navSnap(), ov: name }, "", location.href);
 }
 function ovClosed(name) {
