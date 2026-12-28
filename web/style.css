@@ -481,6 +481,9 @@ button.kn{cursor:pointer}button.kn:hover{color:var(--ink)}
 .pill .ico{transition:transform .3s var(--spring)}.pill:hover .ico{transform:scale(1.18)}
 .strip{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(380px,30%);gap:16px;overflow-x:auto;scroll-snap-type:x proximity;padding:8px 6px 18px;margin:-8px -6px -4px;scrollbar-width:none}
 .strip::-webkit-scrollbar{display:none}
+/* With a mouse or a touchpad nothing snaps (TODO 348): the browser pulled every sideways notch back to where it began. */
+@media not (pointer:coarse){#app .strip{scroll-snap-type:none}}
+#app .strip.rowgo{scroll-behavior:auto;scroll-snap-type:none}#app .strip.rowheld,#app .strip.rowheld *{cursor:grabbing}
 .strip.mr{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 70px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 70px),transparent)}
 .strip.ml{-webkit-mask-image:linear-gradient(90deg,transparent,#000 70px);mask-image:linear-gradient(90deg,transparent,#000 70px)}
 .strip.ml.mr{-webkit-mask-image:linear-gradient(90deg,transparent,#000 70px,#000 calc(100% - 70px),transparent);mask-image:linear-gradient(90deg,transparent,#000 70px,#000 calc(100% - 70px),transparent)}
@@ -716,6 +719,27 @@ code{background:var(--s2);padding:1px 6px;border-radius:6px;font:400 13px var(--
 .scol>.group>*{--r:0}.scol>.group>:nth-child(2){--r:1}.scol>.group>:nth-child(3){--r:2}.scol>.group>:nth-child(4){--r:3}.scol>.group>:nth-child(5){--r:4}.scol>.group>:nth-child(6){--r:5}.scol>.group>:nth-child(n+7){--r:6}
 .scol.setin>.group{animation:soft .3s var(--ease) backwards;animation-delay:calc(var(--g)*50ms)}
 .scol.setin>.group>:is(h3,.sub,.srow){animation:fin .32s var(--ease) backwards;animation-delay:calc(var(--g)*50ms + var(--r)*18ms + .03s)}
+/* Settings opens on the PC (app.js setFlip): the side list from its edge, its highlight, the title, then the rows,
+   each drawing its line on to its value. The page's own fade stays out of it: it would dim all of this. */
+@media not (pointer:coarse){
+#app:is(.setopen,.setclose){animation:none}
+#app.setclose>:not(.fxo){animation:fin .24s .07s var(--ease) backwards}
+.setgh{position:fixed;inset:0;overflow:hidden;pointer-events:none}
+.setgh *{animation:none!important;transition:none!important}
+#app.setopen .settings.scol{animation-duration:0s}
+#app.nav-in.setopen .snav>*{animation:setSide .46s cubic-bezier(.22,.8,.2,1) backwards;animation-delay:calc(var(--i,0)*12ms)}
+#app.nav-in.setopen .snav>.glide{animation:setPill .4s .14s var(--ease) backwards}
+#app.nav-in.setopen .setmain>.hello{animation:setRow .5s .02s cubic-bezier(.22,.8,.2,1) backwards;--sy0:34px}
+#app.nav-in.setopen .setg>:not(.snav,.setmain){animation:setFade .36s .2s var(--ease) backwards}
+#app.setopen .scol.setin>.group{animation:none}
+#app.setopen .scol.setin>.group>:is(h3,.sub,.srow){animation:setRow .5s cubic-bezier(.22,.8,.2,1) backwards;animation-delay:calc(var(--g)*40ms + var(--r)*24ms + .04s)}
+#app.setopen .scol.setin .srow>.sline{transform-origin:0 50%;animation:setLine .55s cubic-bezier(.22,.8,.2,1) backwards;animation-delay:calc(var(--g)*40ms + var(--r)*24ms + .14s)}
+}
+@keyframes setSide{from{opacity:0;transform:translateX(-36px)}}
+@keyframes setPill{from{opacity:0;scale:.86 .8}}
+@keyframes setRow{from{opacity:0;transform:translateY(var(--sy0,24px))}}
+@keyframes setFade{from{opacity:0}}
+@keyframes setLine{from{transform:scaleX(0)}}
 /* Calendar (Elias, 2026-11-04, after the calendar polish merged): the head, then the month's days in a wave from the top left
    (--i = row + column), the week's days left to right, the picked day's shows */
 #app.nav-in .airhead>*{animation:up .36s .03s var(--ease) backwards}#app.nav-in .airhead>.airnav{animation-delay:.06s}#app.nav-in .airhead>:is(.airtabs,.airdiv){animation-delay:.09s}

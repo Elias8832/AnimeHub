@@ -5266,9 +5266,9 @@ function homePage(st, d) {
   const c = [...st.children].filter((n) => !n.classList.contains("fxo"));
   if (c.length < 2) return;
   const step = c[1].offsetLeft - c[0].offsetLeft, n = Math.max(1, Math.round((st.clientWidth - 88) / step)), max = st.scrollWidth - st.clientWidth;
-  const to = Math.max(0, Math.min(max, (Math.round((st._to ?? st.scrollLeft) / step) + d * n) * step)); // a second click counts from where the first is going
+  const to = Math.max(0, Math.min(max, (Math.round(rowAt(st) / step) + d * n) * step)); // a second click counts from where the first is going
   if (Math.abs(to - st.scrollLeft) < 2) return;
-  st._to = to; st.onscrollend = () => { st._to = null; };
+  rowStop(st); st._to = to; st.onscrollend = () => { st._to = null; };
   st.scrollTo({ left: to, behavior: reduceMotion() ? "auto" : "smooth" });
 }
 /* The summary at the top: without AniList's "(Source: …)" line, and on the PC a
@@ -12568,6 +12568,118 @@ function glide(box) {
   if (from && !kept && !reduceMotion()) { g.style.transition = "none"; set(from); void g.offsetWidth; g.style.transition = ""; }
   set(to); glideMem[key] = to;
 }
+/* Rows that scroll sideways, on the PC (TODO 348): one spring moves them, for a drag with the mouse and the
+   wheel turned sideways. A new target while it moves is taken up at the speed it has, so quick notches add up.
+   The browser's snapping is off there (style.css): it pulled every sideways notch back to where it began. */
+const ROW_W = 19, ROW_THROW = 9.5; // the spring's pull: the wheel ~0.3 s, a throw runs out slower
+const rowMax = (st) => Math.max(0, st.scrollWidth - st.clientWidth);
+const rowTiles = (st) => [...st.children].filter((n) => !n.classList.contains("fxo"));
+const rowAt = (st) => (st._row?.f ? st._row.to : st._to ?? st.scrollLeft); // where it is going (_to: an arrow's slide), else where it is
+function rowStop(st) {
+  const r = st._row;
+  st._to = null;
+  if (!r?.f) return 0;
+  cancelAnimationFrame(r.f); r.f = 0; st.classList.remove("rowgo");
+  return r.v;
+}
+function rowTo(st, to, { v, w = ROW_W } = {}) {
+  to = Math.max(0, Math.min(rowMax(st), to));
+  if (reduceMotion()) { st.scrollTo({ left: to, behavior: "instant" }); return; }
+  st._to = null;
+  const r = st._row ||= { f: 0, v: 0 };
+  if (!r.f) { r.x = st.scrollLeft; r.v = 0; r.t = performance.now(); }
+  if (v != null) r.v = v;
+  r.to = to; r.w = w;
+  if (r.f) return;
+  st.classList.add("rowgo");
+  const step = (t) => {
+    const dt = Math.min(.1, Math.max(0, t - r.t) / 1000), d = r.x - r.to, b = r.v + r.w * d, e = Math.exp(-r.w * dt); // critically damped: it arrives and stays
+    r.t = t; r.x = r.to + (d + b * dt) * e; r.v = (r.v - r.w * b * dt) * e;
+    const end = !st.isConnected || (Math.abs(r.x - r.to) < .5 && Math.abs(r.v) < 12);
+    st.scrollLeft = end ? r.to : r.x;
+    if (end) { r.f = 0; st.classList.remove("rowgo"); } else r.f = requestAnimationFrame(step);
+  };
+  r.f = requestAnimationFrame(step);
+}
+/* Where each tile stands at the row's left edge. */
+function rowStops(st) {
+  const c = rowTiles(st), x0 = c[0]?.offsetLeft || 0;
+  return c.map((n) => ({ x: n.offsetLeft - x0, w: n.offsetWidth }));
+}
+/* The arrows keep the browser's own slide (Elias, 2026-12-28, tried against two quicker ones): most of a row further, onto a tile. */
+function rowPage(st, d) {
+  const at = rowAt(st), max = rowMax(st), to = Math.max(0, Math.min(max, at + d * st.clientWidth * .8));
+  const n = [...rowStops(st).map((t) => t.x), max].filter((x) => x <= max && (x - at) * d > 2).reduce((a, x) => (a == null || Math.abs(x - to) < Math.abs(a - to) ? x : a), null);
+  if (n == null) return;
+  rowStop(st); st._to = n; st.onscrollend = () => { st._to = null; };
+  st.scrollTo({ left: n, behavior: reduceMotion() ? "instant" : "smooth" });
+}
+/* A tile further, from where it is going. */
+function rowStep(st, d) {
+  const c = rowStops(st), at = rowAt(st), n = d > 0 ? c.find((t) => t.x > at + 2) : c.filter((t) => t.x < at - 2).pop();
+  if (n) rowTo(st, n.x);
+}
+const rowOf = (e) => { const st = !isPhone() && e.target.closest?.("#app .strip"); return st && rowMax(st) > 4 ? st : null; };
+/* The wheel turned sideways (Shift, or a mouse that tilts): a notch is one tile. A touchpad's small steps stay the browser's own,
+   also when one of them happens to look like a notch. */
+let rowPad = 0;
+document.addEventListener("wheel", (e) => {
+  const st = !e.ctrlKey && rowOf(e), d = e.deltaX || (e.shiftKey ? e.deltaY : 0);
+  if (!st || !d || Math.abs(d) < Math.abs(e.deltaX ? e.deltaY : 0)) return;
+  const raw = e.wheelDeltaX || (e.shiftKey ? e.wheelDeltaY : 0) || 0;
+  const notch = e.deltaMode || (Math.abs(d) >= 30 && raw && raw % 120 === 0);
+  if (!notch) rowPad = Date.now();
+  if (!notch || Date.now() - rowPad < 200) return void rowStop(st);
+  e.preventDefault(); rowStep(st, Math.sign(d));
+}, { passive: false });
+/* Dragged with the mouse: the row follows the hand, and let go of it runs on to a tile. */
+let rowDrag = null, rowDragged = 0;
+document.addEventListener("pointerdown", (e) => {
+  if (e.pointerType !== "mouse" || e.button !== 0 || rowDrag || e.target.closest?.("input,select,textarea")) return;
+  const st = rowOf(e);
+  if (!st) return;
+  const z = zoomGet() / 100, slides = st._to != null && Math.abs(st._to - st.scrollLeft) > 40, v = rowStop(st);
+  if (slides) st.scrollTo({ left: st.scrollLeft, behavior: "instant" }); // an arrow's slide stops under the hand
+  rowDrag = { st, z, id: e.pointerId, x: e.clientX, y: e.clientY, at: st.scrollLeft, on: false, caught: slides || Math.abs(v) > 150, pts: [] }; // caught while it ran: the click only stops it
+});
+document.addEventListener("pointermove", (e) => {
+  const d = rowDrag;
+  if (!d || e.pointerId !== d.id) return;
+  if (!(e.buttons & 1)) return rowDrop(false);
+  if (!d.on) {
+    const dx = Math.abs(e.clientX - d.x), dy = Math.abs(e.clientY - d.y);
+    if (Math.max(dx, dy) < 6) return;
+    if (dy > dx) { rowDrag = null; return; }
+    d.on = true; d.x = e.clientX; // from here, so it doesn't jump the first 6 px
+    d.st.classList.add("rowgo", "rowheld");
+    try { d.st.setPointerCapture(d.id); } catch {}
+    getSelection()?.removeAllRanges();
+  }
+  d.st.scrollLeft = d.at - (e.clientX - d.x) / d.z;
+  d.pts.push([performance.now(), e.clientX]);
+  if (d.pts.length > 12) d.pts.shift();
+});
+function rowDrop(done) {
+  const d = rowDrag, st = d.st;
+  rowDrag = null;
+  if (!d.on) { if (d.caught) { rowDragged = Date.now(); rowRest(st, 0); } return; }
+  st.classList.remove("rowgo", "rowheld"); rowDragged = Date.now();
+  const now = performance.now(), p = d.pts.filter(([t]) => now - t < 90), a = p[0], b = p[p.length - 1];
+  const v = done && a && b[0] - a[0] > 8 ? -(b[1] - a[1]) / (b[0] - a[0]) * 1000 / d.z : 0; // held still before letting go: no throw
+  rowRest(st, v, Math.sign(st.scrollLeft - d.at));
+}
+/* Onto the tile nearest to where that speed would carry it; a flick always takes at least the next one, and a slow
+   drag a third of the way into a tile goes on to it instead of falling back (way: where the hand went). */
+function rowRest(st, v, way = 0) {
+  const x = st.scrollLeft, max = rowMax(st), to = Math.max(0, Math.min(max, x + v * .24 + way * (rowTiles(st)[0]?.offsetWidth || 0) * .18)), c = [...new Set([...rowStops(st).map((t) => Math.min(t.x, max)), max])];
+  const ahead = Math.abs(v) > 250 ? c.filter((t) => (v > 0 ? t > x + 2 : t < x - 2)) : [];
+  const n = (ahead.length ? ahead : c).reduce((a, t) => (Math.abs(t - to) < Math.abs(a - to) ? t : a));
+  if (Math.abs(n - x) > 1) rowTo(st, n, { v, w: Math.abs(v) > 250 ? ROW_THROW : ROW_W });
+}
+document.addEventListener("pointerup", (e) => { if (rowDrag && e.pointerId === rowDrag.id) rowDrop(true); });
+document.addEventListener("pointercancel", (e) => { if (rowDrag && e.pointerId === rowDrag.id) rowDrop(false); });
+document.addEventListener("dragstart", (e) => { if (rowDrag) e.preventDefault(); }); // a poster's own drag
+document.addEventListener("click", (e) => { if (rowDragged > Date.now() - 300) { rowDragged = 0; e.preventDefault(); e.stopPropagation(); } }, true); // the click that ends a drag opens nothing
 /* Edge fades + arrow state for horizontally scrolling strips. */
 function strips(root = $("#app")) {
   /* Every strip is measured first, then every strip is marked. A mark
@@ -13004,11 +13116,40 @@ function morphHTML(el, html) {
 let setCol = null;
 function setEnter() {
   const c = $("#app .scol");
+  if (c && setCol && c !== setCol && $("#app.setopen")) setFlipEnd(true); // another section while Settings still opens: only the section builds in
   if (c && c !== setCol && c.dataset.sec !== "find" && !reduceMotion() && !mq("(pointer:coarse)")) { // touch: no per-row entrances (Decision 44)
     c.classList.add("setin"); // a live class: in-place updates keep it until the build-in is over
     setTimeout(() => c.classList.remove("setin"), 1500);
   }
   setCol = c;
+}
+/* Settings opens and closes as one move on the PC (TODO 348): the page you leave goes quickly where it stood, then
+   the side list comes in from its edge, the title and the rows follow (style.css, #app.setopen). Closing, it goes
+   back the way it came. Returns what to do once the new page is drawn, or null for any other change of page. */
+let setFlipT = 0;
+function setFlipEnd(all) { clearTimeout(setFlipT); $("#app").classList.remove("setopen", "setclose", "enter", ...(all ? ["nav-in"] : [])); }
+function setFlip(app, fresh) {
+  const was = String(app._view || "").startsWith("settings"), is = S.view === "settings";
+  if (app.matches(".setopen,.setclose")) setFlipEnd();
+  if (!fresh || S.navQuiet || was === is || !app._view || !fxOn() || mq("(pointer:coarse)")) return null;
+  const z = zoomGet() / 100, r = app.getBoundingClientRect(), b = $("#setb")?.getBoundingClientRect(), side = app.querySelector(".snav"), sy = side?.getBoundingClientRect().top;
+  const rows = [...app.querySelectorAll(".strip,.rels")].filter((n) => n.scrollLeft > 0).map((n) => [n, n.scrollLeft]);
+  const g = document.createElement("div"), old = document.createElement("div");
+  g.className = "fxo setgh"; g.inert = true; g.setAttribute("aria-hidden", "true"); g.append(old);
+  old.style.cssText = `position:absolute;left:${r.left / z}px;top:${r.top / z}px;width:${r.width / z}px`;
+  old.append(...[...app.childNodes].filter((n) => !n.classList?.contains("fxo")));
+  app.classList.add(is ? "setopen" : "setclose");
+  if (b) old.style.transformOrigin = `${(b.left + b.width / 2 - r.left) / z}px ${(b.bottom - r.top) / z}px`;
+  setFlipT = setTimeout(setFlipEnd, is ? 2600 : 700); // after nav-in and setin are gone, so nothing starts over
+  return () => {
+    app.append(g);
+    for (const [n, x] of rows) n.scrollTo({ left: x, behavior: "instant" });
+    if (side) side.style.translate = `0 ${(sy - side.getBoundingClientRect().top) / z}px`; // it stuck to the top of the window
+    const leave = (n, f, ms) => n?.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: f }], { duration: ms, easing: "ease-out", fill: "forwards" }).finished.then(() => g.remove(), () => g.remove());
+    if (is) leave(old, "scale(.985)", 100);
+    else { leave(old, "none", 110); leave(side, "translateX(-36px)", 110); leave(old.querySelector(".setmain"), "translateY(18px)", 110); }
+    for (const k of $$("#setb .i-sliders :is(.k1,.k2)")) k.animate([{}, { transform: "translateX(0)" }, {}], { duration: 460, easing: EZ }); // the two knobs are set, and go back to where the pointer holds them
+  };
 }
 const viewKey = () => S.view + "|" + (S.view === "fr" ? S.fr?.eid : S.view === "show" ? S.showId : "");
 function render(inPlace = false) {
@@ -13025,10 +13166,12 @@ function render(inPlace = false) {
   const app = $("#app");
   const html = { home: Home, library: Lib, browse: Browse, history: Hist, stats: Stats, year: YearReview, settings: Sett, show: Det, fr: Fran, week: Week }[S.view]();
   const morph = inPlace === true && !fresh && app._view === viewKey();
+  let flip = null;
   /* An in-place update leaves the entrance animation running. */
   const railTop = !fresh && app._view === viewKey() ? $(".lnav")?.scrollTop : 0; // a click in the side list keeps its place
   if (morph && S.view === "home") homeFx(() => morphHTML(app, html)); else if (morph && (S.view === "history" || S.view === "stats")) jrFx(() => morphHTML(app, html)); else if (morph && S.view === "year") yirFx(() => morphHTML(app, html)); else if (morph) morphHTML(app, html); else {
     if (S.backGrab) { S.backGrab.append(...app.childNodes); S.backGrab = null; } // the page you leave, kept for a back swipe (backSave)
+    flip = setFlip(app, fresh); // the page you leave, on its way out (Settings, PC)
     app.classList.toggle("nav-in", fresh && !S.navQuiet && !reduceMotion()); app.innerHTML = html;
   }
   S.navQuiet = false;
@@ -13078,6 +13221,7 @@ function render(inPlace = false) {
   if (S.view === "stats" || S.view === "history" || S.view === "year") { loadAlData(); loadYearReview(); }
   applyFocus();
   ddReattach();
+  flip?.();
   paintPortals();
   pagerStale();
 }
@@ -14521,7 +14665,7 @@ function matchAdvance(done) {
 
 /* ---------- actions ---------- */
 const A = {
-  strip: (v, t) => { const st = t.closest("section")?.querySelector(".strip") || $("#app .strip"); if (st?.closest(".home2.wide")) return homePage(st, +t.dataset.d); st && st.scrollBy({ left: +t.dataset.d * st.clientWidth * 0.8, behavior: reduceMotion() ? "auto" : "smooth" }); },
+  strip: (v, t) => { const st = t.closest("section")?.querySelector(".strip") || $("#app .strip"); if (st?.closest(".home2.wide")) return homePage(st, +t.dataset.d); if (st && !isPhone()) return rowPage(st, +t.dataset.d); st && st.scrollBy({ left: +t.dataset.d * st.clientWidth * 0.8, behavior: reduceMotion() ? "auto" : "smooth" }); },
   fclear: () => { clearFilters(); saveLib(); if ($(".fsheet .filters")) return fltRepaint(); if (isRail() && S.view === "library") return libFiltered(); S.fadeNext = true; render(); },
   airgo: (v) => airTurn(+v, () => {
     const c = S.airCal;
