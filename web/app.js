@@ -1872,14 +1872,14 @@ function libModel() {
   const tabs = LISTS.filter(([k]) => counts[k]).map(([k, l]) => ({ k, l, n: counts[k].size }));
   if (sp.entries.length) tabs.unshift({ k: "ALL", l: "All", n: new Set(sp.entries.map(libKey)).size });
   const untracked = sp.untracked.map(showById).filter((s) => s && (s.meta?.anilist_id || s.kept_local));
-  const unmatched = unmatchedShows(), unclear = unclearShows(), look = new Set([...unmatched, ...unclear]).size;
+  const unmatched = unmatchedShows(), unclear = unclearShows(), look = new Set([...unmatched, ...unclear]).size + dmgOpen().length;
   if (sp.entries.length || S.data.playlists?.length) tabs.push({ k: "PLAYLISTS", l: "Playlists", n: S.data.playlists?.length || 0, side: true });
   if (untracked.length) tabs.push({ k: "UNTRACKED", l: "On disk only", n: untracked.length, side: true });
   if (!wifiPhone() && d.shows.some((s) => epTotal(s))) {
     if (S.view === "library" && !stBusy && stData?.key !== stKey()) stLoad().then(() => { if (S.view === "library") softRender(); });
     tabs.push({ k: "STORAGE", l: "Storage", n: stData ? stGB(stSum().b) : "", side: true });
   }
-  if (look) tabs.push({ k: "MATCH", l: "Needs a look", n: look, attn: true, side: true });
+  if (look || (S.lib.tab === "MATCH" && dmgHidden().length)) tabs.push({ k: "MATCH", l: "Needs a look", n: look, attn: look > 0, side: true }); // the last one hidden: you stay, it can still be restored
   return { tabs, entries: sp.entries, untracked, unmatched, unclear };
 }
 function fixTab(m) {
@@ -3043,6 +3043,322 @@ document.addEventListener("keydown", (e) => {
 }, true);
 /* @libmenu:end */
 
+/* @damage:start */
+/* ---------- Damaged episodes (Decision 137) ----------
+   The hub finds them by itself; they wait under Needs a look and say so on
+   their own tile. A new copy only takes a file's place once the hub has seen
+   that it is the same version, so nothing here can turn a dub or a German
+   episode into something else. */
+const dmgAll = () => S.data?.damage || [];
+const dmgOpen = () => (wifiPhone() ? [] : dmgAll().filter((r) => !r.hidden && showById(r.show_id)));
+const dmgHidden = () => (wifiPhone() ? [] : dmgAll().filter((r) => r.hidden && showById(r.show_id)));
+const dmgOf = (id) => dmgAll().find((r) => r.ep === id) || null;
+const dmgJob = (r) => (S.dl || []).filter((j) => j.fix?.path === r.path).pop() || null;
+const dmgBusy = (r) => ["queued", "running"].includes(dmgJob(r)?.status);
+const dmgKind = (r) => (r.kind === "broken" || r.kind === "cut" ? "broken" : r.kind === "short" ? "short" : "gap");
+const dmgStays = { version: "The one online is another version, so yours stays", site: "The one online has the same damage", other: "Your own version, never replaced", unsure: "Couldn't tell if the one online is the same" };
+const dmgCan = (r) => r.can && canDelete() && !!S.data?.stream_ready && r.note !== "other";
+/* Left for "Download all again": what hasn't been answered, tried or started. */
+const dmgTodo = (rows = dmgOpen()) => rows.filter((r) => dmgCan(r) && !dmgBusy(r) && !["version", "site"].includes(r.note));
+const dmgLen = (n) => (n < 90 ? `${Math.round(n)} seconds` : `${Math.round(n / 60)} min`);
+function dmgWhy(r) {
+  if (r.kind === "broken") return "Doesn't open";
+  if (r.kind === "cut") return "The end of the file is missing";
+  if (r.kind === "short") return `Only ${Math.max(1, Math.round(r.secs / 60))} of ${Math.round(r.of / 60)} min`;
+  return `${dmgLen(r.secs)}${{ video: " of picture", audio: " of sound" }[r.kind] || ""} missing at ${fmtTime(r.at)}`;
+}
+function dmgState(j) {
+  if (j?.status === "queued") return "Waiting to download";
+  if (j?.status !== "running") return "";
+  return j.checking ? "Comparing with your file" : j.indeterminate ? `Downloading · ${j.size || "working"}` : j.percent > 0 ? `Downloading · ${Math.floor(j.percent)}%` : "Starting";
+}
+/* A tile's line under its title: what is wrong, or how the new copy is doing. */
+function dmgTile(id) {
+  const r = dmgOf(id);
+  if (!r) return null;
+  const st = dmgState(dmgJob(r));
+  return st ? { busy: true, t: st } : r.note === "other" || r.hidden ? null : { t: dmgWhy(r) };
+}
+/* A folder inside a series folder is often just "Second Season": the series says of what. */
+const dmgName = (r) => { const s = showById(r.show_id); return [s?.collection, s?.kind === "movie" ? "" : `${(s?.seasons.length || 0) > 1 ? r.season + " · " : ""}Episode ${r.number}`].filter(Boolean).join(" · "); };
+const dmgVpn = () => { const v = S.data?.vpn; return v?.known && !v.active ? '<span class="v warn">no vpn</span>' : ""; };
+/* The row's bar is the episode from start to end: bright plays, dark isn't there, the mark is where it breaks.
+   What is wrong stands once, beside the episode number. While a new copy comes the same bar shows that. */
+function dmgStatusHTML(r, j, st, said) {
+  const cell = (bar, label = "", cls = "") => `<span class="dmgst${cls}"><span class="dmgbar${bar}</span>${label}</span>`;
+  if (st) {
+    const wait = j.status === "queued", chk = !!j.checking, pct = Math.min(100, Math.max(0, Math.floor(j.percent || 0)));
+    const ind = !wait && !chk && (j.indeterminate || !pct), text = chk ? "Comparing with your file" : wait ? "Waiting" : pct || j.indeterminate ? "Downloading" : "Starting";
+    const right = chk || wait ? "" : j.indeterminate ? j.size || "" : pct ? `${pct}%` : "";
+    return cell(`${wait ? " wait" : chk ? " chk" : ind ? " ind" : ""}" aria-hidden="true"><i class="run" style="width:${wait ? 0 : chk || ind ? 100 : pct}%"></i>`, `<span class="dmglbl"><span>${esc(text)}</span><b>${esc(right)}</b></span>`, " dmg-on");
+  }
+  if (said) return `<span class="dmgst dmg-note"><small class="dmgn">${esc(said)}</small></span>`;
+  const at = (n) => `${Math.max(3, Math.min(97, Math.round(100 * n)))}%`;
+  if (r.kind === "broken" || r.kind === "cut") return cell(' brk" aria-hidden="true">', "", " dmg-tl");
+  if (r.kind === "short" && r.of > 0) return cell(` tl short" aria-hidden="true" style="--at:${at((r.secs || 0) / r.of)}"><i class="okseg"></i><i class="notch"></i>`, "", " dmg-tl");
+  if (r.at != null && r.dur > 0) return cell(` tl" aria-hidden="true" style="--at:${at(r.at / Math.max(r.dur, r.at + (r.secs || 0)))}"><i class="okseg"></i><i class="notch"></i><i class="okseg end"></i>`, "", " dmg-tl");
+  return `<span class="dmgst" aria-hidden="true"></span>`;
+}
+function dmgActHTML(r, s, j, st, hidden) {
+  if (hidden) return `<span class="dmgact"><button class="btn sm" data-a="dmgshow" data-v="${esc(r.path)}" aria-label="Restore ${esc(s.title)}, ${esc(dmgName(r))}">${ico("undo")}<span>Restore</span></button></span><span class="dmgx" aria-hidden="true"></span>`;
+  const last = !dmgCan(r) || ["version", "site"].includes(r.note);
+  const ask = r.ask && j?.status !== "failed";
+  const act = st ? `<button class="btn sm" data-a="dlcancel" data-v="${j.id}" aria-label="Cancel ${esc(s.title)}, ${esc(dmgName(r))}"><span>Cancel</span></button>`
+    : last ? "" : ask
+      ? `<button class="btn sm dmgask" data-a="dmgfix" data-v="${esc(r.path)}" aria-label="Pick version: ${esc(s.title)}, ${esc(dmgName(r))}"><span>Pick version</span>${ico("chevr")}</button>`
+      : `<button class="btn sm" data-a="dmgfix" data-v="${esc(r.path)}" aria-label="Download again: ${esc(s.title)}, ${esc(dmgName(r))}">${ico("download")}<span>${j?.status === "failed" ? "Try again" : "Download again"}</span></button>`;
+  const hide = st ? `<span class="dmgx" aria-hidden="true"></span>` : `<button class="plmore dmgx" data-a="dmghide" data-v="${esc(r.path)}" aria-label="Hide ${esc(s.title)}, ${esc(dmgName(r))}" title="It's fine, hide it">${ico("close")}</button>`;
+  return `<span class="dmgact">${act}</span>${hide}`;
+}
+function dmgRow(r, i, hidden = false) {
+  const s = showById(r.show_id), j = dmgJob(r), st = dmgState(j), said = j?.status === "failed" ? j.error : dmgStays[r.note];
+  const k = dmgKind(r), name = dmgName(r), why = dmgWhy(r);
+  const lit = S.dmgLit && S.dmgLit === r.path ? " lit" : "";
+  return `<div id="dmg-${esc(r.ep)}-${r.ver || 0}" class="plit plrow strow dmgr${st ? " busy" : ""}${lit}" data-v="${esc(r.show_id)}" data-dmg="${esc(r.path)}" data-poster="${esc(s.poster || "")}" style="--i:${Math.min(i, 24)}">
+    <button class="plr" data-a="open" data-v="${esc(r.show_id)}"><span class="plth">${poster(s.title, s.poster)}</span><span class="plt"><b>${esc(s.title)}</b><small>${name ? `${esc(name)} · ` : ""}<em class="dmgw ${k}">${esc(why)}</em></small></span>${dmgStatusHTML(r, j, st, said)}</button>
+    ${dmgActHTML(r, s, j, st, hidden)}</div>`;
+}
+/* Filter tabs & proportional overview bar for Needs a look (polished after
+   Decision 137): twin of Storage's drive bar + gliding filter pills. */
+function lookModel(m) {
+  const open = dmgOpen(), hid = dmgHidden();
+  const brk = open.filter((r) => dmgKind(r) === "broken");
+  const sh = open.filter((r) => dmgKind(r) === "short");
+  const gap = open.filter((r) => dmgKind(r) === "gap");
+  const un = m.unmatched || [], unc = m.unclear || [];
+  const total = open.length + new Set([...un, ...unc]).size;
+  const buckets = [];
+  if (brk.length) buckets.push({ k: "broken", l: "Doesn't open", n: brk.length, dot: "brk" });
+  if (sh.length) buckets.push({ k: "short", l: "Cut short", n: sh.length, dot: "sh" });
+  if (gap.length) buckets.push({ k: "gap", l: "Small gaps", n: gap.length, dot: "gap" });
+  if (un.length) buckets.push({ k: "un", l: "Unmatched", n: un.length, dot: "un" });
+  if (unc.length) buckets.push({ k: "unc", l: "Episode numbers", n: unc.length, dot: "unc" });
+  const tabs = [];
+  if (buckets.length > 1 || hid.length) {
+    if (total) tabs.push({ k: "all", l: un.length || unc.length ? "All" : "Damaged", n: total });
+    tabs.push(...buckets);
+    if (hid.length) tabs.push({ k: "hid", l: "Hidden", n: hid.length });
+  }
+  const want = S.lookF || "all";
+  const cur = tabs.some((t) => t.k === want) ? want : (tabs[0]?.k || "all");
+  S.lookF = cur;
+  const rows = cur === "hid" ? hid : cur === "broken" ? brk : cur === "short" ? sh : cur === "gap" ? gap : cur === "all" ? open : [];
+  return { tabs, buckets, cur, total, open, hid, rows, un: cur === "all" || cur === "un" ? un : [], unc: cur === "all" || cur === "unc" ? unc : [] };
+}
+function lookHeadAct(lm) {
+  if (lm.cur === "un") {
+    return lm.un.length > 1 ? `<button class="btn sm pri" data-a="mopen" data-v="${esc(lm.un[0].id)}"><span>Go through all ${lm.un.length}</span>${ico("arrowr")}</button>` : "";
+  }
+  if (lm.cur === "hid" || lm.cur === "unc") return "";
+  const todo = dmgTodo(lm.rows);
+  if (todo.length <= 1) return "";
+  if (todo.every((r) => r.ask)) return `<button class="btn sm pri" data-a="dmgall"><span>Pick versions (${todo.length})</span>${ico("chevr")}${dmgVpn()}</button>`;
+  return `<button class="btn sm pri" data-a="dmgall">${ico("download")}<span>Download all ${todo.length} again</span>${dmgVpn()}</button>`;
+}
+function lookTabsHTML(lm) {
+  if (!lm.tabs.length) return "";
+  const g = typeof isPhone === "function" && isPhone() ? "" : ' data-glide="lookf"';
+  /* The bar is the filter again, for the mouse only: the keyboard and a screen reader have the pills. */
+  const segs = lm.buckets.length > 1 ? `<div class="stbar lookseg" aria-hidden="true">${lm.buckets.map((b) =>
+    `<button type="button" tabindex="-1" id="lseg-${b.k}" class="lseg ${b.dot}${lm.cur === "all" || lm.cur === b.k ? "" : " dim"}" style="flex:${b.n}" data-a="lookf" data-v="${lm.cur === b.k ? "all" : b.k}"></button>`).join("")}</div>` : "";
+  return `${segs}<div class="lookbar"><div class="tabs lookf"${g} role="group" aria-label="Show">${lm.tabs.map((t) =>
+    `<button class="${lm.cur === t.k ? "on" : ""}" aria-pressed="${lm.cur === t.k}" data-a="lookf" data-v="${t.k}">${t.dot ? `<i class="stdot ${t.dot}"></i>` : ""}${esc(t.l)}<span class="n">${t.n}</span></button>`).join("")}</div></div>`;
+}
+function dmgList(rows = dmgOpen(), opts = {}) {
+  const hidden = !!opts.hidden, todo = hidden ? [] : dmgTodo(rows);
+  if (!rows.length) return "";
+  const cap = hidden ? "These stay out of the list until you restore them."
+    : rows.every((r) => r.ask) ? "The app can't tell which version these were, so it asks before it downloads."
+    : "A new copy takes a file's place only if it's the same version.";
+  const btn = !opts.inHead && todo.length > 1 ? `<button class="btn sm" data-a="dmgall">${ico("download")}<span>Download all ${todo.length} again</span>${dmgVpn()}</button>` : "";
+  return `<p class="intro mintro lookcap"><span>${cap}</span>${btn}</p><div class="wall plrows dmgl">${rows.map((r, i) => dmgRow(r, i, hidden)).join("")}</div>`;
+}
+/* Progress, in place: the row's own nodes change, so a bar grows on and a button keeps the pointer and the focus. */
+function dmgPatch() {
+  if (S.view !== "library" || S.lib?.tab !== "MATCH" || !$("#app .dmgl")) return;
+  const hidden = S.lookF === "hid", map = new Map(dmgAll().map((r) => [r.path, r])), t = document.createElement("template");
+  for (const row of $$("#app .dmgr[data-dmg]")) {
+    const r = map.get(row.dataset.dmg);
+    if (!r || row._gone || !showById(r.show_id)) continue;
+    t.innerHTML = dmgRow(r, 0, hidden);
+    const now = t.content.firstElementChild, st = [row, now].map((n) => n.querySelector(".dmgst")), act = [row, now].map((n) => n.querySelector(".dmgact"));
+    row.classList.toggle("busy", now.classList.contains("busy"));
+    if (st[0].className === st[1].className) morphNode(...st);
+    else { st[0].replaceWith(st[1]); if (fxOn()) st[1].animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: EZ }); }
+    if (row.querySelector(".btn")?._run) continue; // its button is still answering the click
+    const says = () => act[0].querySelector(".btn>span:not(.fxo)")?.textContent, was = says();
+    morphNode(...act);
+    if (says() !== was && fxOn()) act[0].querySelector(".btn")?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: EZ });
+    const x = [row, now].map((n) => n.querySelector(".dmgx"));
+    if (x[0].nodeName !== x[1].nodeName) x[0].replaceWith(x[1]);
+  }
+  const ctl = $("#app .lookctl");
+  if (ctl && !ctl.querySelector(".btn")?._run) { t.innerHTML = `<div class="lookctl">${lookHeadAct(lookModel(libModel()))}</div>`; morphNode(ctl, t.content.firstElementChild); }
+}
+/* A new copy took its file's place: the bar fills, a tick draws, the row leaves, the counts follow. */
+async function dmgDone(jobs) {
+  const fixed = new Set(jobs.filter((j) => j.status === "done" && j.fix).map((j) => j.fix.path)), rows = $$("#app .dmgr.busy[data-dmg]").filter((n) => fixed.has(n.dataset.dmg));
+  if (!rows.length || !fxOn()) { dmgPatch(); return libCounts(reload); }
+  for (const n of rows) {
+    n._gone = true;
+    n.querySelector(".dmgst").outerHTML = `<span class="dmgst dmg-on dmg-ok"><span class="dmgbar" aria-hidden="true"><i class="run" style="width:100%"></i></span><span class="dmglbl"><span>Replaced</span>${ico("check")}</span></span>`;
+    drawIn(n.querySelector(".dmglbl .ico"), 80);
+    for (const c of n.querySelectorAll(".dmgact>.btn")) { c.inert = true; c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: "forwards" }); }
+  }
+  dmgPatch(); // the others go on meanwhile
+  await waitMs(1100);
+  const back = await Promise.all(rows.map((n) => dmgLeave(n.dataset.dmg)));
+  await libCounts(reload);
+  back.forEach((f) => f());
+}
+/* Smoothly glide surviving rows when changing Needs a look filter (like Storage's stPaint). */
+function lookPaint() {
+  const was = new Map([...$$("#app .dmgr[data-dmg]")].map((r) => [r.dataset.dmg, r.getBoundingClientRect().top]));
+  render(true);
+  if (!fxOn()) return;
+  let n = 0;
+  for (const r of $$("#app .dmgr[data-dmg]")) {
+    const b = r.getBoundingClientRect().top;
+    if (b > innerHeight || n > 24) break;
+    const a = was.get(r.dataset.dmg), d = a == null ? 0 : a - b;
+    if (a == null) r.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 220, delay: Math.min(n, 8) * 14, easing: EZ, fill: "backwards" });
+    else if (d) r.animate([{ transform: `translateY(${Math.max(-innerHeight, Math.min(innerHeight, d))}px)` }, { transform: "none" }], { duration: 300, easing: EZ });
+    n++;
+  }
+}
+/* Slide a row out and close its gap before the count rolls down. Gives back what undoes it, for a row that stays after all. */
+async function dmgLeave(path) {
+  const row = $(`#app .dmgr[data-dmg="${CSS.escape(path)}"]`);
+  if (!row || !fxOn()) return () => {};
+  const h = row.offsetHeight, o = { duration: 340, fill: "forwards" };
+  row._gone = true; row.inert = true; row.style.overflow = "hidden";
+  const a = [row.animate([{ opacity: 1, transform: "none", easing: "cubic-bezier(.4,0,1,1)" }, { opacity: 0, transform: "translateX(24px)", offset: .45 }, { opacity: 0, transform: "translateX(24px)" }], o),
+    row.animate([{ height: h + "px", minHeight: h + "px", marginBottom: "0px" }, { height: h + "px", minHeight: h + "px", marginBottom: "0px", offset: .35, easing: EZ }, { height: "0px", minHeight: "0px", marginBottom: "-2px" }], o)];
+  await Promise.all(a.map((x) => x.finished.catch(() => {})));
+  return () => { if (!row.isConnected) return; a.forEach((x) => x.cancel()); row._gone = row.inert = false; row.style.overflow = ""; };
+}
+/* What the season's other episodes are, per answer. */
+function dmgHints(r) {
+  const n = r.near || {}, who = (k) => (k < n.n ? `${k} of the other ${n.n} episodes` : n.n === 1 ? "The other episode" : `The other ${n.n} episodes`);
+  const say = (k, one, many) => (k ? `${who(k)} ${n.n === 1 ? one : many}` : "");
+  return {
+    sub: say(n.sub, "has English subtitles", "have English subtitles"),
+    dub: say(n.dub, "is dubbed", "are dubbed"),
+    other: r.text && r.text !== "English" ? `Its subtitle file is ${r.text}` : n.lang ? say(n.other, `has ${n.lang} subtitles`, `have ${n.lang} subtitles`) : say(n.other, "is another version", "are another version"),
+  };
+}
+/* A few seconds of the nearest whole episode: hearing it settles the language. */
+function dmgClip(r) {
+  const n = r.near || {};
+  if (!n.ep) return "";
+  return `<button class="dmgc" id="dmgc-${esc(n.ep)}" data-a="dmgplay" data-at="${n.at}"><span class="dmgv"><video src="/api/phone/video?id=${encodeURIComponent(n.ep)}&amp;version=${n.ver}#t=${n.at}" preload="metadata" playsinline></video><i>${ico("play")}${ico("pause")}</i><span class="dmgcp" aria-hidden="true"><b></b></span></span><span class="dmgct"><b>Listen to episode ${n.number}</b><small>Hear what language the season is in</small></span></button>`;
+}
+/* Asked only where the hub can't tell: the file doesn't open, its name or
+   subtitles say another language, or nothing here can compare. The likeliest
+   answer comes first. */
+function DmgDlg() {
+  const m = S.modal, r = dmgAll().find((x) => x.path === m.paths[0]) || {}, s = showById(r.show_id) || {}, left = m.paths.length, why = dmgHints(r);
+  const total = Math.max(m.total || left, left), at = Math.max(0, total - left);
+  const ph = typeof isPhone === "function" && isPhone();
+  const opts = [["sub", "Japanese with English subtitles", why.sub], ["dub", "English dub", why.dub], ["other", "Neither, keep my file", why.other || "For example a German version. Only English sub or dub can be downloaded."]];
+  const first = opts.filter((o) => o[0] === r.guess), ordered = [...first, ...opts.filter((o) => !first.includes(o))];
+  const opt = ([v, t, sub], idx) => `<button class="dmgo${r.guess === v ? " likely" : ""}" data-a="dmgsay" data-v="${v}"><span><b>${t}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</span><span class="dmgk">${ph ? "" : `<kbd class="kb">${idx + 1}</kbd>`}${ico("check")}</span></button>`;
+  const steps = total > 1 ? `<span class="dmgstep"><span class="steps">${Array.from({ length: total }, (_, i) => `<i class="${i < at ? "done" : i === at ? "on" : ""}"></i>`).join("")}</span>${at + 1} of ${total}</span>` : "";
+  const cap = `<div class="dmgcap"><span class="dlcap">Which version is your file?</span>${steps}</div>`;
+  return dlHead(esc(s.title || "Which version?"), esc([dmgName(r), dmgWhy(r)].filter(Boolean).join(" · ")), s.banner || s.poster || null, cap)
+    + dlBody(`<p class="sub">The app can't tell by itself. It downloads the one you pick.</p>${dmgClip(r)}<div class="dmgq">${ordered.map(opt).join("")}</div>`, "dmgb")
+    + dlFoot("", escBtn("close", "Not now"));
+}
+/* true: started. false: it failed. Nothing: it asks something first. */
+async function dmgFix(paths, mode, asked) {
+  if (!paths.length) return;
+  if (!asked) return vpnGate(() => dmgFix(paths, mode, true));
+  const r = await api("/api/damage", { op: "fix", paths, ...(mode ? { mode } : {}) }).catch(() => null);
+  if (!r || r.error) { if (r?.dl_setup) { openDlSetup({ err: r.error, retry: () => dmgFix(paths, mode, true) }); return; } toast(r?.error || "Could not reach the hub.", "err"); return false; }
+  if (r.queued) toast(`Downloading ${r.queued} episode${r.queued === 1 ? "" : "s"} again`);
+  if (r.ask?.length && !mode) openModal({ t: "damage", paths: r.ask, total: r.ask.length });
+  pollSoon(250);
+  return r.queued || mode ? true : undefined;
+}
+async function dmgSay(op, paths, lit) {
+  const r = await api("/api/damage", { op, paths }).catch(() => null);
+  if (!r?.ok) { toast(r?.error || "Could not reach the hub.", "err"); return false; }
+  S.dmgLit = lit || null;
+  await libCounts(reload);
+  if (S.dmgLit) setTimeout(() => { S.dmgLit = null; }, 1400);
+  return true;
+}
+const DMG_A = {
+  lookf: (v) => { if (S.lookF === v) return; S.lookF = v; lookPaint(); },
+  /* 15 seconds from where most is said, then back to the start: long enough to hear the language. */
+  dmgplay: (v, t) => {
+    const b = t.closest(".dmgc"), vid = b.querySelector("video"), LEN = 15;
+    if (!vid._set) {
+      vid._set = true;
+      const tick = () => {
+        if (!vid.isConnected || !S.modal) { vid.pause(); return; }
+        const at = +b.dataset.at || 0, gone = vid.currentTime - at; // the next question uses the same button for another episode
+        b.querySelector(".dmgcp b").style.transform = `scaleX(${Math.max(0, Math.min(1, gone / LEN)).toFixed(4)})`;
+        if (gone >= LEN || vid.ended) { vid.pause(); vid.currentTime = at; }
+        if (!vid.paused) requestAnimationFrame(tick);
+      };
+      vid.onplay = () => { b.classList.add("on"); tick(); };
+      vid.onpause = () => b.classList.remove("on");
+    }
+    if (vid.paused) vid.play().catch(() => toast("This episode can't be played here.", "err")); else vid.pause();
+  },
+  dmgfix: (v, t) => dmgRun(t, [v]),
+  dmgall: (v, t) => dmgRun(t, dmgTodo(S.view === "library" && S.lib?.tab === "MATCH" ? lookModel(libModel()).rows : dmgOpen()).map((r) => r.path)),
+  dmghide: async (v) => {
+    const back = await dmgLeave(v);
+    if (await dmgSay("hide", [v])) toastUndo("Hidden", () => dmgSay("show", [v], v));
+    back();
+  },
+  dmgshow: async (v) => { const back = await dmgLeave(v); await dmgSay("show", [v], v); back(); },
+  dmgsay: async (v, t) => {
+    const m = S.modal;
+    if (m?.t !== "damage" || m.busy || Date.now() - (m.at || 0) < 350) return; // a double click doesn't answer the next one too
+    m.busy = true;
+    const b = t?.closest?.(".dmgo"), t0 = Date.now();
+    b?.classList.add("picked");
+    if (fxOn()) drawIn(b?.querySelector(".dmgk .ico"), 60);
+    const p = m.paths[0], ok = v === "other" ? await dmgSay("other", [p]) : await dmgFix([p], v, true);
+    if (ok && fxOn()) await waitMs(Math.max(0, 460 - (Date.now() - t0))); // the tick is seen
+    m.busy = false;
+    if (ok && v === "other") toastUndo("Your file stays as it is", () => dmgSay("show", [p], p));
+    if (!ok) b?.classList.remove("picked");
+    if (!ok || S.modal !== m) return;
+    m.paths = m.paths.slice(1);
+    if (!m.paths.length) return closeModal();
+    m.at = Date.now();
+    dmgNext();
+  },
+};
+/* The button works, ticks, and only then becomes Cancel. A question (no VPN, which version) opens out of it instead. */
+async function dmgRun(t, paths) {
+  const b = t?.closest?.(".btn"), ask = paths.every((p) => dmgAll().find((r) => r.path === p)?.ask);
+  if (b?._run) return;
+  if (!b || ask) return dmgFix(paths);
+  b._run = true;
+  const t0 = Date.now();
+  btnState(b, "busy");
+  const ok = await dmgFix(paths).catch(() => false);
+  if (fxOn() && ok != null) await waitMs(Math.max(0, 420 - (Date.now() - t0)));
+  if (ok != null) { btnState(b, ok ? "done" : "err"); await waitMs(fxOn() ? (ok ? 620 : 1300) : 0); }
+  btnState(b, "idle");
+  b._run = false;
+  dmgPatch();
+}
+/* The next episode's question, in the same pop-up: the art fades over, the words and answers come in one after another. */
+function dmgNext() {
+  const dlg = $("#modal .dialog"), head = dlg?.querySelector(".dlh"), old = fxOn() ? head?.cloneNode() : null;
+  paintModal();
+  if (!old || !head.isConnected) return;
+  old.classList.add("fxo"); old.inert = true; old.style.cssText += ";position:absolute;inset:0 0 auto;height:" + head.offsetHeight + "px";
+  head.after(old); fxOut(old, [{ opacity: 1 }, { opacity: 0 }], 360);
+  [...dlg.querySelectorAll(".dlt>*,.dmgc,.dmgo")].forEach((n, i) => n.animate([{ opacity: 0, transform: "translateY(9px)" }, { opacity: 1, transform: "none" }], { duration: 300, delay: 40 + i * 32, easing: EZ, fill: "backwards" }));
+}
+/* @damage:end */
 /* @storage:start */
 /* ---------- Library, Storage (Decision 136) ----------
    What takes the room on the drive, biggest first: the shows as rows, like an
@@ -3734,13 +4050,18 @@ function Lib() {
   const tabs = m.tabs.length ? `<div class="tabs" data-glide="libtabs">${m.tabs.filter((t) => !t.side).map(tab).join("")}${m.tabs.some((t) => t.side) ? '<i class="vs"></i>' : ""}${m.tabs.filter((t) => t.side).map(tab).join("")}</div>` : "";
   const cur = m.tabs.find((t) => t.k === S.lib.tab), lhead = cur && !isPhone() ? `<h2 class="lh">${esc(cur.k === "ALL" ? "All shows" : cur.l)}<span class="n">${libTitle(m)[1]}</span></h2>` : ""; // what the filters leave
   let main;
+  const lm = isMatch ? lookModel(m) : null;
   if (isPl && plCur && isPhone()) main = `<div class="plpage" style="--plc:${esc(plColor(plCur))}">${plHead(plCur)}<div id="wall"></div><button class="plfoot" data-a="plfocus">${ico("plus")}Add a show to this playlist</button></div>`;
   else if (isPl) main = `${plCur ? plHead(plCur) : !isPhone() && !mq("(pointer:coarse)") ? `<p class="intro plintro">${d.playlists?.length ? "" : "Your own lists of shows, in your order. "}Right-click any show to add it to one.${d.playlists?.length > 1 ? " Drag a playlist to move it." : ""}</p>` : `<p class="intro plintro">Your own lists of shows, in your order.<span>To add a show, ${plTip(mq("(pointer:coarse)"))}.${mq("(pointer:coarse)") ? "" : " Drag a box to move it."}</span></p>`}<div id="wall"></div>`;
   else if (isSt) main = `${stTop()}${isRail() ? "" : `<div class="stctl">${stCtl()}</div>`}<div id="wall"></div>`;
   else if (isMatch) {
     autoSuggest(m.unmatched);
-    main = `${m.unmatched.length ? `<p class="intro mintro">These folders aren't matched to AniList yet. Say which show each one is and it joins your library.${m.unmatched.length > 1 ? `<button class="btn sm" data-a="mopen" data-v="${esc(m.unmatched[0].id)}">Go through all ${m.unmatched.length}${ico("arrowr")}</button>` : ""}</p><div class="wall mwall">${m.unmatched.map(matchCard).join("")}</div>` : ""}
-      ${m.unclear.length ? `<p class="intro">Episode numbers to check: these file names don't say which episode they are, so they're numbered in file order. Fix any that are wrong, then save. Your files aren't renamed.</p><div class="mgrid">${m.unclear.map(numUI).join("")}</div>` : ""}`;
+    const inHead = !isPhone() && !!lhead, splitSec = lm.cur === "all" && lm.rows.length > 0 && lm.un.length > 0;
+    const unHead = splitSec ? `<div class="looksec"><h3>Unmatched folders<span class="n">${lm.un.length}</span></h3>${lm.un.length > 1 ? `<button class="btn sm" data-a="mopen" data-v="${esc(lm.un[0].id)}"><span>Go through all ${lm.un.length}</span>${ico("arrowr")}</button>` : ""}</div>` : "";
+    const unIntro = lm.un.length ? `${unHead}<p class="intro mintro lookcap"><span>These folders aren't matched to AniList yet. Say which show each one is and it joins your library.</span>${!splitSec && !inHead && lm.un.length > 1 ? `<button class="btn sm" data-a="mopen" data-v="${esc(lm.un[0].id)}">Go through all ${lm.un.length}${ico("arrowr")}</button>` : ""}</p><div class="wall mwall">${lm.un.map(matchCard).join("")}</div>` : "";
+    const uncHead = lm.cur === "all" && (lm.rows.length || lm.un.length) && lm.unc.length ? `<div class="looksec"><h3>Episode numbers<span class="n">${lm.unc.length}</span></h3></div>` : "";
+    const uncIntro = lm.unc.length ? `${uncHead}<p class="intro lookcap"><span>Episode numbers to check: these file names don't say which episode they are, so they're numbered in file order. Fix any that are wrong, then save. Your files aren't renamed.</span></p><div class="mgrid">${lm.unc.map(numUI).join("")}</div>` : "";
+    main = `${lookTabsHTML(lm)}${dmgList(lm.rows, { hidden: lm.cur === "hid", cur: lm.cur, inHead })}${unIntro}${uncIntro}`;
   } else {
     const rail = (railNow = isRail());
     /* Phones (TODO 177): the sheet lists the filters as rows, like the PC's side
@@ -3758,7 +4079,7 @@ function Lib() {
   const solo = m.cold && isPhone() ? (loading ? `<p class="lsub">Your ${acct()} lists fill in when they're ready.</p>` : "")
     : m.cold ? `<div class="lsolo"><div class="lhw"><h2 class="lh">On ${here()}<span class="n">${d.shows.length}</span></h2></div>${loading ? `<p class="lsub">Your ${acct()} lists fill in on the left when they're ready.</p>` : ""}</div>`
     : plCur ? ""
-    : (isPl || isMatch || isUn || isSt) && lhead ? `<div class="lsolo${isSt ? " st" : ""}"><div class="lhw">${lhead}${isPl && d.playlists?.length > 5 ? `<span class="fill"></span><button class="btn plnewb" data-a="plnew">${ico("plus")}<span>New playlist</span></button>` /* the box at the end is a scroll away by then */ : isSt ? `<span class="fill"></span><div class="filters stctl">${stCtl()}</div>` : ""}</div></div>` : "";
+    : (isPl || isMatch || isUn || isSt) && lhead ? `<div class="lsolo${isSt ? " st" : isMatch ? " look" : ""}"><div class="lhw">${lhead}${isPl && d.playlists?.length > 5 ? `<span class="fill"></span><button class="btn plnewb" data-a="plnew">${ico("plus")}<span>New playlist</span></button>` /* the box at the end is a scroll away by then */ : isSt ? `<span class="fill"></span><div class="filters stctl">${stCtl()}</div>` : isMatch ? `<span class="fill"></span><div class="lookctl">${lookHeadAct(lm)}</div>` : ""}</div></div>` : "";
   const plPh = plCur && isPhone(); // an open playlist on a phone: its panel is the page (Elias: the tabs crowded it); ‹ Playlists goes back
   /* Phones (TODO 239, Elias picked mockup 1): the list you're on is the title;
      the bar above the dock switches lists, sorts, filters and swaps posters ⇄ rows. */
@@ -4271,14 +4592,14 @@ function fileLangs(ep) {
 /* One episode tile (Decision 38): the art card on top — number, progress,
    ✓, play on hover, the ⋯ menu — and the title + a mono fact line below. */
 const minsOf = (sec, fallbackMin) => (sec ? Math.round(sec / 60) : fallbackMin || 0);
-function tileHTML({ cls, a, v, i, art, pos, num, pct, dlPct, loading, watched, picking, picked, title, meta, menu }) {
+function tileHTML({ cls, a, v, i, art, pos, num, pct, dlPct, loading, watched, picking, picked, title, meta, warn, menu }) {
   return `<div class="${cls}" tabindex="0" data-a="${a}" data-v="${esc(v)}" style="--i:${Math.min(i, 16)}${art ? `;--art:${esc(cssUrl(art))}` : ""}">
     <div class="epa"><span class="epimg" data-bg="${esc(art || "")}" data-bp="${pos}"></span>
     ${pct ? `<i class="eprog"><i style="width:${pct}%"></i></i>` : ""}${dlPct != null ? `<i class="eprog dl"><i style="width:${dlPct}%"></i></i>` : ""}
     <span class="eplay">${loading ? '<i class="spin"></i>' : ico("play")}</span><span class="enum">${esc(num)}</span>
     ${watched ? `<i class="tick">${ico("check")}</i>` : ""}${picking ? `<i class="selbox">${picked ? ico("check") : ""}</i>` : ""}
     <button class="dots" aria-label="${esc(menu)}" data-a="cm" data-v="${esc(v)}">${ico("dots")}</button></div>
-    <div class="et"><b>${esc(title)}</b><small>${esc(meta)}</small></div></div>`;
+    <div class="et"><b>${esc(title)}</b><small${warn ? ' class="dmgt"' : ""}>${esc(meta)}</small></div></div>`;
 }
 function epTile(s, sea, ep, tgId, i = 0) {
   /* Art order (Elias, 2026-10-17): the matched per-episode still when the
@@ -4294,9 +4615,10 @@ function epTile(s, sea, ep, tgId, i = 0) {
   const cls = ["ep", picking ? "pick" : "", picked ? "sel" : "", done && !part ? "watched" : "", ep.id === tgId && part ? "resume" : "", art ? "" : "noart", loading ? "loading" : "", rt && spoils(ep) ? "spoil" : ""].filter(Boolean).join(" ");
   const mins = minsOf(ep.duration || ep.length), lang = fileLangs(ep), csub = ep.custom_subs?.length || 0;
   const subTxt = csub ? ` · ${csub === 1 ? "custom sub" : csub + " custom subs"}` : "";
-  const meta = loading ? "loading…" : part ? `${fmtLeft(ep.duration, ep.position)} left · disk · ${lang}${subTxt}` : `${mins ? mins + " min · " : ""}disk · ${lang}${files.length > 1 ? ` · ${files.length} versions` : ""}${subTxt}`;
+  const dmg = dmgTile(ep.id);
+  const meta = loading ? "loading…" : dmg ? dmg.t : part ? `${fmtLeft(ep.duration, ep.position)} left · disk · ${lang}${subTxt}` : `${mins ? mins + " min · " : ""}disk · ${lang}${files.length > 1 ? ` · ${files.length} versions` : ""}${subTxt}`;
   return tileHTML({ cls, a: "playep", v: ep.id, i, art, pos, num: "E" + String(ep.number).padStart(2, "0"), pct: part ? pct : 0, loading, watched: done && !part,
-    picking, picked, title: epName(s, sea, ep) || "Episode " + ep.number, meta, menu: `Episode ${ep.number} menu` });
+    picking, picked, title: epName(s, sea, ep) || "Episode " + ep.number, meta, warn: dmg && !dmg.busy && !loading, menu: `Episode ${ep.number} menu` });
 }
 /* Multi-select (S.sel = { show, ids, anchor }): tiles toggle instead of
    playing; shift extends a range within the season, the bar acts on all. */
@@ -4622,12 +4944,13 @@ function slotTile(p, e, x, tgId, i = 0) {
       : job.percent > 0 ? `${pcDl ? "downloading on PC" : "downloading"} · ${Math.floor(job.percent)}%`
       : pcDl ? "starting on PC…" : "starting…")
     : pcDl ? "waiting on PC" : "waiting to download";
-  const meta = loading ? "loading…" : job ? dlMeta : failJob ? "download failed"
+  const dmg = x.local && !playOnline ? dmgTile(x.local.id) : null;
+  const meta = loading ? "loading…" : job ? dlMeta : failJob ? "download failed" : dmg ? dmg.t
     : part ? `${fmtLeft(x.duration, x.position)} left · ${src}${subTxt}` : `${mins ? mins + " min · " : ""}${src}${subTxt}`;
   const movie = e.format === "MOVIE" && e.slots.length <= 1;
   return tileHTML({ cls, a: ok ? "playep" : "unavail", v: x.id, i, art, pos, num: movie ? "Movie" : "E" + String(x.number).padStart(2, "0"),
     pct: part ? pct : 0, dlPct: job?.status === "running" ? (job.indeterminate ? 100 : job.percent) : null, loading, watched: done && !part, picking, picked,
-    title: (!spoils(x) && x.title) || (movie ? e.label : "Episode " + x.number), meta, menu: `Episode ${x.number} menu` });
+    title: (!spoils(x) && x.title) || (movie ? e.label : "Episode " + x.number), meta, warn: dmg && !dmg.busy && !loading && !job && !failJob, menu: `Episode ${x.number} menu` });
 }
 /* Files of the franchise's folders that are no entry ("Specials"): plain
    tiles, and the way to say which entry they are. Tiles are named by their
@@ -4737,11 +5060,11 @@ function iconAct(b) {
 document.addEventListener("click", (e) => { const b = e.target.closest?.("button,a"); if (b && !b.disabled && fxOn()) iconAct(b); }, true);
 const fxOut = (n, frames, duration, delay = 0) => n.animate(frames, { duration, delay, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" }).finished.then(() => n.remove(), () => n.remove());
 function btnFx(root, paint) {
-  if (!root || !fxOn() || !root.closest(".sp2")) return paint();
+  if (!root || !fxOn() || !root.closest(".sp2,.setmain")) return paint();
   const bits = (b) => [b.querySelector(":scope>:is(.ico,.spin):not(.fxo)"), b.querySelector(":scope>span:not(.fxo,.rpl)")];
   const all = () => [...root.querySelectorAll(".btn,.gb")].filter((b) => !b.classList.contains("fxo"));
   const was = all().map((b) => { const [ic, tx] = bits(b), q = ic?.getBoundingClientRect(), z = b.getBoundingClientRect();
-    return { sm: b.querySelector(":scope>small"), at: q && `left:${q.left - z.left}px;top:${q.top - z.top}px;width:${q.width}px;height:${q.height}px`, b, w: b.offsetWidth, next: b.nextElementSibling, up: b.parentNode, ic, icH: ic?.outerHTML, tx: tx?.textContent, a: b.dataset.a, x: tx?.offsetLeft,
+    return { sm: b.querySelector(":scope>small"), at: q && `left:${q.left - z.left}px;top:${q.top - z.top}px;width:${q.width}px;height:${q.height}px`, b, w: b.offsetWidth, gap: root.closest(".setmain") && parseFloat(getComputedStyle(b.parentNode).columnGap), next: b.nextElementSibling, up: b.parentNode, ic, icH: ic?.outerHTML, tx: tx?.textContent, a: b.dataset.a, x: tx?.offsetLeft,
       busy: Math.max(0, ...(ic?.getAnimations?.({ subtree: true }) || []).map((n) => { const t = n.effect.getComputedTiming(); return Number.isFinite(t.endTime) ? t.endTime - (n.currentTime || 0) : 0; })) }; });
   paint();
   const now = all(), kept = new Set(now);
@@ -4751,7 +5074,7 @@ function btnFx(root, paint) {
       if (!o.up?.isConnected || !o.w) continue;
       b.classList.add("fxo"); b.inert = true; b.removeAttribute("data-a");
       o.up.insertBefore(b, o.next?.parentNode === o.up ? o.next : null);
-      fxOut(b, [{ width: o.w + "px", opacity: 1 }, { width: 0, minWidth: 0, padding: 0, opacity: 0 }], 260, Math.min(o.busy, 360));
+      fxOut(b, [{ width: o.w + "px", opacity: 1 }, { width: 0, minWidth: 0, padding: 0, opacity: 0, ...(o.gap && { marginRight: -o.gap + "px" }) }], 260, Math.min(o.busy, 360));
       continue;
     }
     const [ic, tx] = bits(b), w = b.offsetWidth, icNew = ic?.outerHTML !== o.icH, txNew = tx?.textContent !== o.tx;
@@ -4832,10 +5155,34 @@ async function btnRun(b, job, o = {}) {
   btnState(b, "busy", o.busy);
   try { r = await job(); } catch (e) { err = e; }
   if (fx) await waitMs(Math.max(0, (o.min ?? 420) - (Date.now() - t0))); // long enough to see it work
+  if (!err && o.turns?.(r)) return r; // it becomes something else: the caller repaints it, still working until then
   if (!err && (o.ok ? o.ok(r) : !r?.error)) { btnState(b, "done", o.done); if (fx) await waitMs(o.hold ?? 560); if (o.back) btnState(b, "idle"); }
   else { btnState(b, "err", o.fail); setTimeout(() => btnState(b, "idle"), fx ? 1500 : 0); }
   if (err) throw err;
   return r;
+}
+/* The Version row changes in place (PC): btnFx moves its buttons (Check now draws in to its icon, Install becomes
+   Installing…), what is new opens beside them, and the line makes room for the build's name. */
+function upPaint() {
+  const paint = () => render(true), row = $("#app .setmain [data-a=upcheck],#app .setmain [data-a=upnotes]")?.closest(".srow");
+  if (!row || !fxOn()) return paint();
+  const ln = row.querySelector(":scope>.sline"), l0 = ln.offsetWidth, sig = () => row.querySelector(":is(.supd,.swarn)")?.textContent, name = sig(), old = new Set(row.querySelectorAll(".btn"));
+  const chk = row.querySelector("[data-a=upcheck]"), tx = chk?.querySelector(":scope>span:not(.fxo)"), word = tx?.textContent, x = tx?.offsetLeft;
+  btnFx(row, paint);
+  if (!row.isConnected) return;
+  if (word && chk.isConnected && !chk.querySelector(":scope>span:not(.fxo)")) {
+    const g = document.createElement("span"); g.className = "fxo fxt"; g.setAttribute("aria-hidden", "true"); g.textContent = word; g.style.left = x + "px"; chk.append(g);
+    fxOut(g, [{ opacity: 1, transform: "none", filter: "none" }, { opacity: 0, transform: "translateY(-7px)", filter: "blur(2px)" }], 140);
+    chk.animate([{ paddingLeft: "12px" }, { paddingLeft: "9px" }], { duration: 320, delay: 100, easing: EZ, fill: "backwards" });
+  }
+  for (const n of row.querySelectorAll(".btn")) if (!old.has(n)) { // in step with the button that draws in
+    const o = { duration: 320, delay: 100, easing: EZ, fill: "backwards" }, gap = parseFloat(getComputedStyle(n.parentNode).columnGap) || 0;
+    n.animate([{ width: 0, paddingLeft: 0, paddingRight: 0, marginLeft: -gap + "px", overflow: "clip" }, { width: n.offsetWidth + "px", marginLeft: 0, overflow: "clip" }], o);
+    n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, delay: 220, easing: "ease-out", fill: "backwards" });
+  }
+  const now = row.querySelector(":is(.supd,.swarn)"), l1 = ln.offsetWidth;
+  if (now && sig() !== name) now.animate([{ opacity: 0, transform: "translateX(-6px)" }, { opacity: 1, transform: "none" }], { duration: 280, delay: 140, easing: EZ, fill: "backwards" });
+  if (l0 && l1 && l0 !== l1) ln.animate([{ transform: `scaleX(${l0 / l1})`, transformOrigin: "100% 50%" }, { transform: "none", transformOrigin: "100% 50%" }], { duration: 260, easing: EZ });
 }
 /* Home changes without jumping (PC; render() calls it around every in-place update): what stays slides to its
    new place, what left fades where it stood, what is new grows in. A card you brought back (S.homeLit) lights up
@@ -5501,6 +5848,8 @@ function cmItems({ id, ep, files, verId, online, onlineId, dlId, mode, other, lo
   if (dl) end.push(cmRow("dlep", dlId || onlineId, "download", pcDl ? "Download on PC" : "Download", "D", pcDl ? "" : vpnTag));
   /* A paired Android app: the other place too, as Play does (TODO 249, Decision 115). */
   if (dlAlt) end.push(cmRow("dlep", dlId || onlineId, "download", pcDl ? "Download to this phone" : "Download on PC", "", pcDl ? vpnTag : "", `data-where="${pcDl ? "phone" : "pc"}"`));
+  const dmg = local && dmgOf(verId || id);
+  if (dmg && dmgCan(dmg) && !dmgBusy(dmg)) end.push(cmRow("dmgfix", dmg.path, "download", "Download again", "", vpnTag));
   if (local && (!S.settings?.phone || S.settings?.android)) end.push(cmRow("delep", verId || id, "trash", files.length > 1 ? `Delete ${files.length} files` : "Delete file", "", "", 'data-warn="1"'));
   if (fix) end.push(cmRow("srcfix", "", "search", local ? "Wrong online episodes?" : "Wrong episode?"));
   return [rows, mid, end].filter((g) => g.length).map((g) => g.join("")).join('<div class="sep"></div>');
@@ -6927,7 +7276,7 @@ const upName = (f) => f.label || "v" + f.version;
 /* New versions (Decision 58): how to get one depends on how this copy got here. */
 function updateRows(s) {
   const u = s.update || {}, f = u.found, j = u.job || {}, one = !!u.installable, busy = j.state === "working", done = j.state === "done";
-  const more = f?.url ? `<button class="btn" data-a="upnotes">What's new</button>` : "";
+  const more = f?.url && (j.state !== "failed" || isPhone()) ? `<button class="btn" data-a="upnotes" data-v="1">What's new</button>` : "";
   const how = done ? (u.kind === "android" ? "Downloaded. Android asks you to install it: tap Update. Your data stays." : S.upRestart ? "Restarting… the page reloads when the new version answers." : `Updated. Restart AnimeHub to start the new version.${j.note ? " " + esc(j.note) : ""}`)
     : busy ? (u.kind === "git" ? "Getting it with git…" : `Downloading… ${j.percent || 0}%`)
     : j.state === "failed" ? esc(j.error || "Nothing changed.")
@@ -6948,9 +7297,17 @@ function updateRows(s) {
       : a.bad ? "Missing features Anime Hub needs for online episodes."
       : `You have ${esc(a.st.version || "an older version")}.`,
     pkdo((a.upd?.url ? `<button class="btn" data-a="aninotes">What's new</button>` : "") + `<button class="btn pri" data-a="aniopen"${a.busy ? " disabled" : ""}>${a.busy ? "Updating…" : "Update ani-cli"}</button>`), "", rowProg(a.busy)) : "";
-  return srow("Version", ver, pkdo(actBtn("upcheck", "refresh", S.upBusy ? "Checking…" : "Check now", { off: S.upBusy })))
-    + (f ? srow(`${esc(upName(f))} is out${j.state === "failed" ? swarn("Failed") : ""}`, how, pkdo(more + (one && !done ? actBtn("upinstall", "download", busy ? "Installing…" : j.state === "failed" ? "Try again" : "Install", { cls: "pri", off: busy })
-      : done && u.kind !== "android" ? `<button class="btn pri" data-a="uprestart"${S.upRestart ? " disabled" : ""}>${S.upRestart ? "Restarting…" : "Restart now"}</button>` : "")), "", rowProg(busy || S.upRestart, busy && u.kind !== "git" ? j.percent || 0 : null)) : "")
+  const act = more + (one && !done ? actBtn("upinstall", "download", busy ? "Installing…" : j.state === "failed" ? "Try again" : "Install", { v: "1", cls: "pri", off: busy, title: busy || j.state === "failed" || isPhone() ? "" : how })
+      : done && u.kind !== "android" ? `<button class="btn pri" data-a="uprestart"${S.upRestart ? " disabled" : ""}>${S.upRestart ? "Restarting…" : "Restart now"}</button>` : "");
+  const prog = rowProg(busy || S.upRestart, busy && u.kind !== "git" ? j.percent || 0 : null), check = actBtn("upcheck", "refresh", S.upBusy ? "Checking…" : "Check now", { v: "1", off: S.upBusy });
+  /* PC: one row. A found build stands beside "Version", and Check now is only its icon next to Install (upPaint
+     moves it there). The line under it stays your version, unless there is something to do or to know. */
+  const app = !f ? srow("Version", ver, pkdo(check))
+    : isPhone() ? srow("Version", ver, pkdo(check)) + srow(`${esc(upName(f))} is out${j.state === "failed" ? swarn("Failed") : ""}`, how, pkdo(act), "", prog)
+    : srow(`Version ${j.state === "failed" ? swarn(`${esc(upName(f))} failed`) : `<span class="supd">${esc(upName(f))} is ${done ? "installed" : "out"}</span>`}`,
+      busy || done || j.state === "failed" ? how : one ? ver : `${ver}<br>${how}`,
+      pkdo((busy || done ? "" : `<button class="btn upre" data-a="upcheck" data-v="1" title="Check again" aria-label="Check again"${S.upBusy ? " disabled" : ""}>${ico("refresh")}</button>`) + act), "", prog);
+  return app
     + aniUpRow
     + srow("Updates from", chan, pick("Updates from", "spref", "update_channel", [["stable", "Stable"], ["unstable", "Unstable"]], u.channel || "stable"))
     + srow("Tell me about new versions", "Asks GitHub once a day for AnimeHub and ani-cli. GitHub sees your IP address, nothing else.", onoff("update_check", "Tell me about new versions", u.check));
@@ -8802,7 +9159,7 @@ async function setRun(b, job, o) {
   b._run = true;
   let r;
   try { r = await btnRun(b, job, { back: true, ...o }); } finally { b._run = false; }
-  if (b.dataset.st) { b._run = true; setTimeout(() => { b._run = false; }, 1600); } // it failed: btnRun shows that a moment
+  if (b.dataset.st && !o?.turns?.(r)) { b._run = true; setTimeout(() => { b._run = false; }, 1600); } // it failed: btnRun shows that a moment
   return r;
 }
 function askTwice(b, q) {
@@ -9301,6 +9658,7 @@ const dlEp = (j, movie) => (movie ? "Movie" : `Episode ${j.token}`);
 /* The numbers of the running one, for the @D…@ marks. */
 function dlNums(lead) {
   const run = lead?.status === "running";
+  if (run && lead.checking) return { w: 100, n: null, m: "Comparing with your file", ind: true };
   if (run && lead.indeterminate) {
     return { w: 100, n: null, m: [lead.size, lead.time].filter(Boolean).join(" · ") || "Downloading", ind: true };
   }
@@ -9648,7 +10006,7 @@ const dotTxt = (t, c = "ok") => `<span class="chip${c === "live" || c === "warn"
 const setLink = (tab, row, label) => `<button class="lnk" data-a="setgo" data-t="${tab}" data-v="${esc(row)}">${label} settings ›</button>`;
 const whoTxt = (u) => `<span class="who"><i class="avatar">${esc((u || "?")[0].toUpperCase())}</i>${esc(u || "")}</span>`;
 /* The pop-ups drawn this way (paintModal gives them the .dl2 frame). */
-const DL2 = new Set(["vpn", "skp", "skoffer", "nxt", "tip", "up", "aniup", "dl", "dlsetup", "delep", "where", "src", "pin", "ani", "mal", "tour", "pln", "fonts", "done", "peer", "subs", "backup"]);
+const DL2 = new Set(["vpn", "skp", "skoffer", "nxt", "tip", "up", "aniup", "dl", "dlsetup", "delep", "where", "src", "pin", "ani", "mal", "tour", "pln", "fonts", "done", "peer", "subs", "backup", "damage"]);
 
 /* ---------- custom subtitles (episode + whole-season batch) ---------- */
 const readB64 = (file) => new Promise((ok, no) => {
@@ -11790,7 +12148,7 @@ function paintModal(focus) {
     else if (o) { o.classList.add("leave"); setTimeout(() => { if (!S.modal) el.innerHTML = ""; }, 200); }
     return;
   }
-  const body = (isPhone() && m.t !== "tour" ? grab : "") + { ani: AniDlg, mal: MalDlg, tour: Tour, rec: Rec, done: Done, src: SrcDlg, vpn: VpnDlg, skp: SkpDlg, tip: TipDlg, skoffer: SkOfferDlg, up: UpDlg, aniup: AniUpDlg, dl: DlDlg, dlsetup: DlSetupDlg, delep: DelEpDlg, pin: PinDlg, pln: PlNameDlg, plfd: PlFindDlg, fonts: FontDlg, subs: SubDlg, where: WhereDlg, peer: PeerDlg, recap: RecapDlg, backup: BackupDlg, nxt: NextDlg, entry: EntryDlg, match: MatchDlg }[m.t]();
+  const body = (isPhone() && m.t !== "tour" ? grab : "") + { ani: AniDlg, mal: MalDlg, tour: Tour, rec: Rec, done: Done, src: SrcDlg, vpn: VpnDlg, skp: SkpDlg, tip: TipDlg, skoffer: SkOfferDlg, up: UpDlg, aniup: AniUpDlg, dl: DlDlg, dlsetup: DlSetupDlg, delep: DelEpDlg, pin: PinDlg, pln: PlNameDlg, plfd: PlFindDlg, fonts: FontDlg, subs: SubDlg, where: WhereDlg, peer: PeerDlg, recap: RecapDlg, backup: BackupDlg, damage: DmgDlg, nxt: NextDlg, entry: EntryDlg, match: MatchDlg }[m.t]();
   const cur = el.querySelector(".overlay:not(.leave)");
   if (cur && cur.dataset.t === m.t) {
     const dlg = cur.querySelector(".dialog");
@@ -13003,7 +13361,7 @@ async function pollNow() {
     const finished = done(dls) > done(S.dl);
     const dlChanged = JSON.stringify(dls) !== JSON.stringify(S.dl);
     S.dl = dls;
-    if (finished) await reload(); // a finished download is a new file on disk
+    if (finished) await (S.view === "library" && S.lib.tab === "MATCH" ? dmgDone(dls) : reload()); // a finished download is a new file on disk
     else if (dlChanged) pagePatch(); // progress on the tiles
     S.metaNow = now.meta || null;
     const sig = JSON.stringify([S.data?.now, S.outbox, S.dl, S.pcDl, S.data?.vpn, workShown()]);
@@ -13012,7 +13370,8 @@ async function pollNow() {
     if (!now.playing) { if (!S.pcNow) S.live = null; } // the app keeps the PC's (pcPoll)
     else if (!S.live || S.live.ep !== now.episode_id) liveFrom(now);
     paintRemote();
-    if (!now.playing) { const st = now.synced || 0, seen = S.synced; S.synced = st; if (seen !== undefined && st !== seen) await reload(); } // the paired PC or app changed something here (Decision 91)
+    if (!now.playing) { const st = now.synced || 0, seen = S.synced; S.synced = st; if (seen !== undefined && st !== seen) await reload(); }
+    if (!now.playing) { const st = now.damage || 0, seen = S.dmgSeen; S.dmgSeen = st; if (seen !== undefined && st !== seen) await reload(); } // the paired PC or app changed something here (Decision 91)
     if (!now.playing) listsWatch(now.lists);
     if (now.completed) maybeCompletion(now.completed);
     if (now.next_prompt) maybeNextPrompt(now.next_prompt);
@@ -13056,6 +13415,7 @@ function swapArt(changed) {
 function pagePatch() {
   if (S.view === "show" && showById(S.showId)) patchShow();
   else if (S.view === "fr") frRepaint();
+  else if (S.view === "library" && S.lib.tab === "MATCH") dmgPatch();
   paintPortals();
 }
 /* Online episodes take a few seconds to start: the tile (and the hero
@@ -13942,8 +14302,23 @@ async function pcDownload(mid, eps, ans = {}) {
 }
 async function upCheck(tell, b) {
   if (S.upBusy) return;
+  const had = S.settings?.update?.found, news = (r) => !!r?.found && upName(r.found) !== (had && upName(had));
   S.upBusy = true; if (S.view === "settings" && !b) render(true);
-  const r = await setRun(b, () => api("/api/update-check", {}).catch(() => ({ error: "Could not reach the hub." })), { busy: "Checking…", done: "Checked" });
+  const r = await setRun(b, () => api("/api/update-check", {}).catch(() => ({ error: "Could not reach the hub." })), { busy: "Checking…", done: "Checked", turns: news });
+  if (b && news(r)) { // the row itself says what was found
+    b._run = true; await loadSettings(); b._run = false; S.upBusy = false;
+    const ic = b.querySelector(":scope>.ico"), m = ic && new DOMMatrix(getComputedStyle(ic).transform), at = m ? (Math.atan2(m.b, m.a) * 180 / Math.PI + 360) % 360 : 0;
+    ic?.getAnimations({ subtree: true }).forEach((n) => n.cancel()); // the click's own turn: btnFx would wait for it
+    delete b.dataset.st; b.style.minWidth = b._was?.mw || ""; b._was = null;
+    if (S.view === "settings") upPaint();
+    if (!b.isConnected) return;
+    /* the ring becomes a tick while the button draws in, and is a ring again once that was seen */
+    b._run = true; b._was = { ico: ic?.outerHTML, mw: "" };
+    btnState(b, "done");
+    if (fxOn()) ic?.animate([{ transform: `rotate(${at}deg)` }, { transform: `rotate(${at + 70}deg)` }], 130); // it leaves still turning
+    setTimeout(() => { btnState(b, "idle"); b._run = false; }, 1500);
+    return;
+  }
   S.upBusy = false; await loadSettings();
   if (S.view === "settings") render(true);
   if (tell) toast(r.error || (r.found ? `${upName(r.found)} is out` : r.anicli ? `ani-cli ${r.anicli.version} is out` : "You have the latest version"), r.error ? "err" : undefined);
@@ -14464,7 +14839,7 @@ const A = {
     if (ep) play(ep.id, 0, undefined, false, false, undefined, dlWhere() === "pc" ? "pc" : undefined);
     else openFranchise(+mid);
   },
-  dlretry: (v, t) => { const [mid, tok] = v.split(":"); t.classList.remove("bfail"); t.classList.add("busy"); download(+mid, [tok]).then((ok) => { if (!ok && !S.modal) t.classList.add("bfail"); }).finally(() => t.classList.remove("busy")); },
+  dlretry: (v, t) => { const [mid, tok] = v.split(":"); t.classList.remove("bfail"); t.classList.add("busy"); const bad = (S.dl || []).filter((j) => j.media_id === +mid && String(j.token) === tok).pop()?.fix; (bad ? dmgFix([bad.path]) : download(+mid, [tok])).then((ok) => { if (!ok && !S.modal) t.classList.add("bfail"); }).finally(() => t.classList.remove("busy")); },
   tipgo: () => { const go = S.modal?.go; S.settings.play_tip_done = true; setPost({ play_tip_done: true }).catch(() => {}); closeModal(); go?.(); },
   hkset: (v) => { S.hkWait = S.hkWait === v ? null : v; render(true); },
   hkclear: (v) => {
@@ -15235,16 +15610,16 @@ const A = {
   upnotes: () => { const f = S.settings?.update?.found; if (f?.url) openExternal(f.url); },
   upinstall: async () => {
     const u = S.settings?.update; // the row answers the click, not the hub's reply
-    if (u && !isPhone() && S.view === "settings") { u.job = { ...u.job, state: "working", percent: 0 }; render(true); }
+    if (u && !isPhone() && S.view === "settings") { u.job = { ...u.job, state: "working", percent: 0 }; upPaint(); }
     const r = await api("/api/update-install", {}).catch(() => ({ error: "Could not reach the hub." }));
-    if (r.error) { if (u && !isPhone()) { u.job = { ...u.job, state: "idle" }; if (S.view === "settings") render(true); } return toast(r.error, "err"); }
+    if (r.error) { if (u && !isPhone()) { u.job = { ...u.job, state: "idle" }; if (S.view === "settings") upPaint(); } return toast(r.error, "err"); }
     do {
       await loadSettings();
-      if (S.view === "settings") render(true);
+      if (S.view === "settings") upPaint();
       await sleep(600);
     } while (S.settings?.update?.job?.state === "working");
     await loadSettings();
-    if (S.view === "settings") render(true);
+    if (S.view === "settings") upPaint();
   },
   /* The hub starts its new version in its own place; the page reloads once
      a hub that started later answers (update.started). */
@@ -15772,7 +16147,7 @@ const A = {
   close: () => closeModal(), scrim: (v, t, e) => { if (e.target === t) modalDismiss(); }, /* a backdrop dismissal is a Skip (Decision 25: once per event) */
 };
 Object.assign(A, BR_A); // Browse (TODO 260)
-Object.assign(A, LM_A, ST_A); // the Library's right-click menu and Storage (Decision 136)
+Object.assign(A, LM_A, ST_A, DMG_A); // the Library's right-click menu and Storage (Decision 136), damaged episodes (Decision 137)
 
 const plBusy = new Set();
 /* On the show (or playlist) the keys are on: Alt+↑↓ moves it, Delete takes it off. Both have a way back. */
@@ -16668,6 +17043,7 @@ document.addEventListener("keydown", (e) => {
     else if (e.key === "Enter" && document.activeElement.id === "libpath-tour") { e.preventDefault(); A.dirbrowse(null, document.activeElement); }
     else if (e.key === "Enter" && document.activeElement.id === "slq") { e.preventDefault(); A.slsearch(); }
     else if (S.modal.t === "match" && !inInput && !e.ctrlKey && !e.altKey && !e.metaKey && /^[1-9]$/.test(e.key)) { const b = $$("#modal .moth")[+e.key - 1]; if (b) { e.preventDefault(); b.click(); } }
+    else if (S.modal.t === "damage" && !inInput && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && /^[1-3]$/.test(e.key)) { const b = $$("#modal .dmgo")[+e.key - 1]; if (b) { e.preventDefault(); b.click(); } }
     return;
   }
   /* The phone player covers the whole page: no page key acts behind it; Esc closes it (M21). */

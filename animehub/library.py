@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import alpics, anicli, anilist, database, franchise, lengths, mapping, metadata, player, playlists, progress, settings, streaming, subtitles, util
+from . import alpics, anicli, anilist, damage, database, franchise, lengths, mapping, metadata, player, playlists, progress, settings, streaming, subtitles, util
 from .config import config
 
 
@@ -315,6 +315,7 @@ def scan_library():
             scan_state.update(st)
             _scan_memo.update(sig=sig, json=json.dumps(shows), state={**st, "extra": dict(st["extra"])})
             lengths.scan_done(ep["rel"] for s in shows for ep in eps_of(s))
+            damage.scan_done(shows)
             return shows
         _scan_memo["sig"] = None
         shows, st = _scan_library_with_state()
@@ -1082,6 +1083,7 @@ def _full_library():
             "unmatched": [s["title"] for s in scan if not s.get("meta")],
             "spine": spine,
             "playlists": playlists.all_playlists(),  # additive (Decision 64)
+            "damage": damage.found(scan),  # additive (Decision 137): damaged files, worst first
             "alpic": alpics.can(),  # additive (Decision 90): a phone may ask the hub for AniList's PNG covers as JPEGs
             "unwatched": unwatched, "stats": stats, "now": now,
             # Metadata-fetch visibility (Elias): additive — the UI shows

@@ -20,7 +20,7 @@ function block(start, end) {
 function context() {
   // epLoading (the play spinner) lives outside the extracted blocks and
   // reads playback state; artwork never depends on it: nothing is loading.
-  const ctx = vm.createContext({ S: { data: null }, epLoading: () => false });
+  const ctx = vm.createContext({ S: { data: null }, epLoading: () => false, dmgTile: () => null });
   vm.runInContext(
     block("/* @pure:start */", "/* @pure:end */") +
     block("/* @detail:start */", "/* @detail:end */"),
