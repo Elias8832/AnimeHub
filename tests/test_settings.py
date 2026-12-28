@@ -873,3 +873,26 @@ class MpvVersion(unittest.TestCase):
         st._mpv_versions.clear()
         with mock.patch.object(st.system.shutil, "which", return_value=None):
             self.assertIsNone(st.mpv_version())
+
+
+class DefaultValues(unittest.TestCase):
+    """Decision 148: Settings brightens what you changed, so the hub's list of defaults must be what a fresh install really has."""
+    setUp, tearDown = AutomationTests.setUp, AutomationTests.tearDown
+
+    def test_they_are_what_a_fresh_install_answers(self):
+        with patch.object(settings.system, "mpv_conf_sets", return_value=False):
+            d, p = settings.default_values(), settings._settings_payload()
+        self.assertEqual(p["defaults"], d)
+        for k, on in settings.AUTOMATION_DEFAULTS.items():
+            self.assertEqual(d[k], "on" if on else "off", k)
+        mpv = {"mpv_" + k: v for k, v in p["mpv"].items() if isinstance(v, str) and "mpv_" + k in {**settings.MPV_OPTIONS, **settings.MPV_CHOICES, "mpv_look": 1, "mpv_sub_font": 1}}
+        self.assertGreater(len(mpv), 30)
+        self.assertEqual({k: d[k] for k in mpv}, mpv)
+        self.assertEqual([d["skip_op"], d["skip_ed"]], [p["skip"]["op"], p["skip"]["ed"]])
+        self.assertEqual([d["stream_quality"], d["stream_mode"], d["stream_mode_switch"]], [p["stream"][k] for k in ("quality", "mode", "mode_switch")])
+        self.assertEqual([d["notify_airing_lists"], d["notify_airing_delay"]], [settings.notify_airing_lists(), settings.notify_airing_delay()])
+        self.assertEqual([d["recap_after"], d["update_channel"], d["upscale_style"]], [p["recap_after"], p["update"]["channel"], p["upscale"]["style"]])
+
+    def test_a_mpv_conf_that_sets_hwdec_is_the_default_there(self):
+        with patch.object(settings.system, "mpv_conf_sets", return_value=True):
+            self.assertEqual(settings.default_values()["mpv_hwdec"], "own")

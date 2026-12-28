@@ -14,8 +14,8 @@ function block(start, end) {
   assert.ok(from >= 0 && to > from, `Cannot find production block: ${start}`);
   return source.slice(from, to);
 }
-const ctx = vm.createContext({ ico: (n) => `<svg ${n}>` });
-vm.runInContext(block("const esc =", "\n") + "\n" + block("function pick(", "\nconst pkdo") + "\nthis.setTouch = (v) => { pickTouch = v; };", ctx);
+const ctx = vm.createContext({ S: { settings: { defaults: { switch_a: "off", choice_b: "prompt" } } }, ico: (n) => `<svg ${n}>` });
+vm.runInContext(block("const esc =", "\n") + "\n" + block("const PICK_DEF = ", "\nconst pkdo") + "\nthis.setTouch = (v) => { pickTouch = v; };", ctx);
 
 const ONOFF = [["on", "On"], ["off", "Off"]];
 test("a phone gets a switch for On/Off, flipping to the other value", () => {
@@ -41,6 +41,16 @@ test("longer lists keep the select, marked for the sheet", () => {
 test("a disabled setting stays disabled in every shape", () => {
   ctx.setTouch(true);
   assert.match(ctx.pick("Send", "advset", "x", ONOFF, "off", { off: true }), /class="pk off pksw"><button[^>]* disabled>/);
+});
+test("a value you changed is marked, the hub's default isn't (Decision 148)", () => {
+  ctx.setTouch(false);
+  const mine = (...a) => /^<span class="pk mine/.test(ctx.pick("x", ...a));
+  assert.equal(mine("advset", "switch_a", ONOFF, "on"), true);
+  assert.equal(mine("advset", "switch_a", ONOFF, "off"), false);
+  assert.equal(mine("spref", "choice_b", [["off", "Off"], ["prompt", "Ask"]], "off"), true);
+  assert.equal(mine("look", "motion", [["full", "Full"], ["calm", "Calm"]], "full"), false); // the look's defaults live in the page
+  assert.equal(mine("look", "motion", [["full", "Full"], ["calm", "Calm"]], "calm"), true);
+  assert.equal(mine("advset", "from_an_older_hub", ONOFF, "on"), false); // no default known: not called a change
 });
 test("off a phone nothing changes", () => {
   ctx.setTouch(false);

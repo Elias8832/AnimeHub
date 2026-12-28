@@ -17,7 +17,7 @@ function shelf(q, { shows = [], al = [], recent = [], alresq = q.toLowerCase(), 
   const ls = { srShows: recent };
   const ctx = vm.createContext({
     ls, S: { q, alq: q, alresq, data: { shows }, alres: al.map(([t, slips, popularity, id, stub], i) => ({ id: id || 900 + i, title: { english: t }, slips, popularity, stub, coverImage: { extraLarge: t + ".jpg" } })), alMore: more }, sets,
-    esc: (x) => String(x).replace(/"/g, "&quot;"), ico: (n) => `[${n}]`, fmtName: (x) => x, setTabName: (x) => x, poster: (t, u) => `<img src="${u}">`, hl: (t) => t,
+    esc: (x) => String(x).replace(/"/g, "&quot;"), ico: (n) => `[${n}]`, fmtName: (x) => x, setTabName: (x) => x, setTabOf: (x) => x, poster: (t, u) => `<img src="${u}">`, hl: (t) => t,
     lsGet: (k, d) => ls[k] ?? d, lsSet: (k, v) => { ls[k] = v; }, showById: (id) => shows.find((x) => x.id === id) || null,
     alSearchable: () => true, aniMode: () => false, srEntry: () => null, spineOf: () => null, pickTarget: () => null, epWatched: () => 0, epTotal: () => 12,
     candLabel: (x) => x.title.english, playBtnOf: () => null, setIco: () => "sliders",
