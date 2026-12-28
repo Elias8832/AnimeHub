@@ -805,6 +805,8 @@ class Handler(BaseHTTPRequestHandler):
             lists = anilist.lists_status()
             # Additive (Decision 133): what each automatic download waits for.
             auto_dl = autodl.payload()
+            # Additive (TODO 357): a notification click moves the open app window.
+            go = notify.pending_route() if self.remote_device is None else None
             with player._active_lock:
                 if not player._active:
                     payload = {"playing": False}
@@ -847,6 +849,8 @@ class Handler(BaseHTTPRequestHandler):
                         payload["synced"] = peersync.stamp()
                     if damage.stamp():  # additive (Decision 137): the damaged files changed
                         payload["damage"] = damage.stamp()
+                    if go:
+                        payload["go"] = go
                     self.send_json(payload)
                     return
                 a = next(iter(player._active.values()))
@@ -875,6 +879,8 @@ class Handler(BaseHTTPRequestHandler):
                     payload["downloads"] = downloads
                 if art:
                     payload["art"] = art
+                if go:
+                    payload["go"] = go
                 self.send_json(payload)
         elif route == "/api/autodl":
             self.send_json({"shows": autodl.payload()})
@@ -1383,6 +1389,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._bad(str(e))
                 return
             self.send_json({"ok": True, "media_id": body["media_id"], "mode": saved, "prefs": notify.all_prefs()})
+        elif route == "/api/notify/open":  # AnimeHub.exe, for a window that is open already (TODO 357)
+            if not self._fields(body, strings=("route",)):
+                return
+            self.send_json(notify.show_route(body["route"]))
         elif route == "/api/notify/action":
             if not self._fields(body, strings=("token",)):
                 return
