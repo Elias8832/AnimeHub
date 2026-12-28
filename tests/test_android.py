@@ -769,7 +769,7 @@ class Workflow(unittest.TestCase):
         # Without luajit and mpv, test_player_thumb, test_player_autohide and
         # test_easy_read skip on every runner.
         job = self.ci[self.ci.index("\n  linux:"):]
-        job = job[:job.index("python -m unittest")]
+        job = job[:job.index("python .github/run_tests.py")]
         self.assertIn("apt-get install", job)
         for tool in ("luajit", "mpv", "ffmpeg"):
             self.assertIn(" " + tool, job)
