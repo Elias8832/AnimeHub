@@ -70,7 +70,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--ui);lett
 h1,h2,h3,p{margin:0}h1,h2{text-wrap:balance}p{text-wrap:pretty}
 button,select,input{font:inherit;color:inherit;letter-spacing:inherit}
 button{cursor:pointer;background:none;border:0;padding:0;transition:transform .14s var(--ease),background .18s,color .18s,border-color .18s,box-shadow .2s,opacity .2s}
-button:active:not(:disabled){transform:scale(.965)}
+button:active:not(:disabled,[data-st]){transform:scale(.965)}
 :focus-visible{outline:2px solid var(--accent-hi);outline-offset:2px}
 .tile b,.stepper b,.hl,.m{font-variant-numeric:tabular-nums}
 .ico{width:1.15em;height:1.15em;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;vertical-align:-.2em}
@@ -120,7 +120,7 @@ button.chip:hover,a.chip:hover{color:var(--ink);background:var(--glass-h)}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--warn);display:inline-block;flex:none}
 .dot.ok{background:var(--ok);animation:ping 2.4s ease-out infinite}
 @keyframes ping{0%{box-shadow:0 0 0 0 rgb(var(--ok-rgb)/.6)}70%,100%{box-shadow:0 0 0 7px rgb(var(--ok-rgb)/0)}}
-.spin{width:10px;height:10px;border:2px solid var(--line);border-top-color:var(--warn);border-radius:50%;animation:spin .8s linear infinite;display:inline-block;flex:none}@keyframes spin{to{transform:rotate(360deg)}}
+.spin{width:10px;height:10px;border:2px solid var(--line);border-top-color:var(--warn);border-radius:50%;animation:spin .8s linear infinite;display:inline-block;flex:none}@keyframes spin{from{transform:rotate(var(--spin0,0deg))}to{transform:rotate(calc(var(--spin0,0deg) + 360deg))}}
 .src{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;padding:2px 9px;border-radius:999px;background:rgba(255,255,255,.09);color:var(--ink-2);white-space:nowrap}
 .src:before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.9}
 .src.installed{color:var(--ink-2)}.src.installed:before{background:var(--ok)}
@@ -182,6 +182,7 @@ svg.ico.i16:is(.i-refresh,.i-gear,.i-close,.i-plus,.i-undo,.i-search,.i-edit,.i-
 /* what a button lets go of (app.js btnFx, lblRoll, icoSwap): out of the row, on top */
 .fxi{position:absolute;display:grid;place-items:center;pointer-events:none}.fxi>*{margin:0}
 .fxt{position:absolute;top:0;bottom:0;display:flex;align-items:center;white-space:nowrap;pointer-events:none}
+.fxr{position:absolute;border-radius:50%;box-shadow:0 0 0 1.5px var(--ok);opacity:0;pointer-events:none}
 /* working */
 [data-st=busy]>.i-trash .lid{transform:translate(1.5px,-1px) rotate(42deg)}
 [data-st=busy]>.i-trash .bin{animation:binGulp .62s ease-in-out infinite}
@@ -191,11 +192,11 @@ svg.ico.i16:is(.i-refresh,.i-gear,.i-close,.i-plus,.i-undo,.i-search,.i-edit,.i-
 [data-st=busy]>.i-download .arrow{animation:arrFall .8s cubic-bezier(.5,0,.6,1) infinite}
 @keyframes arrFall{0%{transform:translateY(-6px);opacity:0}35%{transform:none;opacity:1}60%{transform:none;opacity:1}100%{transform:translateY(5px);opacity:0}}
 [data-st=busy]>.i-refresh{animation:spin .8s linear infinite}
-[data-st]{pointer-events:none}.btn[data-st]{justify-content:flex-start;white-space:nowrap}.btn>.kb{transition:opacity .16s}.btn[data-st]>.kb{opacity:0}
+button[data-st],.btn[data-st]{cursor:default}.btn[data-st]{justify-content:flex-start;white-space:nowrap}.btn>.kb{transition:opacity .16s}.btn[data-st]>.kb{opacity:0}
 .btn[data-st=busy] .spin{width:14px;height:14px;margin:1px;border-color:color-mix(in srgb,currentColor 25%,transparent);border-top-color:currentColor}
 .btn[data-st=done]:not(.pri),.btn[data-st=done]:not(.pri)>.ico{color:var(--ok)!important}
-.btn[data-st=done]{animation:btnOk .5s var(--ease)}
-@keyframes btnOk{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ok) 55%,transparent)}100%{box-shadow:0 0 0 9px transparent}}
+.btn[data-st=done]{animation:btnOk .52s var(--ease) .16s}
+@keyframes btnOk{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ok) 44%,transparent)}100%{box-shadow:0 0 0 7px transparent}}
 .bfail{animation:btnNo .4s ease-in-out}
 @keyframes btnNo{20%{transform:translateX(-5px)}40%{transform:translateX(4px)}60%{transform:translateX(-3px)}80%{transform:translateX(2px)}}
 
@@ -603,7 +604,7 @@ aside .panel{padding:18px 20px}.note{margin-bottom:10px;color:var(--mute);font-s
 .legend{display:grid;gap:4px;font-size:14px;color:var(--mute)}.legend span{padding:3px 8px;margin:0 -8px;border-radius:8px;transition:background .2s,color .2s;cursor:default}.legend span:hover{background:var(--s2);color:var(--ink)}.legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:9px}
 .settings{max-width:860px;margin:0 auto}.group{margin-top:40px}.group h3{font-size:18px;font-weight:650;margin-bottom:4px;display:flex;align-items:center;gap:10px}.group h3:before{content:"";width:4px;height:16px;border-radius:2px;background:linear-gradient(var(--accent),var(--accent-hi))}
 .srow{display:flex;justify-content:space-between;align-items:center;gap:30px;padding:16px 12px;margin:0 -12px;border-bottom:1px solid var(--line);transition:background .2s}
-.srow:hover{background:rgba(255,255,255,.02)}.swarn{color:var(--warn);font-weight:500}.supd{color:var(--accent-hi);font-weight:500}.srow b .swarn,.srow b .supd{margin-left:8px}.srow p{margin-top:2px;color:var(--mute);font-size:14px;max-width:480px}
+.srow:hover{background:rgba(255,255,255,.02)}.swarn{color:var(--warn);font-weight:500}.supd{color:var(--accent-hi);font-weight:500}.sver{font-size:14px;color:var(--mute);font-variant-numeric:tabular-nums}.srow b .swarn,.srow b .supd,.srow b .sver{margin-left:8px}.srow p{margin-top:2px;color:var(--mute);font-size:14px;max-width:480px}
 .path{display:flex;gap:8px}.path input{flex:1;min-width:220px}
 .srow:has(+ .dirpick){border-bottom-color:transparent}
 .dirpick{padding:0 0 18px;margin-top:-6px;border-bottom:1px solid var(--line)}.dialog .dirpick{margin-top:12px;padding:0;border:0}
@@ -2667,8 +2668,10 @@ body.srch #pal{display:grid}
   .setmain .hkb:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--accent-hi)}
   /* a button that asks once more before it takes something away */
   .set2 .btn.arm,.set2 .btn.arm .ico,.set2 .fx.arm{color:var(--warn)!important}
+  .set2 .btn[data-st]{justify-content:center}
   .set2 .btn[data-st]::after{opacity:0}
-  .set2 .btn:active:not(:disabled){transform:scale(.97)}
+  .set2 .btn[data-st=done]{animation:none}
+  .set2 .btn:active:not(:disabled,[data-st]){transform:scale(.97)}
   .set2 .setmain>.hello{margin:0 0 30px}
 }
 
