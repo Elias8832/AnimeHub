@@ -700,7 +700,7 @@ class SearchPalette(unittest.TestCase):
         self.assertIn('if (e.key === "/" && !inInput) { e.preventDefault(); openSearch(); return; }', APP)
         self.assertIn('<div id="pal" role="dialog" aria-label="Search">', HTML)
         self.assertIn('<button class="search" id="srb" data-a="sropen"', HTML)
-        self.assertIn('const tabs = SET_TABS.filter(([k]) => (k !== "phone" || !s.phone || s.android) && (k !== "notify" || !wifiPhone(s)))', APP)
+        self.assertIn('const tabs = setTabs().filter(([k]) => (k !== "phone" || !s.phone || s.android) && (k !== "notify" || !wifiPhone(s)))', APP)
         self.assertIn('<nav class="snav" aria-label="Settings sections"${isPhone() ? "" : \' data-glide="snav"\'}>${isPhone() ? "" : setSearch()}${tabs.map(', APP)
         self.assertIn("r.classList.add(\"flash\")", APP)
 
@@ -718,9 +718,9 @@ class SettingsLayout(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_a_value_steps_both_ways_and_opens_a_list(self):
         # Decision 73: ‹ value › — the arrows wrap around, the middle is a <select> (the app's own list).
-        code = APP[APP.index("function pick(label"):APP.index("const onoff = ")]
+        code = APP[APP.index("const PICK_DEF = "):APP.index("const onoff = ")]
         esc = re.search(r"const esc = .*", APP).group(0)
-        js = esc + "\nconst ico = (n) => n;\n" + code + '\nconsole.log(pick("Motion", "look", "motion", [["full", "Full"], ["calm", "Calm"], ["off", "Off"]], "full"));'
+        js = esc + "\nconst S = {};\nconst ico = (n) => n;\n" + code + '\nconsole.log(pick("Motion", "look", "motion", [["full", "Full"], ["calm", "Calm"], ["off", "Off"]], "full"));'
         out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20).stdout
         self.assertIn('data-a="look" data-k="motion" data-v="off" aria-label="Motion: previous"', out)
         self.assertIn('data-a="look" data-k="motion" data-v="calm" aria-label="Motion: next"', out)
@@ -1165,10 +1165,10 @@ console.log(JSON.stringify({ first, said, ran }));""")
     def test_android_settings_have_no_pc_parts(self):
         """Decision 88: no mpv, library folder, desktop updates or tools on Android."""
         # a paired Wi-Fi phone leaves the same PC parts out (TODO 313 X3-3)
-        self.assertIn("if (s.android || wifiPhone(s)) return here + rc; // the Android app has no mpv", APP)  # here: Play button, once paired (TODO 263)
+        self.assertIn("if (s.android || wifiPhone(s)) return here + rc + (isPhone() ? \"\" : skipGroup(s)); // the Android app has no mpv", APP)  # here: Play button, once paired (TODO 263)
         self.assertIn("noMpv = s.android || wifiPhone(s)", APP)
         self.assertIn('${noMpv ? "" : `<div class="group"><h3>Subtitle look</h3>', APP)
-        self.assertIn('${s.android || wifiPhone(s) ? "" : srow("Mark them on the seek bar"', APP)
+        self.assertIn('s.android || wifiPhone(s) ? "" : srow("Mark openings and endings"', APP)
         self.assertIn('return `<div class="group"><h3>Termux</h3>', APP[APP.index("if (s.android) {\n    if (s.dl_ready"):])
         self.assertIn('<div class="group dlset"><h3>Downloads</h3>${srow("Download to", dlDesc', APP)  # TODO 249/250: this phone, or the paired PC
         self.assertIn('library: s.android && !s.files_ok ? g("Your files", filesAsk())', APP)
@@ -1977,8 +1977,8 @@ class PopupFrame(unittest.TestCase):
 
     def test_vpn_notes_point_at_privacy(self):
         """D73 moved the ask-without-a-VPN switches to Privacy & VPN; the pop-ups said Online / Skipping."""
-        self.assertIn('setLink("privacy", "Online episodes and downloads", "Privacy & VPN")', APP)
-        self.assertIn('setLink("privacy", "AniSkip", "Privacy & VPN")', APP)
+        self.assertIn('setLink("privacy", "Online episodes and downloads", setTabName("privacy"))', APP)  # Online & VPN on a PC
+        self.assertIn('setLink("privacy", "AniSkip", setTabName("privacy"))', APP)
         self.assertNotIn("switch this off in Settings → Online episodes", APP)
         self.assertNotIn("switch this off in Settings → Skipping", APP)
         self.assertIn("setgo: (v, t) => { const tab = t.dataset.t; if (S.modal) closeModal();", APP)
@@ -2273,7 +2273,7 @@ class SubtitleSettingsUI(unittest.TestCase):
             'foldRow(key, esc(h)',
         ):
             self.assertIn(call, APP)
-        self.assertIn('const f = r?.closest?.(".er-fold");', APP)
+        self.assertIn('for (let f = r?.closest?.(".er-fold"); f; f = f.parentElement.closest(".er-fold"))', APP)  # a fold in a fold opens both
         self.assertIn('foldSet("recap", true, true)', APP)
         self.assertIn('foldSet("upscale", true, true)', APP)
         self.assertIn('foldSet("er", true, true)', APP)
@@ -2877,7 +2877,7 @@ const A = {""" + act + """};
         code = fn_src("updateRows") + "\n" + re.search(r"const actBtn = .*", APP).group(0) + "\n" + re.search(r"const upName = .*", APP).group(0)
         out = node_js(STUBS + """
 let phone = false;
-const defs = { S: {}, pick: () => "", onoff: () => "", srow: (t, d, c, k, p) => `<row>${t}|${d}|${c}|${p || ""}</row>`, pkdo: (x) => x, esc: (x) => String(x ?? ""), ico: (k) => `<${k}>`,
+const defs = { S: {}, pick: () => "", onoff: () => "", srow: (t, d, c, k, p) => `<row>${t}|${d}|${c}|${p || ""}</row>`, moreRow: (k, ...r) => r.join(""), pkdo: (x) => x, esc: (x) => String(x ?? ""), ico: (k) => `<${k}>`,
   aniState: () => ({}), wifiPhone: () => false, swarn: (x) => `!${x}!`, rowProg: (on) => (on ? "line" : ""), isPhone: () => phone };
 const run = (up) => runWith(%s, defs, "updateRows({ update: " + JSON.stringify({ version: "0.6", kind: "git", head: "abc", git_build: 650, ...up }) + " })").split("</row>").slice(0, -3);
 const found = { label: "Build 657", url: "x" }, one = { found, installable: true };
@@ -2904,33 +2904,96 @@ console.log(JSON.stringify({ pc, phone: run(one).length }));""".replace("%s", js
         self.assertEqual(out["phone"], 2)
         self.assertIn('btnState(b, "done");', fn_src("upCheck"))  # a found build turns the ring into a tick too
 
+    def test_settings_rows_are_one_line_on_a_wide_pc(self):
+        """Decision 143: a row's line stands beside it, but only with room and a mouse; what goes on right now stays put."""
+        code = re.search(r"const setSide = .*", APP).group(0)
+        out = node_js(STUBS + """
+const run = (phone, coarse, w, z) => { globalThis.innerWidth = w;
+  return runWith(%s, { isPhone: () => phone, mq: () => coarse, zoomGet: () => z }, "setSide()"); };
+console.log(JSON.stringify([run(false, false, 2048, 100), run(false, false, 1100, 100), run(false, false, 1536, 150), run(false, true, 2048, 100), run(true, false, 2048, 100)]));
+""".replace("%s", json.dumps(code)))
+        self.assertEqual(out, ["side", "nlow", "nlow", "", ""])  # room, too narrow, zoomed in, touch, phone
+        hide = re.search(r"  \.tuck \.setmain \.srow:not\(\.wide,\.keep\).*", CSS).group(0)
+        for stays in (".lnk", "code", ".swarn", ".sprog"):
+            self.assertIn(stays, hide)
+        self.assertNotIn("display:none", hide)  # a screen reader still reads it
+        for fn, why in (("lengthRow", '["working", "missing"]'), ("upscaleRow", '["working", "missing", "broken"]'),
+                        ("accountGroup", "a.expired"), ("discordRow", "d.on ?"), ("autoDlGroup", '"keep"')):
+            self.assertIn(why, fn_src(fn))
+            self.assertIn('"keep"', fn_src(fn))
+
+    def test_more_holds_what_hardly_anyone_changes(self):
+        """Decision 148: rare rows sit behind one "More" per group on a PC; a warning, a lone row and a phone stay plain."""
+        code = "\n".join(re.search(r"const %s = .*" % n, APP).group(0) for n in ("rowBusy", "rowName", "rowsChanged")) + "\n" + fn_src("moreRow")
+        out = node_js(STUBS + """
+let phone = false;
+const row = (n, cls = "pk", t = "") => `<div class="srow"><div><b>${n}${t}</b></div><div class="ctl"><span class="${cls}"></span></div></div>`;
+const defs = { isPhone: () => phone, foldStat: (x) => x, foldRow: (k, t, o) => `FOLD ${k}|${t}|${o.summary}|${o.ctl}|${o.body}` };
+const run = (...r) => { defs.r = r; return runWith(%s, defs, 'moreRow("x", ...r)'); };
+const a = row("Glow"), b = row("Film grain", "pk mine"), warn = row("Tools", "pk", '<span class="swarn">Too old</span>');
+const r = [run(a, "", b), run(a), run(a, warn, b).startsWith(warn), run(a, warn) === a + warn]; phone = true; r.push(run(a, b) === a + b);
+console.log(JSON.stringify(r));""".replace("%s", json.dumps(code)))
+        self.assertTrue(out[0].startswith("FOLD more_x|More|Glow · Film grain|2 settings · <em>1 changed</em>|"), out[0])
+        self.assertNotIn("FOLD", out[1])
+        self.assertEqual(out[2:], [True, True, True])
+
+    def test_pc_sections_are_merged_and_every_link_still_lands(self):
+        code = re.search(r"const SET_TABS = .*", APP).group(0) + "\n" + APP[APP.index("const SET_INTO = "):APP.index("const COMMANDS = [")]
+        out = node_js(STUBS + """
+const r = [true, false].map((phone) => runWith(%s, { isPhone: () => phone }, "({ tabs: setTabs().map((t) => t[1]), to: SET_TABS.map(([k]) => setTabs().some(([x]) => x === setTabOf(k))), nm: setNm('AniSkip') })"));
+console.log(JSON.stringify(r));""".replace("%s", json.dumps(code)))
+        self.assertEqual(len(out[0]["tabs"]), 12)
+        self.assertEqual(out[1]["tabs"], ["Player", "Subtitles", "Online & VPN", "Appearance", "Library", "Notifications", "Account", "Phone", "System"])
+        self.assertTrue(all(out[0]["to"] + out[1]["to"]))
+        self.assertEqual([x["nm"] for x in out], ["AniSkip", "Ask before AniSkip"])
+
+    def test_settings_title_links_to_its_groups(self):
+        code = re.search(r"const jumpHeads = .*", APP).group(0) + "\n" + fn_src("setJumps")
+        out = node_js(STUBS + """
+let phone = false;
+const run = (html) => runWith(%s, { isPhone: () => phone, jumpAt: 2 }, "setJumps(" + JSON.stringify(html) + ")");
+const three = '<h3 class="same">Player profile</h3><h3>Controls<small>x</small></h3><h3>Tools &amp; <i>files</i></h3>';
+const r = [run(three), run("<h3>Only one</h3>")]; phone = true; r.push(run(three));
+console.log(JSON.stringify(r));""".replace("%s", json.dumps(code)))
+        self.assertNotIn("Player profile", out[0])  # the page's title says it already
+        self.assertIn('data-v="1">Controls</button>', out[0])  # its place among all the headings
+        self.assertIn('data-v="2" class="on">Tools &amp; files</button>', out[0])
+        self.assertEqual(out[1:], ["", ""])  # nowhere to jump; phones have their own page
+
     def test_wifi_phone_settings_leave_out_what_the_hub_refuses(self):
         # X3-3: a paired Wi-Fi phone drew the PC's mpv/update/background/VPN-guard controls; each tap answered
         # "This can only be changed on the PC" (TODO 305). They're left out there, as in the Android app.
         from animehub.server import REMOTE_BLOCKED_SETTINGS
         code = "".join(fn_src(n) for n in ("setSections", "playerGroup", "subsGroup", "skipGroup", "privacyGroup",
-                                           "updateRows", "toolsFold", "easyReadRows", "lengthRow", "upscaleRow", "discordRow"))
+                                           "updateRows", "toolsFold", "easyReadRows", "lengthRow", "upscaleRow", "discordRow", "gfxGroup"))
+        code += "\n" + re.search(r"const hwdecRow = .*", APP).group(0) + "\n"
         code += re.search(r"const bgRows = [\s\S]*?\n(?=function )", APP).group(0)
         code += re.search(r"const wifiPhone = .*", APP).group(0) if "const wifiPhone" in APP else ""
         code += "\n" + re.search(r"const actBtn = [\s\S]*?const pcTxt = .*", APP).group(0)
         out = node_js(STUBS + """
+let phone = true;
 const keys = (h) => [...new Set(String(h).match(/\\[[a-z_0-9]+\\]/g) || [])].map((x) => x.slice(1, -1));
 const defs = { S: { settings: {}, ani: {}, data: {} },
   onoff: (k) => `[${k}]`, pick: (l, a, k) => (k ? `[${k}]` : ""), srow: (t, d, c) => `${c}`, foldRow: (id, t, o) => `${o.ctl}${o.body}`,
   pkdo: (x) => x, esc: (x) => String(x ?? ""), ico: () => "", aniState: () => ({}), toolsShown: () => true,
   toolsBox: () => '<button data-a="toolsinstall"></button>', toolRow: () => "", foldOpen: () => false, foldStat: () => "",
-  easyReadCfg: () => ({ on: false }), awayDevice: () => true, playWhere: () => "", isPhone: () => true, pickTouch: false,
+  easyReadCfg: () => ({ on: false }), awayDevice: () => true, playWhere: () => "", isPhone: () => phone, pickTouch: false,
+  moreRow: (k, ...r) => r.join(""), setNm: (t) => t,
   ZOOM_MIN: 100, ZOOM_MAX: 100, ZOOM_STEP: 10 };
 defs.mpick = (m, k, label, opts) => defs.pick(label, "spref", "mpv_" + k);
 defs.mpvSeg = (m, k) => defs.mpick(m, k);
 const run = (s) => { defs.S.settings = s; const r = runWith(%s, defs, "setSections(s)", []); return { keys: keys(Object.values(r).join("")), html: Object.values(r).join("") }; };
 const base = { discord: { ok: true, on: false, state: "off" }, mpv: { design: "on", looks: ["a"], keys: {} }, update: {}, stream: {}, tools: { mpv: "mpv" }, background_ok: true, library_root: "/x" };
 const pc = run({ ...base }), wifi = run({ ...base, phone: true }), app = run({ ...base, phone: true, android: true });
-console.log(JSON.stringify({ pc: pc.keys, wifi: wifi.keys, app: app.keys, wifiBtns: (wifi.html.match(/data-a="(upcheck|toolsinstall)"/g) || []), pcBtns: (pc.html.match(/data-a="(upcheck|toolsinstall)"/g) || []) }));
+phone = false; // a tablet's window, or the PC's: nine sections, the same rows
+const bigPc = run({ ...base }), bigWifi = run({ ...base, phone: true });
+console.log(JSON.stringify({ bigPc: bigPc.keys, bigWifi: bigWifi.keys, pc: pc.keys, wifi: wifi.keys, app: app.keys, wifiBtns: (wifi.html.match(/data-a="(upcheck|toolsinstall)"/g) || []), pcBtns: (pc.html.match(/data-a="(upcheck|toolsinstall)"/g) || []) }));
 """.replace("runWith(%s", "runWith(" + json.dumps(code)).replace("const run = (s) => { defs.S.settings = s;", "const run = (s) => { defs.S.settings = s; defs.s = s;"))
         blocked = set(REMOTE_BLOCKED_SETTINGS)
         self.assertTrue({"mpv_design", "measure_lengths", "upscale_banners", "keep_running", "vpn_warn", "update_check", "discord_status"} <= set(out["pc"]))  # the PC draws them
         self.assertEqual(sorted(blocked & set(out["wifi"])), [])
+        self.assertEqual(sorted(blocked & set(out["bigWifi"])), [])
+        self.assertEqual(sorted(out["bigPc"]), sorted(out["pc"]))  # merging the sections lost no row, and shows none twice
         self.assertEqual(out["wifiBtns"], [])
         self.assertEqual(len(out["pcBtns"]), 2)
         self.assertIn("recap_ask", out["wifi"])  # what the phone may change stays
@@ -3188,7 +3251,7 @@ runWith(%s + "; ctx.ppReport = ppReport;", Object.assign(defs, { ctx: defs }), "
         # X3-3 / S4-2 / S4-3 / X3-1: on a paired Wi-Fi phone, Settings hides Folders, Replay tour,
         # empty redacted file paths, and Account Connect/Manage/Compare/Lists-from (keeping Refresh),
         # while obPop hides the blocked Cancel button and keeps Sync now.
-        code = "".join(fn_src(n) for n in ("setSections", "accountGroup", "filesFold", "obPop"))
+        code = "".join(fn_src(n) for n in ("setSections", "accountGroup", "filesFold", "obPop", "gfxGroup"))
         code += re.search(r"const wifiPhone = .*", APP).group(0) + "\n" + re.search(r"const actBtn = [\s\S]*?const pcTxt = .*", APP).group(0)
         out = node_js(STUBS + """
 const defs = { S: { settings: { phone: true, port: 8787, window: "browser", config_path: null, data_dir: null, tools: {}, mpv: {}, update: {}, stream: {} },
@@ -3198,7 +3261,7 @@ const defs = { S: { settings: { phone: true, port: 8787, window: "browser", conf
   pkdo: (x) => x, esc: (x) => String(x ?? ""), onoff: (k) => k, pick: (l, a, k) => `[pick:${a}]`, ico: () => "",
   acct: () => "AniList", syncAgo: () => "now", obChange: () => "ep 1", obState: () => "waiting",
   playerGroup: () => "", subsGroup: () => "", skipGroup: () => "", streamGroup: () => "", privacyGroup: () => "",
-  updateRows: () => "", toolsFold: () => "", bgRows: () => "", plFanRow: () => "", fontRows: () => "", lookSeg: () => "",
+  moreRow: (k, ...r) => r.join(""), updateRows: () => "", toolsFold: () => "", bgRows: () => "", plFanRow: () => "", fontRows: () => "", lookSeg: () => "",
   motionLine: () => "", accentGet: () => "follow", ACCENT_ICONS: {}, ACCENT_FOLLOW: "#fff", ACCENTS: [], zoomGet: () => 100,
   ZOOM_MIN: 100, ZOOM_MAX: 100, ZOOM_STEP: 10, isPhone: () => true };
 defs.s = defs.S.settings; defs.ani = defs.S.ani;

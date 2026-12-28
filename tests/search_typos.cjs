@@ -13,7 +13,7 @@ function block(start, end) {
   return source.slice(from, to);
 }
 const shows = ["Naruto", "Frieren: Beyond Journey's End", "Attack on Titan", "One Piece", "Bleach"].map((title, id) => ({ id, title }));
-const ctx = vm.createContext({ S: { data: { shows } }, SETTINGS_INDEX: [["Skip intros", "skipping", "opening op"], ["Subtitle language", "subs", "subs"]] });
+const ctx = vm.createContext({ isPhone: () => false, S: { data: { shows } }, SETTINGS_INDEX: [["Skip intros", "skipping", "opening op"], ["Subtitle language", "subs", "subs"]] });
 vm.runInContext(block("const srRank = ", "\n") + "\n" + block("function typoEdits(", "/* Library hits") + block("const srLocal = ", "\n}).filter") + "\n}).filter(Boolean).sort((a, b) => a.r - b.r).slice(0, n);\nthis.api = { srLocal, srFuzzy, srSets };", ctx);
 const { srLocal, srFuzzy, srSets } = ctx.api;
 const titles = (q) => srLocal(q.toLowerCase(), 5).map((x) => x.s.title);

@@ -6674,3 +6674,49 @@ body.sel-on .stwall{padding-bottom:76px}
   .dmgr .dmgx{width:40px;height:44px;margin:0 -8px 0 0}.dmgr span.dmgx{display:none}.dmgr .plmore.dmgx{opacity:.7}
   .dmgv{width:104px;height:60px}
 }
+/* Settings on a PC, one line a row (Decision 143, setNote in app.js) */
+@media (min-width:1001px){.snav button.gap{margin-top:18px}}
+@media (min-width:701px){
+  .setg{column-gap:56px}.setg.side{grid-template-columns:236px minmax(0,760px) minmax(260px,350px);position:relative}
+  .side .setmain{max-width:760px}
+  /* out of sight, still read out: beside the row it's in .snote. A link, a path, a warning or a "keep" row stays. */
+  .tuck .setmain .srow:not(.wide,.keep):not(:has(>div>p>:is(.lnk,code,.swarn),>div>b .swarn,>.sprog))>div:first-child>p{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .tuck .setmain .srow{position:relative}
+  .set2 .tuck .group>.sub.tip{display:none} /* .snote says it */
+  .side .setmain .srow.prev>.pkprev{display:none}
+  .snote{position:absolute;grid-column:3;inset:0 0 auto;transform:translateY(var(--y));opacity:0;transition:transform .26s cubic-bezier(.32,.72,0,1),opacity .18s;pointer-events:none}
+  .snote.on{opacity:1}
+  .snote>p{max-width:350px;margin:0;padding-top:7px;font-size:14.5px;line-height:1.5;color:var(--ink-2);text-wrap:pretty}
+  .set2 .snote>.pkprev.choice{display:block;width:300px;margin-top:14px;border-radius:14px;overflow:hidden}
+  .snote>.pkprev .lkv{width:100%}.snote>.pkprev .plpv{width:240px;margin:-14px 0 0}
+  .snote>p+p{padding-top:10px}.snote>.tip{color:var(--mute)}
+  /* no room beside the rows: one line at the bottom of the window, always in the same place */
+  .set2:has(.nlow){padding-bottom:0;margin-bottom:-4px}
+  .nlow .setmain{display:flex;flex-direction:column;min-height:calc(var(--winh) - 144px)}
+  .nlow .setmain>.scol{flex:1 0 auto}
+  .nlow .snote{position:sticky;z-index:6;inset:auto auto 42px;flex:none;align-content:end;height:92px;margin:0 -10px;padding:0 10px 14px;transform:none;background:linear-gradient(transparent,var(--bg) 34%);opacity:1}
+  .nlow .snote>p{transition:opacity .18s}.nlow .snote:not(.on)>p{opacity:0}
+  .nlow .snote>p{max-width:none;padding:0;line-height:1.4;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.nlow .snote>p+p{-webkit-line-clamp:1;padding-top:2px}
+  .nlow .snote b{margin-right:10px;font-weight:600;color:var(--ink)}
+  /* what waits for something else isn't listed; its group's line says what for (inside a drop-down it stays: that slides shut; "stay" is only off while it saves) */
+  .set2 .scol:not([data-sec=find])>.group>.srow.idle:not(.stay){display:none}
+  .set2 .scol:not([data-sec=find])>.group:has(>.srow.idle):not(:has(>.srow:is(:not(.idle),.stay),>.sub)){display:none}
+  /* only what you changed is bright */
+  .set2 .setmain .pk:not(.mine) select.pkv,.set2 .setmain .pk:not(.mine) .pkgo{color:var(--mute);transition:color .2s}
+  .set2 .setmain .srow:is(:hover,:focus-within)>.ctl .pk:not(.off) select.pkv{color:var(--ink)}
+  .set2 .setmain .fold-stat em{font-style:normal;color:var(--accent-hi)}
+  .er-chev{transition:transform .22s var(--ease),color .18s,background .18s,opacity .2s}
+  .er-head.nofold .er-chev{opacity:0}.er-head.nofold :is(.er-tog,p){cursor:default;pointer-events:none}.er-head.nofold .er-tog:disabled{opacity:1}
+  .set2 .sjl{display:flex;flex-wrap:wrap;gap:2px;margin:0 0 -2px -6px}
+  .sjl button{height:32px;padding:0 11px;border-radius:10px;font:500 14.5px var(--ui);color:var(--mute);transition:color .18s,background .18s,transform .12s var(--ease)}
+  .sjl button:hover{color:var(--ink);background:rgba(255,255,255,.06)}.sjl button:active{transform:scale(.96)}
+  .sjl button:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--accent-hi)}
+  .sjl button.on{color:var(--accent-hi)}
+  .setmain .group>h3{scroll-margin-top:96px}.setmain .group>h3.flash{animation:flashink 1.8s ease}
+}
+@media (min-width:701px) and (not (pointer:coarse)){
+  .set2 .setmain .srow,.set2 .setmain .srow:not(:has(>div:first-child>p)){padding:8px 0}
+  .set2 .setmain .group{margin-bottom:28px}.set2 .setmain .srow+.group{margin-top:28px}
+  .set2 .setmain .group>h3{margin-bottom:4px;font-size:18px}
+  .set2 .setmain>.hello{margin-bottom:18px}
+}
