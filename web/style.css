@@ -70,7 +70,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--ui);lett
 h1,h2,h3,p{margin:0}h1,h2{text-wrap:balance}p{text-wrap:pretty}
 button,select,input{font:inherit;color:inherit;letter-spacing:inherit}
 button{cursor:pointer;background:none;border:0;padding:0;transition:transform .14s var(--ease),background .18s,color .18s,border-color .18s,box-shadow .2s,opacity .2s}
-button:active:not(:disabled){transform:scale(.965)}
+button:active:not(:disabled,[data-st]){transform:scale(.965)}
 :focus-visible{outline:2px solid var(--accent-hi);outline-offset:2px}
 .tile b,.stepper b,.hl,.m{font-variant-numeric:tabular-nums}
 .ico{width:1.15em;height:1.15em;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;vertical-align:-.2em}
@@ -120,7 +120,7 @@ button.chip:hover,a.chip:hover{color:var(--ink);background:var(--glass-h)}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--warn);display:inline-block;flex:none}
 .dot.ok{background:var(--ok);animation:ping 2.4s ease-out infinite}
 @keyframes ping{0%{box-shadow:0 0 0 0 rgb(var(--ok-rgb)/.6)}70%,100%{box-shadow:0 0 0 7px rgb(var(--ok-rgb)/0)}}
-.spin{width:10px;height:10px;border:2px solid var(--line);border-top-color:var(--warn);border-radius:50%;animation:spin .8s linear infinite;display:inline-block;flex:none}@keyframes spin{to{transform:rotate(360deg)}}
+.spin{width:10px;height:10px;border:2px solid var(--line);border-top-color:var(--warn);border-radius:50%;animation:spin .8s linear infinite;display:inline-block;flex:none}@keyframes spin{from{transform:rotate(var(--spin0,0deg))}to{transform:rotate(calc(var(--spin0,0deg) + 360deg))}}
 .src{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;padding:2px 9px;border-radius:999px;background:rgba(255,255,255,.09);color:var(--ink-2);white-space:nowrap}
 .src:before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.9}
 .src.installed{color:var(--ink-2)}.src.installed:before{background:var(--ok)}
@@ -182,6 +182,7 @@ svg.ico.i16:is(.i-refresh,.i-gear,.i-close,.i-plus,.i-undo,.i-search,.i-edit,.i-
 /* what a button lets go of (app.js btnFx, lblRoll, icoSwap): out of the row, on top */
 .fxi{position:absolute;display:grid;place-items:center;pointer-events:none}.fxi>*{margin:0}
 .fxt{position:absolute;top:0;bottom:0;display:flex;align-items:center;white-space:nowrap;pointer-events:none}
+.fxr{position:absolute;border-radius:50%;box-shadow:0 0 0 1.5px var(--ok);opacity:0;pointer-events:none}
 /* working */
 [data-st=busy]>.i-trash .lid{transform:translate(1.5px,-1px) rotate(42deg)}
 [data-st=busy]>.i-trash .bin{animation:binGulp .62s ease-in-out infinite}
@@ -191,11 +192,11 @@ svg.ico.i16:is(.i-refresh,.i-gear,.i-close,.i-plus,.i-undo,.i-search,.i-edit,.i-
 [data-st=busy]>.i-download .arrow{animation:arrFall .8s cubic-bezier(.5,0,.6,1) infinite}
 @keyframes arrFall{0%{transform:translateY(-6px);opacity:0}35%{transform:none;opacity:1}60%{transform:none;opacity:1}100%{transform:translateY(5px);opacity:0}}
 [data-st=busy]>.i-refresh{animation:spin .8s linear infinite}
-[data-st]{pointer-events:none}.btn[data-st]{justify-content:flex-start;white-space:nowrap}.btn>.kb{transition:opacity .16s}.btn[data-st]>.kb{opacity:0}
+button[data-st],.btn[data-st]{cursor:default}.btn[data-st]{justify-content:flex-start;white-space:nowrap}.btn>.kb{transition:opacity .16s}.btn[data-st]>.kb{opacity:0}
 .btn[data-st=busy] .spin{width:14px;height:14px;margin:1px;border-color:color-mix(in srgb,currentColor 25%,transparent);border-top-color:currentColor}
 .btn[data-st=done]:not(.pri),.btn[data-st=done]:not(.pri)>.ico{color:var(--ok)!important}
-.btn[data-st=done]{animation:btnOk .5s var(--ease)}
-@keyframes btnOk{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ok) 55%,transparent)}100%{box-shadow:0 0 0 9px transparent}}
+.btn[data-st=done]{animation:btnOk .52s var(--ease) .16s}
+@keyframes btnOk{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ok) 44%,transparent)}100%{box-shadow:0 0 0 7px transparent}}
 .bfail{animation:btnNo .4s ease-in-out}
 @keyframes btnNo{20%{transform:translateX(-5px)}40%{transform:translateX(4px)}60%{transform:translateX(-3px)}80%{transform:translateX(2px)}}
 
@@ -481,6 +482,9 @@ button.kn{cursor:pointer}button.kn:hover{color:var(--ink)}
 .pill .ico{transition:transform .3s var(--spring)}.pill:hover .ico{transform:scale(1.18)}
 .strip{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(380px,30%);gap:16px;overflow-x:auto;scroll-snap-type:x proximity;padding:8px 6px 18px;margin:-8px -6px -4px;scrollbar-width:none}
 .strip::-webkit-scrollbar{display:none}
+/* With a mouse or a touchpad nothing snaps (TODO 348): the browser pulled every sideways notch back to where it began. */
+@media not (pointer:coarse){#app .strip{scroll-snap-type:none}}
+#app .strip.rowgo{scroll-behavior:auto;scroll-snap-type:none}#app .strip.rowheld,#app .strip.rowheld *{cursor:grabbing}
 .strip.mr{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 70px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 70px),transparent)}
 .strip.ml{-webkit-mask-image:linear-gradient(90deg,transparent,#000 70px);mask-image:linear-gradient(90deg,transparent,#000 70px)}
 .strip.ml.mr{-webkit-mask-image:linear-gradient(90deg,transparent,#000 70px,#000 calc(100% - 70px),transparent);mask-image:linear-gradient(90deg,transparent,#000 70px,#000 calc(100% - 70px),transparent)}
@@ -600,7 +604,7 @@ aside .panel{padding:18px 20px}.note{margin-bottom:10px;color:var(--mute);font-s
 .legend{display:grid;gap:4px;font-size:14px;color:var(--mute)}.legend span{padding:3px 8px;margin:0 -8px;border-radius:8px;transition:background .2s,color .2s;cursor:default}.legend span:hover{background:var(--s2);color:var(--ink)}.legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:9px}
 .settings{max-width:860px;margin:0 auto}.group{margin-top:40px}.group h3{font-size:18px;font-weight:650;margin-bottom:4px;display:flex;align-items:center;gap:10px}.group h3:before{content:"";width:4px;height:16px;border-radius:2px;background:linear-gradient(var(--accent),var(--accent-hi))}
 .srow{display:flex;justify-content:space-between;align-items:center;gap:30px;padding:16px 12px;margin:0 -12px;border-bottom:1px solid var(--line);transition:background .2s}
-.srow:hover{background:rgba(255,255,255,.02)}.swarn{color:var(--warn);font-weight:500}.supd{color:var(--accent-hi);font-weight:500}.srow b .swarn,.srow b .supd{margin-left:8px}.srow p{margin-top:2px;color:var(--mute);font-size:14px;max-width:480px}
+.srow:hover{background:rgba(255,255,255,.02)}.swarn{color:var(--warn);font-weight:500}.supd{color:var(--accent-hi);font-weight:500}.sver{font-size:14px;color:var(--mute);font-variant-numeric:tabular-nums}.srow b .swarn,.srow b .supd,.srow b .sver{margin-left:8px}.srow p{margin-top:2px;color:var(--mute);font-size:14px;max-width:480px}
 .path{display:flex;gap:8px}.path input{flex:1;min-width:220px}
 .srow:has(+ .dirpick){border-bottom-color:transparent}
 .dirpick{padding:0 0 18px;margin-top:-6px;border-bottom:1px solid var(--line)}.dialog .dirpick{margin-top:12px;padding:0;border:0}
@@ -716,6 +720,27 @@ code{background:var(--s2);padding:1px 6px;border-radius:6px;font:400 13px var(--
 .scol>.group>*{--r:0}.scol>.group>:nth-child(2){--r:1}.scol>.group>:nth-child(3){--r:2}.scol>.group>:nth-child(4){--r:3}.scol>.group>:nth-child(5){--r:4}.scol>.group>:nth-child(6){--r:5}.scol>.group>:nth-child(n+7){--r:6}
 .scol.setin>.group{animation:soft .3s var(--ease) backwards;animation-delay:calc(var(--g)*50ms)}
 .scol.setin>.group>:is(h3,.sub,.srow){animation:fin .32s var(--ease) backwards;animation-delay:calc(var(--g)*50ms + var(--r)*18ms + .03s)}
+/* Settings opens on the PC (app.js setFlip): the side list from its edge, its highlight, the title, then the rows,
+   each drawing its line on to its value. The page's own fade stays out of it: it would dim all of this. */
+@media not (pointer:coarse){
+#app:is(.setopen,.setclose){animation:none}
+#app.setclose>:not(.fxo){animation:fin .24s .07s var(--ease) backwards}
+.setgh{position:fixed;inset:0;overflow:hidden;pointer-events:none}
+.setgh *{animation:none!important;transition:none!important}
+#app.setopen .settings.scol{animation-duration:0s}
+#app.nav-in.setopen .snav>*{animation:setSide .46s cubic-bezier(.22,.8,.2,1) backwards;animation-delay:calc(var(--i,0)*12ms)}
+#app.nav-in.setopen .snav>.glide{animation:setPill .4s .14s var(--ease) backwards}
+#app.nav-in.setopen .setmain>.hello{animation:setRow .5s .02s cubic-bezier(.22,.8,.2,1) backwards;--sy0:34px}
+#app.nav-in.setopen .setg>:not(.snav,.setmain){animation:setFade .36s .2s var(--ease) backwards}
+#app.setopen .scol.setin>.group{animation:none}
+#app.setopen .scol.setin>.group>:is(h3,.sub,.srow){animation:setRow .5s cubic-bezier(.22,.8,.2,1) backwards;animation-delay:calc(var(--g)*40ms + var(--r)*24ms + .04s)}
+#app.setopen .scol.setin .srow>.sline{transform-origin:0 50%;animation:setLine .55s cubic-bezier(.22,.8,.2,1) backwards;animation-delay:calc(var(--g)*40ms + var(--r)*24ms + .14s)}
+}
+@keyframes setSide{from{opacity:0;transform:translateX(-36px)}}
+@keyframes setPill{from{opacity:0;scale:.86 .8}}
+@keyframes setRow{from{opacity:0;transform:translateY(var(--sy0,24px))}}
+@keyframes setFade{from{opacity:0}}
+@keyframes setLine{from{transform:scaleX(0)}}
 /* Calendar (Elias, 2026-11-04, after the calendar polish merged): the head, then the month's days in a wave from the top left
    (--i = row + column), the week's days left to right, the picked day's shows */
 #app.nav-in .airhead>*{animation:up .36s .03s var(--ease) backwards}#app.nav-in .airhead>.airnav{animation-delay:.06s}#app.nav-in .airhead>:is(.airtabs,.airdiv){animation-delay:.09s}
@@ -2646,8 +2671,10 @@ body.srch #pal{display:grid}
   .setmain .hkb:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--accent-hi)}
   /* a button that asks once more before it takes something away */
   .set2 .btn.arm,.set2 .btn.arm .ico,.set2 .fx.arm{color:var(--warn)!important}
+  .set2 .btn[data-st]{justify-content:center}
   .set2 .btn[data-st]::after{opacity:0}
-  .set2 .btn:active:not(:disabled){transform:scale(.97)}
+  .set2 .btn[data-st=done]{animation:none}
+  .set2 .btn:active:not(:disabled,[data-st]){transform:scale(.97)}
   .set2 .setmain>.hello{margin:0 0 30px}
 }
 
@@ -6677,4 +6704,50 @@ body.sel-on .stwall{padding-bottom:76px}
   .dmgact .btn[data-a=dmgfix]{width:44px;padding:0;justify-content:center}.dmgact .btn[data-a=dmgfix] span{display:none}
   .dmgr .dmgx{width:40px;height:44px;margin:0 -8px 0 0}.dmgr span.dmgx{display:none}.dmgr .plmore.dmgx{opacity:.7}
   .dmgv{width:104px;height:60px}
+}
+/* Settings on a PC, one line a row (Decision 143, setNote in app.js) */
+@media (min-width:1001px){.snav button.gap{margin-top:18px}}
+@media (min-width:701px){
+  .setg{column-gap:56px}.setg.side{grid-template-columns:236px minmax(0,760px) minmax(260px,350px);position:relative}
+  .side .setmain{max-width:760px}
+  /* out of sight, still read out: beside the row it's in .snote. A link, a path, a warning or a "keep" row stays. */
+  .tuck .setmain .srow:not(.wide,.keep):not(:has(>div>p>:is(.lnk,code,.swarn),>div>b .swarn,>.sprog))>div:first-child>p{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .tuck .setmain .srow{position:relative}
+  .set2 .tuck .group>.sub.tip{display:none} /* .snote says it */
+  .side .setmain .srow.prev>.pkprev{display:none}
+  .snote{position:absolute;grid-column:3;inset:0 0 auto;transform:translateY(var(--y));opacity:0;transition:transform .26s cubic-bezier(.32,.72,0,1),opacity .18s;pointer-events:none}
+  .snote.on{opacity:1}
+  .snote>p{max-width:350px;margin:0;padding-top:7px;font-size:14.5px;line-height:1.5;color:var(--ink-2);text-wrap:pretty}
+  .set2 .snote>.pkprev.choice{display:block;width:300px;margin-top:14px;border-radius:14px;overflow:hidden}
+  .snote>.pkprev .lkv{width:100%}.snote>.pkprev .plpv{width:240px;margin:-14px 0 0}
+  .snote>p+p{padding-top:10px}.snote>.tip{color:var(--mute)}
+  /* no room beside the rows: one line at the bottom of the window, always in the same place */
+  .set2:has(.nlow){padding-bottom:0;margin-bottom:-4px}
+  .nlow .setmain{display:flex;flex-direction:column;min-height:calc(var(--winh) - 144px)}
+  .nlow .setmain>.scol{flex:1 0 auto}
+  .nlow .snote{position:sticky;z-index:6;inset:auto auto 42px;flex:none;align-content:end;height:92px;margin:0 -10px;padding:0 10px 14px;transform:none;background:linear-gradient(transparent,var(--bg) 34%);opacity:1}
+  .nlow .snote>p{transition:opacity .18s}.nlow .snote:not(.on)>p{opacity:0}
+  .nlow .snote>p{max-width:none;padding:0;line-height:1.4;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.nlow .snote>p+p{-webkit-line-clamp:1;padding-top:2px}
+  .nlow .snote b{margin-right:10px;font-weight:600;color:var(--ink)}
+  /* what waits for something else isn't listed; its group's line says what for (inside a drop-down it stays: that slides shut; "stay" is only off while it saves) */
+  .set2 .scol:not([data-sec=find])>.group>.srow.idle:not(.stay){display:none}
+  .set2 .scol:not([data-sec=find])>.group:has(>.srow.idle):not(:has(>.srow:is(:not(.idle),.stay),>.sub)){display:none}
+  /* only what you changed is bright */
+  .set2 .setmain .pk:not(.mine) select.pkv,.set2 .setmain .pk:not(.mine) .pkgo{color:var(--mute);transition:color .2s}
+  .set2 .setmain .srow:is(:hover,:focus-within)>.ctl .pk:not(.off) select.pkv{color:var(--ink)}
+  .set2 .setmain .fold-stat em{font-style:normal;color:var(--accent-hi)}
+  .er-chev{transition:transform .22s var(--ease),color .18s,background .18s,opacity .2s}
+  .er-head.nofold .er-chev{opacity:0}.er-head.nofold :is(.er-tog,p){cursor:default;pointer-events:none}.er-head.nofold .er-tog:disabled{opacity:1}
+  .set2 .sjl{display:flex;flex-wrap:wrap;gap:2px;margin:0 0 -2px -6px}
+  .sjl button{height:32px;padding:0 11px;border-radius:10px;font:500 14.5px var(--ui);color:var(--mute);transition:color .18s,background .18s,transform .12s var(--ease)}
+  .sjl button:hover{color:var(--ink);background:rgba(255,255,255,.06)}.sjl button:active{transform:scale(.96)}
+  .sjl button:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--accent-hi)}
+  .sjl button.on{color:var(--accent-hi)}
+  .setmain .group>h3{scroll-margin-top:96px}.setmain .group>h3.flash{animation:flashink 1.8s ease}
+}
+@media (min-width:701px) and (not (pointer:coarse)){
+  .set2 .setmain .srow,.set2 .setmain .srow:not(:has(>div:first-child>p)){padding:8px 0}
+  .set2 .setmain .group{margin-bottom:28px}.set2 .setmain .srow+.group{margin-top:28px}
+  .set2 .setmain .group>h3{margin-bottom:4px;font-size:18px}
+  .set2 .setmain>.hello{margin-bottom:18px}
 }

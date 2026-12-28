@@ -18,7 +18,9 @@
 
    A second launch while the app is open just asks Chromium for one more
    app window (the profile's own singleton does the handoff) and exits
-   without touching the running hub.
+   without touching the running hub. On Windows it brings the open window to
+   the front instead, and a notification's `animehub:` link does the same
+   (TODO 357).
 
    Windows (TODO 74, Decision 40): the same flow. A Job Object is the
    leash instead of PR_SET_PDEATHSIG, a named mutex the singleton instead
@@ -245,9 +247,86 @@ fn sanitize_route(raw: &str) -> Option<String> {
     }
 }
 
+/// What an `animehub:` link asks for (Windows, TODO 357).
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq)]
+enum Link {
+    /// Show the app, at this place in it.
+    Open(Option<String>),
+    /// Run the notification button behind this one-time token; the place is
+    /// for when that fails.
+    Act(String, Option<String>),
+}
+
+/// `animehub:open/<route>` and `animehub:act/<token>/<route>`. Any web page can
+/// send one, so nothing of the text is used but a route `sanitize_route` lets
+/// through and a token of 48 hex digits, which only the hub can make valid.
+/// Everything else just shows the app.
+#[cfg(any(windows, test))]
+fn parse_link(raw: &str) -> Link {
+    const SCHEME: &str = "animehub:";
+    let rest = match raw.get(..SCHEME.len()) {
+        Some(scheme) if scheme.eq_ignore_ascii_case(SCHEME) => &raw[SCHEME.len()..],
+        _ => return Link::Open(None),
+    };
+    match rest.trim_matches('/').split_once('/') {
+        Some(("open", route)) => Link::Open(sanitize_route(route)),
+        Some(("act", rest)) => {
+            let (token, route) = rest.split_once('/').unwrap_or((rest, ""));
+            if token.len() == 48 && token.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+                Link::Act(token.to_string(), sanitize_route(route))
+            } else {
+                Link::Open(None)
+            }
+        }
+        _ => Link::Open(None),
+    }
+}
+
+/// The arguments that are ours, and the link when Windows started us for one.
+/// The registered command ends in `--link "%1"`: what comes after `--link` is
+/// from outside, so it never counts as an option, and more than one argument
+/// there means a quote got through: then it is no link either.
+fn split_args(args: &[String]) -> (&[String], Option<&str>) {
+    match args.iter().position(|a| a == "--link") {
+        Some(at) => (&args[..at], Some(if args.len() == at + 2 { &args[at + 1] } else { "" })),
+        None => (args, None),
+    }
+}
+
+/// The command Windows runs for an `animehub:` link. A config file of its own
+/// goes along: the port is in it, and a click knows nothing of our environment.
+#[cfg(any(windows, test))]
+fn link_command(exe: &str, config: Option<&str>) -> String {
+    match config {
+        Some(config) => format!("\"{exe}\" --config \"{config}\" --link \"%1\""),
+        None => format!("\"{exe}\" --link \"%1\""),
+    }
+}
+
+/// Makes `animehub:` links open this program, and tells the hub (it only uses
+/// them in notifications while the registered command is still this one).
+#[cfg(windows)]
+fn register_links(port: u16) {
+    let Some(exe) = std::env::current_exe().ok().map(|p| p.display().to_string()) else {
+        return;
+    };
+    let own = std::env::var_os("ANIME_HUB_CONFIG").is_some()
+        || std::env::var_os("XDG_CONFIG_HOME").is_some_and(|p| std::path::Path::new(&p).is_absolute());
+    let config = config_path().filter(|_| own).and_then(|p| std::path::absolute(p).ok()).map(|p| p.display().to_string());
+    let command = link_command(&exe, config.as_deref());
+    if windows::register_links(&exe, &command) {
+        std::env::set_var("ANIME_HUB_LINKS", command);
+    } else {
+        std::env::remove_var("ANIME_HUB_LINKS");
+        trace(port, "could not register animehub: links");
+    }
+}
+
 /// Reads `--background`, `--route HASH` and `--config PATH`.
 fn read_args() -> (bool, Option<String>) {
     let args: Vec<String> = std::env::args().collect();
+    let (args, _) = split_args(&args);
     if let Some(cfg) = args.iter().position(|a| a == "--config").and_then(|i| args.get(i + 1)) {
         std::env::set_var("ANIME_HUB_CONFIG", expand_home(cfg));
     }
@@ -285,11 +364,11 @@ fn launcher() -> Option<PathBuf> {
 
 /// With no window of this process left: hold the hub while it's wanted, and
 /// stop it when neither switch is on and no other launch shows a window.
-fn in_background(hub: &mut Option<Child>, window_open: impl Fn() -> bool) {
+fn in_background(hub: &mut Option<Child>, mut window_open: impl FnMut() -> bool) {
     let mut icon = None;
     loop {
-        let wanted = background_wanted();
-        if QUIT.load(Ordering::Relaxed) || (!wanted && !window_open()) {
+        let (wanted, open) = (background_wanted(), window_open());
+        if QUIT.load(Ordering::Relaxed) || (!wanted && !open) {
             kill_hub(hub); // close = quit
             return;
         }
@@ -373,6 +452,8 @@ pub fn open_window() {
     let Some(mut child) = launcher().and_then(|path| Command::new(path).spawn().ok()) else {
         return;
     };
+    #[cfg(windows)]
+    windows::may_come_to_front(child.id()); // the click was ours, the window is its
     thread::spawn(move || child.wait());
 }
 
@@ -676,6 +757,57 @@ fn hub_answers(port: u16) -> bool {
         && String::from_utf8_lossy(&reply).contains("\"playing\"")
 }
 
+/// Posts JSON to the hub: whether it said yes, or None when no answer came.
+#[cfg(any(windows, test))]
+fn post_hub(port: u16, path: &str, body: &serde_json::Value) -> Option<bool> {
+    use std::io::{Read, Write};
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
+    let _ = s.set_read_timeout(Some(Duration::from_secs(30))); // a play click may look things up first
+    let body = body.to_string();
+    let req = format!(
+        "POST {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    s.write_all(req.as_bytes()).ok()?;
+    let mut head = [0u8; 12]; // "HTTP/1.0 200"
+    s.read_exact(&mut head).ok()?;
+    let _ = s.take(65536).read_to_end(&mut Vec::new()); // the hub gets to finish its answer
+    Some(head.ends_with(b" 200"))
+}
+
+/// How long a later launch looks for the open window before it opens one:
+/// long enough for a window that is on its way (the app is starting, or its
+/// browser is), and not at all when the app runs without one.
+#[cfg(any(windows, test))]
+fn window_patience(app_starting: bool, browser_runs: bool) -> Duration {
+    Duration::from_secs(if app_starting { 5 } else if browser_runs { 3 } else { 0 })
+}
+
+/// Shows the window that is already open, at `route`. False when there is none.
+#[cfg(windows)]
+fn show_open_window(port: u16, app_starting: bool, route: Option<&str>) -> bool {
+    let profile = wrapper_profile(port);
+    let start = Instant::now();
+    let window = loop {
+        if let Some(window) = windows::app_window(&profile) {
+            break window;
+        }
+        if start.elapsed() >= window_patience(app_starting, profile_in_use(&profile)) {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(100));
+    };
+    if let Some(route) = route {
+        // The page asks the hub what is new when it gets the focus, so this goes first.
+        let told = post_hub(port, "/api/notify/open", &serde_json::json!({ "route": route }));
+        trace(port, &format!("open window told to go to {route}: {}", told == Some(true)));
+    }
+    let front = windows::bring_to_front(window);
+    trace(port, &format!("open window {}", if front { "brought to the front" } else { "found, but Windows kept it back" }));
+    true
+}
+
 /// Windows: wait until an Anime Hub answers on the port. `own` is the hub
 /// this launch started: if it ends first (and no other Anime Hub answers —
 /// one started by hand is used, as on Linux), a message box shows the end
@@ -768,11 +900,73 @@ fn app_window_cmd(exe: &str, port: u16, route: Option<&str>) -> Command {
     };
     cmd.arg(format!("--app={url}"))
         .arg(format!("--user-data-dir={}", window_profile(exe, port).display()))
-        .arg("--window-size=1440,900")
         .arg("--new-window")
         .arg("--no-first-run")
         .arg("--no-default-browser-check");
+    #[cfg(unix)]
+    cmd.arg("--window-size=1440,900");
+    #[cfg(windows)]
+    {
+        let profile = window_profile(exe, port);
+        let saved = remembered_place(&profile);
+        let ((x, y, w, h), _) = place_for(saved, windows::work_area(), windows::one_screen());
+        cmd.arg(format!("--window-size={w},{h}"));
+        if !profile_in_use(&profile) {
+            cmd.arg(format!("--window-position={x},{y}")); // a second window: Chromium shifts it off the first
+        }
+    }
     cmd
+}
+
+/// x, y, width, height, in Chromium's units: the screen's pixels after scaling.
+#[cfg(any(windows, test))]
+type Place = (i32, i32, i32, i32);
+
+/// Where the app's window was last and whether it was maximized. Chromium
+/// writes that down for an --app window too, but opens it at a size of its own.
+#[cfg(any(windows, test))]
+fn remembered_place(profile: &std::path::Path) -> Option<(Place, bool)> {
+    let text = fs::read_to_string(profile.join("Default").join("Preferences")).ok()?;
+    saved_place(&serde_json::from_str(&text).ok()?)
+}
+
+/// The app's name in there is "127.0.0.1_/", and every dot opens a level.
+#[cfg(any(windows, test))]
+fn saved_place(prefs: &serde_json::Value) -> Option<(Place, bool)> {
+    let place = prefs.pointer("/browser/app_window_placement/127/0/0/1_~1")?;
+    let at = |key: &str| place.get(key).and_then(serde_json::Value::as_i64).and_then(|v| i32::try_from(v).ok());
+    let (x, y) = (at("left")?, at("top")?);
+    let (w, h) = (at("right")?.checked_sub(x)?, at("bottom")?.checked_sub(y)?);
+    let maximized = place.get("maximized").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    (w >= 300 && h >= 200).then_some(((x, y, w, h), maximized))
+}
+
+/// The place to open at: the last one, unless it hangs off the screen (up to
+/// v0.6 the window always opened at 1440 x 900, which a scaled screen can't
+/// hold: the close button was out of reach). With more than one screen the
+/// last one is taken as it is: it may be on another than the main one.
+#[cfg(any(windows, test))]
+fn place_for(saved: Option<(Place, bool)>, screen: Place, one_screen: bool) -> (Place, bool) {
+    const FRAME: i32 = 10; // a window's invisible frame reaches a few pixels past the edge
+    let fits = |(x, y, w, h): Place| {
+        x >= screen.0 - FRAME
+            && y >= screen.1 - FRAME
+            && x + w <= screen.0 + screen.2 + FRAME
+            && y + h <= screen.1 + screen.3 + FRAME
+    };
+    match saved {
+        Some((place, maximized)) if !one_screen || fits(place) => (place, maximized),
+        Some((_, maximized)) => (first_place(screen), maximized),
+        None => (first_place(screen), false),
+    }
+}
+
+/// x, y, width and height of the first window: 1440 x 900 in the middle of
+/// the screen, smaller where that doesn't fit.
+#[cfg(any(windows, test))]
+fn first_place((left, top, width, height): Place) -> Place {
+    let (w, h) = ((width * 94 / 100).min(1440), (height * 94 / 100).min(900));
+    (left + (width - w) / 2, top + (height - h) / 2, w, h)
 }
 
 #[cfg(unix)]
@@ -815,6 +1009,11 @@ fn only_software_adapters<S: AsRef<str>>(adapters: &[S]) -> bool {
 #[cfg(windows)]
 fn app_window(exe: &str, port: u16, route: Option<&str>, leash: &windows::Leash) -> Child {
     let mut cmd = app_window_cmd(exe, port, route);
+    // Chromium takes --start-maximized only without a size and a place, and then
+    // forgets the screen and the size to go back to. So it opens at its place
+    // and is maximized from here (TODO 357).
+    let profile = window_profile(exe, port);
+    let maximize = !profile_in_use(&profile) && matches!(remembered_place(&profile), Some((_, true)));
     let adapters = windows::active_display_adapters();
     if only_software_adapters(&adapters) {
         trace(
@@ -826,6 +1025,9 @@ fn app_window(exe: &str, port: u16, route: Option<&str>, leash: &windows::Leash)
     match cmd.spawn() {
         Ok(child) => {
             leash.hold(&child);
+            if maximize {
+                thread::spawn(move || windows::maximize_new_window(&profile, Duration::from_secs(20)));
+            }
             child
         }
         Err(e) => fail(&format!("Anime Hub could not open its window ({exe}): {e}")),
@@ -928,7 +1130,14 @@ fn main() {
 
 #[cfg(windows)]
 fn main() {
-    let (background, route) = read_args();
+    let (background, mut route) = read_args();
+    let mut token = None;
+    let args: Vec<String> = std::env::args().collect();
+    match split_args(&args).1.map(parse_link) {
+        Some(Link::Open(place)) => route = place,
+        Some(Link::Act(act, place)) => (token, route) = (Some(act), place),
+        None => {}
+    }
     let port = configured_port();
     let exe = chromium_exe().unwrap_or_else(|| {
         if background {
@@ -941,8 +1150,8 @@ fn main() {
         .unwrap_or_else(|| fail("Anime Hub could not set up its process group (Job Object)."));
 
     // Singleton per port (the mutex lives until this process exits, like the
-    // flock): a second launch only asks the running window's browser for
-    // another window, and waits for that hand-off — it needs no hub or Python.
+    // flock): a second launch only shows the running app's window — it needs
+    // no hub or Python.
     let dir = wrapper_profile(port).parent().unwrap().to_path_buf();
     let _ = fs::create_dir_all(&dir);
     let first = windows::first_instance(port);
@@ -960,6 +1169,9 @@ fn main() {
             fail("Python was not found (python\\python.exe beside this program). \
                   Unpack the whole Anime Hub folder again.")
         });
+        register_links(port);
+        // A button of an earlier run: its token went with that run's hub, so
+        // the app just opens at the button's place.
         let mut hub = spawn_hub(&python, &hub_py, port, &leash);
         match hub.as_ref() {
             Some(child) => trace(port, &format!("hub started (pid {}, {})", child.id(), python.display())),
@@ -967,9 +1179,13 @@ fn main() {
         }
         wait_for_hub(port, hub.as_mut(), 120);
         let profile = wrapper_profile(port);
+        let mut identity = windows::Identity::new(&profile);
         if background {
             trace(port, "started without a window");
-            in_background(&mut hub, || profile_in_use(&profile));
+            in_background(&mut hub, || {
+                identity.tick();
+                profile_in_use(&profile)
+            });
             trace(port, "stopping the hub");
             return;
         }
@@ -979,6 +1195,7 @@ fn main() {
         let mut held = false; // a browser held the profile while ours ran
         while win.try_wait().ok().flatten().is_none() {
             held = held || profile_in_use(&profile);
+            identity.tick();
             thread::sleep(Duration::from_millis(200));
         }
         trace(port, &format!("browser process ended after {:.1} s", opened.elapsed().as_secs_f32()));
@@ -999,13 +1216,34 @@ fn main() {
                                  handoff.elapsed().as_secs_f32()));
         }
         while profile_in_use(&profile) {
+            identity.tick();
             thread::sleep(Duration::from_millis(500));
         }
         trace(port, "window closed");
-        in_background(&mut hub, || profile_in_use(&profile));
+        in_background(&mut hub, || {
+            identity.tick();
+            profile_in_use(&profile)
+        });
         trace(port, "stopping the hub");
     } else if !background {
-        wait_for_hub(port, None, 120); // the first launch may still be starting its hub
+        let starting = !hub_answers(port);
+        if starting {
+            wait_for_hub(port, None, 120); // the first launch may still be starting its hub
+        }
+        if let Some(token) = token {
+            // The click was ours: what the hub starts for it (the player, or
+            // this program at a show's page) may come to the front.
+            windows::let_others_to_front();
+            let done = post_hub(port, "/api/notify/action", &serde_json::json!({ "token": token }));
+            trace(port, &format!("notification button: {done:?}"));
+            if done != Some(false) {
+                return;
+            }
+        }
+        if show_open_window(port, starting, route.as_deref()) {
+            return;
+        }
+        // None is open: the app runs in the background. This launch opens one.
         let mut win = app_window(&exe, port, route.as_deref(), &leash);
         trace(port, &format!("window asked for (pid {})", win.id()));
         wait_for_window(&mut win, port, || windows::owner_alive(port));
@@ -1023,6 +1261,35 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_first_window_fits_the_screen() {
+        assert_eq!(first_place((0, 0, 1920, 1032)), (240, 66, 1440, 900));
+        // 1080p at 150 %: 1280 x 680 is left.
+        let (x, y, w, h) = first_place((0, 0, 1280, 680));
+        assert!(w <= 1280 && h <= 680 && x > 0 && y > 0);
+    }
+
+    #[test]
+    fn the_window_opens_where_it_was() {
+        let prefs = |right: i32, maximized: bool| {
+            serde_json::json!({"browser": {"app_window_placement": {"127": {"0": {"0": {"1_/": {
+                "left": 100, "top": 10, "right": right, "bottom": 700, "maximized": maximized,
+                "work_area_left": 0, "work_area_top": 0, "work_area_right": 1536, "work_area_bottom": 816}}}}}}})
+        };
+        let screen = (0, 0, 1536, 816);
+        let last = saved_place(&prefs(1400, false));
+        assert_eq!(last, Some(((100, 10, 1300, 690), false)));
+        assert_eq!(place_for(last, screen, true), ((100, 10, 1300, 690), false));
+        assert!(place_for(saved_place(&prefs(1400, true)), screen, true).1);
+        // Off the only screen: the first size, still maximized if it was.
+        let off = saved_place(&prefs(1572, true));
+        assert_eq!(place_for(off, screen, true), (first_place(screen), true));
+        assert_eq!(place_for(off, screen, false), ((100, 10, 1472, 690), true)); // a second screen
+        assert_eq!(place_for(None, screen, true), (first_place(screen), false));
+        assert_eq!(saved_place(&serde_json::json!({"browser": {}})), None);
+        assert_eq!(remembered_place(Path::new("/nonexistent")), None);
     }
 
     fn write_exe(path: &Path, body: &str) {
@@ -1121,6 +1388,83 @@ mod tests {
         let cmd = app_window_cmd("/usr/bin/true", 8787, Some("franchise/42"));
         let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(args.iter().any(|a| a == "--app=http://127.0.0.1:8787/?shell=1#franchise/42"));
+    }
+
+    #[test]
+    fn a_link_only_carries_a_safe_route_or_a_token() {
+        let token = "0123456789abcdef".repeat(3);
+        let open = |route: &str| Link::Open(Some(route.into()));
+        assert_eq!(parse_link("animehub:open/franchise/42"), open("franchise/42"));
+        assert_eq!(parse_link("AnimeHub://open/settings/notify/"), open("settings/notify"));
+        assert_eq!(parse_link(&format!("animehub:act/{token}/week")), Link::Act(token.clone(), Some("week".into())));
+        assert_eq!(parse_link(&format!("animehub:act/{token}")), Link::Act(token.clone(), None));
+        assert_eq!(parse_link(&format!("animehub:act/{token}/a\" --config x")), Link::Act(token.clone(), None));
+        // Whatever else comes: the app, and nothing of the text.
+        for hostile in [
+            "", "animehub:", "animehub:open", "animehub:open/", "animéhub:open/week", "http://evil.example/open/week",
+            "animehub:open/http://evil.example", "animehub:open/week?x=1", "animehub:open/week&calc", "animehub:open/%2e%2e",
+            "animehub:open/week\" --config \\\\evil\\c.json", "animehub:open/--background --user-data-dir=x",
+            "animehub:open/week\n--app=x", "animehub:open/..\\..\\x", "animehub:play/42", "animehub:act/", "animehub:act/123/week",
+            &format!("animehub:act/{}/week", "z".repeat(48)), &format!("animehub:act/{}/week", "A".repeat(48)),
+            &format!("animehub:open/{}", "a".repeat(81)),
+        ] {
+            assert_eq!(parse_link(hostile), Link::Open(None), "{hostile}");
+        }
+    }
+
+    #[test]
+    fn a_link_never_adds_options() {
+        let split = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            let (own, link) = split_args(&args);
+            (own.len(), link.map(str::to_string))
+        };
+        assert_eq!(split(&["x", "--background"]), (2, None));
+        assert_eq!(split(&["x", "--config", "c", "--link", "animehub:open/week"]), (3, Some("animehub:open/week".into())));
+        assert_eq!(split(&["x", "--link", "--background"]), (1, Some("--background".into())));
+        // A quote that got through splits the text: no option, and no link.
+        assert_eq!(split(&["x", "--link", "animehub:", "--config", "evil"]), (1, Some(String::new())));
+        assert_eq!(split(&["x", "--link"]), (1, Some(String::new())));
+        assert_eq!(link_command(r"C:\A B\AnimeHub.exe", None), r#""C:\A B\AnimeHub.exe" --link "%1""#);
+        assert_eq!(
+            link_command(r"C:\AnimeHub.exe", Some(r"C:\my data\config.json")),
+            r#""C:\AnimeHub.exe" --config "C:\my data\config.json" --link "%1""#
+        );
+    }
+
+    #[test]
+    fn a_later_launch_waits_only_for_a_window_that_can_come() {
+        assert_eq!(window_patience(false, false), Duration::ZERO); // the tray's Open: at once
+        assert!(window_patience(false, true) >= Duration::from_secs(2));
+        assert!(window_patience(true, false) >= window_patience(false, true));
+    }
+
+    #[test]
+    fn the_hubs_answer_to_a_post_is_read() {
+        use std::io::{Read, Write};
+        let ask = |answer: &'static str| {
+            let hub = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = hub.local_addr().unwrap().port();
+            let served = thread::spawn(move || {
+                let (mut s, _) = hub.accept().unwrap();
+                let mut got = Vec::new();
+                while !got.ends_with(b"}") {
+                    let mut part = [0u8; 256];
+                    let n = s.read(&mut part).unwrap();
+                    got.extend_from_slice(&part[..n]);
+                }
+                s.write_all(answer.as_bytes()).unwrap();
+                String::from_utf8(got).unwrap()
+            });
+            let said = post_hub(port, "/api/notify/open", &serde_json::json!({ "route": "week" }));
+            (said, served.join().unwrap())
+        };
+        let (said, request) = ask("HTTP/1.0 200 OK\r\n\r\n{}");
+        assert_eq!(said, Some(true));
+        assert!(request.starts_with("POST /api/notify/open HTTP/1.0\r\n") && request.ends_with("\r\n\r\n{\"route\":\"week\"}"));
+        assert!(request.contains("Content-Length: 16\r\n"));
+        assert_eq!(ask("HTTP/1.0 400 Bad Request\r\n\r\n{}").0, Some(false));
+        assert_eq!(ask("").0, None);
     }
 
     #[test]

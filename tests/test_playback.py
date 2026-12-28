@@ -2,6 +2,8 @@
 import os
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -328,6 +330,102 @@ class ResumeThresholdTests(unittest.TestCase):
         settings.set_player_keys({"easy_read": "e"})
         self.assertTrue(any("player-mouse.lua" in f for f in player.mouse_args()))
         self.assertTrue(any("player-mouse.lua" in f for f in streaming.player_flags("stream:1:1", "/tmp/s")))
+
+
+class PlayerWindow(unittest.TestCase):
+    """Windows opens mpv behind the app and as a program of its own: the hub
+    brings its window forward and makes it Anime Hub's."""
+
+    def tend(self, windows, there=(), focus="open", title="DEFAULT", dress=None):
+        """What happened to mpv's windows. windows: mpv's answers to "window-id";
+        there: is that window in front (None: gone), one answer per look."""
+        did, over = [], threading.Event()
+        windows, there = iter(windows), iter(there)
+        props = {"focus-on": focus, "title": title, "option-info/title/default-value": "DEFAULT"}
+
+        def ipc(sock, command):
+            if command[0] == "set_property":
+                props[command[1]] = command[2]
+                did.append(command[2])
+                return {"error": "success"}
+            got = props[command[1]] if command[1] in props else next(windows, over)
+            if isinstance(got, Exception):
+                raise got
+            if got is over:
+                over.set()
+                return None
+            return {"data": got}
+
+        def looks(window):
+            got = next(there, over)
+            if got is over:
+                over.set()
+                return True
+            return got
+        proc = Mock()
+        proc.poll.return_value = None
+        with patch.object(player, "mpv_ipc", ipc), patch.object(over, "wait"), \
+                patch.object(player, "_window_title", return_value="Show · S1 E2"), \
+                patch.object(system, "window_in_front", looks), \
+                patch.object(system, "dress_window", dress or (lambda w, exe: did.append(("dressed", w)) or True)), \
+                patch.object(system, "bring_to_front", lambda w: did.append(("front", w)) or True):
+            support.tend_window(proc, "sock", "ep1", over)
+        return did
+
+    def test_named_dressed_and_in_front_once_it_is_open(self):
+        # No pipe yet, then no window yet (a run started ahead hides it), then the window.
+        self.assertEqual(self.tend([FileNotFoundError(), None, 4711]),
+                         ["$>Show · S1 E2", "$>Show · S1 E2", ("dressed", 4711), ("front", 4711)])
+
+    def test_a_new_window_gets_the_same_and_the_front_only_if_the_old_had_it(self):
+        def windows(front):
+            return [x for x in self.tend([1, 2], [True, front, None]) if isinstance(x, tuple)]
+        self.assertEqual(windows(True), [("dressed", 1), ("front", 1), ("dressed", 2), ("front", 2)])
+        self.assertEqual(windows(False), [("dressed", 1), ("front", 1), ("dressed", 2)])
+
+    def test_the_users_own_choices_win(self):
+        self.assertEqual(self.tend([4711], focus="never", title="my ${media-title}"), [("dressed", 4711)])
+
+    def test_a_look_that_fails_costs_nothing(self):
+        self.assertEqual(self.tend([4711], dress=Mock(side_effect=OSError("no")))[-1], ("front", 4711))
+
+    def test_a_busy_pipe_is_no_reason_to_give_up(self):
+        with patch.object(player, "_name_window", side_effect=[OSError("busy"), None, OSError("busy"), None]) as name:
+            self.assertEqual(self.tend([4711, 4711]), [("dressed", 4711), ("front", 4711)])
+        self.assertEqual(name.call_count, 4)
+
+    def test_a_player_that_ended_is_left_alone(self):
+        proc = Mock()
+        proc.poll.return_value = 0
+        with patch.object(player, "mpv_ipc") as ipc:
+            support.tend_window(proc, "sock", "ep1", threading.Event())
+        ipc.assert_not_called()
+
+    def test_what_it_is_called(self):
+        def title(label, show="Sousou no Frieren", episodes=1, **about):
+            s = {"seasons": [{"episodes": [{}] * episodes}], **about}
+            with patch.dict(player._active, {"ep1": {"show_title": show, "label": label}}, clear=True), \
+                    patch.object(library, "episode_by_id", return_value=(s, {})):
+                return player._window_title("ep1")
+        self.assertEqual(title("S1 · E2"), "Sousou no Frieren · S1 E2")
+        self.assertEqual(title("E2", kind="stream", movie=False), "Sousou no Frieren · E2")
+        self.assertEqual(title("Movies · E1", "Kimi no Na wa.", kind="movie"), "Kimi no Na wa.")
+        self.assertEqual(title("E1", "Kimi no Na wa.", kind="stream", movie=True), "Kimi no Na wa.")
+        self.assertEqual(title("Movies · E2", "Films", 3, kind="movie"), "Films · Movies E2")
+
+    def test_only_on_windows_and_only_while_the_session_runs(self):
+        with patch.object(player, "_tend_window") as tend, patch.object(player, "_watch", return_value=True):
+            with patch.object(system, "WINDOWS", False):
+                player.watch_process(Mock(), "ep1", Path("absent.sock"))
+            tend.assert_not_called()
+            with patch.object(system, "WINDOWS", True):
+                player.watch_process(Mock(), "ep1", Path("absent.sock"))
+            tries = 50
+            while not tend.called and tries:
+                time.sleep(0.02)
+                tries -= 1
+            tend.assert_called_once()
+            self.assertTrue(tend.call_args.args[3].is_set())
 
 
 if __name__ == "__main__":

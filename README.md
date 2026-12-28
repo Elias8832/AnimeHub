@@ -163,7 +163,7 @@ Anime/
 
 ### Online-episodes
 
-- Are handled solely through ani-cli, AnimeHub does not contain any code for scraping, or similar! The app warns you when no VPN is on. Without a click, it contacts the site only while a VPN is on: to link a show, refresh its episode list, get the next episode ready, or download new episodes of a show you turned that on for. To allow these without a VPN, turn off _Online episodes and downloads_ in Settings → Privacy & VPN; this also stops the warning.
+- Are handled solely through ani-cli, AnimeHub does not contain any code for scraping, or similar! The app warns you when no VPN is on. Without a click, it contacts the site only while a VPN is on: to link a show, refresh its episode list, get the next episode ready, or download new episodes of a show you turned that on for. To allow these without a VPN, turn off _Ask before online episodes and downloads_ in Settings → Online & VPN (on a phone: _Online episodes and downloads_ in Privacy & VPN); this also stops the warning.
 - Seek bar previews of a part that isn't loaded yet: a second mpv asks the same site for that moment. Set _Seek bar preview_ in Settings → Player to _On disk only_ or _Off_ to stop this.
 
 ### Phone-sync

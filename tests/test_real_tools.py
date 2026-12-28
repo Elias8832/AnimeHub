@@ -375,6 +375,124 @@ class RealDisk(unittest.TestCase):
             self.assertEqual(winreg.QueryValueEx(key, "DisplayName")[0], "Anime Hub")
 
     @unittest.skipUnless(system.WINDOWS, "Windows")
+    def test_toasts_switched_off_in_windows_are_told(self):
+        """Windows takes the toast, shows nothing and reports no error."""
+        import winreg
+        from animehub import notify
+        path = "Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\AnimeHubTest"
+        with mock.patch.object(notify, "WINDOWS_APP_ID", "AnimeHubTest"):
+            before = notify._windows_off()
+            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_SET_VALUE) as key:
+                self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, path)
+                winreg.SetValueEx(key, "Enabled", 0, winreg.REG_DWORD, 0)
+            self.assertIn("off in Windows", notify._windows_off())
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_SET_VALUE) as key:
+                winreg.SetValueEx(key, "Enabled", 0, winreg.REG_DWORD, 1)
+            self.assertEqual(notify._windows_off(), before)
+
+    @unittest.skipUnless(system.WINDOWS, "Windows")
+    def test_a_window_comes_to_the_front(self):
+        """Windows gives the front only to a program the user just worked with:
+        a full-screen episode opened behind the app. Two windows of other
+        programs, the first one asked for once the second is in front."""
+        import ctypes
+        user32 = ctypes.WinDLL("user32")
+        user32.GetForegroundWindow.restype = ctypes.c_void_p
+        code = textwrap.dedent("""
+            import ctypes, sys
+            from ctypes import wintypes
+            u = ctypes.WinDLL("user32")
+            u.CreateWindowExW.restype = wintypes.HWND
+            u.SetForegroundWindow.argtypes = [wintypes.HWND]
+            w = u.CreateWindowExW(0, "STATIC", "Anime Hub test", 0x10CF0000, 50, 50, 300, 200, None, None, None, None)
+            u.SetForegroundWindow(w)
+            print(w, flush=True)
+            m = wintypes.MSG()
+            while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
+                u.DispatchMessageW(ctypes.byref(m))
+        """)
+        windows = []
+        for _ in range(2):
+            p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, **system.quiet())
+            self.addCleanup(p.stdout.close)
+            self.addCleanup(p.wait)
+            self.addCleanup(p.kill)
+            windows.append(int(p.stdout.readline()))
+        time.sleep(0.5)
+        if not user32.GetForegroundWindow():
+            self.skipTest("no desktop to show windows on")
+        for window in (windows[0], windows[1], windows[0]):
+            self.assertTrue(system.bring_to_front(window))
+            self.assertEqual(user32.GetForegroundWindow(), window)
+        self.assertFalse(system.bring_to_front(1))  # no such window
+
+    @unittest.skipUnless(system.WINDOWS, "Windows")
+    def test_the_players_window_is_the_apps(self):
+        """Another program's window gets the app's place in the taskbar and its
+        icon: mpv stood there as a program of its own."""
+        import ctypes
+        from ctypes import wintypes
+        code = textwrap.dedent("""
+            import ctypes
+            from ctypes import wintypes
+            u = ctypes.WinDLL("user32")
+            u.CreateWindowExW.restype = wintypes.HWND
+            print(u.CreateWindowExW(0, "STATIC", "Anime Hub test", 0x10CF0000, 50, 50, 300, 200, None, None, None, None), flush=True)
+            m = wintypes.MSG()
+            while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
+                u.DispatchMessageW(ctypes.byref(m))
+        """)
+        p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, **system.quiet())
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        window = int(p.stdout.readline())
+        user32 = ctypes.WinDLL("user32")
+        user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+        user32.SendMessageW.restype = ctypes.c_void_p
+
+        def icons():
+            return [user32.SendMessageW(window, 0x7F, kind, 0) for kind in (0, 1)]  # WM_GETICON
+        self.assertEqual(icons(), [None, None])
+        self.assertIsNotNone(system.window_in_front(window))
+        self.assertTrue(system.dress_window(window))  # no AnimeHub.exe: the web app's picture
+        first = icons()
+        self.assertTrue(all(first))
+        self.assertTrue(system.dress_window(window))
+        self.assertEqual(icons(), first)  # the same two for every episode
+        self.assertTrue(system.dress_window(window, sys.executable))  # an exe's own icon, and what a pin starts
+        self.assertTrue(all(icons()))
+        self.assertNotEqual(icons(), first)
+        self.assertEqual(self.window_text(window, 5), "AnimeHub")
+        self.assertEqual(self.window_text(window, 2), f'"{sys.executable}"')
+        self.assertFalse(system.dress_window(1))  # no such window
+        self.assertIsNone(system.window_in_front(1))
+
+    def window_text(self, window, number):
+        """One of a window's System.AppUserModel texts, read back from Windows."""
+        import ctypes
+        import uuid
+
+        def guid(text):
+            return uuid.UUID(text).bytes_le
+        ole32, shell32 = ctypes.WinDLL("ole32"), ctypes.WinDLL("shell32")
+        shell32.SHGetPropertyStoreForWindow.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_void_p]
+        ole32.CoInitializeEx(None, 2)
+        self.addCleanup(ole32.CoUninitialize)
+        store = ctypes.c_void_p()
+        self.assertEqual(shell32.SHGetPropertyStoreForWindow(window, guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), ctypes.byref(store)), 0)
+        table = ctypes.cast(ctypes.cast(store, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+        value = (ctypes.c_void_p * 3)()  # PROPVARIANT: its kind, then the text's address
+        key = guid("9f4c2855-9f79-4b39-a8d0-e1d42de1d5f3") + number.to_bytes(4, "little")
+        get = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_void_p)(table[5])
+        self.assertEqual(get(store, key, ctypes.byref(value)), 0)
+        self.assertEqual((value[0] or 0) & 0xFFFF, 31)  # VT_LPWSTR
+        text = ctypes.wstring_at(value[1])
+        ole32.PropVariantClear(ctypes.byref(value))
+        ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(table[2])(store)
+        return text
+
+    @unittest.skipUnless(system.WINDOWS, "Windows")
     def test_the_stored_path_is_read(self):
         """Decision 87: Windows' own PATH from the registry holds System32."""
         dirs = [os.path.normcase(d.rstrip("\\")) for d in system.stored_path_dirs()]
@@ -731,6 +849,9 @@ class RealMpv(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"MPV_HOME": str(home)})
         patcher.start()
         cls.addClassCleanup(patcher.stop)
+        tend = mock.patch.object(player, "_tend_window", support.tend_window)  # off for the fake players
+        tend.start()
+        cls.addClassCleanup(tend.stop)
         cls.clip = base / "clip.mkv"
         cls.make_clip(cls.clip)
         cls.show = base / "library" / "Test Show 日本語"
@@ -818,6 +939,27 @@ class RealMpv(unittest.TestCase):
         self.assertIsNotNone(a, "the session ended")
         self.assertIsNone(a["proc"].poll())
         self.assertGreater(a["position"], 7)
+
+    def test_the_window_says_show_and_episode(self):
+        """On Windows by itself; elsewhere the title is mpv's own, so asked for here."""
+        ep = self.episodes()[1]["id"]
+        self.assertEqual(player.start_play(ep), {"ok": True})
+        sock = self.playing()["sock"]
+
+        def reads(name):
+            return (player.mpv_ipc(sock, ["get_property", name]) or {}).get("data")
+        if not system.WINDOWS:
+            self.assertTrue(reads("title").endswith(" - mpv"))
+            player._name_window(sock, player._window_title(ep))
+        media = reads("media-title")
+        self.assertTrue(wait_for(lambda: reads("title") == "$>Test Show 日本語 · S1 E2"), reads("title"))
+        odd = 'A "quoted" ${media-title} $$ } title'
+        player._name_window(sock, odd)
+        self.assertEqual(player.mpv_ipc(sock, ["expand-text", reads("title")])["data"], odd)
+        self.assertEqual(reads("media-title"), media)  # the controls and Windows' media box read this one
+        player.mpv_ipc(sock, ["set_property", "title", "mine"])
+        player._name_window(sock, odd)
+        self.assertEqual(reads("title"), "mine")
 
     def test_many_clients_at_once(self):
         """The watcher, the skip ranges and phone buttons share mpv's pipe."""

@@ -1783,7 +1783,7 @@ const BR_A = {
       /* every copy of it on the page says so now, in the line under the poster (no pills on the art, Elias) */
       if (fxOn()) for (const m of $$(`#brmain [data-v="${id}"] :is(.brst,.bron)`)) m.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 280, easing: EZ });
       if (fxOn()) drawIn($(`#brmain .brhero[data-v="${id}"] .bron .ico`), 80);
-      toast(name, undefined, "Added to Planning");
+      if (!fxOn()) toast(name, undefined, "Added to Planning");
       return refreshData();
     }
     t.disabled = true; t.classList.add("busy");
@@ -5061,7 +5061,7 @@ function iconAct(b) {
   })[k]?.();
 }
 document.addEventListener("click", (e) => { const b = e.target.closest?.("button,a"); if (b && !b.disabled && fxOn()) iconAct(b); }, true);
-const fxOut = (n, frames, duration, delay = 0) => n.animate(frames, { duration, delay, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" }).finished.then(() => n.remove(), () => n.remove());
+const fxOut = (n, frames, duration, delay = 0, easing = "cubic-bezier(.4,0,1,1)") => n.animate(frames, { duration, delay, easing, fill: "forwards" }).finished.then(() => n.remove(), () => n.remove());
 function btnFx(root, paint) {
   if (!root || !fxOn() || !root.closest(".sp2,.setmain")) return paint();
   const bits = (b) => [b.querySelector(":scope>:is(.ico,.spin):not(.fxo)"), b.querySelector(":scope>span:not(.fxo,.rpl)")];
@@ -5113,30 +5113,55 @@ function btnFx(root, paint) {
    once the tick was seen, so the caller can close or repaint then. A job counts
    as failed when it throws or answers { error } (or by o.ok). */
 const LOOPS = /\bi-(trash|download|refresh)\b/, waitMs = (ms) => new Promise((r) => setTimeout(r, ms));
+const icoDeg = (el) => {
+  if (!el || typeof getComputedStyle !== "function" || typeof DOMMatrix !== "function") return 0;
+  const t = getComputedStyle(el).transform;
+  if (!t || t === "none") return 0;
+  const m = new DOMMatrix(t);
+  return (Math.atan2(m.b, m.a) * 180 / Math.PI + 360) % 360;
+};
 function lblRoll(b, text) {
   const tx = b.querySelector(":scope>span:not(.fxo,.rpl)");
   if (!tx || text == null || tx.textContent === text) return;
-  const was = tx.textContent, w0 = b.offsetWidth, x = tx.offsetLeft;
+  const was = tx.textContent, col = typeof getComputedStyle === "function" ? getComputedStyle(tx).color : "", w0 = b.offsetWidth, x = tx.offsetLeft;
   b.querySelectorAll(":scope>.fxt").forEach((n) => n.remove());
   tx.textContent = text;
   if (!fxOn() || !w0) return;
-  const g = document.createElement("span"), w1 = b.offsetWidth; g.className = "fxo fxt"; g.setAttribute("aria-hidden", "true"); g.textContent = was; g.style.left = x + "px"; b.append(g);
-  fxOut(g, [{ opacity: 1, transform: "none", filter: "none" }, { opacity: 0, transform: "translateY(-7px)", filter: "blur(2px)" }], 140);
-  tx.animate([{ opacity: 0, transform: "translateY(7px)", filter: "blur(2px)" }, { opacity: 1, transform: "none", filter: "none" }], { duration: 260, delay: 70, easing: EZ, fill: "backwards" });
+  const g = document.createElement("span"), w1 = b.offsetWidth; g.className = "fxo fxt"; g.setAttribute("aria-hidden", "true"); g.textContent = was; g.style.left = x + "px"; if (col) g.style.color = col; b.append(g);
+  fxOut(g, [{ opacity: 1, transform: "none", filter: "none" }, { opacity: 0, transform: "translateY(-8px)", filter: "blur(1.2px)" }], 105, 0, "cubic-bezier(.25,.1,.5,1)");
+  tx.animate([{ opacity: 0, transform: "translateY(8px)", filter: "blur(1.2px)" }, { opacity: 1, transform: "none", filter: "none" }], { duration: 240, delay: 85, easing: EZ, fill: "backwards" });
   if (w1 !== w0) b.animate([{ width: w0 + "px" }, { width: w1 + "px" }], { duration: 300, easing: EZ });
 }
+const icoBox = (el, b) => {
+  const q = el.getBoundingClientRect(), z = b.getBoundingClientRect();
+  const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null, w = parseFloat(cs?.width) || q.width, h = parseFloat(cs?.height) || q.height;
+  return `left:${q.left + q.width / 2 - z.left - w / 2}px;top:${q.top + q.height / 2 - z.top - h / 2}px;width:${w}px;height:${h}px`;
+};
 function icoSwap(b, html, draw) {
   const old = b.querySelector(":scope>:is(.ico,.spin):not(.fxo)");
   if (!old) return;
+  const col = typeof getComputedStyle === "function" ? getComputedStyle(old).color : "", deg = icoDeg(old), spin = old.classList?.contains("i-refresh") && b.dataset.st === "busy";
   const t = document.createElement("template"); t.innerHTML = html;
-  const now = t.content.firstElementChild, q = old.getBoundingClientRect(), z = b.getBoundingClientRect();
+  const now = t.content.firstElementChild, at = icoBox(old, b);
   old.replaceWith(now);
   if (!fxOn()) return;
+  if (col && old.style) old.style.color = col;
+  if (spin) old.animate?.([{ transform: `rotate(${deg}deg)` }, { transform: `rotate(${deg + 55}deg)` }], { duration: 110, easing: "linear", fill: "forwards" });
+  else if (deg && old.style) old.style.transform = `rotate(${deg}deg)`;
   const g = document.createElement("span"); g.className = "fxo fxi"; g.setAttribute("aria-hidden", "true"); g.append(old);
-  g.style.cssText = `left:${q.left - z.left}px;top:${q.top - z.top}px;width:${q.width}px;height:${q.height}px`; b.append(g);
-  fxOut(g, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.5)" }], 130);
-  now.animate([{ opacity: 0, transform: "scale(.5)" }, { opacity: 1, transform: "none" }], { duration: 240, delay: 60, easing: EZ, fill: "backwards" });
-  if (draw) drawIn(now, 110, 260);
+  g.style.cssText = at; b.append(g);
+  fxOut(g, [{ opacity: 1, scale: "1" }, { opacity: 0, scale: ".55" }], 110, 0, "cubic-bezier(.25,.1,.5,1)");
+  now.animate([{ opacity: 0, scale: ".55" }, { opacity: 1, scale: "1" }], { duration: 220, delay: 75, easing: EZ, fill: "backwards" });
+  if (draw) drawIn(now, 95, 230);
+}
+function tickRing(b) {
+  if (!fxOn() || !b.closest?.(".set2")) return;
+  const ic = b.querySelector(":scope>.ico:not(.fxo)");
+  if (!ic) return;
+  b.querySelectorAll?.(":scope>.fxr").forEach((n) => n.remove());
+  const ring = document.createElement("span"); ring.className = "fxo fxr"; ring.setAttribute("aria-hidden", "true");
+  ring.style.cssText = icoBox(ic, b); b.append(ring);
+  fxOut(ring, [{ opacity: .6, scale: ".9" }, { opacity: 0, scale: "1.85" }], 400, 210, "cubic-bezier(.2,.6,.3,1)");
 }
 function btnState(b, st, label) {
   if (!b?.isConnected) return;
@@ -5145,11 +5170,24 @@ function btnState(b, st, label) {
   b.setAttribute("aria-busy", String(st === "busy"));
   b.classList.remove("bfail");
   if (st === "idle") { if (b._was.ico) icoSwap(b, b._was.ico); lblRoll(b, b._was.label); delete b.dataset.st; b.style.minWidth = b._was.mw; b._was = null; return; }
-  b.dataset.st = st;
+  const keepLoop = st === "busy" && ic && LOOPS.test(ic.getAttribute("class"));
+  const icCx0 = keepLoop ? (() => { const r = ic.getBoundingClientRect(); return r.left + r.width / 2; })() : null;
+  if (keepLoop) {
+    const at = icoDeg(ic);
+    ic.getAnimations?.({ subtree: true }).forEach((n) => { if (!n.animationName) n.cancel(); });
+    if (ic.classList?.contains("i-refresh")) ic.style?.setProperty("--spin0", at + "deg");
+  }
   if (st === "busy" && ic && !LOOPS.test(ic.getAttribute("class"))) icoSwap(b, '<i class="spin"></i>');
   if (st === "done") icoSwap(b, ico("check"), true);
-  if (st === "err") { icoSwap(b, ico("close")); if (fxOn()) { void b.offsetWidth; b.classList.add("bfail"); } }
+  if (st === "err") icoSwap(b, ico("close"));
   lblRoll(b, label ?? (st === "err" ? b._was.label : null)); // it didn't happen: the button offers itself again
+  b.dataset.st = st;
+  if (keepLoop && fxOn()) {
+    const r = ic.getBoundingClientRect(), dx = icCx0 - (r.left + r.width / 2);
+    if (Math.abs(dx) > 0.5) ic.animate?.([{ translate: `${dx}px 0` }, { translate: "0px 0" }], { duration: 240, delay: 65, easing: EZ, fill: "backwards" });
+  }
+  if (st === "done") tickRing(b);
+  if (st === "err" && fxOn()) { void b.offsetWidth; b.classList.add("bfail"); }
 }
 async function btnRun(b, job, o = {}) {
   if (b?.dataset.st) return; // a second click while it works
@@ -5159,7 +5197,7 @@ async function btnRun(b, job, o = {}) {
   try { r = await job(); } catch (e) { err = e; }
   if (fx) await waitMs(Math.max(0, (o.min ?? 420) - (Date.now() - t0))); // long enough to see it work
   if (!err && o.turns?.(r)) return r; // it becomes something else: the caller repaints it, still working until then
-  if (!err && (o.ok ? o.ok(r) : !r?.error)) { btnState(b, "done", o.done); if (fx) await waitMs(o.hold ?? 560); if (o.back) btnState(b, "idle"); }
+  if (!err && (o.ok ? o.ok(r) : !r?.error)) { btnState(b, "done", typeof o.done === "function" ? o.done(r) : o.done); if (fx) await waitMs(o.hold ?? (o.back ? 780 : 560)); if (o.back) btnState(b, "idle"); }
   else { btnState(b, "err", o.fail); setTimeout(() => btnState(b, "idle"), fx ? 1500 : 0); }
   if (err) throw err;
   return r;
@@ -5241,22 +5279,25 @@ function homeFx(paint) {
 /* Play on Home answers until the episode is up (PC): a ring while mpv starts, a tick when it plays, a shake and
    back when it couldn't. Repaints leave the button's box alone meanwhile (_own). */
 let homeGo = null;
-function homePlay(id, st) {
-  if (isPhone() || (st !== "busy" && homeGo?.id !== id)) return;
+function homePlay(id, st, label) {
+  if (isPhone() || (st !== "busy" && homeGo?.id !== id)) return false;
   if (st === "busy" && homeGo && homeGo.id !== id) homePlay(homeGo.id, "idle"); // another episode instead
+  const btns = S.view === "home" || plOn() ? [...$$('#app .home2.wide :is(.upn .btn,.hc .eplay)[data-a="play"],#app .plup .btn[data-a="play"]')].filter((b) => b.dataset.v === id) : [];
+  const labeled = fxOn() && btns.some((b) => b.querySelector(":scope>span:not(.fxo,.rpl)"));
   const soon = st === "err" && fxOn() ? 420 - (Date.now() - homeGo.t0) : 0;
-  if (soon > 0) { setTimeout(() => homePlay(id, st), soon); return; } // an answer at once: the ring is seen before the no
+  if (soon > 0) { setTimeout(() => homePlay(id, st, label), soon); return labeled; } // an answer at once: the ring is seen before the no
   if (st === "busy") homeGo ||= { id, t0: Date.now(), at: Date.now() }; else homeGo = null;
-  if (S.view !== "home" && !plOn()) return;
-  for (const b of $$('#app .home2.wide :is(.upn .btn,.hc .eplay)[data-a="play"],#app .plup .btn[data-a="play"]')) {
-    if (b.dataset.v !== id || (st === "busy") === (b.dataset.st === "busy")) continue;
+  if (!btns.length) return false;
+  for (const b of btns) {
+    if ((st === "busy") === (b.dataset.st === "busy")) continue;
     if (st !== "busy" && !b.dataset.st) continue;
     const box = b.parentNode, free = () => { if (b.dataset.st && b._was) btnState(b, "idle"); setTimeout(() => { box._own = false; if (S.view === "home" || plOn()) render(true); }, fxOn() ? 320 : 0); };
     if (st === "busy") { box._own = true; btnState(b, "busy", "Opening…"); }
     else if (st === "done") { btnState(b, "done", "Playing"); setTimeout(free, 1100); }
-    else if (st === "err") { btnState(b, "err"); setTimeout(free, fxOn() ? 1500 : 0); }
+    else if (st === "err") { btnState(b, "err", label || "Couldn't play"); setTimeout(free, fxOn() ? 1500 : 0); }
     else free();
   }
+  return labeled;
 }
 /* Every look at what's playing (pollNow) moves it on. */
 function homePlayTick(now) {
@@ -5269,9 +5310,9 @@ function homePage(st, d) {
   const c = [...st.children].filter((n) => !n.classList.contains("fxo"));
   if (c.length < 2) return;
   const step = c[1].offsetLeft - c[0].offsetLeft, n = Math.max(1, Math.round((st.clientWidth - 88) / step)), max = st.scrollWidth - st.clientWidth;
-  const to = Math.max(0, Math.min(max, (Math.round((st._to ?? st.scrollLeft) / step) + d * n) * step)); // a second click counts from where the first is going
+  const to = Math.max(0, Math.min(max, (Math.round(rowAt(st) / step) + d * n) * step)); // a second click counts from where the first is going
   if (Math.abs(to - st.scrollLeft) < 2) return;
-  st._to = to; st.onscrollend = () => { st._to = null; };
+  rowStop(st); st._to = to; st.onscrollend = () => { st._to = null; };
   st.scrollTo({ left: to, behavior: reduceMotion() ? "auto" : "smooth" });
 }
 /* The summary at the top: without AniList's "(Source: …)" line, and on the PC a
@@ -7231,12 +7272,16 @@ function loadAlData() {
 /* ---------- settings ---------- */
 /* A row (Decision 73, after Sifu's menus): the name, a thin line, the value.
    "wide" rows (a folder field, a list of fonts) put the value under the name;
-   after: a picture of the current choice under the row (Playlist stacks). */
-const srow = (t, desc, ctl, cls, after) => `<div class="srow${cls ? " " + cls : ""}"><div><b>${t}</b>${desc ? `<p>${desc}</p>` : ""}</div><i class="sline" aria-hidden="true"></i><div class="ctl">${ctl}</div>${after || ""}</div>`;
+   after: a picture of the current choice under the row (Playlist stacks).
+   "keep" rows keep their line under them on a PC too (setNote). "idle": it can't be changed right now. */
+const srow = (t, desc, ctl, cls, after) => `<div class="srow${/^<span class="pk[^"]* off\b/.test(ctl) ? " idle" : ""}${cls ? " " + cls : ""}"><div><b>${t}</b>${desc ? `<p>${desc}</p>` : ""}</div><i class="sline" aria-hidden="true"></i><div class="ctl">${ctl}</div>${after || ""}</div>`;
 /* One value (Decision 73): ‹ and › step through the choices; the middle is
    a <select>, so a click opens the app's own list (ddOpen) and the keyboard
    works. Each part carries the same data-a / data-k as the old buttons, so
    every action saves the way it always did. opts: [value, label, font?, dot?]. */
+const PICK_DEF = { look: { accent: "follow", bar: "tabs", art: "full", glow: "on", grain: "on", motion: "full", perf: "auto", fan: "cascade" }, font: { text: "default", title: "default", num: "default" }, pf: { player: "animehub", sub: "own" }, zoompick: { "": "100" }, rmton: { "": "off" } };
+/* Yours: not what a fresh install has. The hub sends its own defaults, the look's live here. */
+const pickMine = (act, k, cur) => { const d = (act === "advset" || act === "spref" ? S.settings?.defaults : PICK_DEF[act])?.[k ?? ""]; return d != null && d !== String(cur); };
 function pick(label, act, k, opts, cur, o = {}) {
   const n = opts.length, i = Math.max(0, opts.findIndex(([v]) => v === cur));
   const dk = k == null ? "" : ` data-k="${esc(k)}"`, dis = o.off ? " disabled" : "";
@@ -7250,7 +7295,7 @@ function pick(label, act, k, opts, cur, o = {}) {
   const sOpts = opts.filter(([v]) => v !== "__custom__" && v !== "custom"), sn = sOpts.length || 1, si = Math.max(0, sOpts.findIndex(([v]) => v === cur));
   const step = (d, icon, word) => `<button class="pka" data-a="${act}"${dk} data-v="${esc(sOpts[(si + d + sn) % sn][0])}" aria-label="${esc(label)}: ${word}" data-d="${d}"${dis}>${ico(icon)}</button>`;
   const font = opts[i][2] ? ` style="font-family:${esc(opts[i][2])}"` : "";
-  return `<span class="pk${o.off ? " off" : ""}${o.cls ? " " + o.cls : ""}${pickTouch ? " pklist" : ""}">${step(-1, "chevl", "previous")}<span class="pkm">${o.dot ? `<i class="pkdot" style="background:${o.dot}"></i>` : ""}<select class="pkv" data-a="${act}"${dk} aria-label="${esc(label)}"${font}${dis}>${opts.map(([v, l, f, dot, r, cu]) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}${f ? ` data-f="${esc(f)}"` : ""}${dot ? ` data-dot="${esc(dot)}"` : ""}${r ? ` data-r="${esc(r)}"` : ""}${cu ? ' data-custom="1"' : ""}>${esc(l)}</option>`).join("")}</select></span>${step(1, "chevr", "next")}</span>`;
+  return `<span class="pk${pickMine(act, k, cur) ? " mine" : ""}${o.off ? " off" : ""}${o.cls ? " " + o.cls : ""}${pickTouch ? " pklist" : ""}">${step(-1, "chevl", "previous")}<span class="pkm">${o.dot ? `<i class="pkdot" style="background:${o.dot}"></i>` : ""}<select class="pkv" data-a="${act}"${dk} aria-label="${esc(label)}"${font}${dis}>${opts.map(([v, l, f, dot, r, cu]) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}${f ? ` data-f="${esc(f)}"` : ""}${dot ? ` data-dot="${esc(dot)}"` : ""}${r ? ` data-r="${esc(r)}"` : ""}${cu ? ' data-custom="1"' : ""}>${esc(l)}</option>`).join("")}</select></span>${step(1, "chevr", "next")}</span>`;
 }
 let pickTouch = false; // set while Settings builds on a phone
 const onoff = (key, label, on, off) => pick(label, "advset", key, [["on", "On"], ["off", "Off"]], on ? "on" : "off", { off });
@@ -7267,12 +7312,26 @@ const rowProg = (on, pct) => !on || isPhone() ? "" : `<i class="sprog${pct == nu
 const foldOpen = (k, def = false) => (k in S.folds ? !!S.folds[k] : !!def);
 function foldSet(k, open, fresh = false) { S.folds[k] = !!open; lsSet("setFolds", S.folds); if (fresh) S.foldFresh = k; }
 const foldStat = (html, cls = "") => `<span class="pk pkdo fold-ctl"><span class="fold-stat${cls ? " " + cls : ""}">${html}</span></span>`;
-function foldRow(key, title, { desc = "", summary = "", ctl = "", body = "", open = foldOpen(key), cls = "" } = {}) {
+function foldRow(key, title, { desc = "", summary = "", ctl = "", body = "", open = foldOpen(key), cls = "", on = true } = {}) {
+  if (!on) { open = false; cls += " nofold"; } // its switch is off: closed, and nothing to open
   const id = "fold-" + key, fresh = S.foldFresh === key ? (S.foldFresh = null, " fresh") : "";
-  const head = `<button type="button" class="er-tog" data-a="foldtog" data-v="${esc(key)}" aria-expanded="${open}" aria-controls="${id}" title="${open ? "Hide options" : "Show options"}">${title}<span class="er-chev" aria-hidden="true">${ico("chevr")}</span></button>`;
+  const head = `<button type="button" class="er-tog" data-a="foldtog" data-v="${esc(key)}" aria-expanded="${open}" aria-controls="${id}"${on ? ` title="${open ? "Hide options" : "Show options"}"` : " disabled"}>${title}<span class="er-chev" aria-hidden="true">${ico("chevr")}</span></button>`;
   return srow(head, open ? desc : (summary || desc), ctl, `er-head${open ? " open" : ""}${cls ? " " + cls : ""}`)
     + `<div class="er-fold${open ? " open" : ""}${fresh}" id="${id}" data-fk="${esc(key)}"${open ? "" : ' aria-hidden="true" inert'}><div class="er-fold-in"><div class="er-sub">${body}</div></div></div>`;
 }
+/* What hardly anyone changes, behind one "More" at the end of its group (Decision 148, PC). A phone lists the
+   rows. One that has something to say (a warning, an install that runs) stays out, and one alone needs no fold. */
+const rowBusy = (r) => /class="[^"]*\b(swarn|sprog|warn)\b/.test(r);
+const rowName = (r) => /<b>(?:<button[^>]*>)?([^<]*)/.exec(r)?.[1].trim() || "";
+const rowsChanged = (h) => (h.match(/<span class="pk mine\b/g) || []).length;
+function moreRow(key, ...all) {
+  const rows = all.filter(Boolean), out = rows.filter(rowBusy), rest = rows.filter((r) => !rowBusy(r));
+  if (isPhone() || rest.length < 2) return rows.join("");
+  const n = rowsChanged(rest.join(""));
+  return out.join("") + foldRow("more_" + key, "More", { summary: rest.map(rowName).join(" · "), cls: "more", ctl: foldStat(`${rest.length} settings${n ? ` · <em>${n} changed</em>` : ""}`), body: rest.join("") });
+}
+/* Rows that slide away while the row above them is off. */
+const foldIn = (open, rows) => `<div class="er-fold${open ? " open" : ""}"${open ? "" : ' aria-hidden="true" inert'}><div class="er-fold-in">${rows}</div></div>`;
 /* Something wrong, said in amber beside a row's title (no pill), the why on the line under it. */
 const swarn = (w) => `<span class="swarn">${w}</span>`;
 /* A found version by name: "v0.5" or "Build 312" (Unstable, Decision 76). */
@@ -7291,7 +7350,7 @@ function updateRows(s) {
   const b = u.build, unstableHere = !!b && u.channel !== "unstable" && !f;
   const ver = `AnimeHub v${esc(u.version || "")}${b ? ` · build ${esc(String(b.number))} (${esc(b.commit.slice(0, 7))})` : u.head ? (u.git_build ? ` · build ${esc(String(u.git_build))} (${esc(u.head)})` : ` · commit ${esc(u.head)}`) : ""}`
     + (unstableHere ? ". This is an unstable build: Stable takes over at the next release." : "");
-  if (wifiPhone(s)) return srow("Version", ver, ""); // checks, installs and the update settings stay on the PC
+  if (wifiPhone(s)) return srow("Version", ver, "", "keep"); // checks, installs and the update settings stay on the PC
   const chan = u.channel === "unstable" ? "A new build after every change. Newest fixes first, and sometimes broken." + (u.kind === "windows" ? " Not tested on Windows." : "")
     : "Every numbered release on GitHub.";
   const a = aniState(s);
@@ -7306,55 +7365,60 @@ function updateRows(s) {
   const prog = rowProg(busy || S.upRestart, busy && u.kind !== "git" ? j.percent || 0 : null), check = actBtn("upcheck", "refresh", S.upBusy ? "Checking…" : "Check now", { v: "1", off: S.upBusy });
   /* PC: one row. A found build stands beside "Version", and Check now is only its icon next to Install (upPaint
      moves it there). The line under it stays your version, unless there is something to do or to know. */
-  const app = !f ? srow("Version", ver, pkdo(check))
+  const app = !f ? srow("Version", ver, pkdo(check), "keep")
     : isPhone() ? srow("Version", ver, pkdo(check)) + srow(`${esc(upName(f))} is out${j.state === "failed" ? swarn("Failed") : ""}`, how, pkdo(act), "", prog)
     : srow(`Version ${j.state === "failed" ? swarn(`${esc(upName(f))} failed`) : `<span class="supd">${esc(upName(f))} is ${done ? "installed" : "out"}</span>`}`,
       busy || done || j.state === "failed" ? how : one ? ver : `${ver}<br>${how}`,
-      pkdo((busy || done ? "" : `<button class="btn upre" data-a="upcheck" data-v="1" title="Check again" aria-label="Check again"${S.upBusy ? " disabled" : ""}>${ico("refresh")}</button>`) + act), "", prog);
+      pkdo((busy || done ? "" : `<button class="btn upre" data-a="upcheck" data-v="1" title="Check again" aria-label="Check again"${S.upBusy ? " disabled" : ""}>${ico("refresh")}</button>`) + act), "keep", prog);
   return app
     + aniUpRow
-    + srow("Updates from", chan, pick("Updates from", "spref", "update_channel", [["stable", "Stable"], ["unstable", "Unstable"]], u.channel || "stable"))
-    + srow("Tell me about new versions", "Asks GitHub once a day for AnimeHub and ani-cli. GitHub sees your IP address, nothing else.", onoff("update_check", "Tell me about new versions", u.check));
+    + moreRow("updates", srow("Updates from", chan, pick("Updates from", "spref", "update_channel", [["stable", "Stable"], ["unstable", "Unstable"]], u.channel || "stable")),
+      srow("Tell me about new versions", "Asks GitHub once a day for AnimeHub and ani-cli. GitHub sees your IP address, nothing else.", onoff("update_check", "Tell me about new versions", u.check)));
 }
 const toolRow = (name, path, hint, extra = "", st = null) => srow(name, path ? `<code>${esc(path)}</code>` : esc(hint), pkdo(`${extra || (path ? "" : name === "mpv" ? MPV_BTN : name === "upscayl" ? UPSCAYL_BTN : "")}<span class="chip${st === "warn" ? " warn" : ""}"><i class="dot ${st || (path ? "ok" : "")}"></i>${st === "warn" ? "Too old" : path ? "Found" : "Not found"}</span>`));
 /* What each section holds. Built whole for the filter too, which keeps only the rows that match. */
+const sharpRow = (s) => !s.mpv?.sharp ? "" : srow("Sharper video", "Cleaner lines for video up to 1080p. Lowers itself on a PC that can't keep up.",
+  mpick(s.mpv, "sharp", "Sharper video", [...(s.mpv.own_shaders ? [["none", "Off"], ["off", "My config"]] : [["off", "Off"]]), ["light", "Light"], ["medium", "Medium"], ["strong", "Strong"], ["max", "Max"]]));
+const hwdecRow = (s) => srow("Hardware decoding", "The graphics chip decodes the video, so a slower PC plays without stutter.", mpvSeg(s.mpv || {}, "hwdec", "Hardware decoding"));
+function gfxGroup() {
+  const ps = typeof perfState === "function" ? perfState() : { pref: "auto", glass: true, blur: true, hover: true, anim: true }, line = typeof perfLine === "function" ? perfLine() : "";
+  const modes = [["auto", "Auto"], ["quality", "Quality"], ["balanced", "Balanced"], ["fast", "Fast"], ...(ps.pref === "custom" ? [["custom", "Custom"]] : [])];
+  const sw = (label, k, on) => pick(label, "look", k, [["on", "On"], ["off", "Off"]], on ? "on" : "off");
+  const mode = pick("Graphics mode", "look", "perf", modes, ps.pref);
+  const parts = srow("Frosted glass", "Translucent blurred bars, menus and search. Biggest GPU cost on VMs and weak graphics.", sw("Frosted glass", "pglass", ps.glass))
+    + srow("Blurred backdrop", "Full-screen blurred show artwork behind pages. Off uses a fast colour gradient instead.", sw("Blurred backdrop", "pblur", ps.blur))
+    + srow("Card hover effects", "Poster zoom, lift, sheen and hover colour shift across the grid.", sw("Card hover effects", "phover", ps.hover))
+    + srow("Interface animations", "Page entrances, card waves, edge fades and idle pulses.", sw("Interface animations", "panim", ps.anim));
+  return `<div class="group"><h3>Graphics</h3>${isPhone() ? srow("Graphics mode", line, mode) + parts : foldRow("gfx", "Graphics mode", { desc: line, ctl: mode, body: parts })}</div>`;
+}
 function setSections(s) {
   const ani = S.ani || {};
   const stateTxt = { ok: "Watching this folder.", unconfigured: "No library folder is configured yet.", missing: "The folder is not accessible right now.", partial: "Some folders could not be read — part of the library may be missing." };
-  const changed = s.scan?.root === "changed", conn = !!ani.connected, off = !conn;
+  const changed = s.scan?.root === "changed", conn = !!ani.connected, off = !conn, noMpv = s.android || wifiPhone(s);
   const g = (h, rows, sub) => `<div class="group"><h3>${h}</h3>${sub ? `<p class="sub">${sub}</p>` : ""}${rows}</div>`;
+  const motion = srow("Motion", motionLine(), lookSeg("motion", [["full", "Full"], ["calm", "Calm"], ["off", "Off"], ["always", "Always"]], "Motion"));
   const ac = accentGet(), accentName = (c) => (ACCENT_ICONS[c] || c).replace(/^./, (x) => x.toUpperCase());
   const zooms = []; for (let z = ZOOM_MIN; z <= ZOOM_MAX; z += ZOOM_STEP) zooms.push([String(z), z + " %"]);
   return {
     player: playerGroup(s),
     subs: subsGroup(s),
-    skipping: skipGroup(s),
-    online: streamGroup(s),
+    skipping: isPhone() ? skipGroup(s) : "",
+    online: streamGroup(s) + (isPhone() ? "" : privacyGroup(s)),
     appearance: g("Colour and type", srow("Accent colour", "Follow the show you're on, or keep one colour.", pick("Accent colour", "look", "accent", [["follow", "Follows the show", "", ACCENT_FOLLOW], ...ACCENTS.map((c) => [c, accentName(c), "", c])], ac, { dot: ac === "follow" ? ACCENT_FOLLOW : ac }))
       + fontRows(s) + srow("Zoom", "Makes everything bigger or smaller.", pick("Zoom", "zoompick", null, zooms, String(zoomGet()))))
       + g("Around the app", srow("Top bar", "How the tabs at the top look.", lookSeg("bar", [["tabs", "Tabs"], ["classic", "Classic"], ["line", "Line"], ["capsule", "Capsule"], ["island", "Island"]], "Top bar"))
-      + srow("Background art", "Soft: only a dim haze of the show's colours.", lookSeg("art", [["full", "Full"], ["soft", "Soft"], ["off", "Off"]], "Background art"))
-      + srow("Glow", "The light around pictures and progress bars.", lookSeg("glow", [["on", "On"], ["pictures", "Pictures only"], ["bars", "Progress bars only"], ["off", "Off"]], "Glow")) // TODO 236: Elias isn't sure about it yet
-      + srow("Film grain", "A light texture over the background.", lookSeg("grain", [["on", "On"], ["off", "Off"]], "Film grain"))
-      + srow("Motion", motionLine(), lookSeg("motion", [["full", "Full"], ["calm", "Calm"], ["off", "Off"], ["always", "Always"]], "Motion"))),
-    performance: (() => {
-      const ps = typeof perfState === "function" ? perfState() : { pref: "auto", glass: true, blur: true, hover: true, anim: true };
-      const modes = [["auto", "Auto"], ["quality", "Quality"], ["balanced", "Balanced"], ["fast", "Fast"], ...(ps.pref === "custom" ? [["custom", "Custom"]] : [])];
-      const sw = (label, k, on) => pick(label, "look", k, [["on", "On"], ["off", "Off"]], on ? "on" : "off");
-      return g("Graphics", srow("Graphics mode", typeof perfLine === "function" ? perfLine() : "", pick("Graphics mode", "look", "perf", modes, ps.pref))
-        + srow("Frosted glass", "Translucent blurred bars, menus and search. Biggest GPU cost on VMs and weak graphics.", sw("Frosted glass", "pglass", ps.glass))
-        + srow("Blurred backdrop", "Full-screen blurred show artwork behind pages. Off uses a fast colour gradient instead.", sw("Blurred backdrop", "pblur", ps.blur))
-        + srow("Card hover effects", "Poster zoom, lift, sheen and hover colour shift across the grid.", sw("Card hover effects", "phover", ps.hover))
-        + srow("Interface animations", "Page entrances, card waves, edge fades and idle pulses.", sw("Interface animations", "panim", ps.anim)))
-        + (s.android || wifiPhone(s) ? "" : g("Video", srow("Hardware decoding", "The graphics chip decodes the video, so a slower PC plays without stutter.", mpvSeg(s.mpv || {}, "hwdec", "Hardware decoding"))
-          + (s.mpv?.sharp ? srow("Sharper video", "Cleaner lines for video up to 1080p. Lowers itself on a PC that can't keep up.", mpick(s.mpv, "sharp", "Sharper video", [...(s.mpv.own_shaders ? [["none", "Off"], ["off", "My config"]] : [["off", "Off"]]), ["light", "Light"], ["medium", "Medium"], ["strong", "Strong"], ["max", "Max"]])) : "")));
-    })(),
+      + (isPhone() ? "" : motion)
+      + moreRow("around", srow("Background art", "Soft: only a dim haze of the show's colours.", lookSeg("art", [["full", "Full"], ["soft", "Soft"], ["off", "Off"]], "Background art")),
+        srow("Glow", "The light around pictures and progress bars.", lookSeg("glow", [["on", "On"], ["pictures", "Pictures only"], ["bars", "Progress bars only"], ["off", "Off"]], "Glow")), // TODO 236: Elias isn't sure about it yet
+        srow("Film grain", "A light texture over the background.", lookSeg("grain", [["on", "On"], ["off", "Off"]], "Film grain")))
+      + (isPhone() ? motion : "")) + (isPhone() ? "" : gfxGroup()),
+    performance: isPhone() ? gfxGroup() + (noMpv ? "" : g("Video", hwdecRow(s) + sharpRow(s))) : "",
     library: s.android && !s.files_ok ? g("Your files", filesAsk()) + g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow())
       : wifiPhone(s) ? g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture. Also in mpv's list.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow()) + g("Menu", lmGroup()) : g("Folders", srow("Library folder", `${esc(stateTxt[s.scan?.state] || "")}${s.scan?.state === "unconfigured" ? " Choose the folder that holds your anime." : pcTxt("", " Browse to pick another one.")}${changed ? " The configured folder differs from the indexed one — connect it to pick your shows back up." : ""}`,
       `<div class="path">${libPath("settings", s)}${dirBtn("settings")}${actBtn("rescan", "refresh", "Rescan")}${changed ? '<button class="btn pri" data-a="adopt">Connect folder</button>' : ""}</div>`, "wide") + DirPick("settings") + (s.android || wifiPhone(s) ? "" : lengthRow(s)) + (s.library_root ? extraGroup(s) : ""))
-      + g("Shows", srow("Hide spoilers", `Unstarted episodes show no title and a blurred picture.${s.android ? "" : " Also in mpv's list."}`, onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + (s.android || wifiPhone(s) ? "" : upscaleRow(s)) + plFanRow()) + g("Menu", lmGroup()),
+      + g("Shows", srow("Hide spoilers", `Unstarted episodes show no title and a blurred picture.${s.android ? "" : " Also in mpv's list."}`, onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + moreRow("shows", s.android || wifiPhone(s) ? "" : upscaleRow(s), plFanRow())) + g("Menu", lmGroup()),
     notify: notifyGroup(s),
-    privacy: privacyGroup(s),
+    privacy: isPhone() ? privacyGroup(s) : "",
     anilist: accountGroup(ani) + `<div class="group adv2${off ? " dis" : ""}"><h3>While you watch</h3>${off ? '<p class="sub">Connect an account to use these.</p>' : ""}
     ${srow("Send watched episodes", `Sends your highest watched episode to ${acct()}.`, onoff("auto_progress_sync", "Send watched episodes", s.auto_progress_sync, off))}
     ${srow("Catch up watched episodes", `Marks episodes watched here when ${acct()} is ahead.`, onoff("auto_catch_up", "Catch up watched episodes", s.auto_catch_up !== false, off))}
@@ -7388,7 +7452,7 @@ function filesFold(s) {
   const rows = [];
   if (s.config_path) rows.push(srow("Config file", `<code>${esc(s.config_path)}</code>`, ""));
   if (s.data_dir) rows.push(srow("Data folder", `<code>${esc(s.data_dir)}</code>`, ""));
-  rows.push(srow("Server", `Port ${esc(String(s.port))} · window mode “${esc(s.window)}”.`, ""));
+  rows.push(srow("Server", `Port ${esc(String(s.port))} · window mode “${esc(s.window)}”.`, "", "keep"));
   return foldRow("files", "Files &amp; server", {
     desc: rows.length === 1 ? "Local server details." : "Config file, data folder and local server details.",
     summary: `Port ${esc(String(s.port))} · window mode “${esc(s.window)}”`,
@@ -7408,7 +7472,7 @@ function backupGroup(s) {
     : "Into a folder you pick, best on another drive. Keeps the last 4.";
   return `<div class="group"><h3>Backup</h3>
     ${srow("Back up", "Your ticks, history, playlists and settings in one file. Logins stay out.", pkdo(actBtn("bksave", "download", "Back up")))}
-    ${srow("Restore", b.undo ? `Restored ${esc(bkDay(b.undo * 1000))}.` : "Replaces what's here. You see what's in the file first.", pkdo(`${b.undo ? '<button class="btn" data-a="bkundo">Undo</button>' : ""}<button class="btn" data-a="bkpick">Choose file</button>`))}
+    ${srow("Restore", b.undo ? `Restored ${esc(bkDay(b.undo * 1000))}.` : "Replaces what's here. You see what's in the file first.", pkdo(`${b.undo ? '<button class="btn" data-a="bkundo">Undo</button>' : ""}<button class="btn" data-a="bkpick">Choose file</button>`), b.undo ? "keep" : "")}
     ${srow("Weekly backup", weekly, pkdo(`${b.dir ? '<button class="btn" data-a="bkoff">Turn off</button>' : ""}<button class="btn" id="dirbtn-backup" data-a="dirbrowse" aria-expanded="${S.dir?.ctx === "backup"}" aria-controls="dirpick-backup">${b.dir ? "Change" : "Choose folder"}</button>`))}${DirPick("backup")}
     ${srow("Before an update", "Each new version saves a backup on its first start.", pkdo(dotTxt("Always on")))}</div>`;
 }
@@ -7483,13 +7547,13 @@ function accountGroup(ani) {
     : a.expired || a.connected === false ? (ro ? "The login has run out — reconnect on the PC." : "The login has run out — reconnect.")
     : on ? `In use: your ${name} lists are the sections of your library.${a.expires_at ? " Token expires " + new Date(a.expires_at * 1000).toLocaleDateString() + "." : ""}`
     : "Logged in, paused. Switch Lists from to use it.";
-  const row = (name, a, act, on) => srow(name, txt(a, name, on), ro ? (a.user ? pkdo(who(a.user)) : "") : pkdo(a.user ? who(a.user) + `<button class="btn" data-a="${act}">Manage</button>` : `<button class="btn${use ? "" : " pri"}" data-a="${act}">Connect ${name}</button>`));
+  const row = (name, a, act, on) => srow(name, txt(a, name, on), ro ? (a.user ? pkdo(who(a.user)) : "") : pkdo(a.user ? who(a.user) + `<button class="btn" data-a="${act}">Manage</button>` : `<button class="btn${use ? "" : " pri"}" data-a="${act}">Connect ${name}</button>`), a.user && (a.expired || a.connected === false) ? "keep" : "");
   const sub = ro ? (use ? "Show info, art and airing times come from AniList either way. Change accounts on the PC." : "Not connected. Change accounts on the PC.")
     : (use ? "Show info, art and airing times come from AniList either way." : `Not connected. Everything runs on what you watch on this ${S.settings?.android ? "phone" : "PC"}.`);
   return `<div class="group"><h3 class="same">Account</h3><p class="sub">${sub}</p>
     ${row("AniList", al, "ani", use === "anilist")}${row("MyAnimeList", ml, "mal", use === "mal")}
     ${both && !ro ? srow("Lists from", "Your library's sections, and where watched episodes and scores go.", pick("Lists from", "acctuse", null, [["anilist", "AniList"], ["mal", "MyAnimeList"]], use)) : ""}
-    ${use && ani.connected ? srow("Refresh lists", S.alRefreshing || S.lists?.loading ? `Fetching your ${acct()} lists…` : S.lists?.stamp ? `Updated ${syncAgo(new Date(S.lists.stamp * 1000).toISOString().replace("T", " ").slice(0, 19))}.` : `Fetch your latest ${acct()} progress now.`, pkdo(actBtn("alrefresh", "refresh", S.alRefreshing || S.lists?.loading ? "Refreshing…" : "Refresh", { off: S.alRefreshing || S.lists?.loading }))) : ""}
+    ${use && ani.connected ? srow("Refresh lists", S.alRefreshing || S.lists?.loading ? `Fetching your ${acct()} lists…` : S.lists?.stamp ? `Updated ${syncAgo(new Date(S.lists.stamp * 1000).toISOString().replace("T", " ").slice(0, 19))}.` : `Fetch your latest ${acct()} progress now.`, pkdo(actBtn("alrefresh", "refresh", S.alRefreshing || S.lists?.loading ? "Refreshing…" : "Refresh", { off: S.alRefreshing || S.lists?.loading })), "keep") : ""}
     ${use && ani.connected && !ro ? srow(`Compare with ${acct()}`, "The check you get when connecting, any time.", pkdo(`<button class="btn" data-a="reccheck">Compare</button>`)) : ""}</div>
   `;
 }
@@ -7498,6 +7562,7 @@ function notifyGroup(s) {
   const n = s.notify || {}, on = !!n.enabled, sup = n.supported !== false, permOff = s.android && n.permission === false;
   const here = s.android ? "this phone" : "the PC";
   const masterDesc = !sup ? esc(n.reason || `Notifications aren't available on ${here}.`)
+    : n.blocked ? esc(n.reason.slice(n.reason.indexOf(". ") + 2)) // the row's name already says it is off
     : s.android ? "Airing pings are scheduled locally on this phone, so they arrive even when the app is closed."
     : s.background_ok ? "Fires while Anime Hub is running. Turn on Keep running or Start at login under System to get pings when closed."
     : "Fires while Anime Hub is running.";
@@ -7507,17 +7572,27 @@ function notifyGroup(s) {
   const testDis = !sup || permOff || S.notifyTesting;
   const listOpts = [["watching", "Watching"], ["watching_planning", "Watching & Planning"], ["all", "Watching, Paused & Planning"]];
   const delayOpts = [["0", "At air time"], ["15", "15 min after"], ["30", "30 min after"], ["60", "1 hour after"], ["120", "2 hours after"]];
-  const dis = !on || !sup;
-  return `<div class="group"><h3>Notifications</h3>
-    ${srow(s.android ? "Phone notifications" : "Desktop notifications", masterDesc, onoff("notify_enabled", "Notifications", on, !sup))}
+  const dis = !on || !sup, air = n.airing !== false, name = (s.android ? "Phone notifications" : "Desktop notifications") + (n.blocked ? swarn("Off in Windows") : ""), sw = onoff("notify_enabled", "Notifications", on, !sup), pc = !isPhone();
+  const test = srow("Test notification", `Send a sample notification to check how it looks on ${here}.`, pkdo(`<button class="btn" data-a="notifytest"${testDis ? " disabled" : ""}>${S.notifyTesting ? "Sending…" : "Send test"}</button>`));
+  const eps = srow("New episodes", (S.ani || {}).connected ? "Skips episodes you already watched. Mute or follow one show in its ⋯ menu." : "Needs a connected account: air times come with your lists.", onoff("notify_airing", "New episodes", air, dis));
+  const when = srow("Lists to watch", "Which lists trigger airing notifications by default.", pick("Lists to watch", "spref", "notify_airing_lists", listOpts, n.airing_lists || "watching", { off: dis || !air }))
+    + srow("Wait after air time", "Gives online sources time to have the episode ready before pinging you.", pick("Wait after air time", "spref", "notify_airing_delay", delayOpts, String(n.airing_delay ?? "0"), { off: dis || !air }));
+  const rest = srow("Downloads", "When an episode or season finishes downloading, or fails.", onoff("notify_downloads", "Downloads", n.downloads !== false, dis))
+    + srow("Updates", "When a new Anime Hub or ani-cli version is found.", onoff("notify_updates", "Updates", n.updates !== false, dis));
+  if (pc) { // one row, its options in a drop-down under it (Decision 148): turning it on opens them
+    const kinds = [air && "new episodes", n.downloads !== false && "downloads", n.updates !== false && "updates"].filter(Boolean);
+    return `<div class="group"><h3 class="same">Notifications</h3>${foldRow("notify", name, { ctl: sw, on: !dis, open: foldOpen("notify", true), cls: sup ? "" : "keep",
+      desc: masterDesc, summary: dis || n.blocked ? "" : kinds.length ? `Tells you about ${kinds.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : "Every kind is off, so nothing comes.",
+      body: eps + foldIn(air, when) + rest + test })}${permRow}</div>`;
+  }
+  return `<div class="group"><h3 class="same">Notifications</h3>
+    ${srow(name, masterDesc, sw, sup ? "" : "keep")}
     ${permRow}
-    ${srow("Test notification", `Send a sample notification to check how it looks on ${here}.`, pkdo(`<button class="btn" data-a="notifytest"${testDis ? " disabled" : ""}>${S.notifyTesting ? "Sending…" : "Send test"}</button>`))}</div>
+    ${test}</div>
     <div class="group adv2${dis ? " dis" : ""}"><h3>What notifies you</h3>${dis ? '<p class="sub">Turn notifications on above to pick what pings you.</p>' : ""}
-    ${srow("New episodes", (S.ani || {}).connected ? "Skips episodes you already watched. Mute or follow one show in its ⋯ menu." : "Needs a connected account: air times come with your lists.", onoff("notify_airing", "New episodes", n.airing !== false, dis))}
-    ${srow("Lists to watch", "Which lists trigger airing notifications by default.", pick("Lists to watch", "spref", "notify_airing_lists", listOpts, n.airing_lists || "watching", { off: dis || n.airing === false }))}
-    ${srow("Wait after air time", "Gives online sources time to have the episode ready before pinging you.", pick("Wait after air time", "spref", "notify_airing_delay", delayOpts, String(n.airing_delay ?? "0"), { off: dis || n.airing === false }))}
-    ${srow("Downloads", "When an episode or season finishes downloading, or fails.", onoff("notify_downloads", "Downloads", n.downloads !== false, dis))}
-    ${srow("Updates", "When a new Anime Hub or ani-cli version is found.", onoff("notify_updates", "Updates", n.updates !== false, dis))}</div>`;
+    ${eps}
+    ${when}
+    ${rest}</div>`;
 }
 /* Discord status (Decision 126, opt-in). While an episode plays, Settings
    re-reads what friends see every few seconds. */
@@ -7536,7 +7611,7 @@ function discordRow(s) {
   }[d.state] || "";
   clearTimeout(discordRow.t);
   if (d.on) discordRow.t = setTimeout(discordPoll, 5000);
-  return `<div class="group"><h3>Discord</h3>${srow("Show what you're watching", txt, onoff("discord_status", "Show what you're watching", d.on))}</div>`;
+  return `<div class="group"><h3>Discord</h3>${srow("Show what you're watching", txt, onoff("discord_status", "Show what you're watching", d.on), d.on ? "keep" : "")}</div>`;
 }
 async function discordPoll() {
   const here = () => S.view === "settings" && (S.setTab === "anilist" || S.setQ.trim()), sig = () => JSON.stringify(S.settings?.discord);
@@ -7549,24 +7624,27 @@ async function discordPoll() {
 }
 /* Everything that asks before going out without a VPN, in one place (Decision 73). */
 function privacyGroup(s) {
-  const v = S.data?.vpn, up = !!v?.active, noAni = !s.tools?.["ani-cli"];
-  return `<div class="group"><h3>Right now</h3>${srow("VPN", pcTxt("", up ? "A VPN is on." : "No VPN is on right now."), pkdo(`<span class="chip${up ? "" : " warn"}"><i class="dot${up ? " ok" : ""}"></i>${up ? "On" : "Off"}</span>`))}
-    ${srow("VPN in the status line", "Shows in the bottom line whether a VPN is up.", onoff("vpn_icon", "VPN in the status line", s.vpn_icon !== false, noAni))}</div>
-    ${wifiPhone(s) ? "" : `<div class="group"><h3>Ask first without a VPN</h3>${pcTxt("", `<p class="sub">Each one asks before it goes out while no VPN is on.</p>`)}
-    ${srow("Online episodes and downloads", "The streaming site sees your IP address.", onoff("vpn_warn", "Online episodes and downloads", s.vpn_warn !== false, noAni))}
-    ${srow("AniSkip", pcTxt(s.aniskip === true ? "AniSkip sees the episode, its length and your IP address." : "For Skip times from AniSkip, which is off (Skipping).", "AniSkip sees the episode, its length and your IP address. Only when Skip times from AniSkip is on (Skipping)."), onoff("aniskip_vpn_warn", "AniSkip", s.aniskip_vpn_warn !== false, s.aniskip !== true))}
-    ${srow("Update checks", "No update check or download at all without a VPN.", onoff("update_vpn_only", "Update checks", s.update?.vpn_only))}</div>`}`;
+  const v = S.data?.vpn, up = !!v?.active, noAni = !s.tools?.["ani-cli"], pc = !isPhone(), nm = (t) => [setNm(t), t];
+  const now = srow(pcTxt("Right now", "VPN"), pcTxt("", up ? "A VPN is on." : "No VPN is on right now."), pkdo(`<span class="chip${up ? "" : " warn"}"><i class="dot${up ? " ok" : ""}"></i>${up ? "On" : "Off"}</span>`))
+    + srow("VPN in the status line", "Shows in the bottom line whether a VPN is up.", onoff("vpn_icon", "VPN in the status line", s.vpn_icon !== false, noAni));
+  const ask = wifiPhone(s) ? "" : [["vpn_warn", ...nm("Online episodes and downloads"), pcTxt("Only while no VPN is on: the streaming site sees your IP address.", "The streaming site sees your IP address."), s.vpn_warn !== false, noAni],
+    ["aniskip_vpn_warn", ...nm("AniSkip"), pcTxt(s.aniskip === true ? "Only while no VPN is on: AniSkip sees the episode, its length and your IP address." : "For Skip times from AniSkip, which is off.", "AniSkip sees the episode, its length and your IP address. Only when Skip times from AniSkip is on (Skipping)."), s.aniskip_vpn_warn !== false, s.aniskip !== true],
+    ["update_vpn_only", ...nm("Update checks"), "No update check or download at all without a VPN.", s.update?.vpn_only]].map(([k, t, label, d, on, dis]) => srow(t, d, onoff(k, label, on, dis))).join("");
+  if (pc) return `<div class="group"><h3>VPN</h3>${now}${ask}</div>`;
+  return `<div class="group"><h3>Right now</h3>${now}</div>
+    ${ask ? `<div class="group"><h3>Ask first without a VPN</h3><p class="sub">Each one asks before it goes out while no VPN is on.</p>${ask}</div>` : ""}`;
 }
 /* The filter: every word must be in a row's title, text or search words.
    A group whose name matches stays whole. */
 const setHit = (words, text) => { const l = text.toLowerCase(); return words.every((w) => l.includes(w)); };
-const setWords = (t) => SETTINGS_INDEX.filter(([n]) => t.startsWith(n)).map((x) => x[0] + " " + x[2]).join(" ");
+const setWords = (t) => SETTINGS_INDEX.filter(([n]) => t.startsWith(setNm(n))).map((x) => x[0] + " " + x[2]).join(" ");
 function setResults(s, tabs) {
   const words = S.setQ.toLowerCase().split(/\s+/).filter(Boolean), sec = setSections(s), box = document.createElement("div");
   let html = "";
   for (const [k, label] of tabs) {
     box.innerHTML = sec[k] || "";
     box.querySelectorAll(".srow").forEach((r, i) => { r.dataset.si = i; }); // its place in the section, for the jump
+    box.querySelectorAll(".srow.more").forEach((h) => { const f = h.nextElementSibling; f.replaceWith(...f.querySelector(".er-sub").children); h.remove(); });
     for (const g of [...box.querySelectorAll(".group")]) {
       const h = g.querySelector("h3"), name = h?.textContent || "", rows = [...g.querySelectorAll(".srow")];
       if (setHit(words, `${label} ${name} ${setWords(name)}`)) {
@@ -7582,7 +7660,8 @@ function setResults(s, tabs) {
         const keep = new Set(rows.filter((r) => { const t = r.querySelector("b")?.textContent || ""; return setHit(words, `${r.textContent} ${setWords(t)}`); }));
         for (const r of [...keep]) {
           const f = r.classList.contains("er-head") && r.nextElementSibling?.classList.contains("er-fold") ? r.nextElementSibling : null;
-          if (f) f.querySelectorAll(".srow").forEach((c) => keep.add(c));
+          const t = r.querySelector("b")?.textContent || "";
+          if (f && setHit(words, `${t} ${setWords(t)}`)) f.querySelectorAll(".srow").forEach((c) => keep.add(c));
         }
         if (!keep.size) { g.remove(); continue; }
         rows.filter((r) => !keep.has(r)).forEach((r) => r.remove());
@@ -7637,10 +7716,10 @@ function setHero() {
   return art ? `<i class="shero" style="background-image:${esc(cssUrl(art))}" aria-hidden="true"></i>` : '<i class="shero none" aria-hidden="true"></i>';
 }
 const SET_PC_ICONS = { phone: "phone", anilist: "user" };
-const setIco = (k) => (!isPhone() && SET_PC_ICONS[k]) || SET_ICONS[k] || "chevr";
+const setIco = (k) => (!isPhone() && SET_PC_ICONS[k]) || SET_ICONS[setTabOf(k)] || "chevr";
 function settSkel(down) {
-  const tab = SET_TABS.find(([k]) => k === S.setTab) || SET_TABS[0], row = (w) => `<div class="srow"><div><b><i class="ssk" style="width:${w}px"></i></b><p><i class="ssk" style="width:${w * 2}px"></i></p></div><i class="sline"></i><div class="ctl"><span class="pk pkdo"><i class="ssk" style="width:84px"></i></span></div></div>`;
-  return `<div class="set2" aria-busy="true"><div class="setg"><nav class="snav" aria-label="Settings sections">${setSearch()}${SET_TABS.map(([k, l]) => `<button class="${k === tab[0] ? "on" : ""}" data-a="settab" data-v="${k}">${ico(setIco(k))}<span>${esc(l)}</span></button>`).join("")}</nav>
+  const nav = setTabs(), tab = nav.find(([k]) => k === setTabOf(S.setTab)) || nav[0], side = setSide(), row = (w) => `<div class="srow"><div><b><i class="ssk" style="width:${w}px"></i></b><p><i class="ssk" style="width:${w * 2}px"></i></p></div><i class="sline"></i><div class="ctl"><span class="pk pkdo"><i class="ssk" style="width:84px"></i></span></div></div>`;
+  return `<div class="set2" aria-busy="true"><div class="setg${side ? ` tuck ${side}` : ""}"><nav class="snav" aria-label="Settings sections">${setSearch()}${nav.map(([k, l]) => `<button class="${k === tab[0] ? "on" : ""}${setGap(k)}" data-a="settab" data-v="${k}">${ico(setIco(k))}<span>${esc(l)}</span></button>`).join("")}</nav>
   <div class="setmain"><div class="hello"><h1 class="hd">${esc(tab[1])}</h1></div><div class="settings" data-sec="load">${down ? `<div class="setnone" role="status">Could not reach the hub. Trying again…</div>` : [130, 170, 110, 150, 125, 160].map(row).join("")}</div></div></div></div>`;
 }
 let setRetryT = null;
@@ -7662,18 +7741,19 @@ function settPage() {
   }
   S.setDown = false;
   /* Settings (Decision 38, regrouped in 61): one section at a time; every setting can be found from the box on top. */
-  const tabs = SET_TABS.filter(([k]) => (k !== "phone" || !s.phone || s.android) && (k !== "notify" || !wifiPhone(s))) // a paired phone can't change the remote or PC notifications (Decision 43)
+  const tabs = setTabs().filter(([k]) => (k !== "phone" || !s.phone || s.android) && (k !== "notify" || !wifiPhone(s))) // a paired phone can't change the remote or PC notifications (Decision 43)
     .map((t) => s.android && t[0] === "phone" ? ["phone", "PC sync", t[2]] : t[2] === "PC" && s.android ? [t[0], t[1], "This phone"] : t); // the app syncs with a PC there (Decision 91); its System group is the phone
   if (isPhone() && !S.setOpen) return settingsList(tabs, s);
-  const tab = tabs.some(([k]) => k === S.setTab) ? S.setTab : tabs[0][0], find = !!S.setQ.trim();
+  const tab = tabs.some(([k]) => k === setTabOf(S.setTab)) ? setTabOf(S.setTab) : tabs[0][0], find = !!S.setQ.trim();
   let n = 1; // the side list's entrance order
   const title = find ? "Settings" : (tabs.find(([k]) => k === tab) || [0, "Settings"])[1];
   const aniS = aniState(s), appUpd = !!s.update?.found;
   const tabDot = (k) => (k === "online" && aniS.need ? `<i class="sdot${aniS.broken ? " warn" : ""}" aria-hidden="true"></i>` : k === "data" && appUpd ? '<i class="sdot" aria-hidden="true"></i>' : "");
+  const html = find ? setResults(s, tabs) : setSections(s)[tab], side = find ? "" : setSide();
   return `<div class="set2${isPhone() ? " pset" : ""}">${isPhone() ? `${setHero()}<button class="backbtn sback" data-a="setback">${ico("chevl")}Settings</button>` : ""}
-  <div class="setg"><nav class="snav" aria-label="Settings sections"${isPhone() ? "" : ' data-glide="snav"'}>${isPhone() ? "" : setSearch()}${tabs.map(([k, l]) => `<button class="${!find && k === tab ? "on" : ""}"${!find && k === tab ? ' aria-current="page"' : ""} style="--i:${n++}" data-a="settab" data-v="${k}">${ico(setIco(k))}<span>${esc(l)}</span>${tabDot(k)}</button>`).join("")}</nav>
-  <div class="setmain"><div class="hello"><h1 class="hd">${esc(title)}</h1></div>
-  <div class="settings scol" data-sec="${find ? "find" : tab}">${find ? setResults(s, tabs) : setSections(s)[tab]}</div></div></div></div>`;
+  <div class="setg${side ? ` tuck ${side}` : ""}"${side === "nlow" ? ` style="--winh:${setSh()}px"` : ""}><nav class="snav" aria-label="Settings sections"${isPhone() ? "" : ' data-glide="snav"'}>${isPhone() ? "" : setSearch()}${tabs.map(([k, l]) => `<button class="${!find && k === tab ? "on" : ""}${setGap(k)}"${!find && k === tab ? ' aria-current="page"' : ""} style="--i:${n++}" data-a="settab" data-v="${k}">${ico(setIco(k))}<span>${esc(l)}</span>${tabDot(k)}</button>`).join("")}</nav>
+  <div class="setmain"><div class="hello"><h1 class="hd">${esc(title)}</h1>${find ? "" : setJumps(html)}</div>
+  <div class="settings scol" data-sec="${find ? "find" : tab}">${html}</div>${side === "nlow" ? setNoteBox() : ""}</div>${side === "side" ? setNoteBox() : ""}</div></div>`;
 }
 /* Episode lengths read from the files (ffprobe, else mpv), once per file.
    While it works, Settings re-reads its progress every few seconds. */
@@ -7689,7 +7769,7 @@ function lengthRow(s) {
     lengthRow.t = 0;
     if (S.view === "settings") loadSettings().then(() => S.view === "settings" && render(true));
   }, 4000);
-  return srow("Show episode lengths", txt, onoff("measure_lengths", "Show episode lengths", s.measure_lengths));
+  return srow("Show episode lengths", txt, onoff("measure_lengths", "Show episode lengths", s.measure_lengths), ["working", "missing"].includes(l.state) ? "keep" : "");
 }
 /* Banner upscaling (opt-in): Upscayl redraws banners on the graphics card.
    While it works, Settings re-reads its progress every few seconds. */
@@ -7709,12 +7789,13 @@ function upscaleRow(s) {
   }, 4000);
   const title = `Sharper banners${u.state === "broken" ? swarn("Stopped") : ""}`;
   const ctl = (missing ? pkdo(UPSCAYL_BTN) : "") + onoff("upscale_banners", "Sharper banners", u.on, missing && !u.on);
-  if (!u.on) return srow(title, txt, ctl);
+  const keep = ["working", "missing", "broken"].includes(u.state) ? "keep" : "";
+  if (!u.on) return srow(title, txt, ctl, keep);
   const styleLbl = u.style === "digital" ? "Digital art" : "Natural";
   return foldRow("upscale", title, {
     desc: txt,
     summary: `${txt} Look: ${styleLbl}.`,
-    ctl,
+    ctl, cls: keep,
     body: srow("Banner look", "Digital art is crisper and takes about 3× longer.", pick("Banner look", "spref", "upscale_style", [["natural", "Natural"], ["digital", "Digital art"]], u.style)),
   });
 }
@@ -7929,7 +8010,10 @@ function hkGroup(m) {
       body: list.map(row).join(""),
     });
   }).join("");
-  return `<div class="group"><h3>Keys</h3><p class="sub">${note}</p>${groups}</div>`;
+  if (isPhone()) return `<div class="group"><h3>Keys</h3><p class="sub">${note}</p>${groups}</div>`;
+  const all = HK_GROUPS.flatMap(([, l]) => l), n = all.filter(([a]) => (m.keys[a] || "") !== (d1[a] || "") || (k2s[a] || "") !== (d2[a] || "")).length;
+  return `<div class="group"><h3>Keys</h3>${foldRow("keys_all", "Every key in the player", { summary: "Change a key, or add a second one.", ctl: foldStat(`${all.length} keys${n ? ` · <em>${n} changed</em>` : ""}`),
+    open: !!waitAct || foldOpen("keys_all"), body: `<p class="sub">${note}</p>${groups}` })}</div>`;
 }
 /* The new set shows at once: the key drops into its slot, a slot that lost its key blinks; Undo brings the old set back. */
 function hkSave(over, note, slot) {
@@ -8027,7 +8111,7 @@ function playerGroup(s) {
     body: srow("Remind me after", "Only if you finished the last season at least this long ago.", pick("Remind me after", "spref", "recap_after", rcOpts, rcCur)),
   }) : srow("Season reminder", rcDesc, rcCtl);
   const rc = `<div class="group"><h3>Before a new season</h3>${rcRow}</div>`;
-  if (s.android || wifiPhone(s)) return here + rc; // the Android app has no mpv (Decision 88); paired, Play may start on the PC (TODO 263)
+  if (s.android || wifiPhone(s)) return here + rc + (isPhone() ? "" : skipGroup(s)); // the Android app has no mpv (Decision 88); paired, Play may start on the PC (TODO 263)
   const pf = profileRow("player", m);
   const wheelOpts = [["own", "My config"], ["volume", "Volume"], ["seek", "Skip"]];
   const mLbl = (k, opts = CLICKS) => opts.find(([v]) => v === m[k])?.[1];
@@ -8050,19 +8134,21 @@ function playerGroup(s) {
     ctl: foldStat("7 settings"),
     body: mouseBody,
   }) : "";
+  const pc = !isPhone(), designCtl = mpick(m, "design", "Player design", [["on", "Anime Hub"], ["off", "mpv's own"], ["own", "My config"]]);
+  const barRows = hub ? srow("Loaded part on the seek bar", "A lighter stretch shows how much mpv has loaded.", mpick(m, "loaded", "Loaded part on the seek bar", [["on", "On"], ["off", "Off"]]))
+    + srow("Seek bar preview", "Show a thumbnail when hovering the seek bar. Online previews fetch a frame over the network.", mpick(m, "thumb", "Seek bar preview", [["all", "All episodes"], ["local", "On disk only"], ["off", "Off"]])) : "";
   return `${here}<div class="group"><h3 class="same">Player profile</h3>${isPhone() ? `<p class="sub">Switches everything below but the season reminder.${pf.reset}</p>` : ""}
     ${pf.row}</div>
-    <div class="group"><h3>When an episode starts</h3><p class="sub">Your mpv.conf always loads. A choice here wins over it; My config leaves it to your file.</p>
+    <div class="group"><h3>When an episode starts</h3><p class="sub${pc ? " tip" : ""}">Your mpv.conf always loads. A choice here wins over it; My config leaves it to your file.</p>
     ${srow("Fullscreen", "Start every episode in fullscreen.", mpvSeg(m, "fullscreen", "Fullscreen"))}
-    ${srow("Starting volume", "Where I left it: the volume the last episode ended on.", mpick(m, "start_volume", "Starting volume", [["own", "My config"], ["last", "Where I left it"], ["25", "25"], ["50", "50"], ["75", "75"], ["100", "100"]]))}</div>
-    <div class="group"><h3>Controls</h3><p class="sub">From the next episode on.</p>
-    ${srow("Player design", "Anime Hub's own controls, mpv's plain ones, or your own skin.", mpick(m, "design", "Player design", [["on", "Anime Hub"], ["off", "mpv's own"], ["own", "My config"]]))}
+    ${srow("Starting volume", "Where I left it: the volume the last episode ended on.", mpick(m, "start_volume", "Starting volume", [["own", "My config"], ["last", "Where I left it"], ["25", "25"], ["50", "50"], ["75", "75"], ["100", "100"]]))}${pc ? sharpRow(s) + moreRow("start", hwdecRow(s), rcRow) : ""}</div>
+    <div class="group"><h3>Controls</h3><p class="sub${pc ? " tip" : ""}">From the next episode on.</p>
+    ${pc && hub ? foldRow("design", "Player design", { desc: "Anime Hub's own controls, mpv's plain ones, or your own skin.", ctl: designCtl, body: barRows + mouseRow }) : srow("Player design", "Anime Hub's own controls, mpv's plain ones, or your own skin.", designCtl)}
     ${hub && (m.looks || []).length ? srow("Player layout", PLAYER_LINES[m.look] || "", pick("Player layout", "spref", "mpv_look", m.looks.map((v) => [v, PLAYER_LOOKS[v] || v]), m.look), "prev", `<span class="choice pkprev" aria-hidden="true">${PL_LOOKS[m.look]?.() || ""}</span>`) : ""}
     ${srow("Smooth controls while playing", "Stops the controls lagging while a video plays.", mpvSeg(m, "smooth", "Smooth controls while playing"))}
-    ${hub ? srow("Loaded part on the seek bar", "A lighter stretch shows how much mpv has loaded.", mpick(m, "loaded", "Loaded part on the seek bar", [["on", "On"], ["off", "Off"]])) : ""}
-    ${hub ? srow("Seek bar preview", "Show a thumbnail when hovering the seek bar. Online previews fetch a frame over the network.", mpick(m, "thumb", "Seek bar preview", [["all", "All episodes"], ["local", "On disk only"], ["off", "Off"]])) : ""}
-    ${hub ? srow("Skip length", "For the skip buttons, keys and scroll wheel.", mpick(m, "skip_seconds", "Skip length", [["5", "5 s"], ["10", "10 s"], ["15", "15 s"], ["30", "30 s"]])) : ""}${mouseRow}</div>
-    ${hub ? `${rc}${m.keys && !pickTouch ? hkGroup(m) : ""}` : rc}`;
+    ${pc ? "" : barRows}
+    ${hub ? srow("Skip length", "For the skip buttons, keys and scroll wheel.", mpick(m, "skip_seconds", "Skip length", [["5", "5 s"], ["10", "10 s"], ["15", "15 s"], ["30", "30 s"]])) : ""}${pc ? "" : mouseRow}</div>
+    ${pc ? skipGroup(s) : rc}${hub && m.keys && !pickTouch ? hkGroup(m) : ""}`;
 }
 const PLAYER_PRESET_LIST = [["own", "My config"], ["animehub", "Anime Hub"], ["youtube", "YouTube"], ["netflix", "Netflix"], ["prime", "Prime Video"], ["vlc", "VLC"], ["mpv", "Plain mpv"]];
 const SUB_LOOK_KEYS = ["sub_styled", "sub_font", "sub_size", "sub_bold", "sub_color", "sub_outline", "sub_outline_color", "sub_blur", "sub_spacing", "sub_back", "sub_pos", "sub_easy_read", "sub_er_anchors", "sub_er_dim", "sub_er_font", "sub_er_tracking", "sub_er_contrast"];
@@ -8499,45 +8585,51 @@ function subsGroup(s) {
   const sizeOpts = [...SUB_SIZES, customSz ? [curSize, `${curSize} px`, "", "", "Custom", 1] : ["__custom__", "Custom size…", "", "", "", 1]];
   const pf = profileRow("sub", m), noMpv = s.android || wifiPhone(s); // the PC's mpv rows: not in the app, refused from a Wi-Fi phone
   const fontHelp = s.phone ? "Add fonts on your PC." : 'Any font you added shows up here. <button class="lnk" data-a="fontpick">Add a font</button>';
+  const pc = !isPhone(), langs = noMpv ? "" : srow("Preferred audio", "Default audio language for multi-track files before track memory takes over.", mpick(m, "alang", "Preferred audio", SUB_ALANGS))
+    + srow("Preferred subtitles", "Default subtitle language for multi-track files.", mpick(m, "slang", "Preferred subtitles", SUB_SLANGS));
+  const tracks = [srow("Sub/Dub on downloaded shows", "When switching Sub or Dub on a show with files on disk.", pick("Sub/Dub on downloaded shows", "spref", "stream_mode_switch", SWSRC, st.mode_switch || "online", { off: !s.tools?.["ani-cli"] })),
+    srow("Remember audio and subtitles", "Switch tracks once and the show's next episodes use the same ones.", onoff("remember_tracks", "Remember audio and subtitles", s.remember_tracks !== false))], sdh = noMpv ? "" : srow("Hide [SDH] cues", "Strips [music], (sighs) and sound effects from closed-caption tracks.", onoff("mpv_sub_sdh", "Hide [SDH] cues", m.sub_sdh === true));
+  const styledRow = srow("Styled subtitles", styledDesc, mpick(m, "sub_styled", "Styled subtitles", SUB_STYLED.map(([v, l]) => [v, l])));
+  const bold = srow("Bold", "", mpick(m, "sub_bold", "Bold subtitles", [["own", "My config"], ["on", "On"], ["off", "Off"]]));
+  const extra = [srow("Outline", "", mpick(m, "sub_outline", "Subtitle outline", SUB_OUTLINES)),
+    srow("Outline colour", "", subColorCtl(m, "sub_outline_color", "Outline colour", SUB_OUTLINE_COLORS)),
+    srow("Edge softness", "Softens sharp outlines so text blends into the picture.", mpick(m, "sub_blur", "Edge softness", SUB_BLURS)),
+    srow("Line spacing", "Gap between two-line subtitles.", mpick(m, "sub_spacing", "Line spacing", SUB_SPACINGS)),
+    srow("Background", "Drop shadow or shaded box behind the text.", mpick(m, "sub_back", "Subtitle background", SUB_BACKS)),
+    srow("Position", "How high subtitles sit on the picture.", mpick(m, "sub_pos", "Subtitle position", SUB_POS))];
   return `<div class="group"><h3>Audio and subtitle tracks</h3>
     ${srow("Sub or dub", "For online episodes. Each episode's menu can play the other one.", pick("Sub or dub", "spref", "stream_mode", SLMODES, st.mode, { off: !s.tools?.["ani-cli"] }))}
-    ${srow("Sub/Dub on downloaded shows", "When switching Sub or Dub on a show with files on disk.", pick("Sub/Dub on downloaded shows", "spref", "stream_mode_switch", SWSRC, st.mode_switch || "online", { off: !s.tools?.["ani-cli"] }))}
-    ${srow("Remember audio and subtitles", "Switch tracks once and the show's next episodes use the same ones.", onoff("remember_tracks", "Remember audio and subtitles", s.remember_tracks !== false))}
-    ${noMpv ? "" : srow("Preferred audio", "Default audio language for multi-track files before track memory takes over.", mpick(m, "alang", "Preferred audio", SUB_ALANGS))
-      + srow("Preferred subtitles", "Default subtitle language for multi-track files.", mpick(m, "slang", "Preferred subtitles", SUB_SLANGS))
-      + srow("Hide [SDH] cues", "Strips [music], (sighs) and sound effects from closed-caption tracks.", onoff("mpv_sub_sdh", "Hide [SDH] cues", m.sub_sdh === true))}</div>
+    ${pc ? langs + moreRow("tracks", ...tracks, sdh) : tracks.join("") + langs + sdh}</div>
     ${noMpv ? `<div class="group"><h3>Easy-read</h3>${subPreview(m)}${easyReadRows(m)}</div>` : ""}
-    ${noMpv ? "" : `<div class="group"><h3>Subtitle look</h3><p class="sub">From the next episode on. My config leaves an option to your mpv.conf.${pf.reset}</p>
+    ${noMpv ? "" : `<div class="group"><h3>Subtitle look</h3><p class="sub${pc ? " tip" : ""}">From the next episode on. My config leaves an option to your mpv.conf.${pf.reset}</p>
     ${subPreview(m)}
     ${pf.row}
-    ${srow("Styled subtitles", styledDesc, mpick(m, "sub_styled", "Styled subtitles", SUB_STYLED.map(([v, l]) => [v, l])))}
+    ${pc ? "" : styledRow}
     ${easyReadRows(m)}
     ${srow("Font", fontHelp, pick("Subtitle font", "spref", "mpv_sub_font", fontOpts, m.sub_font || "own", { cls: "pkfont" }))}
     ${srow("Size", styled === "scale" ? "Scales styled and plain subtitles alike." : "", pick("Subtitle size", "spref", "mpv_sub_size", sizeOpts, curSize))}
-    ${srow("Bold", "", mpick(m, "sub_bold", "Bold subtitles", [["own", "My config"], ["on", "On"], ["off", "Off"]]))}
+    ${pc ? "" : bold}
     ${srow("Colour", "", subColorCtl(m, "sub_color", "Subtitle colour", SUB_COLORS))}
-    ${foldRow("sub_extra", "Outline, spacing &amp; position", {
+    ${pc ? moreRow("look", styledRow, bold, ...extra) : foldRow("sub_extra", "Outline, spacing &amp; position", {
       desc: "Outline width, colour, edge softness, line spacing, background and vertical height.",
       summary: esc(subExtraSummary(m)),
       ctl: foldStat("6 settings"),
-      body: `${srow("Outline", "", mpick(m, "sub_outline", "Subtitle outline", SUB_OUTLINES))}
-    ${srow("Outline colour", "", subColorCtl(m, "sub_outline_color", "Outline colour", SUB_OUTLINE_COLORS))}
-    ${srow("Edge softness", "Softens sharp outlines so text blends into the picture.", mpick(m, "sub_blur", "Edge softness", SUB_BLURS))}
-    ${srow("Line spacing", "Gap between two-line subtitles.", mpick(m, "sub_spacing", "Line spacing", SUB_SPACINGS))}
-    ${srow("Background", "Drop shadow or shaded box behind the text.", mpick(m, "sub_back", "Subtitle background", SUB_BACKS))}
-    ${srow("Position", "How high subtitles sit on the picture.", mpick(m, "sub_pos", "Subtitle position", SUB_POS))}`,
+      body: extra.join(""),
     })}</div>`}`;
 }
 function skipGroup(s) {
   const sk = s.skip || {};
   const seg = (k, label) => pick(label, "spref", "skip_" + k, SKIPMODES, sk[k]);
   const m = s.mpv || {};
+  const ask = srow("Skip openings", "Ask: shows a skip button. On: skips right away.", seg("op", "Skip openings"))
+    + srow("Skip endings", "Anything after the ending still plays.", seg("ed", "Skip endings"));
+  const marks = s.android || wifiPhone(s) ? "" : srow("Mark openings and endings", "Shows them on mpv's seek bar. Needs skipping on.", onoff("mpv_marks", "Mark openings and endings", m.marks !== false));
+  const ani = srow("Skip times from AniSkip", `For files without chapters and online episodes. AniSkip sees the episode, its length and your IP address.${pcTxt("", " Privacy & VPN can ask first.")}`, onoff("aniskip", "Skip times from AniSkip", s.aniskip === true));
+  if (!isPhone()) return `<div class="group"><h3>Openings and endings</h3>${ask}${moreRow("skip", marks, ani)}</div>`;
   return `<div class="group"><h3>Openings and endings</h3>
-    ${srow("Skip openings", "Ask: shows a skip button. On: skips right away.", seg("op", "Skip openings"))}
-    ${srow("Skip endings", "Anything after the ending still plays.", seg("ed", "Skip endings"))}
-    ${s.android || wifiPhone(s) ? "" : srow("Mark them on the seek bar", "Shows openings and endings on mpv's seek bar. Needs skipping on.", onoff("mpv_marks", "Mark them on the seek bar", m.marks !== false))}</div>
+    ${ask}${marks}</div>
     <div class="group"><h3>AniSkip</h3>
-    ${srow("Skip times from AniSkip", `For files without chapters and online episodes. AniSkip sees the episode, its length and your IP address.${pcTxt("", " Privacy & VPN can ask first.")}`, onoff("aniskip", "Skip times from AniSkip", s.aniskip === true))}</div>`;
+    ${ani}</div>`;
 }
 /* Phone remote (Decision 43): a second door on the home Wi-Fi, off by
    default; phones pair with the QR code (or the address and code). While a
@@ -8552,7 +8644,7 @@ function phoneGroup() {
   const code = r.code, mins = code ? Math.max(1, Math.ceil(code.left / 60)) : 0;
   if (code && !phoneGroup.t) phoneGroup.t = setTimeout(phoneWatch, 3000);
   const pair = !r.on ? "" : r.error ? srow(`Pair a phone${swarn("Not reachable")}`, esc(r.error), "")
-    : !r.address ? srow("Pair a phone", "The PC isn't on a network right now.", "")
+    : !r.address ? srow("Pair a phone", "The PC isn't on a network right now.", "", "keep")
     : code ? `<div class="pairbox"><div class="qr" aria-label="QR code with the pairing link">${code.qr}</div><div class="pairtxt"><b>Scan this with the phone's camera</b>
         <p>Or open <code>${esc(r.address)}</code> on the phone and type</p><p class="pcode mono">${esc(code.code.replace(/(\d{3})(\d{3})/, "$1 $2"))}</p>
         <p class="sub">Works for ${mins} more minute${mins === 1 ? "" : "s"}, for one phone. On Android it can open the Anime Hub app instead.</p>${actBtn("rmtcode", "refresh", "New code")}</div></div>`
@@ -8563,8 +8655,8 @@ function phoneGroup() {
   const fwRow = !fw ? "" : fw.can_fix
     ? srow(`Firewall${swarn("Blocks phones")}`, `${esc(fw.name)} stops phones from reaching the PC. Windows asks once to allow them.`, pkdo(`<button class="btn pri" data-a="rmtfw"${S.fwBusy ? " disabled" : ""}>${S.fwBusy ? "Waiting for Windows…" : "Allow phones"}</button>`))
     : srow(`Firewall${swarn(fw.blocks ? "Blocks phones" : "May block phones")}`, `${fw.blocks ? `${esc(fw.name)} stops phones from reaching the PC. Run this in a terminal:` : `${esc(fw.name)} is on and its rules aren't readable. If the phone can't connect, run this in a terminal:`}<code class="cmd">${esc(fw.fix)}</code>`, pkdo(actBtn("copy", "copy", "Copy command", { v: fw.fix, cls: "pri" })));
-  const vpnRow = code && r.vpn && !fw ? srow("Phone can't connect?", `A VPN is on (${esc(r.vpn)}). Allow LAN connections in its settings, or turn it off while pairing.`, "") : "";
-  const devs = r.devices.length ? r.devices.map((d) => srow(esc(d.name), `Paired ${esc(when(d.created))} · last used ${esc(when(d.last_seen))}`, pkdo(actBtn("rmtdel", "trash", "Remove", { v: d.id })))).join("")
+  const vpnRow = code && r.vpn && !fw ? srow("Phone can't connect?", `A VPN is on (${esc(r.vpn)}). Allow LAN connections in its settings, or turn it off while pairing.`, "", "keep") : "";
+  const devs = r.devices.length ? r.devices.map((d) => srow(esc(d.name), `Paired ${esc(when(d.created))} · last used ${esc(when(d.last_seen))}`, pkdo(actBtn("rmtdel", "trash", "Remove", { v: d.id })), "keep")).join("")
     : r.on ? '<p class="sub">No phones paired yet.</p>' : "";
   return `<div class="group"><h3 class="same">Phone remote</h3>
     ${srow("Phone remote", "Control playback from the phone's browser, or sync with the Anime Hub Android app.", pick("Phone remote", "rmton", null, [["on", "On"], ["off", "Off"]], r.on ? "on" : "off"))}
@@ -8586,8 +8678,8 @@ function syncGroup() {
   const last = p.last_ok ? `Last synced ${syncAgo(p.last_ok)}.` : "Not synced yet.";
   return `<div class="group"><h3>Sync with your PC</h3>
     ${srow(esc(p.pc || "Your PC"), "", pkdo('<button class="btn" data-a="peerforget">Unpair</button>'))}
-    ${srow("Sync data", syncOn ? "Watching, playlists and list edits stay the same on both." : "Paired for PC controls, playback and downloads only.", pick("Sync data", "peersync", null, [["on", "On"], ["off", "Off"]], syncOn ? "on" : "off", { off: !!S.peerBusy }))}
-    ${syncOn ? srow("Background sync on Wi-Fi", "Syncs quietly every ~15 minutes on Wi-Fi while the app is closed. On phones that sleep apps, allow unrestricted battery for Anime Hub.", onoff("peer_bg_sync", "Background sync on Wi-Fi", S.settings?.peer_bg_sync !== false, !!S.peerBusy)) : ""}
+    ${srow("Sync data", syncOn ? "Watching, playlists and list edits stay the same on both." : "Paired for PC controls, playback and downloads only.", pick("Sync data", "peersync", null, [["on", "On"], ["off", "Off"]], syncOn ? "on" : "off", { off: !!S.peerBusy }), "stay")}
+    ${syncOn ? srow("Background sync on Wi-Fi", "Syncs quietly every ~15 minutes on Wi-Fi while the app is closed. On phones that sleep apps, allow unrestricted battery for Anime Hub.", onoff("peer_bg_sync", "Background sync on Wi-Fi", S.settings?.peer_bg_sync !== false, !!S.peerBusy), "stay") : ""}
     ${syncOn ? srow(`Sync${err ? swarn(p.vpn_blocked ? "VPN" : "Waiting") : ""}`, esc(err ? `${err} ${last}` : last), pkdo(`<button class="btn" data-a="peernow"${S.peerBusy || p.running ? " disabled" : ""}>${S.peerBusy || p.running ? "Syncing…" : "Sync now"}</button>`)) : ""}</div>`;
 }
 /* The PC's QR page, "Open in the app": the app hands over the address and
@@ -8688,7 +8780,7 @@ function autoDlGroup(s) {
   const rows = Object.entries(S.data?.auto_dl || {});
   const btn = (id, on, l) => `<button class="btn" data-a="autodl" data-v="${id}" data-on="${on}">${l}</button>`;
   return `<div class="group adlset"><h3>Automatic downloads</h3><p class="sub">${rows.length ? "New episodes of these shows go into your library folder." : "Pick <b>Download new episodes</b> in an airing show's ⋮ menu."}</p>
-    ${rows.map(([id, a]) => srow(esc(a.title), a.state === "idle" && !autoDlHeld() ? "Waiting for the next episode." : esc((a.state === "site" && a.msg) || autoDlText(a) + "."), pkdo((a.state === "failed" ? btn(id, true, "Try again") : "") + btn(id, false, "Turn off")))).join("")}
+    ${rows.map(([id, a]) => srow(esc(a.title), a.state === "idle" && !autoDlHeld() ? "Waiting for the next episode." : esc((a.state === "site" && a.msg) || autoDlText(a) + "."), pkdo((a.state === "failed" ? btn(id, true, "Try again") : "") + btn(id, false, "Turn off")), "keep")).join("")}
     ${rows.length && s.background_ok && !wifiPhone(s) ? srow("Also when the window is closed", "Keeps the server running in the tray.", onoff("keep_running", "Also when the window is closed", s.keep_running)) : ""}</div>`;
 }
 const PRELOAD = { low: "150 MB", medium: "512 MB", high: "1 GB", max: "2 GB" };
@@ -8700,7 +8792,7 @@ function streamGroup(s) {
     const dlDesc = dlPc ? `Queued on ${esc(S.peer?.pc || "your paired PC")}, in its library folder.` : "Saves into your library folder on this phone for offline playback.";
     const dlTo = S.pcPaired ? pick("Download to", "dlwhere", null, [["phone", "This phone"], ["pc", "The PC"]], dlPc ? "pc" : "phone") : dotTxt(r.ok ? "This phone" : "Needs setup", r.ok ? "ok" : "warn");
     return `<div class="group"><h3>Termux</h3><p class="sub">Anime Hub finds online episodes with ani-cli, which runs in the Termux app.</p>${termuxBox(s)}</div>
-    <div class="group ${termuxReady(s) ? "" : "off"}"><h3>Online episodes</h3><p class="sub">Sub or dub is in Subtitles, the VPN warning in Privacy &amp; VPN.</p>
+    <div class="group ${termuxReady(s) ? "" : "off"}"><h3>Online episodes</h3><p class="sub">Sub or dub is in Subtitles, the VPN warning in ${esc(setTabName("privacy"))}.</p>
     ${srow("Quality", "For watching and downloading.", pick("Quality", "spref", "stream_quality", (st.qualities || []).map((q) => [q, QLABEL[q] || q + "p"]), st.quality, { off: !termuxReady(s) }))}</div>
     <div class="group dlset"><h3>Downloads</h3>${srow("Download to", dlDesc, pkdo(dlTo))}${dlPc ? "" : dlSetupRows(s, true)}
     <div id="dlset-box" class="dlset-box">${dlEmbeddedHTML()}</div></div>`;
@@ -8711,19 +8803,19 @@ function streamGroup(s) {
     : a.broken ? esc(aniLine(s)) + (st.upgrade_method === "scoop" ? " Updates through Scoop, no admin rights needed." : st.can_get ? " Fetches the latest official version from GitHub." : "")
     : a.upd ? `Version ${esc(st.version || "?")} installed · ${esc(a.upd.version)} is out.`
     : `${esc(aniLine(s))}${st.own ? " · Anime Hub's copy." : ""}`;
-  const aniTitle = `ani-cli${a.broken ? swarn(a.old ? "Too old" : "Update needed") : a.upd ? ` <span class="supd">${esc(a.upd.version)} is out</span>` : ""}`;
+  const aniTitle = `ani-cli${a.broken ? swarn(a.old ? "Too old" : "Update needed") : a.upd ? ` <span class="supd">${esc(a.upd.version)} is out</span>` : !off && !isPhone() && st.version ? `<span class="sver">${esc(st.version)}</span>` : ""}`;
   const aniCtl = a.remote ? (a.broken ? dotTxt("Update on PC", "warn") : dotTxt(off ? "Not found" : "Found", off ? "" : "ok"))
     : off ? aniBtn(s)
     : a.need ? ((a.upd?.url ? `<button class="btn" data-a="aninotes">What's new</button>` : "") + (a.can ? actBtn("aniupgrade", "download", a.busy ? "Updating…" : "Update ani-cli", { cls: "pri", off: a.busy }) : `<button class="btn" data-a="aniopen">How to update</button>`))
-    : `${actBtn("anicheck", "refresh", S.aniCheck ? "Checking…" : "Check for updates", { off: S.aniCheck })}${dotTxt("Found")}`;
+    : `${actBtn("anicheck", "refresh", S.aniCheck ? "Checking…" : "Check for updates", { off: S.aniCheck })}${isPhone() ? dotTxt("Found") : ""}`;
   const aniErr = !off && a.job.state === "failed" && a.job.error ? `<p class="note">${swarn("Update failed.")} ${esc(a.job.error)}</p>` : "";
   const aniCmd = !off && a.need && !a.can && st.upgrade_cmd ? `<div class="tcmd"><code>${esc(st.upgrade_cmd)}</code>${actBtn("copy", "copy", "Copy", { v: st.upgrade_cmd, cls: "sm" })}</div>` : "";
-  const getRow = srow(aniTitle, aniDesc, pkdo(aniCtl), "", rowProg(a.busy)) + aniErr + aniCmd;
-  return `${off ? `<div class="group"><h3>ani-cli</h3>${getRow}</div>` : ""}<div class="group ${off ? "off" : ""}"><h3>Online episodes</h3><p class="sub">Downloads go into your library folder, one folder per show.${pcTxt("", " Sub or dub is in Subtitles, the VPN warning in Privacy &amp; VPN.")}</p>${bad ? `<p class="note">${swarn("Update ani-cli.")} This version${st.version ? " (" + esc(st.version) + ")" : ""} is missing ${esc(st.check.missing.join(", "))} — online episodes and downloads won't work until it's updated.</p>` : ""}
-    ${!off && !st.outdated && st.needs?.includes("curl-impersonate") ? srow('curl-impersonate <span style="margin-left:6px;color:var(--warn);font-weight:500">Missing</span>', "Without it, the streaming site blocks ani-cli. Install it, then restart Anime Hub.", pkdo(IMP_BTN)) : ""}
+  const getRow = srow(aniTitle, aniDesc, pkdo(aniCtl), off || a.need ? "keep" : "", rowProg(a.busy)) + aniErr + aniCmd;
+  return `${off ? `<div class="group"><h3>ani-cli</h3>${getRow}</div>` : ""}<div class="group ${off ? "off" : ""}"><h3>Online episodes</h3><p class="sub${isPhone() ? "" : " tip"}">Downloads go into your library folder, one folder per show.${pcTxt("", " Sub or dub is in Subtitles, the VPN warning in Privacy &amp; VPN.")}</p>${bad ? `<p class="note">${swarn("Update ani-cli.")} This version${st.version ? " (" + esc(st.version) + ")" : ""} is missing ${esc(st.check.missing.join(", "))} — online episodes and downloads won't work until it's updated.</p>` : ""}
+    ${!off && !st.outdated && st.needs?.includes("curl-impersonate") ? srow('curl-impersonate <span style="margin-left:6px;color:var(--warn);font-weight:500">Missing</span>', "Without it, the streaming site blocks ani-cli. Install it, then restart Anime Hub.", pkdo(IMP_BTN), "keep") : ""}
     ${srow("Quality", "For watching and downloading.", pick("Quality", "spref", "stream_quality", (st.qualities || []).map((q) => [q, QLABEL[q] || q + "p"]), st.quality, { off }))}
-    ${srow("Load episodes early", "Gets online episodes ready before you click, and keeps one you closed ready for 5 minutes. Only with a VPN, unless you switched off asking in Privacy & VPN.", onoff("prepare_online", "Load episodes early", s.prepare_online !== false, off))}
-    ${srow("Preload while watching", pcTxt(`Keeps more of the episode in memory, so jumping around and seek previews are instant.${PRELOAD[s.mpv?.cache] ? ` Uses up to ${PRELOAD[s.mpv.cache]}.` : ""}`, "Keeps more of the episode loaded in memory so skipping around and hover previews are instant. Cleared when you close the player."), mpick(s.mpv || {}, "cache", "Preload while watching", [["own", "My config"], ...[["low", "~5–10 min"], ["medium", "~20–30 min"], ["high", "~45–60 min"], ["max", "~1.5–2 hours"]].map(([k, l]) => pcTxt([k, l, "", "", PRELOAD[k]], [k, `${l} · up to ${PRELOAD[k]}`])), ["unlimited", "Unlimited"]]))}${off ? "" : getRow}</div>${off ? "" : autoDlGroup(s)}`;
+    ${off || isPhone() ? "" : getRow}${moreRow("online", srow("Load episodes early", `Gets online episodes ready before you click, and keeps one you closed ready for 5 minutes. Only with a VPN, unless you switched off asking${pcTxt(" below", " in Privacy & VPN")}.`, onoff("prepare_online", "Load episodes early", s.prepare_online !== false, off)),
+      srow("Preload while watching", pcTxt(`Keeps more of the episode in memory, so jumping around and seek previews are instant.${PRELOAD[s.mpv?.cache] ? ` Uses up to ${PRELOAD[s.mpv.cache]}.` : ""}`, "Keeps more of the episode loaded in memory so skipping around and hover previews are instant. Cleared when you close the player."), mpick(s.mpv || {}, "cache", "Preload while watching", [["own", "My config"], ...[["low", "~5–10 min"], ["medium", "~20–30 min"], ["high", "~45–60 min"], ["max", "~1.5–2 hours"]].map(([k, l]) => pcTxt([k, l, "", "", PRELOAD[k]], [k, `${l} · up to ${PRELOAD[k]}`])), ["unlimited", "Unlimited"]])))}${off || !isPhone() ? "" : getRow}</div>${off ? "" : autoDlGroup(s)}`;
 }
 /* Library folder picker (Decision 32): one inline folder browser shared by
    Settings and the tour's first step (ctx). It renders from S.dir and paints
@@ -9116,6 +9208,70 @@ function setShake(k, a) {
   const pk = setCtl(k, a)?.closest(".pk");
   if (pk && fxOn()) pk.querySelector(".pkm").animate([20, 40, 60, 80].reduce((f, o, i) => [...f, { transform: `translateX(${[-5, 4, -3, 2][i]}px)`, offset: o / 100 }], [{ transform: "none" }]).concat({ transform: "none" }), { duration: 400, easing: "ease-in-out" });
 }
+/* Decision 143, PC: a row is one line. What it does stands beside the row you're on (.snote, "side"), with
+   the picture of its choice, and glides along with you; nothing under the pointer moves. In a narrower window it
+   is one line at the bottom ("nlow", Decision 148). What a whole group says (.sub.tip) stands there too. A line that
+   has something to read or click by itself (a link, a path, a warning, a "keep" row: progress, a date) stays under
+   its row. A touch screen has no pointer to follow: every line does. */
+const setSide = () => isPhone() || mq("(pointer:coarse)") ? "" : innerWidth / (zoomGet() / 100) >= 1240 ? "side" : "nlow";
+const setSh = () => Math.round(innerHeight / (zoomGet() / 100)); // the window's height in the page's own pixels
+const setNoteAt = { row: "", html: "", y: 0, on: false };
+const setNoteBox = () => `<aside class="snote${setNoteAt.on ? " on" : ""}" aria-hidden="true" style="--y:${setNoteAt.y}px">${setNoteAt.html}</aside>`; // the row's own line is still there for a screen reader
+const noteName = (row) => `${S.setTab}|${row.closest(".group")?.querySelector("h3")?.textContent || ""}|${row.querySelector("b")?.textContent || ""}`;
+function setNote(row, drawn = false) { // drawn: the page was just drawn again, nobody moved
+  const box = $("#app .snote"), col = box?.parentElement;
+  if (!box || !row || !col.contains(row)) return;
+  const p = row.querySelector(":scope>div>p"), pic = row.querySelector(":scope>.pkprev"), line = p && getComputedStyle(p).position === "absolute";
+  const tip = row.closest(".group")?.querySelector(":scope>.sub.tip")?.innerHTML || "", foot = !!box.closest(".nlow");
+  const name = noteName(row), same = name === setNoteAt.row, on = !!(line || tip || (pic && !foot));
+  const html = `${line ? `<p>${foot ? `<b>${esc((row.querySelector("b .er-tog") || row.querySelector("b")).textContent.trim())}</b>` : ""}${p.innerHTML}</p>` : ""}${tip ? `<p class="tip">${tip}</p>` : ""}${pic && !foot ? `<div class="choice pkprev">${pic.innerHTML}</div>` : ""}`;
+  setNoteAt.row = name;
+  if (on) {
+    if (html !== setNoteAt.html) {
+      setNoteAt.html = html; box.innerHTML = html;
+      if (fxOn()) for (const n of box.children) n.animate([{ opacity: same ? .15 : 0 }, { opacity: 1 }], { duration: same ? 260 : 200, easing: "ease-out" });
+      if (same && fxOn() && pkWay && Date.now() - pkWay.at < 2000) box.querySelector(".lkv")?.animate([{ transform: `translateX(${10 * pkWay.d}px)` }, { transform: "none" }], { duration: 300, easing: EZ }); // the player's picture comes from the side you stepped to
+    }
+    const z = zoomGet() / 100;
+    let at = 0; for (let n = row; n && n !== col; n = n.offsetParent) at += n.offsetTop; // where the row rests, not where its entrance has it right now
+    const y = Math.round(Math.max(0, Math.min(at, (innerHeight - col.getBoundingClientRect().top) / z - 64 - box.offsetHeight)));
+    const jump = !setNoteAt.on || (drawn && !same); // it fades in where it belongs, it never flies there
+    if (jump) box.style.transition = "none";
+    box.style.setProperty("--y", y + "px");
+    if (jump) { void box.offsetWidth; box.style.transition = ""; }
+    setNoteAt.y = y;
+  }
+  setNoteAt.on = on; box.classList.toggle("on", on);
+}
+function noteFx() {
+  if (S.view !== "settings" || !$("#app .snote")) return;
+  const rows = $$("#app .scol .srow").filter((r) => r.offsetHeight && !r.closest("[inert]"));
+  const on = rows.find((r) => noteName(r) === setNoteAt.row) || rows[0];
+  if (on) setNote(on, true); else { setNoteAt.on = false; $("#app .snote").classList.remove("on"); }
+}
+for (const ev of ["pointerover", "focusin"]) document.addEventListener(ev, (e) => { const r = S.view === "settings" && e.target.closest?.("#app .tuck .scol .srow"); if (r) setNote(r); });
+let sideWas = null, sideT = 0;
+addEventListener("resize", () => { clearTimeout(sideT); sideT = setTimeout(() => { if (S.view === "settings" && sideWas !== setSide()) render(true); sideWas = setSide(); $("#app .setg.nlow")?.style.setProperty("--winh", setSh() + "px"); }, 120); });
+/* The section's groups beside its title: a click goes there, scrolling lights the one you're in. */
+const jumpHeads = (html) => [...html.matchAll(/<h3([^>]*)>([\s\S]*?)<\/h3>/g)].map((m, i) => ({ i, own: !/\bsame\b/.test(m[1]), t: m[2].replace(/<small[\s\S]*?<\/small>|<[^>]+>/g, "").trim() })).filter((h) => h.own);
+let jumpAt = null, jumpHold = false;
+function setJumps(html) {
+  const hs = isPhone() ? [] : jumpHeads(html);
+  return hs.length < 2 ? "" : `<nav class="sjl" aria-label="On this page">${hs.map((h) => `<button data-a="setto" data-v="${h.i}"${h.i === jumpAt ? ' class="on"' : ""}>${h.t}</button>`).join("")}</nav>`;
+}
+function jumpSpy() {
+  if (S.view !== "settings") return;
+  const all = $$("#app .scol .group>h3"), hs = $$("#app .sjl button").map((b) => ({ b, h: all[+b.dataset.v] })).filter((x) => x.h);
+  if (!hs.length) { jumpAt = null; jumpHold = false; return; }
+  if (jumpHold && !hs.some((x) => +x.b.dataset.v === jumpAt)) jumpHold = false;
+  if (!jumpHold) {
+    const end = scrollY > 0 && innerHeight + scrollY >= document.documentElement.scrollHeight - 4, line = 200 * zoomGet() / 100;
+    jumpAt = +(end ? hs.at(-1) : hs.filter((x) => x.h.getBoundingClientRect().top < line).at(-1) || hs[0]).b.dataset.v;
+  }
+  for (const x of hs) { const on = +x.b.dataset.v === jumpAt; x.b.classList.toggle("on", on); on ? x.b.setAttribute("aria-current", "true") : x.b.removeAttribute("aria-current"); }
+}
+addEventListener("scroll", jumpSpy, { passive: true });
+for (const ev of ["wheel", "keydown", "pointerdown"]) addEventListener(ev, () => { jumpHold = false; }, { passive: true, capture: true }); // the one you clicked stays lit until you move on yourself: the last groups can't reach the top
 let setVals = null, setValCol = null, pkWay = null;
 document.addEventListener("click", (e) => { const b = e.target.closest?.(":is(.setmain,.dialog) .pka"); if (b) { const row = b.closest(".srow"); clearTimeout(row?._tick); tickOff(row); } // stepping on: the arrow is back at once
   if (b) pkWay = { a: b.dataset.a, k: b.dataset.k || "", d: +b.dataset.d, at: Date.now() }; }, true);
@@ -9165,6 +9321,7 @@ async function setRun(b, job, o) {
   let r;
   try { r = await btnRun(b, job, { back: true, ...o }); } finally { b._run = false; }
   if (b.dataset.st && !o?.turns?.(r)) { b._run = true; setTimeout(() => { b._run = false; }, 1600); } // it failed: btnRun shows that a moment
+  else if (!b.dataset.st && o?.back !== false && !o?.turns?.(r) && fxOn()) { b._run = true; setTimeout(() => { b._run = false; }, 340); } // let the return-to-idle roll finish before a caller repaints
   return r;
 }
 function askTwice(b, q) {
@@ -9211,7 +9368,7 @@ const SETTINGS_INDEX = [
   ["Season reminder", "player", "recap recaps season before previous remind remember new season popup last episode", "recap_ask"], ["Remind me after", "player", "recap reminder season before months wait remember"],
   ["Smooth controls while playing", "player", "mpv smooth lag laggy video sync display refresh"], ["Loaded part on the seek bar", "player", "mpv buffer cache loaded preload seek bar"], ["Seek bar preview", "player", "mpv thumbnail preview seek bar hover online stream thumbfast"], ["Skip length", "player", "mpv skip buttons jump seconds forward back length arrow keys"], ["Click (fullscreen)", "player", "mpv mouse click pause picture fullscreen"], ["Click (windowed)", "player", "mpv mouse click pause picture windowed non fullscreen"], ["Double-click", "player", "mpv mouse double click fullscreen"], ["Scroll wheel", "player", "mpv mouse scroll wheel volume seek"], ["Right click", "player", "mpv mouse right click menu context pause fullscreen"], ["Right double-click", "player", "mpv mouse right double click menu pause fullscreen"], ["Play / pause", "player", "mpv keys hotkeys shortcuts keyboard bind keybind input space mouse button middle side"], ["Back 10 s", "player", "mpv keys jump seek 10 seconds j l second key"], ["Forward 1 min", "player", "mpv keys jump seek minute up down"], ["Next chapter", "player", "mpv keys chapter page up down"], ["Next frame", "player", "mpv keys frame step period comma"], ["Normal speed", "player", "mpv keys speed reset backspace"], ["Subtitles on / off", "player", "mpv keys subtitles visibility hide show captions c v"], ["Easy-read on / off", "player", "mpv keys easy read readable bionic subtitles toggle hotkey shortcut"], ["Back to the start", "player", "mpv keys jump percent number 1 2 3 4 5 6 7 8 9 point home 0 start"], ["Skip opening or ending", "player", "mpv keys skip intro opening ending credits s netflix"], ["Next episode", "player", "mpv keys next previous episode shift n p"], ["Finish episode", "player", "mpv keys finish episode watched enter"], ["Who wins", "player", "mpv input.conf priority config settings override clash conflict"],
   ["Sub or dub", "subs", "sub dub audio language online japanese english"], ["Sub/Dub on downloaded shows", "subs", "sub dub local disk online switch downloaded source play"], ["Remember audio and subtitles", "subs", "audio subtitle subs track language dual remember", "remember_tracks"], ["Preferred audio", "subs", "mpv audio language alang japanese english german default track"], ["Preferred subtitles", "subs", "mpv subtitle language slang english german japanese spanish french off default track"], ["Hide [SDH] cues", "subs", "mpv subtitle sdh closed caption music sighs hearing impaired filter strip"], ["Profile", "subs", "mpv subtitle profile preset default save anime hub easy read yellow contrast boxed"], ["Styled subtitles", "subs", "mpv subtitle styled ass keep scale restyle replace override strip plain signs songs"], ["Easy-read subtitles", "subs", "mpv subtitle easy read readable bionic adhd focus first letter bigger bold word starts lexend atkinson letter spacing contrast"], ["Word starts", "subs", "easy read bionic bigger first letter bold word starts"], ["Softer word tails", "subs", "easy read dim fade softer word tails"], ["Readability font", "subs", "easy read lexend atkinson hyperlegible dyslexia font"], ["Letter spacing", "subs", "easy read letter spacing tracking crowding"], ["Calm contrast", "subs", "easy read warm contrast box glare"], ["Font", "subs", "mpv subtitle font typeface family lexend atkinson"], ["Size", "subs", "mpv subtitle size scale exact px slider bigger smaller extra"], ["Bold", "subs", "mpv subtitle bold weight thick"], ["Colour", "subs", "mpv subtitle colour color custom hex white warm yellow cyan green grey"], ["Outline", "subs", "mpv subtitle outline border thick thin none"], ["Outline colour", "subs", "mpv subtitle outline border colour color custom hex black charcoal blue white"], ["Edge softness", "subs", "mpv subtitle blur edge soft sharp gaussian"], ["Line spacing", "subs", "mpv subtitle line spacing gap tight relaxed wide"], ["Background", "subs", "mpv subtitle background box shadow drop dim solid"], ["Position", "subs", "mpv subtitle position height bottom raised high top margin"],
-  ["Skip openings", "skipping", "skip opening op intro chapter mpv"], ["Skip endings", "skipping", "skip ending credits ed outro chapter mpv"], ["Mark them on the seek bar", "skipping", "mpv timeline chapters marks opening ending seek bar", "mpv_marks"], ["Skip times from AniSkip", "skipping", "aniskip skip times opening ending privacy", "aniskip"],
+  ["Skip openings", "skipping", "skip opening op intro chapter mpv"], ["Skip endings", "skipping", "skip ending credits ed outro chapter mpv"], ["Mark openings and endings", "skipping", "mpv timeline chapters marks opening ending seek bar", "mpv_marks"], ["Skip times from AniSkip", "skipping", "aniskip skip times opening ending privacy", "aniskip"],
   ["Quality", "online", "quality resolution 1080 720 stream download"], ["Load episodes early", "online", "prepare keep closed resume next episode speed faster ready", "prepare_online"], ["Automatic downloads", "online", "auto download new episodes airing by itself"], ["Preload while watching", "online", "mpv cache buffer preload ram memory unlimited online stream seek preview back"], ["ani-cli", "online", "ani-cli update version install streaming"],
   ["Accent colour", "appearance", "colour color accent theme follow"], ["Text font", "appearance", "font fonts typeface text letters serif"], ["Title font", "appearance", "font fonts typeface title heading"], ["Your fonts", "appearance", "font fonts import add installed system pc upload ttf otf woff own remove"], ["Zoom", "appearance", "zoom size scale bigger smaller"],
   ["Top bar", "appearance", "top bar nav search settings button style island capsule tabs"], ["Background art", "appearance", "background art blur wallpaper image"], ["Film grain", "appearance", "grain noise texture"], ["Motion", "appearance", "motion animation animations calm reduce always windows effects"],
@@ -9259,6 +9416,14 @@ function aniBanner(s = S.settings) {
 }
 /* Ten plain sections (Decision 73, like GNOME's Settings): one or two words you'd look for. */
 const SET_TABS = [["player", "Player", "Watching"], ["subs", "Subtitles", "Watching"], ["skipping", "Skipping", "Watching"], ["online", "Online", "Watching"], ["appearance", "Appearance", "Your hub"], ["performance", "Performance", "Your hub"], ["library", "Library", "Your hub"], ["notify", "Notifications", "Your hub"], ["privacy", "Privacy & VPN", "Accounts"], ["anilist", "Account", "Accounts"], ["phone", "Phone", "Accounts"], ["data", "System", "PC"]];
+/* On a PC the small ones live in the section they belong to (Decision 148); a phone keeps its twelve tiles. */
+const SET_INTO = { skipping: "player", performance: "appearance", privacy: "online" };
+const setTabOf = (k) => (!isPhone() && SET_INTO[k]) || k;
+const setTabs = () => isPhone() ? SET_TABS : SET_TABS.filter(([k]) => !SET_INTO[k]).map((t) => t[0] === "online" ? ["online", "Online & VPN", t[2]] : t);
+const setGap = (k) => !isPhone() && (k === "appearance" || k === "anilist") ? " gap" : ""; // what you watch, your hub, what it's connected to
+/* Rows whose name leaned on a heading they no longer have there. */
+const SET_PC_NAMES = { "Online episodes and downloads": "Ask before online episodes and downloads", AniSkip: "Ask before AniSkip", "Update checks": "Skip update checks" };
+const setNm = (t) => (!isPhone() && SET_PC_NAMES[t]) || t;
 const COMMANDS = [
   ["Go to Home", "home start", () => nav("home"), "1", "home"], ["Go to Library", "library shows", () => nav("library"), "2", "grid"], ["Go to Browse", "browse discover anilist", () => nav("browse"), "3", "compass"], ["Go to Journal", "journal history stats", () => nav("history"), "4", "clock"], ["Go to Calendar", "calendar airing schedule week", () => nav("week"), "5", "cal"],
   ["Year in review", "year in review wrapped recap", () => { nav("year"); loadYearReview(); }, "", "star"],
@@ -9296,8 +9461,9 @@ const srFuzzy = (hay, ql) => {
 /* The Android app's Phone section is PC sync (Decision 91): the remote's rows aren't there, the sync row only is. */
 const SYNC_ROW = "Sync with your PC", setsHere = () => SETTINGS_INDEX.filter(([t, tab, , key]) => (tab !== "phone" || (t === SYNC_ROW) === !!S.settings?.android)
   && (tab !== "notify" || !wifiPhone(S.settings))
-  && (key !== "discord_status" || (!!S.settings?.discord?.ok && !wifiPhone())));
-const setTabName = (k) => S.settings?.android && k === "phone" ? "PC sync" : SET_TABS.find(([x]) => x === k)[1];
+  && (key !== "discord_status" || (!!S.settings?.discord?.ok && !wifiPhone())))
+  .map((x) => !isPhone() && ["Hardware decoding", "Sharper video"].includes(x[0]) ? [x[0], "player", ...x.slice(2)] : x); // the rows that aren't with their old section there
+const setTabName = (k) => S.settings?.android && k === "phone" ? "PC sync" : setTabs().find(([x]) => x === setTabOf(k))[1];
 const srSets = (ql, n) => setsHere().map((x) => [x, srFuzzy(`${x[0]} ${x[2]} ${x[1]}`, ql)]).filter(([, f]) => f !== null).sort((a, b) => a[1] - b[1]).slice(0, n).map(([x]) => x);
 /* Library hits: the whole phrase first (srRank), then words in any order, then typos. */
 const srLocal = (ql, n) => (S.data?.shows || []).map((s) => {
@@ -9328,7 +9494,7 @@ function srOfAl(x, i, attrs) {
   return { key: "a:" + x.id, k: "al", id: x.id, t: candLabel(x), attrs: attrs || `data-a="catpick" data-v="${i}"`, poster: x.coverImage?.extraLarge, banner: x.bannerImage, fmt: x.format, year, score: x.averageScore, desc: x.description,
     st: e ? statusLabel(e.status) : "", eps: x.format === "MOVIE" && x.episodes === 1 ? "" : x.episodes ? `${x.episodes} episode${x.episodes === 1 ? "" : "s"}` : year || x.stub ? "" : "no date yet", plan: aniMode() && (!e || !!S.srAdded?.has(x.id)) };
 }
-const srOfSet = ([t, tab, , key]) => ({ key: "set:" + tab + ":" + t, k: "set", t, attrs: `data-a="setgo" data-v="${esc(t)}" data-t="${tab}"`, ic: tab === "player" ? "sliders" : setIco(tab), sub: setTabName(tab), sw: S.settings && key });
+const srOfSet = ([t, tab, , key]) => ({ key: "set:" + tab + ":" + t, k: "set", t, attrs: `data-a="setgo" data-v="${esc(t)}" data-t="${tab}"`, ic: setTabOf(tab) === "player" ? "sliders" : setIco(tab), sub: setTabName(tab), sw: S.settings && key });
 const srOfCmd = (c, i) => ({ key: "cmd:" + i, k: "cmd", t: c[0], attrs: `data-a="cmd" data-v="${i}"`, ic: c[4] || "arrowr", kb: c[3] });
 /* An episode: Enter plays it. Its name and state stay as quiet as on the show's page (Hide spoilers). */
 const srEpKind = (y) => resumable(y.ep) ? "resume" : slotSeen(y.s, y.ep) ? "rewatch" : "play";
@@ -10047,7 +10213,7 @@ const dlFoot = (note, btns, cls = "") => `<div class="actions${cls ? " " + cls :
 /* "● Found", "● watching for one…": a state as a dot and a word, like Settings. */
 const dotTxt = (t, c = "ok") => `<span class="chip${c === "live" || c === "warn" ? " warn" : ""}"><i class="dot ${c}"></i>${t}</span>`;
 /* Where a pop-up's choice lives in Settings: closes the pop-up and lights the row. */
-const setLink = (tab, row, label) => `<button class="lnk" data-a="setgo" data-t="${tab}" data-v="${esc(row)}">${label} settings ›</button>`;
+const setLink = (tab, row, label) => `<button class="lnk" data-a="setgo" data-t="${tab}" data-v="${esc(row)}">${esc(label)} settings ›</button>`;
 const whoTxt = (u) => `<span class="who"><i class="avatar">${esc((u || "?")[0].toUpperCase())}</i>${esc(u || "")}</span>`;
 /* The pop-ups drawn this way (paintModal gives them the .dl2 frame). */
 const DL2 = new Set(["vpn", "skp", "skoffer", "nxt", "tip", "up", "aniup", "dl", "dlsetup", "delep", "where", "src", "pin", "ani", "mal", "tour", "pln", "fonts", "done", "peer", "subs", "backup", "damage"]);
@@ -10195,12 +10361,12 @@ async function subCommitBatch(b = null) {
   m.busy = `Adding ${picks.length} subtitle${picks.length === 1 ? "" : "s"}…`; m.err = "";
   paintModal();
   try {
-    const r = await setRun(b, () => api("/api/subtitles/batch-commit", { token: m.batch.token, picks }), { busy: "Adding…", done: "Added", back: false, hold: 420, ok: (x) => !!x?.ok });
+    const r = await setRun(b, () => api("/api/subtitles/batch-commit", { token: m.batch.token, picks }), { busy: "Adding…", done: (x) => (x?.count > 1 ? `Added ${x.count}` : "Added"), back: false, hold: 600, ok: (x) => !!x?.ok });
     if (S.modal !== m) return;
     m.busy = "";
     if (!r.ok) { m.err = r.error || "Could not save subtitles."; paintModal(); return; }
     m.batch = null;
-    toast(r.count === 1 ? "Subtitle added" : `${r.count} subtitles added`);
+    if (!b || !fxOn()) toast(r.count === 1 ? "Subtitle added" : `${r.count} subtitles added`);
     subRefreshViews();
     await subReloadModal();
   } catch {
@@ -10326,14 +10492,14 @@ const aniskipAsk = () => S.settings?.aniskip === true && S.settings?.aniskip_vpn
 const skipOffer = () => { const s = S.settings; return !!s?.android && s.aniskip === false && s.aniskip_asked === false && ["op", "ed"].some((k) => s.skip?.[k] !== "off"); };
 function SkOfferDlg() {
   return dlHead("Skip openings and endings?") + dlBody('<p class="sub">The times come from AniSkip. It sees the episode, its length and your IP address.</p>')
-    + dlFoot(setLink("skipping", "Skip times from AniSkip", "Skipping"), `<button class="btn" data-a="skoff">No thanks</button><button class="btn pri" data-a="skon">Use AniSkip${kb("↵")}</button>`);
+    + dlFoot(setLink("skipping", "Skip times from AniSkip", setTabName("skipping")), `<button class="btn" data-a="skoff">No thanks</button><button class="btn pri" data-a="skon">Use AniSkip${kb("↵")}</button>`);
 }
 /* Once, before the very first play: the two things Enter does in mpv. */
 function TipDlg() {
   return dlHead("Enter in mpv") + dlBody(`
     ${srow("In an opening or ending", "Skips it.", pkdo(kb("↵")))}
     ${srow("Anywhere else", "Marks it watched and plays the next episode.", pkdo(kb("↵")))}`)
-    + dlFoot(setLink("skipping", "Skip openings", "Skipping"), `<button class="btn pri" data-a="tipgo">Got it, play${kb("↵")}</button>`);
+    + dlFoot(setLink("skipping", "Skip openings", setTabName("skipping")), `<button class="btn pri" data-a="tipgo">Got it, play${kb("↵")}</button>`);
 }
 function UpDlg() {
   return dlHead("New versions?") + dlBody(`<p class="sub">Once a day, AnimeHub can ask GitHub for AnimeHub and ani-cli updates. GitHub sees your IP address.</p>`)
@@ -10395,7 +10561,7 @@ function AniUpDlg() {
 function SkpDlg() {
   const pc = S.modal.pc;
   return dlHead(pc ? "No VPN on the PC" : S.data?.vpn?.active ? "VPN is on" : "No VPN on") + dlBody(pc ? pcVpnRow(ipPoints(false, true, true)) : vpnRow(S.data?.vpn, ipPoints(false, true)))
-    + dlFoot(pc ? "" : setLink("privacy", "AniSkip", "Privacy & VPN"), escBtn() + skpBtns("skpgo", "skpno", kb("↵")), "three");
+    + dlFoot(pc ? "" : setLink("privacy", "AniSkip", setTabName("privacy")), escBtn() + skpBtns("skpgo", "skpno", kb("↵")), "three");
 }
 /* A shield with a line through it: no VPN (the "More episodes are out" tile, TODO 183). */
 const SHIELD_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19.7 14a7 7 0 0 0 .3-2V6l-8-3-3.2 1.2"/><path d="M4.7 4.7 4 5v6c0 6 8 10 8 10a20 20 0 0 0 5.4-4.6"/><path d="m2 2 20 20"/></svg>';
@@ -10407,7 +10573,7 @@ const pcVpnRow = (pts = []) => srow("VPN", "", pkdo(dotTxt("Off", "warn"))) + vp
 function VpnDlg() {
   const skp = S.modal.skp, pc = S.modal.pc;
   return dlHead(pc ? "No VPN on the PC" : S.data?.vpn?.active ? "VPN is on" : "No VPN on") + dlBody(pc ? pcVpnRow(ipPoints(true, skp, true)) : vpnRow(S.data?.vpn, ipPoints(true, skp)))
-    + dlFoot(pc ? "" : setLink("privacy", "Online episodes and downloads", "Privacy & VPN"), escBtn() + (skp ? skpBtns("vpngo", "vpnno", kb("↵")) : `<button class="btn pri" data-a="vpngo">Continue anyway${kb("↵")}</button>`), skp ? "three" : "");
+    + dlFoot(pc ? "" : setLink("privacy", "Online episodes and downloads", setTabName("privacy")), escBtn() + (skp ? skpBtns("vpngo", "vpnno", kb("↵")) : `<button class="btn pri" data-a="vpngo">Continue anyway${kb("↵")}</button>`), skp ? "three" : "");
 }
 /* The VPN came up while a pop-up waited for it: "● On" shows for a moment, then it goes on (PC). */
 function vpnThen(go) {
@@ -11964,7 +12130,7 @@ function tourLooks(s) {
    and switch between Auto, Quality, Balanced and Fast before entering the library. */
 function tourPerf() {
   const ps = perfState(), cur = ps.pref === "custom" ? "auto" : ps.pref;
-  return ["Performance", "", `<p class="sub">Choose how Anime Hub balances looks and speed on this PC. Fine-tune individual effects anytime in Settings → Performance.</p>`
+  return ["Performance", "", `<p class="sub">Choose how Anime Hub balances looks and speed on this PC. Fine-tune individual effects anytime in Settings → ${setTabName("performance")}.</p>`
     + srow("Graphics mode", perfLine(), pick("Graphics mode", "tourperf", null, [["auto", "Auto"], ["quality", "Quality"], ["balanced", "Balanced"], ["fast", "Fast"]], cur))
     + srow("Auto", "Starts at Quality on a GPU, steps down to Balanced then Fast if it stutters — or straight to Fast on software graphics.", "")
     + srow("Quality & Balanced", "Quality keeps every blur and frosted glass bar. Balanced drops frosted glass and grain while keeping blurred art and hover effects.", "")
@@ -12551,6 +12717,118 @@ function glide(box) {
   if (from && !kept && !reduceMotion()) { g.style.transition = "none"; set(from); void g.offsetWidth; g.style.transition = ""; }
   set(to); glideMem[key] = to;
 }
+/* Rows that scroll sideways, on the PC (TODO 348): one spring moves them, for a drag with the mouse and the
+   wheel turned sideways. A new target while it moves is taken up at the speed it has, so quick notches add up.
+   The browser's snapping is off there (style.css): it pulled every sideways notch back to where it began. */
+const ROW_W = 19, ROW_THROW = 9.5; // the spring's pull: the wheel ~0.3 s, a throw runs out slower
+const rowMax = (st) => Math.max(0, st.scrollWidth - st.clientWidth);
+const rowTiles = (st) => [...st.children].filter((n) => !n.classList.contains("fxo"));
+const rowAt = (st) => (st._row?.f ? st._row.to : st._to ?? st.scrollLeft); // where it is going (_to: an arrow's slide), else where it is
+function rowStop(st) {
+  const r = st._row;
+  st._to = null;
+  if (!r?.f) return 0;
+  cancelAnimationFrame(r.f); r.f = 0; st.classList.remove("rowgo");
+  return r.v;
+}
+function rowTo(st, to, { v, w = ROW_W } = {}) {
+  to = Math.max(0, Math.min(rowMax(st), to));
+  if (reduceMotion()) { st.scrollTo({ left: to, behavior: "instant" }); return; }
+  st._to = null;
+  const r = st._row ||= { f: 0, v: 0 };
+  if (!r.f) { r.x = st.scrollLeft; r.v = 0; r.t = performance.now(); }
+  if (v != null) r.v = v;
+  r.to = to; r.w = w;
+  if (r.f) return;
+  st.classList.add("rowgo");
+  const step = (t) => {
+    const dt = Math.min(.1, Math.max(0, t - r.t) / 1000), d = r.x - r.to, b = r.v + r.w * d, e = Math.exp(-r.w * dt); // critically damped: it arrives and stays
+    r.t = t; r.x = r.to + (d + b * dt) * e; r.v = (r.v - r.w * b * dt) * e;
+    const end = !st.isConnected || (Math.abs(r.x - r.to) < .5 && Math.abs(r.v) < 12);
+    st.scrollLeft = end ? r.to : r.x;
+    if (end) { r.f = 0; st.classList.remove("rowgo"); } else r.f = requestAnimationFrame(step);
+  };
+  r.f = requestAnimationFrame(step);
+}
+/* Where each tile stands at the row's left edge. */
+function rowStops(st) {
+  const c = rowTiles(st), x0 = c[0]?.offsetLeft || 0;
+  return c.map((n) => ({ x: n.offsetLeft - x0, w: n.offsetWidth }));
+}
+/* The arrows keep the browser's own slide (Elias, 2026-12-28, tried against two quicker ones): most of a row further, onto a tile. */
+function rowPage(st, d) {
+  const at = rowAt(st), max = rowMax(st), to = Math.max(0, Math.min(max, at + d * st.clientWidth * .8));
+  const n = [...rowStops(st).map((t) => t.x), max].filter((x) => x <= max && (x - at) * d > 2).reduce((a, x) => (a == null || Math.abs(x - to) < Math.abs(a - to) ? x : a), null);
+  if (n == null) return;
+  rowStop(st); st._to = n; st.onscrollend = () => { st._to = null; };
+  st.scrollTo({ left: n, behavior: reduceMotion() ? "instant" : "smooth" });
+}
+/* A tile further, from where it is going. */
+function rowStep(st, d) {
+  const c = rowStops(st), at = rowAt(st), n = d > 0 ? c.find((t) => t.x > at + 2) : c.filter((t) => t.x < at - 2).pop();
+  if (n) rowTo(st, n.x);
+}
+const rowOf = (e) => { const st = !isPhone() && e.target.closest?.("#app .strip"); return st && rowMax(st) > 4 ? st : null; };
+/* The wheel turned sideways (Shift, or a mouse that tilts): a notch is one tile. A touchpad's small steps stay the browser's own,
+   also when one of them happens to look like a notch. */
+let rowPad = 0;
+document.addEventListener("wheel", (e) => {
+  const st = !e.ctrlKey && rowOf(e), d = e.deltaX || (e.shiftKey ? e.deltaY : 0);
+  if (!st || !d || Math.abs(d) < Math.abs(e.deltaX ? e.deltaY : 0)) return;
+  const raw = e.wheelDeltaX || (e.shiftKey ? e.wheelDeltaY : 0) || 0;
+  const notch = e.deltaMode || (Math.abs(d) >= 30 && raw && raw % 120 === 0);
+  if (!notch) rowPad = Date.now();
+  if (!notch || Date.now() - rowPad < 200) return void rowStop(st);
+  e.preventDefault(); rowStep(st, Math.sign(d));
+}, { passive: false });
+/* Dragged with the mouse: the row follows the hand, and let go of it runs on to a tile. */
+let rowDrag = null, rowDragged = 0;
+document.addEventListener("pointerdown", (e) => {
+  if (e.pointerType !== "mouse" || e.button !== 0 || rowDrag || e.target.closest?.("input,select,textarea")) return;
+  const st = rowOf(e);
+  if (!st) return;
+  const z = zoomGet() / 100, slides = st._to != null && Math.abs(st._to - st.scrollLeft) > 40, v = rowStop(st);
+  if (slides) st.scrollTo({ left: st.scrollLeft, behavior: "instant" }); // an arrow's slide stops under the hand
+  rowDrag = { st, z, id: e.pointerId, x: e.clientX, y: e.clientY, at: st.scrollLeft, on: false, caught: slides || Math.abs(v) > 150, pts: [] }; // caught while it ran: the click only stops it
+});
+document.addEventListener("pointermove", (e) => {
+  const d = rowDrag;
+  if (!d || e.pointerId !== d.id) return;
+  if (!(e.buttons & 1)) return rowDrop(false);
+  if (!d.on) {
+    const dx = Math.abs(e.clientX - d.x), dy = Math.abs(e.clientY - d.y);
+    if (Math.max(dx, dy) < 6) return;
+    if (dy > dx) { rowDrag = null; return; }
+    d.on = true; d.x = e.clientX; // from here, so it doesn't jump the first 6 px
+    d.st.classList.add("rowgo", "rowheld");
+    try { d.st.setPointerCapture(d.id); } catch {}
+    getSelection()?.removeAllRanges();
+  }
+  d.st.scrollLeft = d.at - (e.clientX - d.x) / d.z;
+  d.pts.push([performance.now(), e.clientX]);
+  if (d.pts.length > 12) d.pts.shift();
+});
+function rowDrop(done) {
+  const d = rowDrag, st = d.st;
+  rowDrag = null;
+  if (!d.on) { if (d.caught) { rowDragged = Date.now(); rowRest(st, 0); } return; }
+  st.classList.remove("rowgo", "rowheld"); rowDragged = Date.now();
+  const now = performance.now(), p = d.pts.filter(([t]) => now - t < 90), a = p[0], b = p[p.length - 1];
+  const v = done && a && b[0] - a[0] > 8 ? -(b[1] - a[1]) / (b[0] - a[0]) * 1000 / d.z : 0; // held still before letting go: no throw
+  rowRest(st, v, Math.sign(st.scrollLeft - d.at));
+}
+/* Onto the tile nearest to where that speed would carry it; a flick always takes at least the next one, and a slow
+   drag a third of the way into a tile goes on to it instead of falling back (way: where the hand went). */
+function rowRest(st, v, way = 0) {
+  const x = st.scrollLeft, max = rowMax(st), to = Math.max(0, Math.min(max, x + v * .24 + way * (rowTiles(st)[0]?.offsetWidth || 0) * .18)), c = [...new Set([...rowStops(st).map((t) => Math.min(t.x, max)), max])];
+  const ahead = Math.abs(v) > 250 ? c.filter((t) => (v > 0 ? t > x + 2 : t < x - 2)) : [];
+  const n = (ahead.length ? ahead : c).reduce((a, t) => (Math.abs(t - to) < Math.abs(a - to) ? t : a));
+  if (Math.abs(n - x) > 1) rowTo(st, n, { v, w: Math.abs(v) > 250 ? ROW_THROW : ROW_W });
+}
+document.addEventListener("pointerup", (e) => { if (rowDrag && e.pointerId === rowDrag.id) rowDrop(true); });
+document.addEventListener("pointercancel", (e) => { if (rowDrag && e.pointerId === rowDrag.id) rowDrop(false); });
+document.addEventListener("dragstart", (e) => { if (rowDrag) e.preventDefault(); }); // a poster's own drag
+document.addEventListener("click", (e) => { if (rowDragged > Date.now() - 300) { rowDragged = 0; e.preventDefault(); e.stopPropagation(); } }, true); // the click that ends a drag opens nothing
 /* Edge fades + arrow state for horizontally scrolling strips. */
 function strips(root = $("#app")) {
   /* Every strip is measured first, then every strip is marked. A mark
@@ -12987,11 +13265,40 @@ function morphHTML(el, html) {
 let setCol = null;
 function setEnter() {
   const c = $("#app .scol");
+  if (c && setCol && c !== setCol && $("#app.setopen")) setFlipEnd(true); // another section while Settings still opens: only the section builds in
   if (c && c !== setCol && c.dataset.sec !== "find" && !reduceMotion() && !mq("(pointer:coarse)")) { // touch: no per-row entrances (Decision 44)
     c.classList.add("setin"); // a live class: in-place updates keep it until the build-in is over
     setTimeout(() => c.classList.remove("setin"), 1500);
   }
   setCol = c;
+}
+/* Settings opens and closes as one move on the PC (TODO 348): the page you leave goes quickly where it stood, then
+   the side list comes in from its edge, the title and the rows follow (style.css, #app.setopen). Closing, it goes
+   back the way it came. Returns what to do once the new page is drawn, or null for any other change of page. */
+let setFlipT = 0;
+function setFlipEnd(all) { clearTimeout(setFlipT); $("#app").classList.remove("setopen", "setclose", "enter", ...(all ? ["nav-in"] : [])); }
+function setFlip(app, fresh) {
+  const was = String(app._view || "").startsWith("settings"), is = S.view === "settings";
+  if (app.matches(".setopen,.setclose")) setFlipEnd();
+  if (!fresh || S.navQuiet || was === is || !app._view || !fxOn() || mq("(pointer:coarse)")) return null;
+  const z = zoomGet() / 100, r = app.getBoundingClientRect(), b = $("#setb")?.getBoundingClientRect(), side = app.querySelector(".snav"), sy = side?.getBoundingClientRect().top;
+  const rows = [...app.querySelectorAll(".strip,.rels")].filter((n) => n.scrollLeft > 0).map((n) => [n, n.scrollLeft]);
+  const g = document.createElement("div"), old = document.createElement("div");
+  g.className = "fxo setgh"; g.inert = true; g.setAttribute("aria-hidden", "true"); g.append(old);
+  old.style.cssText = `position:absolute;left:${r.left / z}px;top:${r.top / z}px;width:${r.width / z}px`;
+  old.append(...[...app.childNodes].filter((n) => !n.classList?.contains("fxo")));
+  app.classList.add(is ? "setopen" : "setclose");
+  if (b) old.style.transformOrigin = `${(b.left + b.width / 2 - r.left) / z}px ${(b.bottom - r.top) / z}px`;
+  setFlipT = setTimeout(setFlipEnd, is ? 2600 : 700); // after nav-in and setin are gone, so nothing starts over
+  return () => {
+    app.append(g);
+    for (const [n, x] of rows) n.scrollTo({ left: x, behavior: "instant" });
+    if (side) side.style.translate = `0 ${(sy - side.getBoundingClientRect().top) / z}px`; // it stuck to the top of the window
+    const leave = (n, f, ms) => n?.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: f }], { duration: ms, easing: "ease-out", fill: "forwards" }).finished.then(() => g.remove(), () => g.remove());
+    if (is) leave(old, "scale(.985)", 100);
+    else { leave(old, "none", 110); leave(side, "translateX(-36px)", 110); leave(old.querySelector(".setmain"), "translateY(18px)", 110); }
+    for (const k of $$("#setb .i-sliders :is(.k1,.k2)")) k.animate([{}, { transform: "translateX(0)" }, {}], { duration: 460, easing: EZ }); // the two knobs are set, and go back to where the pointer holds them
+  };
 }
 const viewKey = () => S.view + "|" + (S.view === "fr" ? S.fr?.eid : S.view === "show" ? S.showId : "");
 function render(inPlace = false) {
@@ -13008,10 +13315,12 @@ function render(inPlace = false) {
   const app = $("#app");
   const html = { home: Home, library: Lib, browse: Browse, history: Hist, stats: Stats, year: YearReview, settings: Sett, show: Det, fr: Fran, week: Week }[S.view]();
   const morph = inPlace === true && !fresh && app._view === viewKey();
+  let flip = null;
   /* An in-place update leaves the entrance animation running. */
   const railTop = !fresh && app._view === viewKey() ? $(".lnav")?.scrollTop : 0; // a click in the side list keeps its place
   if (morph && S.view === "home") homeFx(() => morphHTML(app, html)); else if (morph && (S.view === "history" || S.view === "stats")) jrFx(() => morphHTML(app, html)); else if (morph && S.view === "year") yirFx(() => morphHTML(app, html)); else if (morph) morphHTML(app, html); else {
     if (S.backGrab) { S.backGrab.append(...app.childNodes); S.backGrab = null; } // the page you leave, kept for a back swipe (backSave)
+    flip = setFlip(app, fresh); // the page you leave, on its way out (Settings, PC)
     app.classList.toggle("nav-in", fresh && !S.navQuiet && !reduceMotion()); app.innerHTML = html;
   }
   S.navQuiet = false;
@@ -13031,19 +13340,21 @@ function render(inPlace = false) {
   lazyBg();
   $$("#app [data-glide]").forEach(glide);
   histMount(); strips(); artDim(); frDescFit(); frScrim();
-  setEnter(); setFx();
+  setEnter(); setFx(); noteFx(); jumpSpy();
   if (fresh && app.classList.contains("nav-in") && (S.view === "history" || S.view === "stats")) jCount();
   if (S.view === "year") yirMount(fresh); else { yirIO?.disconnect(); yirIO = null; }
   if (S.view === "settings" && (S.setFlash || S.setFlash === 0)) {
     const t = S.setFlash; S.setFlash = null;
-    const find = () => typeof t === "number" ? $$("#app .scol .srow")[t] : $$("#app .srow").find((x) => x.querySelector("b")?.textContent.startsWith(t)); // a number: its place in the section (setjump)
+    const find = () => typeof t === "number" ? $$("#app .scol .srow")[t] : $$("#app .srow").find((x) => x.querySelector("b")?.textContent.startsWith(setNm(t))); // a number: its place in the section (setjump)
     let r = find();
-    const f = r?.closest?.(".er-fold");
-    if (f && !f.classList.contains("open") && f.dataset.fk) {
-      foldSet(f.dataset.fk, true);
+    const fs = []; for (let f = r?.closest?.(".er-fold"); f; f = f.parentElement.closest(".er-fold")) if (!f.classList.contains("open") && f.dataset.fk) fs.push(f.dataset.fk);
+    if (fs.length) {
+      fs.forEach((k) => foldSet(k, true));
       morphHTML(app, Sett());
       r = find();
     }
+    const shut = r?.closest?.(".er-fold:not(.open)"); if (shut) r = shut.previousElementSibling; // its switch is off: that's the row to go to
+    if (r && !r.offsetHeight) r = r.closest(".group")?.querySelector("h3") || r; // waits for something (an account): its heading says what
     if (r) { r.scrollIntoView({ block: r.offsetHeight > innerHeight * .6 ? "start" : "center" }); S.setAt = true; $$("#app .flash").forEach((x) => x.classList.toggle("flash", false)); void r.offsetWidth; r.classList.add("flash"); }
   }
   /* The strip opens on the next episode, with the one before it in view — whole tiles, never a cut one. */
@@ -13059,6 +13370,7 @@ function render(inPlace = false) {
   if (S.view === "stats" || S.view === "history" || S.view === "year") { loadAlData(); loadYearReview(); }
   applyFocus();
   ddReattach();
+  flip?.();
   paintPortals();
   pagerStale();
 }
@@ -13414,12 +13726,23 @@ function listsWatch(l) {
   }
   for (const n of $$(".lload:not(.mload)")) loadPatch(n, listLoadState());
 }
+let lastGo = performance.timeOrigin; // only what was asked for after this page opened
+/* A notification's click while this window is open (Windows, TODO 357): the
+   same places the address takes at the start. */
+function goRoute(r) {
+  const [view, id] = r.split("/");
+  if (S.modal) closeModal();
+  if (view === "franchise" && +id) { if (S.view !== "fr" || S.fr?.eid !== +id) openFranchise(+id); }
+  else if (view === "settings" && id) A.setgo("", { dataset: { t: id } });
+  else if (/^(home|library|browse|history|stats|year|settings|week)$/.test(view) && view !== S.view) nav(view);
+}
 function pollSoon(ms) { if (nowTimer) clearTimeout(nowTimer); nowTimer = setTimeout(pollNow, ms); }
 async function pollNow() {
   nowTimer = null;
   pcPoll(); // the Android app: what plays on the paired PC (TODO 263)
   try {
     const now = await api("/api/now");
+    if (SHELL && now.go && now.go.n > lastGo) { lastGo = now.go.n; goRoute(now.go.route); }
     const errKey = now.error ? (now.error_id ?? now.error) : null;
     if (errKey && errKey !== lastNowError) { lastNowError = errKey; toast(now.error, "err"); } else if (!errKey) lastNowError = null;
     const was = !!S.data?.now, prevEp = S.data?.now?.episode_id;
@@ -14317,9 +14640,11 @@ async function play(id, version = 0, mode, asked, fromStart, skipOk, where, rewa
   S.playBusy = false;
   if (homeGo) homeGo.at = Date.now();
   if (res.error) {
-    markLoading(null); loadShown = null; homePlay(id, "err");
+    markLoading(null); loadShown = null;
+    const shortErr = /^(could not|couldn't) play\b/i.test(res.error) || /isn't available|not available/i.test(res.error);
+    const errOnBtn = homePlay(id, "err", /isn't available|not available/i.test(res.error) ? "Not available" : "Couldn't play");
     if (res.anicli_update) { toastDone(); return openAniUp({ err: res.error, retryLabel: "Play now", retry: () => play(id, version, mode, true, fromStart, skipOk, where, rewatch) }); }
-    toast(res.error, "err");
+    if (errOnBtn && shortErr) toastDone(); else toast(res.error, "err");
   }
   else if (rewatch) { refreshData(); if (S.view === "fr" && S.fr) frLoad(S.fr.eid); }
   pollSoon(600);
@@ -14409,7 +14734,7 @@ async function upCheck(tell, b) {
   if (S.upBusy) return;
   const had = S.settings?.update?.found, news = (r) => !!r?.found && upName(r.found) !== (had && upName(had));
   S.upBusy = true; if (S.view === "settings" && !b) render(true);
-  const r = await setRun(b, () => api("/api/update-check", {}).catch(() => ({ error: "Could not reach the hub." })), { busy: "Checking…", done: "Checked", turns: news });
+  const r = await setRun(b, () => api("/api/update-check", {}).catch(() => ({ error: "Could not reach the hub." })), { busy: "Checking…", done: "Up to date", hold: 1400, turns: news });
   if (b && news(r)) { // the row itself says what was found
     b._run = true; await loadSettings(); b._run = false; S.upBusy = false;
     const ic = b.querySelector(":scope>.ico"), m = ic && new DOMMatrix(getComputedStyle(ic).transform), at = m ? (Math.atan2(m.b, m.a) * 180 / Math.PI + 360) % 360 : 0;
@@ -14426,12 +14751,14 @@ async function upCheck(tell, b) {
   }
   S.upBusy = false; await loadSettings();
   if (S.view === "settings") render(true);
-  if (tell) toast(r.error || (r.found ? `${upName(r.found)} is out` : r.anicli ? `ani-cli ${r.anicli.version} is out` : "You have the latest version"), r.error ? "err" : undefined);
+  const toldOnBtn = !!b && fxOn() && !r.error && !r.found && !r.anicli && !b.classList.contains("upre");
+  if (tell && !toldOnBtn) toast(r.error || (r.found ? `${upName(r.found)} is out` : r.anicli ? `ani-cli ${r.anicli.version} is out` : "You have the latest version"), r.error ? "err" : undefined);
 }
 async function setToggle(key, on) {
   const wasOn = key === "recap_ask" ? S.settings?.recap_ask !== false : key === "upscale_banners" ? !!S.settings?.upscale?.on : false;
   if (on && !wasOn && key === "recap_ask") foldSet("recap", true, true);
   if (on && !wasOn && key === "upscale_banners") foldSet("upscale", true, true);
+  if (on && key === "notify_enabled") foldSet("notify", true); // its options open with it
   const r = await setSave({ [key]: on });
   if (!r || r.error) { if (S.modal?.t === "tour") paintModal(); if (S.menu === "sr") paintNav(); return; } // setSave put it back and said so
   if (key === "hide_spoilers" && S.data) S.data.hide_spoilers = on;
@@ -14501,7 +14828,7 @@ function matchAdvance(done) {
 
 /* ---------- actions ---------- */
 const A = {
-  strip: (v, t) => { const st = t.closest("section")?.querySelector(".strip") || $("#app .strip"); if (st?.closest(".home2.wide")) return homePage(st, +t.dataset.d); st && st.scrollBy({ left: +t.dataset.d * st.clientWidth * 0.8, behavior: reduceMotion() ? "auto" : "smooth" }); },
+  strip: (v, t) => { const st = t.closest("section")?.querySelector(".strip") || $("#app .strip"); if (st?.closest(".home2.wide")) return homePage(st, +t.dataset.d); if (st && !isPhone()) return rowPage(st, +t.dataset.d); st && st.scrollBy({ left: +t.dataset.d * st.clientWidth * 0.8, behavior: reduceMotion() ? "auto" : "smooth" }); },
   fclear: () => { clearFilters(); saveLib(); if ($(".fsheet .filters")) return fltRepaint(); if (isRail() && S.view === "library") return libFiltered(); S.fadeNext = true; render(); },
   airgo: (v) => airTurn(+v, () => {
     const c = S.airCal;
@@ -14762,7 +15089,7 @@ const A = {
     if (!r || st.busy) return;
     const b = isPhone() ? null : t || $("#modal [data-a=sllink]");
     st.busy = "Loading its episodes…"; st.err = ""; paintModal();
-    const m = S.modal, res = await setRun(b, () => api("/api/stream/link", { media_id: mid, query: st.q, title: r.title, index: r.index, display: m.title }).catch(() => null), { busy: "Loading episodes…", done: "Updated", back: false, hold: 420, ok: (x) => !!x && !x.error });
+    const m = S.modal, res = await setRun(b, () => api("/api/stream/link", { media_id: mid, query: st.q, title: r.title, index: r.index, display: m.title }).catch(() => null), { busy: "Loading episodes…", done: "Updated", back: false, hold: 600, ok: (x) => !!x && !x.error });
     st.busy = "";
     if (!res || res.error) {
       if (res?.anicli_update) return openAniUp({ err: res.error, retryLabel: "Try again", retry: () => { openModal({ t: "src", mid, title: S.modal?.title || st.q }); A.sllink(); } });
@@ -14770,7 +15097,7 @@ const A = {
     }
     delete S.slink[mid];
     if (S.modal === m || !b) closeModal(); // closed while it worked: nothing of the next pop-up goes
-    toast("Episodes updated");
+    if (!b || !fxOn()) toast("Episodes updated");
     await refreshData();
     if (S.view === "fr") frLoad(S.fr.eid);
   },
@@ -15011,8 +15338,9 @@ const A = {
   rescan: (v, t) => {
     if (t.dataset.scan) return libScan();
     if (t.disabled || t.dataset.st) return;
-    toast("Rescanning + fetching metadata…");
-    if (!isPhone() && t.querySelector(":scope>.i-refresh")) return void setRun(t, refreshAndWatch, { busy: "Rescanning…", done: "Rescanned", ok: () => true });
+    const onBtn = !isPhone() && !!t.querySelector(":scope>.i-refresh");
+    if (!onBtn || !fxOn()) toast("Rescanning + fetching metadata…");
+    if (onBtn) return void setRun(t, refreshAndWatch, { busy: "Rescanning…", done: "Rescanned", hold: 1100, ok: () => true });
     t.disabled = true; t.classList.add("busy"); refreshAndWatch();
   },
   adopt: (v, t) => { t.disabled = true; api("/api/adopt-root", {}).then((r) => { if (!r.ok) { toast(r.error || "Could not connect the folder."); t.disabled = false; return; } toast("Library folder connected."); loadSettings().then(reload); }).catch(() => { t.disabled = false; }); },
@@ -15465,7 +15793,7 @@ const A = {
   srscope: (v) => { S.srScope = v === "all" ? null : v; paintSr(); },
   cmd: (v) => { const c = COMMANDS[+v]; clearSearch(); q.blur(); paintNav(); c && c[2](); },
   /* A new section node, so every section opens with the same .settings entrance. */
-  settab: (v) => { if (v !== S.setTab || S.setQ) $("#app .scol")?.remove(); setClear(); S.setTab = v; render(true); scrollTo(0, 0); },
+  settab: (v) => { if (v !== S.setTab || S.setQ) { $("#app .scol")?.remove(); jumpHold = false; jumpAt = null; } setClear(); S.setTab = v; render(true); scrollTo(0, 0); },
   asknotify: () => window.AnimeHubApp?.askNotify?.(),
   notifytest: async () => {
     if (S.notifyTesting) return;
@@ -15493,6 +15821,12 @@ const A = {
     const eps = now.length ? `E${now[0]}${now.length > 1 ? `–E${now[now.length - 1]}` : ""}` : "";
     toast(!on ? "New episodes no longer download by themselves." : r.over ? `${eps} will download${pc}${vpn}. Then this turns itself off.` : !r.next ? "Trying again."
       : eps ? `${eps} and every new episode will download${pc}${vpn}.` : `New episodes will download${pc}${vpn}, from E${r.next} on.`);
+  },
+  setto: (v) => {
+    const h = $$("#app .scol .group>h3")[+v]; if (!h) return;
+    jumpAt = +v; jumpHold = true; jumpSpy();
+    h.scrollIntoView({ behavior: fxOn() ? "smooth" : "auto", block: "start" });
+    $$("#app .flash").forEach((x) => x.classList.remove("flash")); void h.offsetWidth; h.classList.add("flash");
   },
   setclear: () => { setClear(); render(true); $("#setq")?.focus(); },
   /* From a found setting to its place in its section, flashed (TODO 316). */
@@ -15630,9 +15964,11 @@ const A = {
   aniout: async (v, t) => {
     const which = v === "mal" ? "mal" : "anilist";
     if (t && !isPhone() && !askTwice(t, "Really disconnect?")) return;
-    const r = await setRun(isPhone() ? null : t, () => api("/api/auth/logout", { service: which }).catch(() => null), { busy: "Disconnecting…", done: "Disconnected", ok: (x) => x && !x.error });
+    const b = isPhone() ? null : t;
+    const r = await setRun(b, () => api("/api/auth/logout", { service: which }).catch(() => null), { busy: "Disconnecting…", done: "Disconnected", back: false, hold: 600, ok: (x) => x && !x.error });
     if (!r || r.error) return toast(r?.error || "Could not disconnect — try again.", "err");
-    toast(`${which === "mal" ? "MyAnimeList" : "AniList"} disconnected`); S.alData = null; closeModal(); await aniStatusRefresh(); reload();
+    if (!b || !fxOn()) toast(`${which === "mal" ? "MyAnimeList" : "AniList"} disconnected`);
+    S.alData = null; closeModal(); await aniStatusRefresh(); reload();
   },
   anitoken: async (v, t) => {
     const tok = ($("#tok")?.value || "").trim();
@@ -15801,11 +16137,13 @@ const A = {
     if (S.aniCheck) return;
     const b = !isPhone() && t?.closest?.(".setmain") ? t : null;
     S.aniCheck = true; if (S.view === "settings" && !b) render(true);
-    const r = await setRun(b, () => api("/api/anicli-check", {}).catch(() => ({ error: "Could not reach the hub." })), { busy: "Checking…", done: "Checked" });
+    const r = await setRun(b, () => api("/api/anicli-check", {}).catch(() => ({ error: "Could not reach the hub." })), { busy: "Checking…", done: "Up to date", hold: 1400, turns: (x) => !!x?.found });
     S.aniCheck = false; await loadSettings();
-    if (S.view === "settings" || S.view === "home" || S.view === "fr") render(true); else paintNav();
+    if (b && r?.found) { delete b.dataset.st; b.style.minWidth = b._was?.mw || ""; b._was = null; }
+    if (S.view === "settings" && b && r?.found) btnFx(b.closest(".srow"), () => render(true));
+    else if (S.view === "settings" || S.view === "home" || S.view === "fr") render(true); else paintNav();
     if (S.modal?.t === "aniup") paintModal();
-    toast(r.error || (r.found ? `ani-cli ${r.found.version} is out` : `ani-cli ${r.current || ""} is up to date`), r.error ? "err" : undefined);
+    if (!b || !fxOn() || r.error) toast(r.error || (r.found ? `ani-cli ${r.found.version} is out` : `ani-cli ${r.current || ""} is up to date`), r.error ? "err" : undefined);
   },
   /* The dialog's own button (PC): it works, ticks, and only then the dialog says it is ready. */
   aniupgo: async (v, t) => {
@@ -15917,12 +16255,12 @@ const A = {
     const b = !isPhone() && t?.closest?.(".setmain") ? t : null;
     S.alRefreshing = true; if (S.view === "settings" && !b) render(true);
     try {
-      const r = await setRun(b, () => api("/api/anilist/refresh", { force: true }), { busy: "Refreshing…", done: "Refreshed", ok: (x) => x?.ok });
+      const r = await setRun(b, () => api("/api/anilist/refresh", { force: true }), { busy: "Refreshing…", done: (x) => (x?.caught_up ? `Caught up ${x.caught_up}` : "Up to date"), hold: 1400, ok: (x) => x?.ok });
       if (!r || !r.ok) { toast(r?.error || `Could not refresh ${acct()} lists.`, "err"); }
       else {
         if (r.stamp) S.lists = { ...(S.lists || {}), stamp: r.stamp, loading: undefined };
         await reload();
-        toast(r.caught_up ? `Caught up ${r.caught_up} episode${r.caught_up === 1 ? "" : "s"} from ${acct()}` : `${acct()} lists refreshed`);
+        if (!b || !fxOn()) toast(r.caught_up ? `Caught up ${r.caught_up} episode${r.caught_up === 1 ? "" : "s"} from ${acct()}` : `${acct()} lists refreshed`);
       }
     } catch { toast(`Could not refresh ${acct()} lists.`, "err"); }
     S.alRefreshing = false; if (S.view === "settings") render(true);
@@ -15981,7 +16319,7 @@ const A = {
       if (!r || r.error) { setTimeout(() => { card._own = false; }, 1900); return toast(r?.error || "Could not add it — try again", "err"); }
       card._own = false; (S.recsAdded ||= new Set()).add(+v);
       if (S.view === "home") render(true);
-      toast(name || "Added", undefined, "Added to Planning");
+      if (!fxOn()) toast(name || "Added", undefined, "Added to Planning");
       return refreshData();
     }
     t.disabled = true; t.classList.add("busy");
@@ -16285,7 +16623,7 @@ document.addEventListener("click", (e) => {
   }
   if (S.menu && !e.target.closest(".rel,#srb,#pal .pbox,#toast")) { S.menu = null; paintNav(); }
   if (S.cal && !e.target.closest(".datef")) calClose();
-  if (t && !t.disabled && !isField(t) && A[t.dataset.a]) A[t.dataset.a](t.dataset.v, t, e);
+  if (t && !t.disabled && !t.dataset.st && !isField(t) && A[t.dataset.a]) A[t.dataset.a](t.dataset.v, t, e);
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && ["plname", "plnote"].includes(e.target.id)) { e.preventDefault(); A.plsave(); }
@@ -16920,7 +17258,7 @@ $("#brand").addEventListener("click", () => nav("home"));
 document.addEventListener("pointerdown", (e) => {
   if (!isPhone() || reduceMotion() || e.button) return;
   const t = e.target.closest(".btn,.pill,.dl-btn,.choice");
-  if (!t || t.disabled) return;
+  if (!t || t.disabled || t.dataset.st) return;
   const r = t.getBoundingClientRect(), d = Math.max(r.width, r.height) * 2.2, s = document.createElement("span");
   s.className = "rpl";
   s.style.cssText = `width:${d}px;height:${d}px;left:${e.clientX - r.left - d / 2}px;top:${e.clientY - r.top - d / 2}px`;

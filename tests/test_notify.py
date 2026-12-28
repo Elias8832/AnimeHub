@@ -2,6 +2,9 @@
 download batching, update pings, per-show overrides, VPN-safe actions, and
 HTTP routes. All platform senders are mocked so tests never touch the desktop."""
 import json
+import os
+import re
+import sys
 import tempfile
 import threading
 import time
@@ -68,6 +71,21 @@ class NotifyBase(unittest.TestCase):
         for p in (p1, p2, p3):
             p.start()
             self.addCleanup(p.stop)
+
+
+class SwitchedOffInWindows(NotifyBase):
+    def test_the_test_button_and_settings_say_so(self):
+        """Windows takes a toast it won't show without an error: "sent" was a lie."""
+        why = "Notifications are off in Windows."
+        with patch.object(system, "WINDOWS", True), patch.object(system, "ANDROID", False), \
+                patch.object(notify.shutil, "which", return_value="powershell.exe"):
+            with patch.object(notify, "_windows_off", return_value=why):
+                self.assertEqual(notify.send_test(), {"error": why})
+                self.assertTrue(notify.status_payload()["blocked"])
+            self.assertEqual(self.sent, [])
+            with patch.object(notify, "_windows_off", return_value=""):
+                self.assertEqual(notify.send_test(), {"ok": True})
+                self.assertFalse(notify.status_payload()["blocked"])
 
 
 class AiringTests(NotifyBase):
@@ -348,6 +366,57 @@ class ActionAndHttpTests(NotifyBase):
         self.assertIn("Episode 1 &lt;out&gt; &amp; ready", xml)
         self.assertIn('content="Play &amp; Watch"', xml)
 
+    def toast_links(self, registered, launched_with, wrapper="C:\\AnimeHub.exe"):
+        """The links of one toast with a Play button, and how the hub sees the registry."""
+        class Key:
+            __enter__ = lambda s: s
+            __exit__ = lambda s, *a: None
+
+        def query(key, name):
+            if registered is None:
+                raise FileNotFoundError(name)
+            return registered, 1
+
+        winreg = types.SimpleNamespace(HKEY_CURRENT_USER=0, OpenKey=lambda *a: Key(), QueryValueEx=query)
+        env = {"ANIME_HUB_LINKS": launched_with} if launched_with else {}
+        with patch.dict(sys.modules, {"winreg": winreg}), patch.dict(os.environ, env), \
+                patch.object(notify.background, "launcher", return_value=wrapper), \
+                patch.object(notify.shutil, "which", return_value="powershell.exe"), \
+                patch.object(notify, "_show_windows_toast", return_value="") as shown:
+            if not launched_with:
+                os.environ.pop("ANIME_HUB_LINKS", None)
+            notify._send_windows("A", "b", "airing", "franchise/101", "", [("play", "Play")], {"media_id": 101, "ep": 5})
+            for t in threading.enumerate():
+                if t.name == "notify-win":
+                    t.join(5)
+        return re.findall(r'(?:launch|arguments)="([^"]+)"', shown.call_args[0][1])
+
+    def test_windows_toasts_open_the_app_by_its_own_links(self):
+        cmd = '"C:\\AnimeHub.exe" --link "%1"'
+        launch, play = self.toast_links(cmd, cmd)
+        self.assertEqual(launch, "animehub:open/franchise/101")
+        tok = re.fullmatch(r"animehub:act/([0-9a-f]{48})/franchise/101", play)[1]
+        self.assertEqual(notify.lookup_action(tok)["action"], "play")
+
+    def test_windows_toasts_keep_the_browser_links_without_the_app(self):
+        """From source, an older exe after an update, or another copy's exe registered since."""
+        cmd = '"C:\\AnimeHub.exe" --link "%1"'
+        for case in ((cmd, None), (None, cmd), ('"D:\\AnimeHub.exe" --link "%1"', cmd), (cmd, cmd, None)):
+            with self.subTest(case=case):
+                for link in self.toast_links(*case):
+                    tok = re.fullmatch(r"http://127\.0\.0\.1:%d/notify-action/([0-9a-f]{48})" % config.PORT, link)[1]
+                    self.assertTrue(notify.lookup_action(tok))
+
+    def test_the_open_window_is_told_where_to_go(self):
+        self.addCleanup(setattr, notify, "_go", None)
+        self.assertIsNone(notify.pending_route())
+        self.assertEqual(notify.show_route("franchise/7"), {"ok": True, "route": "franchise/7"})
+        self.assertEqual(notify.pending_route()["route"], "franchise/7")
+        for hostile in ("http://evil.example", "week?x=1", "a\nb", "javascript:alert(1)", "x" * 99):
+            self.assertEqual(notify.show_route(hostile)["route"], "home")
+        with patch.object(notify.time, "time", return_value=time.time() + notify.GO_TTL + 1):
+            self.assertIsNone(notify.pending_route())
+
     def test_http_routes_and_remote_blocking(self):
         self.assertIn("/api/notify", remote.BLOCKED)
         self.assertIn("/notify-action", remote.BLOCKED)
@@ -395,6 +464,14 @@ class ActionAndHttpTests(NotifyBase):
         self.assertEqual(code, 200)
         self.assertTrue(st["notify_enabled"])
         self.assertEqual(st["notify"]["airing_delay"], "30")
+
+        # The open window's next place: AnimeHub.exe posts it, the page's poll gets it.
+        self.addCleanup(setattr, notify, "_go", None)
+        self.assertNotIn("go", req("/api/now")[1])
+        self.assertEqual(req("/api/notify/open", {"route": "settings/notify"})[0], 200)
+        self.assertEqual(req("/api/now")[1]["go"]["route"], "settings/notify")
+        self.assertEqual(req("/api/notify/open", {"route": 5}, follow=False)[0], 400)
+        self.assertTrue(any("/api/notify/open".startswith(b + "/") for b in remote.BLOCKED))
 
         # Per-show pref route.
         code, pr = req("/api/notify/pref", {"media_id": 101, "mode": "on"})

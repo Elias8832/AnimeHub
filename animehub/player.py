@@ -1214,7 +1214,9 @@ def watch_process(proc, ep_id, sock_path, startup=15, failure=None, keep=None):
     Whatever goes wrong in here (a database error, a bug), the session
     never outlives its player: a ghost entry in _active would read as
     "playing" for good, and stop autoplay, preparing and the upscaler."""
-    kept = False
+    kept, over = False, threading.Event()
+    if system.WINDOWS:
+        threading.Thread(target=_tend_window, args=(proc, sock_path, ep_id, over), daemon=True).start()
     try:
         kept = bool(_watch(proc, ep_id, sock_path, startup, failure, keep))
     except Exception as exc:
@@ -1224,6 +1226,7 @@ def watch_process(proc, ep_id, sock_path, startup=15, failure=None, keep=None):
         except Exception:
             pass
     finally:
+        over.set()
         if not kept:
             anicli.anicli_release(proc)
             with _active_lock:
@@ -1368,6 +1371,74 @@ def _handle_premature_exit(ep_id, last_time, duration, rc, seen, eof, expected_g
 
 
 _closing = set()  # sockets of players that hid, until they are kept (or ended)
+
+
+def _window_title(ep_id):
+    """What the player's window is called: "Show · S1 E2", a film by its name."""
+    with _active_lock:
+        entry = dict(_active.get(ep_id) or {})
+    show, label = (" ".join((entry.get(k) or "").split()) for k in ("show_title", "label"))
+    s, _ = library.episode_by_id(ep_id) if show else (None, None)
+    if s and (s.get("movie") or s.get("kind") == "movie") and len(list(library.eps_of(s))) == 1:
+        label = ""
+    return " · ".join(x for x in (show, label.replace(" · ", " ")) if x)
+
+
+def _name_window(sock_path, title):
+    """Give mpv's window this title. A title= of the user's own stays: only
+    mpv's default goes, or one of ours (a player that was kept). "$>": mpv
+    takes the rest as it is, "${" in a name too."""
+    now, own = ((mpv_ipc(sock_path, ["get_property", name]) or {}).get("data")
+                for name in ("title", "option-info/title/default-value"))
+    if title and isinstance(now, str) and (now == own or now.startswith("$>")):
+        mpv_ipc(sock_path, ["set_property", "title", "$>" + title])
+
+
+def _tend_window(proc, sock_path, ep_id, over, seconds=120):
+    """Windows, for as long as the session runs (`over` ends it): mpv's window
+    is Anime Hub's (name, icon, place in the taskbar) and comes to the front
+    when it opens. mpv makes a new one when it changes how it draws: that gets
+    the same, and the front only if the old one had it. A focus-on=never in the
+    user's mpv.conf wins. Nothing in here may ever cost the user the episode."""
+    from . import update  # needs settings; only where its folder matters
+    window, front, title, named = None, True, None, False
+    end = time.time() + seconds
+    while proc.poll() is None and not over.is_set():
+        try:
+            if window:
+                there = system.window_in_front(window)
+                if there is None:
+                    window, end = None, time.time() + seconds
+                else:
+                    front = there
+                    over.wait(0.25)
+                continue
+            if time.time() > end:
+                return
+            if title is None:
+                title = _window_title(ep_id)
+            if not named:
+                _name_window(sock_path, title)  # before there is a window to read it on
+                named = True
+            got = (mpv_ipc(sock_path, ["get_property", "window-id"]) or {}).get("data")
+            if isinstance(got, int) and got:
+                _name_window(sock_path, title)  # ani-cli may have gone on to another mpv
+                try:
+                    if not system.dress_window(got, update.ROOT / "AnimeHub.exe"):
+                        util.log("mpv's window kept its own icon or taskbar place")
+                except (OSError, AttributeError, ValueError) as exc:
+                    util.log("mpv's window kept its own look: %s" % exc)
+                if front and (mpv_ipc(sock_path, ["get_property", "focus-on"]) or {}).get("data") != "never" \
+                        and not system.bring_to_front(got):
+                    util.log("mpv's window didn't come to the front")
+                window = got  # only now: a busy pipe on the way here means all of it again
+                continue
+        except OSError:
+            pass  # no pipe yet
+        except Exception as exc:
+            util.log("mpv's window left alone: %s" % exc)
+            return
+        over.wait(0.1)
 
 
 def _hid(sock_path):

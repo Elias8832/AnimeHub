@@ -941,6 +941,20 @@ def _vpn_status_windows():
     return {"active": False, "iface": None, "known": True}
 
 
+def default_values():
+    """What a fresh install has, spelled the way Settings' rows hold it, so a
+    row can tell what you changed (Decision 148)."""
+    from . import recap  # recap.py needs this module
+    on = {**AUTOMATION_DEFAULTS, "upscale_banners": False, "keep_running": False, "start_at_login": False}
+    return {**{k: "on" if v else "off" for k, v in on.items()},
+            **{k: v[0] for k, v in MPV_OPTIONS.items()}, **{k: v[0] for k, v in MPV_CHOICES.items()},
+            "mpv_hwdec": "own" if system.mpv_conf_sets("hwdec") else MPV_OPTIONS["mpv_hwdec"][0],
+            "mpv_look": next(iter(PLAYER_LOOKS)), "mpv_sub_font": "own", "skip_op": "prompt", "skip_ed": "prompt",
+            "stream_quality": "best", "stream_mode": "sub", "stream_mode_switch": STREAM_MODE_SWITCH[0],
+            "notify_airing_lists": NOTIFY_AIRING_LISTS[0], "notify_airing_delay": NOTIFY_AIRING_DELAYS[0],
+            "recap_after": str(recap.AFTER_DEFAULT), "update_channel": "stable", "upscale_style": "natural"}
+
+
 def settings_payload():
     """TODO 15: the settings surface's read side — the automation toggles
     (Decision 5), the running config as plain values (paths as strings,
@@ -1047,6 +1061,8 @@ def _settings_payload():
         "discord_status": automation_enabled("discord_status"),
         # additive (Decision 134): backup and restore — {ok, dir, at, error, undo}
         "backup": _backup_payload(),
+        # additive (Decision 148): a fresh install's value of every row, {key: value}
+        "defaults": default_values(),
         # additive (Decision 87): Windows installs its tools on a click — can / missing / job
         "tools_install": _tools_payload(),
     }
