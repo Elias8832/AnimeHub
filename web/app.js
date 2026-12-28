@@ -572,12 +572,20 @@ function autoDlText(a) {
     space: `${ep} waits: the disk is almost full`, library: `${ep} waits: the library folder isn't there`,
     site: `${ep} didn't load, trying again soon`, retry: `${ep} failed, trying again later`, failed: `Couldn't download ${ep}` }[a.state] || (autoDlHeld() ? "New episodes wait for a VPN" : "Downloads new episodes");
 }
+const AIRING_NOTIFY = ["RELEASING", "NOT_YET_RELEASED", "HIATUS"];
+const NOTIFY_LISTS = ["CURRENT", "REPEATING", "PLANNING", "PAUSED"];
 const notifyPrefOf = (mid) => (mid ? S.data?.notify_prefs?.[String(mid)] || null : null);
 const NOTIFY_LIST_ST = new Set(["CURRENT", "REPEATING", "PLANNING", "PAUSED", "COMPLETED", "DROPPED"]);
-function notifyDefaultCovers(entry, id = entry?.id) {
-  const raw = String(entry?.status || "").toUpperCase();
-  const st = NOTIFY_LIST_ST.has(raw) ? raw
-    : String((id && S.entry?.mid === +id && S.entry.f?.status) || (id && (S.data?.spine?.entries || []).find((x) => (x.media_id ?? x.id) === +id)?.status) || "").toUpperCase();
+function notifyListStatus(entry, id = entry?.media_id ?? entry?.id) {
+  const mid = id ? +id : 0;
+  if (mid && S.entry?.mid === mid && !S.entry.svc && S.entry.f) return String(S.entry.f.status || "").toUpperCase();
+  const sp = mid && (S.data?.spine?.entries || []).find((x) => (x.media_id ?? x.id) === mid);
+  if (sp?.status) return String(sp.status).toUpperCase();
+  const st = String(entry?.status || "").toUpperCase();
+  return NOTIFY_LIST_ST.has(st) ? st : "";
+}
+function notifyDefaultCovers(entry, id = entry?.media_id ?? entry?.id) {
+  const st = notifyListStatus(entry, id);
   const mode = S.settings?.notify?.airing_lists || "watching";
   if (mode === "watching") return st === "CURRENT" || st === "REPEATING";
   if (mode === "watching_planning") return st === "CURRENT" || st === "REPEATING" || st === "PLANNING";
@@ -2768,7 +2776,12 @@ function lmScore(en) {
 }
 const lmScoreTxt = (sc) => (!sc.v ? "–" : sc.step < 1 && sc.v < 10 ? sc.v.toFixed(1) : String(Math.round(sc.v)));
 const lmFill = (sc) => (sc.v ? `${Math.round(((sc.v - 1) / (sc.max - 1)) * 1000) / 10}%` : "0%");
-/* The show page's row too (frMore): on or off, shown as a switch. */
+/* The show page's row too (frMore): only for airing/upcoming/hiatus shows on an active list, shown as a switch. */
+function notifyCanShow(entry, airing) {
+  const id = entry?.media_id ?? entry?.id;
+  if (!id || !aniMode() || wifiPhone(S.settings) || !AIRING_NOTIFY.includes(airing)) return false;
+  return NOTIFY_LISTS.includes(notifyListStatus(entry)) || !!notifyPrefOf(id);
+}
 function notifyRow(id, entry) {
   const pref = notifyPrefOf(id), def = notifyDefaultCovers(entry, id), on = pref === "on" || (pref !== "mute" && def);
   const next = on ? (def ? "mute" : "default") : (def ? "default" : "on");
@@ -2797,7 +2810,7 @@ function lmRows(L) {
     const jobs = dlJobs().filter((j) => j.media_id === mid && dlLive(j)).length;
     r.dl = jobs ? cmRow("dlsheet", "", "download", "Downloading", "", `<span class="lmv">${jobs} left</span>`) : cmRow("lmdl", "", "download", files.length ? "Download the rest" : (en.episodes || 0) === 1 ? "Download" : "Download all", "D");
   }
-  if (en && aniMode() && !wifiPhone() && ["RELEASING", "NOT_YET_RELEASED", "HIATUS"].includes(en.airing)) r.bell = notifyRow(mid, en);
+  if (en && notifyCanShow(en, en.airing)) r.bell = notifyRow(mid, en);
   if (files.length && !S.settings?.phone) r.folder = cmRow("folder", files[0].s.id, "folder", "Open folder", "F");
   if (files.length && canDelete()) { const b = stBytes(files); r.del = cmRow("lmdel", "", "trash", files.length === 1 ? "Delete file" : "Delete files", "", `<span class="lmv">${b ? fmtBytes(b) : ""}</span>`, 'data-danger="1"'); }
   if (en && aniMode()) r.rem = cmRow("lmrem", "", "close", L.sure ? "Click again to remove" : `Remove from ${acct()}`, "", "", 'data-danger="1"');
@@ -5649,7 +5662,7 @@ function frMore(x0, y0, targetEl = null) {
   const fact = [localN ? (localN === tot ? `all ${localN} on disk` : `${localN} on disk`) : tot ? `${tot} episodes` : ""].filter(Boolean).join(" · ");
   const rw = frRw(e), seen = e.slots.filter((x) => playableSlot(e, x)), allW = seen.length > 0 && seen.every((x) => x.watched);
   const subN = e.slots.reduce((n, x) => n + (x.custom_subs?.length || 0), 0);
-  const nRow = aniMode() && !wifiPhone(S.settings) && e.id && ["RELEASING", "NOT_YET_RELEASED", "HIATUS"].includes(e.status) ? notifyRow(e.id, e) : "";
+  const nRow = notifyCanShow(e, e.status) ? notifyRow(e.id, e) : "";
   const aDl = autoDlOf(e.id), aRow = S.settings?.android || !e.id || !(aDl || (ready && (["RELEASING", "NOT_YET_RELEASED", "HIATUS"].includes(e.status) || autoDlEnding(e)))) ? ""
     : cmRow("autodl", String(e.id), "download", wifiPhone() ? "Download new episodes on PC" : "Download new episodes", "",
       !aDl && autoDlHeld() ? '<span class="v warn">no vpn</span>' : `<i class="switch" aria-checked="${!!aDl}" aria-hidden="true"></i>`,

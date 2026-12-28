@@ -247,6 +247,10 @@ class ShowPage(unittest.TestCase):
         self.assertIn('const art = tile.querySelector(".epimg");', APP)
         self.assertIn('<div class="epa"><span class="epimg" data-bg=', APP)
 
+    def test_more_menu_gates_airing_notifications(self):
+        more = APP[APP.index("function frMore("):APP.index("function PinDlg(")]
+        self.assertIn('const nRow = notifyCanShow(e, e.status) ? notifyRow(e.id, e) : "";', more)
+
 
 class WholeScript(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node not installed")
