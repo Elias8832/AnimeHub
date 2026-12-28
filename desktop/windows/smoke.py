@@ -27,7 +27,7 @@ NEEDED = ("AnimeHub.exe", "README.txt", "Add to Start menu.cmd", "python/python.
 # Every bundled font and its license, as the repo has them (a new font is checked without editing this list).
 NEEDED += tuple(f"app/{p.relative_to(REPO).as_posix()}" for p in sorted((REPO / "mpv" / "fonts").glob("*.ttf")))
 NEEDED += tuple(f"app/{p.relative_to(REPO).as_posix()}" for p in sorted((REPO / "web" / "fonts").glob("OFL-*.txt")))
-ICONS = 3
+ICONS = 9
 
 
 def raw_names(data):
@@ -150,6 +150,9 @@ def check_entries(z, data):
     junk = [n for n in names if "__pycache__" in n or "/tests/" in n or "Work/" in n]
     assert not junk, f"doesn't belong in the zip: {junk[:5]}"
     assert z.read("AnimeHub/AnimeHub.exe").count(b"\x89PNG\r\n\x1a\n") >= ICONS, "the exe lost its icon"
+    exe = z.read("AnimeHub/AnimeHub.exe")
+    assert b"PerMonitorV2" in exe, "AnimeHub.exe has no manifest: its menus blur on scaled screens"
+    assert "VS_VERSION_INFO".encode("utf-16le") in exe, "AnimeHub.exe has no name for Task Manager"
     check_runtime_deps(z)
     check_python_folder(z)
     code = [n for n in names if n.endswith((".py", ".js", ".lua"))]

@@ -7515,6 +7515,7 @@ function notifyGroup(s) {
   const n = s.notify || {}, on = !!n.enabled, sup = n.supported !== false, permOff = s.android && n.permission === false;
   const here = s.android ? "this phone" : "the PC";
   const masterDesc = !sup ? esc(n.reason || `Notifications aren't available on ${here}.`)
+    : n.blocked ? esc(n.reason)
     : s.android ? "Airing pings are scheduled locally on this phone, so they arrive even when the app is closed."
     : s.background_ok ? "Fires while Anime Hub is running. Turn on Keep running or Start at login under System to get pings when closed."
     : "Fires while Anime Hub is running.";
@@ -7524,7 +7525,7 @@ function notifyGroup(s) {
   const testDis = !sup || permOff || S.notifyTesting;
   const listOpts = [["watching", "Watching"], ["watching_planning", "Watching & Planning"], ["all", "Watching, Paused & Planning"]];
   const delayOpts = [["0", "At air time"], ["15", "15 min after"], ["30", "30 min after"], ["60", "1 hour after"], ["120", "2 hours after"]];
-  const dis = !on || !sup, air = n.airing !== false, name = s.android ? "Phone notifications" : "Desktop notifications", sw = onoff("notify_enabled", "Notifications", on, !sup), pc = !isPhone();
+  const dis = !on || !sup, air = n.airing !== false, name = (s.android ? "Phone notifications" : "Desktop notifications") + (n.blocked ? swarn("Off in Windows") : ""), sw = onoff("notify_enabled", "Notifications", on, !sup), pc = !isPhone();
   const test = srow("Test notification", `Send a sample notification to check how it looks on ${here}.`, pkdo(`<button class="btn" data-a="notifytest"${testDis ? " disabled" : ""}>${S.notifyTesting ? "Sending…" : "Send test"}</button>`));
   const eps = srow("New episodes", (S.ani || {}).connected ? "Skips episodes you already watched. Mute or follow one show in its ⋯ menu." : "Needs a connected account: air times come with your lists.", onoff("notify_airing", "New episodes", air, dis));
   const when = srow("Lists to watch", "Which lists trigger airing notifications by default.", pick("Lists to watch", "spref", "notify_airing_lists", listOpts, n.airing_lists || "watching", { off: dis || !air }))
@@ -7534,7 +7535,7 @@ function notifyGroup(s) {
   if (pc) { // one row, its options in a drop-down under it (Decision 148): turning it on opens them
     const kinds = [air && "new episodes", n.downloads !== false && "downloads", n.updates !== false && "updates"].filter(Boolean);
     return `<div class="group"><h3 class="same">Notifications</h3>${foldRow("notify", name, { ctl: sw, on: !dis, open: foldOpen("notify", true), cls: sup ? "" : "keep",
-      desc: masterDesc, summary: dis ? "" : kinds.length ? `Tells you about ${kinds.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : "Every kind is off, so nothing comes.",
+      desc: masterDesc, summary: dis || n.blocked ? "" : kinds.length ? `Tells you about ${kinds.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : "Every kind is off, so nothing comes.",
       body: eps + foldIn(air, when) + rest + test })}${permRow}</div>`;
   }
   return `<div class="group"><h3 class="same">Notifications</h3>
@@ -13577,12 +13578,23 @@ function listsWatch(l) {
   }
   for (const n of $$(".lload:not(.mload)")) loadPatch(n, listLoadState());
 }
+let lastGo = performance.timeOrigin; // only what was asked for after this page opened
+/* A notification's click while this window is open (Windows, TODO 357): the
+   same places the address takes at the start. */
+function goRoute(r) {
+  const [view, id] = r.split("/");
+  if (S.modal) closeModal();
+  if (view === "franchise" && +id) { if (S.view !== "fr" || S.fr?.eid !== +id) openFranchise(+id); }
+  else if (view === "settings" && id) A.setgo("", { dataset: { t: id } });
+  else if (/^(home|library|browse|history|stats|year|settings|week)$/.test(view) && view !== S.view) nav(view);
+}
 function pollSoon(ms) { if (nowTimer) clearTimeout(nowTimer); nowTimer = setTimeout(pollNow, ms); }
 async function pollNow() {
   nowTimer = null;
   pcPoll(); // the Android app: what plays on the paired PC (TODO 263)
   try {
     const now = await api("/api/now");
+    if (SHELL && now.go && now.go.n > lastGo) { lastGo = now.go.n; goRoute(now.go.route); }
     const errKey = now.error ? (now.error_id ?? now.error) : null;
     if (errKey && errKey !== lastNowError) { lastNowError = errKey; toast(now.error, "err"); } else if (!errKey) lastNowError = null;
     const was = !!S.data?.now, prevEp = S.data?.now?.episode_id;

@@ -33,6 +33,9 @@ from animehub.config import config, CONFIG, apply_config  # noqa: E402
 # Its thread would outlive a test and its throwaway database. Tests call
 # player._send_info directly.
 animehub.server.player.send_info = lambda *args: None
+# Windows: its thread asks the fake players too, and uses up their answers.
+tend_window = animehub.server.player._tend_window
+animehub.server.player._tend_window = lambda *args: None
 
 
 def _offline(*args, **kwargs):

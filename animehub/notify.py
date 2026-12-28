@@ -11,8 +11,10 @@ Fires native OS notifications for:
 
 Zero external Python dependencies, zero external servers:
   - Linux: `notify-send` (with `--action` + `--wait` when libnotify >= 0.8).
-  - Windows: WinRT Toast via hidden PowerShell (`CREATE_NO_WINDOW`) with
-    single-use local action links (`http://127.0.0.1:<port>/notify-action/<tok>`).
+  - Windows: WinRT Toast via hidden PowerShell (`CREATE_NO_WINDOW`). A click
+    goes to AnimeHub.exe through its own link type (`animehub:open/<route>`,
+    `animehub:act/<tok>/<route>`), or, without the exe, to the browser
+    (`http://127.0.0.1:<port>/notify-action/<tok>`). Tokens are single-use.
   - Android: `io.github.elias8832.animehub.Notifier` (immediate posts +
     local `AlarmManager` scheduling for upcoming airings while the app is closed).
 """
@@ -37,6 +39,7 @@ PREF_MODES = ("on", "mute")
 FRESH_WINDOW = 24 * 3600       # never fire airings older than 24 h
 SENT_KEEP_DAYS = 120           # prune old dedupe rows periodically
 ACTION_TTL = 24 * 3600         # one-time action tokens for Windows toasts
+GO_TTL = 15                    # how long an open page can still pick up show_route
 LINUX_WAIT_TIMEOUT = 15 * 60   # max seconds a `notify-send --wait` child stays alive
 CHECK_EVERY = 60               # airing loop interval in seconds
 SCHEDULE_AHEAD_DAYS = 7        # how far ahead Android schedules local alarms
@@ -48,6 +51,7 @@ _lock = threading.Lock()
 _wake = threading.Event()
 _dl_batches = {}               # media_id -> {"show": str, "ok": [tok], "fail": [(tok, err)]}
 _actions = {}                  # token -> {"action", "route", "media_id", "ep", "exp"}
+_go = None                     # {"route", "n"}: where the open app window should go
 _linux_actions_cap = None      # cached bool: notify-send supports --action
 _last_prune = 0.0
 
@@ -181,9 +185,26 @@ def _android_permission():
         return None
 
 
+def _windows_off():
+    """Windows takes a toast and shows nothing while notifications are off
+    there, for everything or for Anime Hub. Its switches say so ("" = on)."""
+    import winreg
+    base = "Software\\Microsoft\\Windows\\CurrentVersion\\"
+    for path, name, what in (("PushNotifications", "ToastEnabled", "Notifications are off"),
+                             ("Notifications\\Settings\\" + WINDOWS_APP_ID, "Enabled", "Anime Hub's notifications are off")):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base + path) as key:
+                if winreg.QueryValueEx(key, name)[0] == 0:
+                    return what + " in Windows. Turn them on in Windows Settings → System → Notifications."
+        except OSError:
+            pass  # never touched: on
+    return ""
+
+
 def status_payload():
     """Additive `notify` block inside `/api/settings`."""
     supported = True
+    blocked = False
     reason = ""
     can_actions = True
     perm = None
@@ -195,6 +216,9 @@ def status_payload():
         supported = bool(shutil.which("powershell.exe") or shutil.which("powershell"))
         if not supported:
             reason = "PowerShell is needed for Windows notifications."
+        else:
+            reason = _windows_off()
+            blocked = bool(reason)
     else:
         exe = _linux_notify_bin()
         supported = bool(exe)
@@ -209,6 +233,7 @@ def status_payload():
         "downloads": settings.automation_enabled("notify_downloads"),
         "updates": settings.automation_enabled("notify_updates"),
         "supported": supported,
+        "blocked": blocked,
         "can_actions": can_actions,
         "permission": perm,
         "reason": reason,
@@ -675,6 +700,8 @@ def send_test():
         return {"error": st["reason"] or f"Notifications aren't available on {here}."}
     if system.ANDROID and st["permission"] is False:
         return {"error": "Allow notifications in Android first."}
+    if st.get("blocked"):
+        return {"error": st["reason"]}
     ok = send(
         title="Anime Hub",
         body=f"Notifications are working on {here}.",
@@ -755,6 +782,20 @@ def _open_route(route):
     except Exception as e:
         util.log("notification open browser failed: %s" % e)
     return {"ok": True, "route": safe}
+
+
+def show_route(route):
+    """AnimeHub.exe brought the open window to the front (Windows, TODO 357):
+    its page picks the place up from /api/now and goes there."""
+    global _go
+    _go = {"route": _safe_route(route), "n": int(time.time() * 1000)}
+    return {"ok": True, "route": _go["route"]}
+
+
+def pending_route():
+    """For /api/now: the last show_route, for a few seconds."""
+    go = _go
+    return go if go and time.time() * 1000 - go["n"] < GO_TTL * 1000 else None
 
 
 def _vpn_blocks_online():
@@ -910,6 +951,21 @@ def _register_windows_app():
         winreg.SetValueEx(key, "IconUri", 0, winreg.REG_SZ, str(_DEFAULT_ICON))
 
 
+def _links_open_the_app():
+    """Do `animehub:` links reach the AnimeHub.exe this hub runs under? It
+    registers them at its start and passes the command on; a hub without it, an
+    older one, or a second copy that registered itself since: no."""
+    command = os.environ.get("ANIME_HUB_LINKS")
+    if not command or not background.launcher():
+        return False
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Software\\Classes\\animehub\\shell\\open\\command") as key:
+            return winreg.QueryValueEx(key, "")[0] == command
+    except OSError:
+        return False
+
+
 def _show_windows_toast(ps, xml_text):
     """Show one toast; "" when Windows took it, else what went wrong."""
     try:
@@ -929,13 +985,14 @@ def _send_windows(title, body, channel, route, icon, actions, meta):
     ps = shutil.which("powershell.exe") or shutil.which("powershell")
     if not ps:
         return False
-    base = f"http://127.0.0.1:{config.PORT}/notify-action/"
-    launch_tok = _register_action("default", route, meta)
-    launch_url = base + launch_tok
-    buttons = []
-    for aid, lbl in actions or ():
-        tok = _register_action(aid, route, meta)
-        buttons.append((lbl, base + tok))
+    route = _safe_route(route)
+    if _links_open_the_app():
+        launch_url = f"animehub:open/{route}"  # no token: it only shows a page, also after a restart
+        link = f"animehub:act/%s/{route}"
+    else:
+        link = f"http://127.0.0.1:{config.PORT}/notify-action/%s"
+        launch_url = link % _register_action("default", route, meta)
+    buttons = [(lbl, link % _register_action(aid, route, meta)) for aid, lbl in actions or ()]
     xml_text = _build_windows_toast_xml(title, body, launch_url, icon, buttons)
 
     def _run():

@@ -546,6 +546,11 @@ def _pipe_exchange(path, payload, timeout):
 def open_external(target):
     """Open a folder in the file manager or a URL in the default browser."""
     if WINDOWS:
+        try:
+            # Whoever opens it (Explorer, the browser) may come to the front.
+            _count_as_used().AllowSetForegroundWindow(-1)
+        except (OSError, AttributeError):
+            pass  # it opens all the same, only behind the app
         os.startfile(target)
         return
     if os.path.isdir(target) and _show_in_file_manager(target):
@@ -606,6 +611,165 @@ _WINDOWS_BROWSERS = (
     ("LOCALAPPDATA", "Vivaldi", "Application", "vivaldi.exe"),
     ("PROGRAMFILES", "Vivaldi", "Application", "vivaldi.exe"),
 )
+
+
+def _count_as_used():
+    """Windows gives the front only to programs the user just worked with, and
+    that is the app's window, not the hub or what it starts: a full-screen
+    episode opened behind the app, and so did a folder. An input event of the
+    hub's own, one that does nothing, counts as "just worked with". Returns
+    user32, a handle of our own: windll's is shared, argtypes and all."""
+    import ctypes
+    user32 = ctypes.WinDLL("user32")
+    # INPUT is 40 bytes on 64-bit Windows, 28 on 32-bit; all zero: a mouse that moved by nothing.
+    size = 40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28
+    user32.SendInput(1, ctypes.create_string_buffer(size), size)
+    return user32
+
+
+def bring_to_front(window):
+    """Windows: put this window in front, with the keyboard. True when it is.
+    Where _count_as_used isn't enough, the hub joins the front window's input
+    for a moment."""
+    if not WINDOWS or not window:
+        return False
+    import ctypes
+    from ctypes import wintypes
+    user32 = _count_as_used()
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    for name in ("SetForegroundWindow", "BringWindowToTop", "IsWindow"):
+        getattr(user32, name).argtypes = [wintypes.HWND]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.c_void_p]
+    user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+
+    def front():
+        return user32.GetForegroundWindow() == window
+
+    if not user32.IsWindow(window):
+        return False
+    if front():
+        return True
+    user32.SetForegroundWindow(window)
+    if front():
+        return True
+    me = ctypes.WinDLL("kernel32").GetCurrentThreadId()
+    other = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
+    joined = other and other != me and user32.AttachThreadInput(me, other, True)
+    try:
+        user32.BringWindowToTop(window)
+        user32.SetForegroundWindow(window)
+    finally:
+        if joined:
+            user32.AttachThreadInput(me, other, False)
+    return front()
+
+
+def window_in_front(window):
+    """Windows: True or False, or None when that window is gone."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32")
+    user32.IsWindow.argtypes = [wintypes.HWND]
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    if not user32.IsWindow(window):
+        return None
+    return user32.GetForegroundWindow() == window
+
+
+# The taskbar identity of the app's window, its shortcuts and its toasts
+# (desktop/src/windows.rs APP_ID, notify.WINDOWS_APP_ID).
+WINDOWS_APP_ID = "AnimeHub"
+_app_icons = {}  # (file, pixels) -> icon handle, made once: Windows frees them with the hub
+
+
+def _app_icon(exe, pixels):
+    """The app's icon at exactly this size: the program's own drawing for it,
+    or (a checkout has no AnimeHub.exe) the web app's picture scaled down."""
+    import ctypes
+    from ctypes import wintypes
+    if (exe, pixels) in _app_icons:
+        return _app_icons[exe, pixels]
+    user32 = ctypes.WinDLL("user32")
+    icon = wintypes.HICON()
+    if exe and os.path.isfile(exe):
+        user32.PrivateExtractIconsW.argtypes = [wintypes.LPCWSTR, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+                                                ctypes.c_void_p, wintypes.UINT, wintypes.UINT]
+        user32.PrivateExtractIconsW.restype = wintypes.UINT
+        user32.PrivateExtractIconsW(str(exe), 0, pixels, pixels, ctypes.byref(icon), None, 1, 0)
+    if not icon.value:
+        data = (Path(__file__).resolve().parent.parent / "web" / "icon-192.png").read_bytes()
+        user32.CreateIconFromResourceEx.argtypes = [ctypes.c_char_p, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD,
+                                                    ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        user32.CreateIconFromResourceEx.restype = wintypes.HICON
+        icon.value = user32.CreateIconFromResourceEx(data, len(data), True, 0x30000, pixels, pixels, 0)
+    if icon.value:
+        _app_icons[exe, pixels] = icon.value
+    return icon.value
+
+
+def _window_texts(window, texts):
+    """Write a window's taskbar properties, {number: text} of the
+    System.AppUserModel set. IPropertyStore by hand: Python has no COM."""
+    import ctypes
+    import uuid
+    from ctypes import wintypes
+
+    class Key(ctypes.Structure):
+        _fields_ = [("group", ctypes.c_byte * 16), ("number", wintypes.DWORD)]
+
+    class Text(ctypes.Structure):  # PROPVARIANT, as far as a text needs it
+        _fields_ = [("kind", ctypes.c_ushort), ("reserved", ctypes.c_ushort * 3), ("text", ctypes.c_wchar_p),
+                    ("rest", ctypes.c_void_p)]
+
+    def guid(text):
+        return (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID(text).bytes_le)
+
+    ole32, shell32 = ctypes.WinDLL("ole32"), ctypes.WinDLL("shell32")
+    shell32.SHGetPropertyStoreForWindow.argtypes = [wintypes.HWND, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+    joined = ole32.CoInitializeEx(None, 2) >= 0  # this thread's own; an error means it already has one
+    try:
+        store = ctypes.c_void_p()
+        if shell32.SHGetPropertyStoreForWindow(window, guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), ctypes.byref(store)) < 0:
+            return False
+        table = ctypes.cast(ctypes.cast(store, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+        release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(table[2])
+        set_value = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(Key), ctypes.POINTER(Text))(table[6])
+        commit = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(table[7])
+        try:
+            app_model = guid("9f4c2855-9f79-4b39-a8d0-e1d42de1d5f3")
+            done = [set_value(store, ctypes.byref(Key(app_model, number)), ctypes.byref(Text(31, text=text)))  # VT_LPWSTR
+                    for number, text in texts.items()]
+            return commit(store) >= 0 and min(done) >= 0
+        finally:
+            release(store)
+    finally:
+        if joined:
+            ole32.CoUninitialize()
+
+
+def dress_window(window, exe=None):
+    """Windows: another program's window (mpv's) belongs to Anime Hub: one
+    button in the taskbar with the app, and the app's icon in its title bar.
+    `exe`: AnimeHub.exe, where there is one. True when all of it worked."""
+    if not WINDOWS or not window:
+        return False
+    import ctypes
+    from ctypes import wintypes
+    texts = {5: WINDOWS_APP_ID}
+    if exe and os.path.isfile(exe):  # what a pin of this window starts; the id comes last, it makes the taskbar look
+        texts = {2: f'"{exe}"', 4: "Anime Hub", 3: f"{exe},0", **texts}
+    ok = _window_texts(window, texts)
+    user32 = ctypes.WinDLL("user32")
+    user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+    user32.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_void_p,
+                                           wintypes.UINT, wintypes.UINT, ctypes.c_void_p]
+    dpi = user32.GetDpiForWindow(window) or 96
+    for kind, metric in ((0, 49), (1, 11)):  # ICON_SMALL and SM_CXSMICON, ICON_BIG and SM_CXICON
+        icon = _app_icon(str(exe) if exe else None, user32.GetSystemMetricsForDpi(metric, dpi))
+        # WM_SETICON; a player that is stuck gets half a second, no more
+        ok = bool(icon and user32.SendMessageTimeoutW(window, 0x80, kind, icon, 2, 500, None)) and ok
+    return ok
 
 
 def app_browsers(names):
