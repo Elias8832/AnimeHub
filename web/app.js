@@ -575,16 +575,17 @@ function autoDlText(a) {
 const AIRING_NOTIFY = ["RELEASING", "NOT_YET_RELEASED", "HIATUS"];
 const NOTIFY_LISTS = ["CURRENT", "REPEATING", "PLANNING", "PAUSED"];
 const notifyPrefOf = (mid) => (mid ? S.data?.notify_prefs?.[String(mid)] || null : null);
-function notifyListStatus(entry) {
-  const id = entry?.media_id ?? entry?.id;
-  if (id && S.entry?.mid === id && !S.entry.svc && S.entry.f) return String(S.entry.f.status || "").toUpperCase();
-  const sp = id && (S.data?.spine?.entries || []).find((x) => (x.media_id ?? x.id) === id);
+const NOTIFY_LIST_ST = new Set(["CURRENT", "REPEATING", "PLANNING", "PAUSED", "COMPLETED", "DROPPED"]);
+function notifyListStatus(entry, id = entry?.media_id ?? entry?.id) {
+  const mid = id ? +id : 0;
+  if (mid && S.entry?.mid === mid && !S.entry.svc && S.entry.f) return String(S.entry.f.status || "").toUpperCase();
+  const sp = mid && (S.data?.spine?.entries || []).find((x) => (x.media_id ?? x.id) === mid);
   if (sp?.status) return String(sp.status).toUpperCase();
   const st = String(entry?.status || "").toUpperCase();
-  return ["CURRENT", "REPEATING", "PLANNING", "PAUSED", "COMPLETED", "DROPPED"].includes(st) ? st : "";
+  return NOTIFY_LIST_ST.has(st) ? st : "";
 }
-function notifyDefaultCovers(entry) {
-  const st = notifyListStatus(entry);
+function notifyDefaultCovers(entry, id = entry?.media_id ?? entry?.id) {
+  const st = notifyListStatus(entry, id);
   const mode = S.settings?.notify?.airing_lists || "watching";
   if (mode === "watching") return st === "CURRENT" || st === "REPEATING";
   if (mode === "watching_planning") return st === "CURRENT" || st === "REPEATING" || st === "PLANNING";
@@ -2775,16 +2776,18 @@ function lmScore(en) {
 }
 const lmScoreTxt = (sc) => (!sc.v ? "–" : sc.step < 1 && sc.v < 10 ? sc.v.toFixed(1) : String(Math.round(sc.v)));
 const lmFill = (sc) => (sc.v ? `${Math.round(((sc.v - 1) / (sc.max - 1)) * 1000) / 10}%` : "0%");
-/* The show page's row too (frMore): only for airing/upcoming/hiatus shows on an active list. */
+/* The show page's row too (frMore): only for airing/upcoming/hiatus shows on an active list, shown as a switch. */
 function notifyCanShow(entry, airing) {
   const id = entry?.media_id ?? entry?.id;
   if (!id || !aniMode() || wifiPhone(S.settings) || !AIRING_NOTIFY.includes(airing)) return false;
   return NOTIFY_LISTS.includes(notifyListStatus(entry)) || !!notifyPrefOf(id);
 }
 function notifyRow(id, entry) {
-  const pref = notifyPrefOf(id), row = (m, icon, label, v = "") => cmRow("notifypref", String(id), icon, label, "", v && `<span class="v">${v}</span>`, `data-m="${m}"`);
-  return pref === "on" ? row("default", "bell", "Airing notifications", "Always") : pref === "mute" ? row("default", "belloff", "Airing notifications", "Muted")
-    : notifyDefaultCovers(entry) ? row("mute", "belloff", "Mute airing notifications") : row("on", "bell", "Notify when episodes air");
+  const pref = notifyPrefOf(id), def = notifyDefaultCovers(entry, id), on = pref === "on" || (pref !== "mute" && def);
+  const next = on ? (def ? "mute" : "default") : (def ? "default" : "on");
+  return cmRow("notifypref", String(id), on ? "bell" : "belloff", "Airing notifications", "",
+    `<i class="switch" aria-checked="${on}" aria-hidden="true"></i>`,
+    `role="menuitemcheckbox" aria-checked="${on}" data-m="${next}"`);
 }
 const canDelete = () => !S.settings?.phone || !!S.settings?.android;
 /* Every row the show has something for, by key; "" where it has nothing to do. */
@@ -5661,7 +5664,9 @@ function frMore(x0, y0, targetEl = null) {
   const subN = e.slots.reduce((n, x) => n + (x.custom_subs?.length || 0), 0);
   const nRow = notifyCanShow(e, e.status) ? notifyRow(e.id, e) : "";
   const aDl = autoDlOf(e.id), aRow = S.settings?.android || !e.id || !(aDl || (ready && (["RELEASING", "NOT_YET_RELEASED", "HIATUS"].includes(e.status) || autoDlEnding(e)))) ? ""
-    : cmRow("autodl", String(e.id), "download", wifiPhone() ? "Download new episodes on PC" : "Download new episodes", "", aDl ? '<span class="v">On</span>' : autoDlHeld() ? '<span class="v warn">no vpn</span>' : "", `data-on="${!aDl}"`);
+    : cmRow("autodl", String(e.id), "download", wifiPhone() ? "Download new episodes on PC" : "Download new episodes", "",
+      !aDl && autoDlHeld() ? '<span class="v warn">no vpn</span>' : `<i class="switch" aria-checked="${!!aDl}" aria-hidden="true"></i>`,
+      `role="menuitemcheckbox" aria-checked="${!!aDl}" data-on="${!aDl}"`);
   const main = [
     rw ? cmRow("rwend", "aid:" + e.id, "undo", "End rewatch", "", "", 'data-warn="1"')
       : allW && (frTarget(e)?.kind !== "rewatch" || frTarget(e).wait) ? cmRow("rwstart", "aid:" + e.id, "refresh", "Start rewatch") : "",
@@ -5707,7 +5712,9 @@ const cmWrap = (head, rows) => `${head}<div class="cml">${rows ? '<span class="c
    download with the VPN state · wrong episode. Letter keys work while open. */
 function cmRow(a, v, icon, label, key, extra = "", attrs = "") {
   const pri = key === "↵" || attrs.includes('data-pri="1"') ? " pri-row" : "";
-  return `<button class="mi${pri}" role="menuitem" data-a="${a}" data-v="${esc(v)}" ${attrs}>${ico(icon, "cm-i-" + icon)}<span class="ml">${label}</span>${extra}${key ? `<kbd class="kb">${key}</kbd>` : ""}</button>`;
+  const tog = attrs.includes('role="menuitemcheckbox"') ? " cmt" : "";
+  const role = attrs.includes("role=") ? "" : 'role="menuitem" ';
+  return `<button class="mi${pri}${tog}" ${role}data-a="${a}" data-v="${esc(v)}" ${attrs}>${ico(icon, "cm-i-" + icon)}<span class="ml">${label}</span>${extra}${key ? `<kbd class="kb">${key}</kbd>` : ""}</button>`;
 }
 function cmMoveHl(row) {
   if (!row || isPhone()) return;
@@ -5737,7 +5744,7 @@ const cmAccent = (hex) => (accentGet() !== "follow" ? "" : hexAccent(hex) || "")
 let cmBusy = false, cmEat = 0, cmLastRow = null, cmPtrAt = 0;
 const cmMenuGrow = { a: null };
 const CM_NAV_ACTIONS = new Set(["play", "playep", "playstart", "playmode", "playon", "open", "plgo", "plgoto", "plopen", "ext"]);
-const CM_STAY = new Set(["lmstat", "lmscore", "lmscore0", "lmfav", "lmnext"]); // the row itself answers; the menu stays
+const CM_STAY = new Set(["lmstat", "lmscore", "lmscore0", "lmfav", "lmnext", "notifypref", "autodl"]); // the row itself answers; the menu stays
 /* Fire a #cm action once (immediately so there's zero lag, with a crisp 70ms
    confirm beat before folding closed; never double-fires on double-click or kbd). */
 function cmFire(t, e) {
@@ -15820,21 +15827,56 @@ const A = {
     toast(r?.error || "Test notification sent.", r?.error ? "err" : undefined);
   },
   notifypref: async (v, t) => {
-    const mid = +v, mode = t?.dataset?.m || "default";
+    if (t?.dataset?.busy) return;
+    const mid = +v, mode = t?.dataset?.m || "default", inCm = !!t?.closest?.("#cm");
+    const wasOn = t?.getAttribute("aria-checked") === "true", wantOn = !wasOn;
+    const def = notifyDefaultCovers(null, mid);
+    const paint = (on) => {
+      if (!inCm) return;
+      t.setAttribute("aria-checked", String(on));
+      t.dataset.m = on ? (def ? "mute" : "default") : (def ? "default" : "on");
+      t.querySelector(".switch")?.setAttribute("aria-checked", String(on));
+      const old = t.querySelector(":scope>.ico");
+      if (old) old.outerHTML = ico(on ? "bell" : "belloff", "cm-i-" + (on ? "bell" : "belloff"));
+    };
+    if (t) t.dataset.busy = "1";
+    paint(wantOn);
+    if (inCm && wantOn && fxOn()) iconAct(t);
+    buzz();
     const r = await api("/api/notify/pref", { media_id: mid, mode }).catch(() => ({ error: "Could not save notification preference." }));
-    if (!r || r.error) return toast(r?.error || "Could not save.", "err");
+    if (t) delete t.dataset.busy;
+    if (!r || r.error) { paint(wasOn); return toast(r?.error || "Could not save.", "err"); }
     if (S.data) S.data.notify_prefs = r.prefs || {};
-    toast(mode === "on" ? "You'll be notified when episodes air." : mode === "mute" ? "Airing notifications muted for this show." : "Back to default airing notifications.");
+    if (wantOn && (!S.settings?.notify_enabled || S.settings?.notify?.airing === false)) toast("Saved — turn on airing notifications in Settings.");
   },
   autodl: async (v, t) => {
-    const on = t?.dataset?.on === "true";
+    if (t?.dataset?.busy) return;
+    const on = t?.dataset?.on === "true", inCm = !!t?.closest?.("#cm");
+    const paint = (state) => {
+      if (!inCm) return;
+      t.setAttribute("aria-checked", String(state));
+      t.dataset.on = String(!state);
+      const sw = t.querySelector(".switch"), warn = t.querySelector(".v.warn");
+      if (!state && autoDlHeld()) {
+        if (sw) sw.outerHTML = '<span class="v warn">no vpn</span>';
+      } else if (warn) {
+        warn.outerHTML = `<i class="switch" aria-checked="${state}" aria-hidden="true"></i>`;
+      } else if (sw) {
+        sw.setAttribute("aria-checked", String(state));
+      }
+    };
+    if (t) t.dataset.busy = "1";
+    paint(on);
+    buzz();
     const r = await api("/api/autodl", { media_id: +v, on }).catch(() => ({ error: "Could not reach the hub." }));
+    if (t) delete t.dataset.busy;
     if (r?.shows && S.data) S.data.auto_dl = r.shows;
-    if (!r || r.error) return toast(r?.error || "Could not save.", "err");
+    if (!r || r.error) { paint(!on); return toast(r?.error || "Could not save.", "err"); }
+    paint(!!autoDlOf(+v));
     const now = r.now || [], pc = wifiPhone() ? " to the PC" : "", vpn = autoDlHeld() ? " once a VPN is on" : "";
     render(true);
     const eps = now.length ? `E${now[0]}${now.length > 1 ? `–E${now[now.length - 1]}` : ""}` : "";
-    toast(!on ? "New episodes no longer download by themselves." : r.over ? `${eps} will download${pc}${vpn}. Then this turns itself off.` : !r.next ? "Trying again."
+    if (on || !inCm) toast(!on ? "New episodes no longer download by themselves." : r.over ? `${eps} will download${pc}${vpn}. Then this turns itself off.` : !r.next ? "Trying again."
       : eps ? `${eps} and every new episode will download${pc}${vpn}.` : `New episodes will download${pc}${vpn}, from E${r.next} on.`);
   },
   setto: (v) => {
