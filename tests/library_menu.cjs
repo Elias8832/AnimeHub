@@ -146,3 +146,47 @@ test("a filter only holds, counts and deletes the episodes it names", () => {
   assert.deepEqual(seen.json("stRows()[0].files.map((x) => x.ep.id)"), ["a1"]);
   assert.deepEqual(seen.json("Object.values(stSum()).map((b) => b / 1024 ** 3)"), [13, 9, 4]);
 });
+
+test("airing notifications row shows a switch, reads show-page list status, and toggles cleanly", () => {
+  const entries = [
+    { id: 101, status: "CURRENT", airing: "RELEASING" },
+    { id: 102, status: "PLANNING", airing: "NOT_YET_RELEASED" },
+    { id: 103, status: "PAUSED", airing: "HIATUS" },
+  ];
+  const mk = (prefs = {}, lists = "watching", entry = null) => {
+    const c = app({ spine: { mode: "anilist", entries }, notify_prefs: prefs }, { settings: { notify: { airing_lists: lists } } });
+    if (entry) c.S.entry = entry;
+    return c;
+  };
+  // frEntry() has media airing status ("RELEASING"), not user list status ("CURRENT"): must still see Watching as on.
+  const frWatch = mk().run('notifyRow(101, { id: 101, status: "RELEASING" })');
+  assert.match(frWatch, /Airing notifications/);
+  assert.doesNotMatch(frWatch, /Always|Muted/);
+  assert.match(frWatch, /aria-checked="true"/);
+  assert.match(frWatch, /class="switch" aria-checked="true"/);
+  assert.match(frWatch, /data-m="mute"/);
+
+  // Fresh S.entry status on the show page wins over stale spine cache.
+  assert.equal(mk({}, "watching", { mid: 102, f: { status: "CURRENT" } }).run('notifyDefaultCovers({ id: 102, status: "NOT_YET_RELEASED" }, 102)'), true);
+
+  // Watching + muted -> off, next click restores default.
+  const muted = mk({ 101: "mute" }).run('notifyRow(101, { id: 101, status: "CURRENT" })');
+  assert.match(muted, /aria-checked="false"/);
+  assert.match(muted, /data-m="default"/);
+
+  // Planning + default -> off, next click turns on; Planning + on -> on, next click restores default.
+  assert.match(mk().run('notifyRow(102, { id: 102, status: "PLANNING" })'), /aria-checked="false".*data-m="on"/);
+  assert.match(mk({ 102: "on" }).run('notifyRow(102, { id: 102, status: "PLANNING" })'), /aria-checked="true".*data-m="default"/);
+
+  // Moved-list edge cases: previously forced on then moved to Watching -> clicking turns it off ("mute");
+  // previously muted then moved to Paused -> clicking turns it on ("on").
+  assert.match(mk({ 101: "on" }).run('notifyRow(101, { id: 101, status: "CURRENT" })'), /aria-checked="true".*data-m="mute"/);
+  assert.match(mk({ 103: "mute" }).run('notifyRow(103, { id: 103, status: "PAUSED" })'), /aria-checked="false".*data-m="on"/);
+
+  // Library menu bell row: shown for RELEASING / NOT_YET_RELEASED / HIATUS, hidden for FINISHED.
+  const c = mk();
+  c.L = { en: entries[2], sh: null, mid: 103, title: "Hiatus", ref: "aid:103", color: "" };
+  assert.match(c.json("lmRows(L)").bell, /class="switch"/);
+  c.L.en = { id: 104, status: "CURRENT", airing: "FINISHED" }; c.L.mid = 104;
+  assert.equal(c.json("lmRows(L)").bell, undefined);
+});

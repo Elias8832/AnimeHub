@@ -5741,6 +5741,25 @@ body.pp-open #modal{z-index:70}
 #cm .mi .v{font:600 11px/1 var(--ui);padding:3px 7px;border-radius:999px;background:rgba(127,212,154,.15);color:#a6e6ba}
 #cm .mi .v.warn{padding:3px 7px;font-size:11px;background:rgba(255,196,107,.16);color:var(--warn)}
 
+/* Toggle rows inside #cm (Airing notifications, Download new episodes) */
+#cm .mi.cmt[aria-checked=true] .ico{color:var(--cm-ac)}
+#cm .mi.cmt[aria-checked=true].sel .ico{color:color-mix(in srgb,var(--cm-ac) 80%,#fff)}
+@media (hover:hover){#cm .mi.cmt[aria-checked=true]:hover .ico{color:color-mix(in srgb,var(--cm-ac) 80%,#fff)}}
+#cm .mi .switch{width:34px;height:20px;border-radius:10px;border:0;background:rgba(255,255,255,.16);pointer-events:none;box-shadow:none}
+#cm .mi .switch:before{display:none}
+#cm .mi .switch:after{top:3px;left:3px;width:14px;height:14px;background:rgba(243,243,241,.75);box-shadow:0 1px 4px rgba(0,0,0,.45)}
+#cm .mi .switch[aria-checked=true]{background:var(--cm-ac);box-shadow:none}
+#cm .mi .switch[aria-checked=true]:after{transform:translateX(14px);background:#fff}
+#cm .mi:active:not(:disabled) .switch:after{width:17px}
+#cm .mi:active:not(:disabled) .switch[aria-checked=true]:after{transform:translateX(11px)}
+@media (max-width:700px){
+  #cm .mi .switch{width:42px;height:24px;border-radius:12px}
+  #cm .mi .switch:after{top:3px;left:3px;width:18px;height:18px}
+  #cm .mi .switch[aria-checked=true]:after{transform:translateX(18px)}
+  #cm .mi:active:not(:disabled) .switch:after{width:21px}
+  #cm .mi:active:not(:disabled) .switch[aria-checked=true]:after{transform:translateX(15px)}
+}
+
 /* Layout popover unified inside #cm with gliding segment pill */
 #cm .pllay{padding:2px 4px 4px;min-width:0}
 #cm .pllay>small{margin:10px 6px 5px;font-size:11px;color:rgba(243,243,241,.58)}
@@ -5799,7 +5818,7 @@ body.pp-open #modal{z-index:70}
 /* Reduced motion honors system & setting */
 @media (prefers-reduced-motion:reduce){
   :root:not([data-motion=always]) #cm{animation:none!important}
-  :root:not([data-motion=always]) #cm .mi,:root:not([data-motion=always]) #cm .cmhl,:root:not([data-motion=always]) #cm .plseg-gl,:root:not([data-motion=always]) #cm .plmcnt{animation:none!important;transition:none!important}
+  :root:not([data-motion=always]) #cm .mi,:root:not([data-motion=always]) #cm .cmhl,:root:not([data-motion=always]) #cm .plseg-gl,:root:not([data-motion=always]) #cm .plmcnt,:root:not([data-motion=always]) #cm .mi .switch,:root:not([data-motion=always]) #cm .mi .switch:after{animation:none!important;transition:none!important}
 }
 :root[data-motion=calm] #cm .mi{animation:none}
 
