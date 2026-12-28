@@ -1953,6 +1953,14 @@ console.log(JSON.stringify({
         self.assertIn("button[data-st],.btn[data-st]{cursor:default}", CSS)
         self.assertIn('done: "Up to date", hold: 1400, turns: (x) => !!x?.found', APP)
         self.assertIn('if (!b || !fxOn() || r.error) toast(', APP)
+        self.assertIn('typeof o.done === "function" ? o.done(r) : o.done', APP)
+        self.assertIn('done: (x) => (x?.caught_up ? `Caught up ${x.caught_up}` : "Up to date")', APP)
+        self.assertIn('if (!onBtn || !fxOn()) toast("Rescanning + fetching metadata…");', APP)
+        self.assertIn('if (!fxOn()) toast(name, undefined, "Added to Planning");', APP)
+        self.assertIn('if (!fxOn()) toast(name || "Added", undefined, "Added to Planning");', APP)
+        self.assertIn('if (errOnBtn && shortErr) toastDone(); else toast(res.error, "err");', APP)
+        self.assertIn('if (!b || !fxOn()) toast("Episodes updated");', APP)
+        self.assertIn('if (!b || !fxOn()) toast(r.count === 1 ? "Subtitle added" : `${r.count} subtitles added`);', APP)
 
     def test_button_change_animates_and_cleans_up(self):
         """btnFx: only what changed moves, nothing moves on phones, and a repaint keeps what is leaving."""

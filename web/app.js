@@ -1780,7 +1780,7 @@ const BR_A = {
       /* every copy of it on the page says so now, in the line under the poster (no pills on the art, Elias) */
       if (fxOn()) for (const m of $$(`#brmain [data-v="${id}"] :is(.brst,.bron)`)) m.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 280, easing: EZ });
       if (fxOn()) drawIn($(`#brmain .brhero[data-v="${id}"] .bron .ico`), 80);
-      toast(name, undefined, "Added to Planning");
+      if (!fxOn()) toast(name, undefined, "Added to Planning");
       return refreshData();
     }
     t.disabled = true; t.classList.add("busy");
@@ -5194,7 +5194,7 @@ async function btnRun(b, job, o = {}) {
   try { r = await job(); } catch (e) { err = e; }
   if (fx) await waitMs(Math.max(0, (o.min ?? 420) - (Date.now() - t0))); // long enough to see it work
   if (!err && o.turns?.(r)) return r; // it becomes something else: the caller repaints it, still working until then
-  if (!err && (o.ok ? o.ok(r) : !r?.error)) { btnState(b, "done", o.done); if (fx) await waitMs(o.hold ?? (o.back ? 780 : 560)); if (o.back) btnState(b, "idle"); }
+  if (!err && (o.ok ? o.ok(r) : !r?.error)) { btnState(b, "done", typeof o.done === "function" ? o.done(r) : o.done); if (fx) await waitMs(o.hold ?? (o.back ? 780 : 560)); if (o.back) btnState(b, "idle"); }
   else { btnState(b, "err", o.fail); setTimeout(() => btnState(b, "idle"), fx ? 1500 : 0); }
   if (err) throw err;
   return r;
@@ -5276,22 +5276,25 @@ function homeFx(paint) {
 /* Play on Home answers until the episode is up (PC): a ring while mpv starts, a tick when it plays, a shake and
    back when it couldn't. Repaints leave the button's box alone meanwhile (_own). */
 let homeGo = null;
-function homePlay(id, st) {
-  if (isPhone() || (st !== "busy" && homeGo?.id !== id)) return;
+function homePlay(id, st, label) {
+  if (isPhone() || (st !== "busy" && homeGo?.id !== id)) return false;
   if (st === "busy" && homeGo && homeGo.id !== id) homePlay(homeGo.id, "idle"); // another episode instead
+  const btns = S.view === "home" || plOn() ? [...$$('#app .home2.wide :is(.upn .btn,.hc .eplay)[data-a="play"],#app .plup .btn[data-a="play"]')].filter((b) => b.dataset.v === id) : [];
+  const labeled = fxOn() && btns.some((b) => b.querySelector(":scope>span:not(.fxo,.rpl)"));
   const soon = st === "err" && fxOn() ? 420 - (Date.now() - homeGo.t0) : 0;
-  if (soon > 0) { setTimeout(() => homePlay(id, st), soon); return; } // an answer at once: the ring is seen before the no
+  if (soon > 0) { setTimeout(() => homePlay(id, st, label), soon); return labeled; } // an answer at once: the ring is seen before the no
   if (st === "busy") homeGo ||= { id, t0: Date.now(), at: Date.now() }; else homeGo = null;
-  if (S.view !== "home" && !plOn()) return;
-  for (const b of $$('#app .home2.wide :is(.upn .btn,.hc .eplay)[data-a="play"],#app .plup .btn[data-a="play"]')) {
-    if (b.dataset.v !== id || (st === "busy") === (b.dataset.st === "busy")) continue;
+  if (!btns.length) return false;
+  for (const b of btns) {
+    if ((st === "busy") === (b.dataset.st === "busy")) continue;
     if (st !== "busy" && !b.dataset.st) continue;
     const box = b.parentNode, free = () => { if (b.dataset.st && b._was) btnState(b, "idle"); setTimeout(() => { box._own = false; if (S.view === "home" || plOn()) render(true); }, fxOn() ? 320 : 0); };
     if (st === "busy") { box._own = true; btnState(b, "busy", "Opening…"); }
     else if (st === "done") { btnState(b, "done", "Playing"); setTimeout(free, 1100); }
-    else if (st === "err") { btnState(b, "err"); setTimeout(free, fxOn() ? 1500 : 0); }
+    else if (st === "err") { btnState(b, "err", label || "Couldn't play"); setTimeout(free, fxOn() ? 1500 : 0); }
     else free();
   }
+  return labeled;
 }
 /* Every look at what's playing (pollNow) moves it on. */
 function homePlayTick(now) {
@@ -10312,12 +10315,12 @@ async function subCommitBatch(b = null) {
   m.busy = `Adding ${picks.length} subtitle${picks.length === 1 ? "" : "s"}…`; m.err = "";
   paintModal();
   try {
-    const r = await setRun(b, () => api("/api/subtitles/batch-commit", { token: m.batch.token, picks }), { busy: "Adding…", done: "Added", back: false, hold: 420, ok: (x) => !!x?.ok });
+    const r = await setRun(b, () => api("/api/subtitles/batch-commit", { token: m.batch.token, picks }), { busy: "Adding…", done: (x) => (x?.count > 1 ? `Added ${x.count}` : "Added"), back: false, hold: 600, ok: (x) => !!x?.ok });
     if (S.modal !== m) return;
     m.busy = "";
     if (!r.ok) { m.err = r.error || "Could not save subtitles."; paintModal(); return; }
     m.batch = null;
-    toast(r.count === 1 ? "Subtitle added" : `${r.count} subtitles added`);
+    if (!b || !fxOn()) toast(r.count === 1 ? "Subtitle added" : `${r.count} subtitles added`);
     subRefreshViews();
     await subReloadModal();
   } catch {
@@ -14519,9 +14522,11 @@ async function play(id, version = 0, mode, asked, fromStart, skipOk, where, rewa
   S.playBusy = false;
   if (homeGo) homeGo.at = Date.now();
   if (res.error) {
-    markLoading(null); loadShown = null; homePlay(id, "err");
+    markLoading(null); loadShown = null;
+    const shortErr = /^(could not|couldn't) play\b/i.test(res.error) || /isn't available|not available/i.test(res.error);
+    const errOnBtn = homePlay(id, "err", /isn't available|not available/i.test(res.error) ? "Not available" : "Couldn't play");
     if (res.anicli_update) { toastDone(); return openAniUp({ err: res.error, retryLabel: "Play now", retry: () => play(id, version, mode, true, fromStart, skipOk, where, rewatch) }); }
-    toast(res.error, "err");
+    if (errOnBtn && shortErr) toastDone(); else toast(res.error, "err");
   }
   else if (rewatch) { refreshData(); if (S.view === "fr" && S.fr) frLoad(S.fr.eid); }
   pollSoon(600);
@@ -14966,7 +14971,7 @@ const A = {
     if (!r || st.busy) return;
     const b = isPhone() ? null : t || $("#modal [data-a=sllink]");
     st.busy = "Loading its episodes…"; st.err = ""; paintModal();
-    const m = S.modal, res = await setRun(b, () => api("/api/stream/link", { media_id: mid, query: st.q, title: r.title, index: r.index, display: m.title }).catch(() => null), { busy: "Loading episodes…", done: "Updated", back: false, hold: 420, ok: (x) => !!x && !x.error });
+    const m = S.modal, res = await setRun(b, () => api("/api/stream/link", { media_id: mid, query: st.q, title: r.title, index: r.index, display: m.title }).catch(() => null), { busy: "Loading episodes…", done: "Updated", back: false, hold: 600, ok: (x) => !!x && !x.error });
     st.busy = "";
     if (!res || res.error) {
       if (res?.anicli_update) return openAniUp({ err: res.error, retryLabel: "Try again", retry: () => { openModal({ t: "src", mid, title: S.modal?.title || st.q }); A.sllink(); } });
@@ -14974,7 +14979,7 @@ const A = {
     }
     delete S.slink[mid];
     if (S.modal === m || !b) closeModal(); // closed while it worked: nothing of the next pop-up goes
-    toast("Episodes updated");
+    if (!b || !fxOn()) toast("Episodes updated");
     await refreshData();
     if (S.view === "fr") frLoad(S.fr.eid);
   },
@@ -15213,8 +15218,9 @@ const A = {
   rescan: (v, t) => {
     if (t.dataset.scan) return libScan();
     if (t.disabled || t.dataset.st) return;
-    toast("Rescanning + fetching metadata…");
-    if (!isPhone() && t.querySelector(":scope>.i-refresh")) return void setRun(t, refreshAndWatch, { busy: "Rescanning…", done: "Rescanned", ok: () => true });
+    const onBtn = !isPhone() && !!t.querySelector(":scope>.i-refresh");
+    if (!onBtn || !fxOn()) toast("Rescanning + fetching metadata…");
+    if (onBtn) return void setRun(t, refreshAndWatch, { busy: "Rescanning…", done: "Rescanned", hold: 1100, ok: () => true });
     t.disabled = true; t.classList.add("busy"); refreshAndWatch();
   },
   adopt: (v, t) => { t.disabled = true; api("/api/adopt-root", {}).then((r) => { if (!r.ok) { toast(r.error || "Could not connect the folder."); t.disabled = false; return; } toast("Library folder connected."); loadSettings().then(reload); }).catch(() => { t.disabled = false; }); },
@@ -15832,9 +15838,11 @@ const A = {
   aniout: async (v, t) => {
     const which = v === "mal" ? "mal" : "anilist";
     if (t && !isPhone() && !askTwice(t, "Really disconnect?")) return;
-    const r = await setRun(isPhone() ? null : t, () => api("/api/auth/logout", { service: which }).catch(() => null), { busy: "Disconnecting…", done: "Disconnected", ok: (x) => x && !x.error });
+    const b = isPhone() ? null : t;
+    const r = await setRun(b, () => api("/api/auth/logout", { service: which }).catch(() => null), { busy: "Disconnecting…", done: "Disconnected", back: false, hold: 600, ok: (x) => x && !x.error });
     if (!r || r.error) return toast(r?.error || "Could not disconnect — try again.", "err");
-    toast(`${which === "mal" ? "MyAnimeList" : "AniList"} disconnected`); S.alData = null; closeModal(); await aniStatusRefresh(); reload();
+    if (!b || !fxOn()) toast(`${which === "mal" ? "MyAnimeList" : "AniList"} disconnected`);
+    S.alData = null; closeModal(); await aniStatusRefresh(); reload();
   },
   anitoken: async (v, t) => {
     const tok = ($("#tok")?.value || "").trim();
@@ -16121,12 +16129,12 @@ const A = {
     const b = !isPhone() && t?.closest?.(".setmain") ? t : null;
     S.alRefreshing = true; if (S.view === "settings" && !b) render(true);
     try {
-      const r = await setRun(b, () => api("/api/anilist/refresh", { force: true }), { busy: "Refreshing…", done: "Refreshed", ok: (x) => x?.ok });
+      const r = await setRun(b, () => api("/api/anilist/refresh", { force: true }), { busy: "Refreshing…", done: (x) => (x?.caught_up ? `Caught up ${x.caught_up}` : "Up to date"), hold: 1400, ok: (x) => x?.ok });
       if (!r || !r.ok) { toast(r?.error || `Could not refresh ${acct()} lists.`, "err"); }
       else {
         if (r.stamp) S.lists = { ...(S.lists || {}), stamp: r.stamp, loading: undefined };
         await reload();
-        toast(r.caught_up ? `Caught up ${r.caught_up} episode${r.caught_up === 1 ? "" : "s"} from ${acct()}` : `${acct()} lists refreshed`);
+        if (!b || !fxOn()) toast(r.caught_up ? `Caught up ${r.caught_up} episode${r.caught_up === 1 ? "" : "s"} from ${acct()}` : `${acct()} lists refreshed`);
       }
     } catch { toast(`Could not refresh ${acct()} lists.`, "err"); }
     S.alRefreshing = false; if (S.view === "settings") render(true);
@@ -16185,7 +16193,7 @@ const A = {
       if (!r || r.error) { setTimeout(() => { card._own = false; }, 1900); return toast(r?.error || "Could not add it — try again", "err"); }
       card._own = false; (S.recsAdded ||= new Set()).add(+v);
       if (S.view === "home") render(true);
-      toast(name || "Added", undefined, "Added to Planning");
+      if (!fxOn()) toast(name || "Added", undefined, "Added to Planning");
       return refreshData();
     }
     t.disabled = true; t.classList.add("busy");
