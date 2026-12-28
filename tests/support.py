@@ -10,6 +10,7 @@ import atexit
 import json
 import os
 import shutil
+import socketserver
 import sqlite3
 import sys
 import tempfile
@@ -62,6 +63,25 @@ animehub.server.player.gpu.DRM = TMP / "no-screens"
 
 # A prepared run starts the real ani-cli a moment later: only its own tests do that.
 settings.AUTOMATION_DEFAULTS["prepare_online"] = False
+
+
+# A server looks for shutdown() every 0.5 s: with one per test, that was
+# nearly half of the suite's time.
+socketserver.BaseServer.serve_forever.__defaults__ = (0.01,)
+
+
+# The throwaway databases needn't survive a power cut: not waiting for the
+# disk on every commit is what makes them quick on Windows.
+_connect = database._connect
+
+
+def _connect_unsynced(**kw):
+    conn = _connect(**kw)
+    conn.execute("PRAGMA synchronous=OFF")
+    return conn
+
+
+database._connect = _connect_unsynced
 
 
 @contextmanager

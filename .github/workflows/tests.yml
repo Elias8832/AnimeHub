@@ -1,11 +1,16 @@
-# Every push: the whole suite on real Windows and on Linux, the real mpv tests,
-# the Windows zip (TODO 148) and the Android APK (Decision 88). Download the zip from the run's Artifacts.
+# Every push to a pull request or to master: the whole suite on real Windows
+# and on Linux, the real mpv tests, the Windows zip (TODO 148) and the Android
+# APK (Decision 88). Download the zip from the run's Artifacts.
 # A green push to master also builds the AppImage and publishes both to the
 # rolling "unstable" release, the Unstable update channel (Decision 76).
+# A branch without a pull request isn't tested: push and pull_request on every
+# branch meant two whole runs per push, waiting for each other's runners. Start
+# one by hand with "Run workflow" (or `gh workflow run tests.yml --ref BRANCH`).
 name: Tests
 
 on:
   push:
+    branches: [master]
     paths-ignore:
       - "README.md"
       - "docs/**"
@@ -25,17 +30,17 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
-  # The Windows suite is slow (about 7 min in one job), so it runs in
-  # parallel: the real mpv tests in their own job (the only one that needs
-  # mpv and FFmpeg, about a minute to install), the rest in 4 jobs split by
-  # time (.github/split_tests.py). The zip builds alongside.
+  # The real mpv tests have their own job (the only one that needs mpv and
+  # FFmpeg, about a minute to install), the rest are split over 2, each running
+  # one test file per core at once (.github/run_tests.py). The zip builds
+  # alongside.
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: ["real", 0, 1, 2, 3]
+        shard: ["real", 0, 1]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -60,9 +65,7 @@ jobs:
             python -m unittest --durations 10 tests.test_real_tools
             exit
           fi
-          files=$(python .github/split_tests.py ${{ matrix.shard }} 4)
-          echo "$files"
-          python -m unittest --durations 10 $files
+          python .github/run_tests.py --skip test_real_tools --job ${{ matrix.shard }}/2
 
   windows-zip:
     runs-on: windows-latest
@@ -105,7 +108,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends luajit mpv ffmpeg
       - name: Tests
-        run: python -m unittest
+        run: python .github/run_tests.py
       - name: Check Linux desktop wrapper
         if: matrix.python-version == '3.13'
         run: cargo test --manifest-path desktop/Cargo.toml
@@ -122,9 +125,9 @@ jobs:
         with:
           python-version: "3.9"
       - name: Tests
-        run: python -m unittest
+        run: python .github/run_tests.py
 
-  # The Android app (Decision 88): the same hub inside an APK. Every push, so a
+  # The Android app (Decision 88): the same hub inside an APK. Every run, so a
   # change that breaks the Android build shows up at once.
   android:
     runs-on: ubuntu-latest
