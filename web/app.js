@@ -7556,7 +7556,7 @@ function notifyGroup(s) {
   const n = s.notify || {}, on = !!n.enabled, sup = n.supported !== false, permOff = s.android && n.permission === false;
   const here = s.android ? "this phone" : "the PC";
   const masterDesc = !sup ? esc(n.reason || `Notifications aren't available on ${here}.`)
-    : n.blocked ? esc(n.reason)
+    : n.blocked ? esc(n.reason.slice(n.reason.indexOf(". ") + 2)) // the row's name already says it is off
     : s.android ? "Airing pings are scheduled locally on this phone, so they arrive even when the app is closed."
     : s.background_ok ? "Fires while Anime Hub is running. Turn on Keep running or Start at login under System to get pings when closed."
     : "Fires while Anime Hub is running.";
