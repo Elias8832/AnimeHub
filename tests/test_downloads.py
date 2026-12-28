@@ -498,6 +498,49 @@ class DeleteEpisodeFiles(unittest.TestCase):
         self.assertTrue(v2.exists())
         self.assertEqual(len(library.scan_library()[0]["seasons"][0]["episodes"]), 1)
 
+    def test_every_version_counts_and_goes(self):
+        """TODO 353: an episode with a sub and a dub file counted and deleted
+        only the first."""
+        sub = self._add("Show A", "E01.mp4", b"a" * 500)
+        dub = self._add("Show A", "E01 (Dub).mp4", b"b" * 300)
+        self._add("Show A", "E01 (Dub).vtt", b"WEBVTT\n")
+        two = self._add("Show A", "E02.mp4", b"c" * 700)
+        eps = {e["number"]: e["id"] for e in library.scan_library()[0]["seasons"][0]["episodes"]}
+        self.assertEqual(library.storage()["episodes"], {eps[1]: 807, eps[2]: 700})
+        ask = library.delete_episode_files([eps[1], eps[2]], dry_run=True)
+        self.assertEqual((ask["episodes"], ask["files"], ask["subs"], ask["bytes"]), (2, 3, 1, 1507))
+        self.assertEqual(sorted(ask["versions"]), ["E01 (Dub).mp4", "E01.mp4"])  # E02 has only one: not named
+        res = library.delete_episode_files([eps[1]])
+        self.assertEqual((res["deleted"], res["files"], res["freed_bytes"]), (1, 2, 807))
+        self.assertEqual([p.name for p in sorted(sub.parent.iterdir())], [two.name])
+        self.assertFalse(dub.exists())
+
+    def test_versions_named_alike_share_one_subtitle(self):
+        self._add("Show A", "E01.mkv", b"a" * 500)
+        self._add("Show A", "E01.mp4", b"b" * 300)
+        self._add("Show A", "E01.vtt", b"WEBVTT\n")
+        ep = library.scan_library()[0]["seasons"][0]["episodes"][0]["id"]
+        self.assertEqual(library.storage()["episodes"], {ep: 807})
+        ask = library.delete_episode_files([ep], dry_run=True)
+        self.assertEqual((ask["bytes"], ask["subs"]), (807, 1))
+        self.assertEqual(library.delete_episode_files([ep])["freed_bytes"], 807)
+
+    def test_an_episode_with_a_version_left_is_not_deleted(self):
+        self._add("Show A", "E01.mp4", b"a" * 500)
+        dub = self._add("Show A", "E01 (Dub).mp4", b"b" * 300)
+        ep = library.scan_library()[0]["seasons"][0]["episodes"][0]["id"]
+        unlink = Path.unlink
+
+        def held(p, *a, **k):  # Windows: the player has it open
+            if p.name == dub.name:
+                raise PermissionError
+            return unlink(p, *a, **k)
+        with mock.patch.object(Path, "unlink", held):
+            res = library.delete_episode_files([ep])
+        self.assertEqual((res["deleted"], res["files"]), (0, 1))
+        self.assertIn(dub.name, res["errors"][0])
+        self.assertTrue(dub.exists())
+
     def test_delete_refuses_symlinks_and_unknown_ids_and_remote_blocks_it(self):
         from animehub import remote
         self.assertIn("/api/delete-files", remote.BLOCKED)

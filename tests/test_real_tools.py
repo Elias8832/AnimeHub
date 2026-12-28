@@ -11,6 +11,7 @@ import http.client
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -895,6 +896,41 @@ class RealMpv(unittest.TestCase):
         with mock.patch.object(system, "pictures_dir", return_value=Path("elsewhere")):
             player.screenshots_folder(sock)
         self.assertEqual(player.mpv_ipc(sock, ["get_property", "screenshot-directory"])["data"], own)
+
+    def test_sharper_video_from_settings_and_from_the_player(self):
+        """Decision 147: the shaders' paths open on this system, a pick in
+        Settings is live, and one made in the player's menu is saved."""
+        self.addCleanup(settings.set_setting, "mpv_sharp", "off")
+        settings.set_setting("mpv_sharp", "light")
+        player.start_play(self.episodes()[0]["id"])
+        sock = self.playing()["sock"]
+
+        def shaders():
+            return (player.mpv_ipc(sock, ["get_property", "glsl-shaders"]) or {}).get("data") or []
+        # A test machine draws without a graphics card: the level steps down soon.
+        self.assertIn(len(shaders()), (0, 6))
+        self.assertTrue(all(Path(p).is_file() for p in shaders()), shaders())
+        settings.set_setting("mpv_sharp", "off")
+        player.sync_sharp()
+        self.assertTrue(wait_for(lambda: not shaders(), 5), shaders())
+        player.mpv_ipc(sock, ["set_property", "user-data/anime-hub/sharp", "strong 1"])
+        self.assertTrue(wait_for(lambda: settings.mpv_choice("mpv_sharp") == "strong", 8))
+
+    @unittest.skipIf(os.name == "nt", "ends mpv with a signal")
+    def test_a_crash_with_sharper_video_on_reopens_without_it(self):
+        self.addCleanup(settings.set_setting, "mpv_sharp", "off")
+        self.addCleanup(setattr, player, "_sharp_rest", 0.0)
+        settings.set_setting("mpv_sharp", "light")
+        ep = self.episodes()[0]["id"]
+        player.start_play(ep)
+        first = self.playing()
+        player.mpv_ipc(first["sock"], ["seek", 12, "absolute"])
+        self.assertTrue(wait_for(lambda: player.resume_seconds(ep) >= 12, 15), "a known spot")
+        os.kill(first["proc"].pid, signal.SIGSEGV)
+        self.assertTrue(wait_for(lambda: any(a["proc"] is not first["proc"] and a.get("sock") for a in player._active.values()), 15))
+        sock = self.playing()["sock"]
+        self.assertEqual(player.mpv_ipc(sock, ["get_property", "glsl-shaders"])["data"], [])
+        self.assertGreaterEqual(player.mpv_ipc(sock, ["get_property", "time-pos"])["data"], 11)
 
     def test_marks_land_on_the_seek_bar(self):
         player.start_play(self.episodes()[0]["id"])

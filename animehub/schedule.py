@@ -108,8 +108,8 @@ def _build(ids, key, account=None):
         try:
             from . import notify
             notify.refresh_android_schedule()
-        except Exception:
-            pass
+        except Exception as e:
+            util.log("new airing times didn't reach the notifications: %r" % e)
     except Exception as e:
         _failed_at = time.time()
         util.log("Airing calendar not built: %s" % e)

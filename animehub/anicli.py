@@ -436,8 +436,8 @@ def check_update():
         try:
             from . import notify
             notify.on_update_found("anicli", found["version"])
-        except Exception:
-            pass
+        except Exception as e:
+            util.log("no notification for the new ani-cli: %r" % e)
     return {"ok": True, "found": found, "current": current, "latest": latest}
 
 
@@ -470,8 +470,8 @@ def _clear_stream_backoffs():
         streaming._resolve_failed.clear()
         pages._freshen_failed.clear()
         pages._freshen_error.clear()
-    except Exception:
-        pass
+    except Exception as e:
+        util.log("shows that failed under the old ani-cli keep waiting: %r" % e)
 
 
 def _upgrade_work(method):

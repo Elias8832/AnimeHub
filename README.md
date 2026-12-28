@@ -189,6 +189,7 @@ GPL-3.0. See [LICENSE](LICENSE).
 - AniList data is kept on your PC only to show it, never as a backup. Free and non-commercial, following the [AniList API terms](https://docs.anilist.co/guide/terms-of-use).
 - Typo-proof search uses the [anime-offline-database](https://github.com/manami-project/anime-offline-database) by manami-project, under the [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) / [DbCL 1.0](https://opendatacommons.org/licenses/dbcl/1-0/). Only its titles and AniList links are kept.
 - Playback by [mpv](https://mpv.io). Seek bar previews build on [thumbfast](https://github.com/po5/thumbfast) by po5, so `mpv/player-thumb.lua` is under the MPL 2.0 (text in `mpv/LICENSE-thumbfast.txt`).
+- Sharper video by [Anime4K](https://github.com/bloc97/Anime4K) (bloc97), MIT licence (text in `mpv/shaders/LICENSE-anime4k.txt`).
 - The phone player streams with [hls.js](https://github.com/video-dev/hls.js), Apache 2.0 (text in `web/vendor/`).
 - Online episodes and downloads by your own [ani-cli](https://github.com/pystardust/ani-cli).
 - The Android app runs the same Python code through [Chaquopy](https://chaquo.com/chaquopy/) (MIT) and starts ani-cli through [Termux](https://termux.dev). Python's and Chaquopy's licence texts ship inside the app.

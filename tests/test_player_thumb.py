@@ -36,6 +36,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from tests import support  # noqa: F401
@@ -1293,6 +1294,13 @@ class ThumbCachePythonTests(unittest.TestCase):
         from animehub import player
         from animehub.config import config
 
+        # Making a folder also starts a prune in the background: held back, or
+        # it deletes this test's old folder while the test still writes in it.
+        prune, background = player.prune_thumb_cache, mock.Mock()
+        patched = mock.patch.object(player, "prune_thumb_cache", background)
+        patched.start()
+        self.addCleanup(patched.stop)
+
         self.assertIsNone(player.thumb_cache_dir("local123", create=True))
         d1 = player.thumb_cache_dir("stream:100:1", create=True)
         self.assertTrue(d1 and d1.is_dir() and d1.parent == config.THUMBS)
@@ -1318,7 +1326,7 @@ class ThumbCachePythonTests(unittest.TestCase):
         fresh = player.thumb_cache_dir("stream:100:4", create=True)
         (fresh / "t0.jpg").write_bytes(b"c" * 500)
 
-        player.prune_thumb_cache(max_age_days=14, max_bytes=600, max_dirs=5)
+        prune(max_age_days=14, max_bytes=600, max_dirs=5)
         self.assertFalse(old.exists())
         self.assertFalse(mid.exists())
         self.assertTrue(fresh.exists())

@@ -568,6 +568,29 @@ local function easy_rows(rows)
     end
 end
 
+-- "Sharper video" (player-sharp.lua does it and says what it did; the hub saves the pick).
+local function sharp_row(rows)
+    local now = mp.get_property_native("user-data/anime-hub/sharp-now")
+    if type(now) ~= "table" then return end
+    local items, name = {}, ""
+    local picks = { { "Off", now.own and "none" or "off" }, { "Light", "light" }, { "Medium", "medium" }, { "Strong", "strong" }, { "Max", "max" } }
+    if now.own then table.insert(picks, 2, { "My own", "off" }) end -- shaders from the user's mpv.conf
+    for _, p in ipairs(picks) do
+        if p[2] == now.mode then name = p[1] end
+        -- The one that runs is marked: a pick this PC can't do says why below.
+        items[#items + 1] = { text = p[1], on = (now.drawn or now.mode) == p[2], run = function()
+            state.sharp_asked = (state.sharp_asked or 0) + 1
+            mp.commandv("script-message", "anime-hub-sharp", p[2])
+            mp.set_property("user-data/anime-hub/sharp", p[2] .. " " .. state.sharp_asked)
+        end }
+    end
+    local note = nil
+    if now.mode ~= "off" and now.mode ~= "none" and now.no ~= "" then note = now.no == "HDR" and "not for HDR" or "only up to 1080p"
+    elseif now.why == "memory" then note = "graphics memory full"
+    elseif now.why == "slow" then note = name .. " is too slow here" end
+    rows[#rows + 1] = { seg = items, id = "sharp", title = "Sharper video", note = note }
+end
+
 local function shown_chapters()
     local rows, at = {}, mp.get_property_number("chapter", -1)
     for i, c in ipairs(mp.get_property_native("chapter-list") or {}) do
@@ -651,12 +674,14 @@ end
 function CONTENT.speed() return { speed_row(), sleep_row() } end
 
 function CONTENT.picture()
-    return { picks("shape", "Shape", "video-aspect-override", {
+    local rows = { picks("shape", "Shape", "video-aspect-override", {
             { "Auto", "-1", function(v) return v <= 0 end }, { "16:9", "16:9", near(16 / 9) },
             { "4:3", "4:3", near(4 / 3) }, { "21:9", "2.35", near(2.35) } }),
         { switch = true, label = "Fill screen", id = "fill", on = mp.get_property_number("panscan", 0) >= 0.5, stay = true, run = function()
             mp.set_property("panscan", mp.get_property_number("panscan", 0) >= 0.5 and "0" or "1")
         end } }
+    sharp_row(rows)
+    return rows
 end
 
 function CONTENT.tune()
@@ -749,11 +774,22 @@ local function tabs_of(card)
     return card.kind == "list" and has_episodes() and #shown_chapters() > 0
 end
 
+local function width_of(card)
+    -- Wider when a row of words would stand too close: 9 px beside each.
+    local w = card.kind == "list" and LIST_W or WIDTH
+    for _, r in ipairs(card.view.rows) do
+        local need = 2 * PAD + 14 -- draw_seg's own edges
+        for _, p in ipairs(r.seg or {}) do need = need + measure(p.text, 13, 600) + 18 end
+        w = math.max(w, math.ceil(need))
+    end
+    return math.min(w, host.width() - 24)
+end
+
 local TABS_H = 43
 local function place(card)
     -- Where the card belongs right now: x, y, w, h.
     local v, W = card.view, host.width()
-    local w = math.min(card.kind == "list" and LIST_W or WIDTH, W - 24)
+    local w = width_of(card)
     lay_out(v, w)
     local extra = tabs_of(card) and TABS_H or 0
     if card.kind == "context" or card.kind == "fly" then
@@ -810,22 +846,33 @@ local function draw_seg(v, r, x, y, w, live, o, id)
     local ac = accent()
     fill(rr(x, y, w, 38, 11), WHITE, 0.06 * o)
     fill(ring(x, y, w, 38, 11, 1), WHITE, 0.06 * o)
-    local n, each, at = #r.seg, (w - 6) / #r.seg, nil
-    for i, p in ipairs(r.seg) do if p.on then at = i end end
+    -- Equal parts; when a word gets too little air in one, each takes what its word needs.
+    local n, at, need, wide = #r.seg, nil, 0, 0
+    local each, left = {}, {}
+    for i, p in ipairs(r.seg) do
+        if p.on then at = i end
+        each[i] = measure(p.text, 13, 600)
+        need, wide = need + each[i], math.max(wide, each[i])
+    end
+    for i = 1, n do
+        each[i] = wide + 12 <= (w - 6) / n and (w - 6) / n or each[i] + (w - 6 - need) / n
+        left[i] = i == 1 and x + 3 or left[i - 1] + each[i - 1]
+    end
     local shown = glide(v.move, id .. "/on", at and 1 or 0, 0.12)
     if at then v.move[id .. "/last"] = { now = at } end
     at = at or (v.move[id .. "/last"] or { now = 1 }).now
-    local gx = x + 3 + glide(v.move, id, (at - 1), 0.2) * each
-    fill(rr(gx, y + 3, each, 32, 8), mix(WHITE, ac, 0.796), 0.377 * o * shown)
-    fill(ring(gx, y + 3, each, 32, 8, 1), mix(WHITE, ac, 0.885), 0.43 * o * shown)
+    at = math.min(at, n)
+    local gx, gw = x + glide(v.move, id, left[at] - x, 0.2), glide(v.move, id .. "/wide", each[at], 0.2)
+    fill(rr(gx, y + 3, gw, 32, 8), mix(WHITE, ac, 0.796), 0.377 * o * shown)
+    fill(ring(gx, y + 3, gw, 32, 8, 1), mix(WHITE, ac, 0.885), 0.43 * o * shown)
     for i, p in ipairs(r.seg) do
-        local bx = x + 3 + (i - 1) * each
-        local hot = live and over(bx, y, each, 38)
+        local bx, bw = left[i], each[i]
+        local hot = live and over(bx, y, bw, 38)
         local lit = glide(v.move, id .. "/" .. i, (p.on or hot) and 1 or 0, 0.16)
         local down = held and held.id == id .. "/" .. i
         local s = glide(v.move, id .. "/press" .. i, down and 0.95 or 1, 0.08)
-        write(bx + each / 2, y + 19, 5, 13 * s, p.on and 600 or 500, WHITE, (0.68 + 0.32 * lit) * o, p.text)
-        if live then add_hit(bx, y, each, 38, { run = p.run, stay = true, id = id .. "/" .. i }) end
+        write(bx + bw / 2, y + 19, 5, 13 * s, p.on and 600 or 500, WHITE, (0.68 + 0.32 * lit) * o, p.text)
+        if live then add_hit(bx, y, bw, 38, { run = p.run, stay = true, id = id .. "/" .. i }) end
     end
 end
 
@@ -878,7 +925,6 @@ end
 local SPEEDS = { 0.5, 1, 1.25, 1.5, 2 }
 local function draw_speed(v, r, x, y, w, live, o)
     write(x + 6, y + 13, 4, 11, 600, INK, 0.58 * o, "SPEED", "\\fsp0.66")
-    write(x + w - 6, y + 13, 6, 13.5, 600, WHITE, o, speed_text(r.value))
     -- The first and last speed stand under the card's own text edges.
     local cy, sx = y + 40, x + 6 + measure(speed_text(SPEEDS[1]), 12, 500) / 2
     local sw = x + w - 6 - measure(speed_text(SPEEDS[#SPEEDS]), 12, 500) / 2 - sx
@@ -899,11 +945,18 @@ local function draw_speed(v, r, x, y, w, live, o)
         end })
         v.wheel = { y = y, h = 84, x = x, w = w, turn = function(by) r.set(mp.get_property_number("speed", 1) + by * 0.05) end }
     end
+    -- The speed stands once, under the knob: one of these, or a number of its
+    -- own between them, and those it would touch make room.
+    local own = speed_text(r.value)
+    for _, s in ipairs(SPEEDS) do if math.abs(r.value - s) < 0.005 then own = nil end end
+    if own then write(pos, y + 66, 5, 12, 600, WHITE, o, own) end
     for i, s in ipairs(SPEEDS) do
         local cx, on = at(s), math.abs(r.value - s) < 0.005
+        local gone = own and math.abs(at(r.value) - cx) < (measure(own, 12, 600) + measure(speed_text(s), 12, 500)) / 2 + 6
+        local o = o * glide(v.move, "speed/room" .. i, gone and 0 or 1, 0.12)
         local lit = glide(v.move, "speed/" .. i, (on or live and over(cx - 19, y + 54, 38, 26)) and 1 or 0, 0.16)
         write(cx, y + 66, 5, 12, on and 600 or 500, WHITE, (0.6 + 0.4 * lit) * o, speed_text(s))
-        if live then add_hit(cx - 19, y + 54, 38, 26, { id = "speed/" .. i, stay = true, run = function() r.set(s, true) end }) end
+        if live and not gone then add_hit(cx - 19, y + 54, 38, 26, { id = "speed/" .. i, stay = true, run = function() r.set(s, true) end }) end
     end
 end
 
@@ -1159,7 +1212,7 @@ local function draw_card(card)
     CLIP = solid and string.format("\\clip(%d,%d,%d,%d)", unpack(card.clip)) or ""
     local fade = live and 1 or 1 - since(card.leaving, 0, 0.1)
     if card.kind == "context" or card.kind == "fly" then fade = 1 end
-    local cw = math.min(card.kind == "list" and LIST_W or WIDTH, host.width() - 24) - 2 * PAD
+    local cw = width_of(card) - 2 * PAD
     local bottom = y + h - PAD
     if tabs_of(card) then
         -- Under the list: the card grows upwards, so here they never move.
@@ -1608,6 +1661,8 @@ mp.register_script_message("anime-hub-info", function(raw)
     end
     M.draw()
 end)
+
+mp.observe_property("user-data/anime-hub/sharp-now", "native", function() M.draw() end)
 
 mp.register_script_message("anime-hub-switch", function(raw)
     local data = utils.parse_json(raw or "")

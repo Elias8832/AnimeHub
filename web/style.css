@@ -2270,6 +2270,9 @@ body.srch #pal{display:grid}
 .srwin .pc>b{margin-top:9px;font:600 13px/1.3 var(--ui);color:var(--ink-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;transition:color .12s}
 .srwin .pc.sel>b{color:var(--ink)}
 .srwin .pc>small{display:block;margin-top:2px;font:500 12px/1.4 var(--ui);color:var(--mute);white-space:nowrap}
+.srwin .ept{width:calc(var(--pw)*2)}.srwin .ept .stl{position:relative}.srwin .ept .poster{height:calc(var(--pw)*1.5);aspect-ratio:auto}.srwin .ept>b{-webkit-line-clamp:1}.srwin .ept>small{overflow:hidden;text-overflow:ellipsis}
+#sr .stl em{position:absolute;left:10px;bottom:10px;display:flex;align-items:center;gap:5px;padding:0 9px;border-radius:999px;background:rgba(14,15,18,.86);font:600 13px/26px var(--ui);color:var(--ink);pointer-events:none}
+#sr .stl em .ico{width:16px;height:16px;color:var(--accent-hi)}#sr .stl>i{position:absolute;left:0;bottom:0;height:3px;border-radius:0 2px 2px 0;background:var(--accent)}
 .srwin .pc .srx{position:absolute;top:6px;right:6px;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:rgba(14,15,18,.82);color:var(--ink);opacity:0;transition:opacity .12s,transform .12s}
 .srwin .pc:hover .srx,.srwin .pc.sel .srx,.srwin .srx:focus-visible{opacity:1}.srwin .srx:active{transform:scale(.88)}
 .srwin .srx .ico{width:16px;height:16px;color:inherit}
@@ -3456,6 +3459,7 @@ body.has-side #app{padding-left:340px}
 .srposters b{display:block;margin-top:7px;font:600 12.5px/1.3 var(--ui);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .srrow{display:flex;align-items:center;gap:13px;padding:9px 6px;border-radius:14px;cursor:pointer}
 .srrow .poster.t{width:46px;flex:none;border-radius:9px}.srrow .poster.t span{display:none}
+.srrow .stl{position:relative;width:116px;flex:none}.pal2.touch .mi.srrow .stl .poster.t{width:100%;height:auto;aspect-ratio:16/9}#sr .srrow .stl em{left:5px;bottom:5px;padding:0 6px;font-size:11px;line-height:19px;gap:3px}#sr .srrow .stl em .ico{width:12px;height:12px}
 .srrow .tx{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.3}
 .srrow .tx b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .srrow .tx b mark{background:none;color:var(--accent)}
@@ -4741,7 +4745,7 @@ body.pp-open #modal{z-index:70}
 .pal2.touch .mi.srtop.row{align-items:center;gap:14px;padding:14px;background:rgba(255,255,255,.075);box-shadow:inset 0 0 0 1px rgba(255,255,255,.09)}
 .pal2.touch .srtop.row .sic{width:46px;height:46px;flex:none;border-radius:14px;display:grid;place-items:center;background:rgba(255,255,255,.08);color:var(--accent)}
 .pal2.touch .srtop.row .sic .ico{width:22px;height:22px}
-.pal2.touch .srtop.row .tx{flex:1;min-width:0}
+.pal2.touch .srtop.row .tx{flex:1;min-width:0}.pal2.touch .srtop.row .poster.t{width:46px;height:auto;flex:none;border-radius:9px}
 .pal2.touch .srtop.row b{font:600 17px/1.25 var(--ui);white-space:normal}
 .pal2.touch .srtop.row small{font:500 12px var(--ui);color:var(--mute);margin-top:3px}
 .pal2.touch .srtop.row .btn{height:38px;padding:0 18px;flex:none}

@@ -427,12 +427,14 @@ function fmtLeft(duration, position) {
 }
 const parseStamp = (iso) => new Date(iso.includes("T") ? iso : iso.replace(" ", "T") + "Z");
 
+/* `shown`: "Blue Box Season 2" is a folder of its own, its one season is number 1 inside and season 2 to you. */
+const seaLabel = (sea) => (sea?.shown ? `Season ${sea.shown}` : sea?.label || "");
 function showShortLabel(sea) {
-  return sea.label.startsWith("Season") ? `S${sea.season}` : sea.label === "Specials" ? "SP" : sea.label;
+  return sea.label.startsWith("Season") ? `S${sea.shown || sea.season}` : sea.label === "Specials" ? "SP" : sea.label;
 }
 function epCode(sea, ep) {
   if (sea.label === "Episodes") return `E${ep.number}`; // an online release's own page
-  return sea.label.startsWith("Season") ? `S${sea.season}E${ep.number}` : `${showShortLabel(sea)} · E${ep.number}`;
+  return sea.label.startsWith("Season") ? `S${sea.shown || sea.season}E${ep.number}` : `${showShortLabel(sea)} · E${ep.number}`;
 }
 function epTitle(show, sea, ep) {
   const st = sea?.titles;
@@ -976,7 +978,7 @@ function heroHTML(up, wide = false) {
   else { const { seen, tot, html: bar } = seasonBar(s, sea); if (tot > 1) prog = `<div class="tbar">${bar}<span>${seen}/${tot}</span></div>`; }
   const size = wide && s.title.length > 24 ? " tl3" : wide && s.title.length > 12 ? " tl2" : "";
   return `<div class="upn${size}" data-a="open" data-v="${esc(s.id)}" style="--h:${hueOf(s.title)}${art ? `;--art:${esc(cssUrl(art))}` : ""}" data-cw="${esc(s.id)}"${w ? "" : ` data-cwep="${esc(ep.id)}"`}>${art ? '<i class="upa"></i>' : ""}<div class="upc">
-    <div class="eye"><i class="mdot"></i>${esc(up.label.toLowerCase())}${sea?.label && s.seasons.length > 1 ? " · " + esc(sea.label.toLowerCase()) : ""}${isPlayingShow(s.id) ? ' · <span class="ok">playing now</span>' : ""}</div>
+    <div class="eye"><i class="mdot"></i>${esc(up.label.toLowerCase())}${sea?.label && s.seasons.length > 1 ? " · " + esc(seaLabel(sea).toLowerCase()) : ""}${isPlayingShow(s.id) ? ' · <span class="ok">playing now</span>' : ""}</div>
     <h1>${esc(s.title)}</h1>
     <div class="sub">${esc(w ? `Episode ${w.n}` : sub)}</div>
     <div class="facts">${(w ? [] : [left, src]).filter(Boolean).map(esc).join('<i class="sep"></i>')}</div>
@@ -1691,6 +1693,7 @@ function brOpenSearch(query) {
 }
 function brOpenEntity(type, id, name) {
   if (!id) return;
+  if (S.menu === "sr") { clearSearch(); q.blur(); }
   S.br.list = type; S.br.entity = { type, id: +id, name: name || "" }; S.br.sea = null; S.br.sort = ""; S.br.bioOpen = false;
   if (S.view !== "browse") { S.view = "browse"; S.navIn = true; render(); scrollTo(0, 0); pushNav(); }
   else { scrollTo(0, 0); brPaint(true); pushNav(); }
@@ -3718,7 +3721,7 @@ function numUI(s) {
   const name = (e) => (e.rel || "").split("/").pop();
   return `<div class="match mc nums" data-show="${esc(s.id)}"><div class="mcl">
       <span class="cap2">${ico("folder")} episode numbers</span><h3>${esc(s.title)}</h3>${s.path && s.path !== s.title ? `<div class="raw">${esc(s.path_label || s.path)}</div>` : ""}
-      ${seas.map((sea) => `${s.seasons.length > 1 ? `<span class="cap2 nsea">${esc(sea.label)}</span>` : ""}<div class="nlist">${sea.episodes.map((e) =>
+      ${seas.map((sea) => `${s.seasons.length > 1 ? `<span class="cap2 nsea">${esc(seaLabel(sea))}</span>` : ""}<div class="nlist">${sea.episodes.map((e) =>
         `<label class="nrow${e.guessed ? " guess" : ""}"><input type="number" min="0" max="9999" value="${e.number}" data-ep="${esc(e.id)}" aria-label="Episode number for ${esc(name(e))}"><span title="${esc(name(e))}">${esc(name(e))}</span>${e.guessed ? '<small>guessed</small>' : ""}</label>`).join("")}</div>`).join("")}
       <div class="msg"></div>
       <div class="mrow"><button class="btn pri sm" data-a="numsave" data-v="${esc(s.id)}">${isPhone() ? "" : ico("check")}<span>Save numbers</span></button>${s.path ? `<button class="btn sm ic" data-a="folder" data-v="${esc(s.id)}" aria-label="Open the folder" title="Open the folder">${ico("folder")}</button>` : ""}</div>
@@ -5615,7 +5618,8 @@ function frMore(x0, y0, targetEl = null) {
     (!S.settings?.phone || S.settings?.android) && localN ? cmRow("delsea", String(e.id), "trash", localN === 1 ? "Delete local file" : `Delete ${localN} local files`, "", "", 'data-warn="1"') : "",
   ].filter(Boolean);
   const fix = [
-    ...folders.map((l) => cmRow("pinopen", "", "tv", `Wrong season? <small>${esc(l.season_label)}</small>`, "", "", `data-s="${esc(l.show_id)}" data-k="${esc(l.season)}" data-l="${esc(l.folder + " · " + l.season_label)}"`)),
+    ...folders.map((l) => { const sl = seaLabel(showById(l.show_id)?.seasons.find((x) => x.label === l.season_label)) || l.season_label;
+      return cmRow("pinopen", "", "tv", `Wrong season? <small>${esc(sl)}</small>`, "", "", `data-s="${esc(l.show_id)}" data-k="${esc(l.season)}" data-l="${esc(l.folder + " · " + sl)}"`); }),
     ready && e.online.linked ? cmRow("srcfix", "", "search", "Wrong online episodes?") : "",
     `<a class="mi" role="menuitem" href="${alUrl(e.id)}" data-a="ext" data-v="${alUrl(e.id)}">${ico("ext", "cm-i-ext")}<span class="ml">Open on AniList</span><kbd class="kb">N</kbd></a>`,
   ].filter(Boolean);
@@ -5908,7 +5912,7 @@ function Det() {
     <div class="cta">${tg?.wait && !goBusy ? waitBox(tg.wait) : tg ? `<button class="btn pri big${goBusy ? " loading" : ""}" data-a="play" data-v="${esc(tg.ep.id)}"${tg.kind === "rewatch" ? ' data-rw="1"' : ""}>${goBusy ? '<i class="spin"></i>' : ico("play")}<span>${goBusy ? "Loading…" : esc(goLabel)}</span></button>` : ""}<span class="grp">${rw ? `<button class="gb" data-a="rwend" data-v="sid:${esc(s.id)}">${ico("undo")}<span>End rewatch</span></button>` : `${sea && sea.episodes.length ? `<button class="gb" data-a="bulk" data-s="${S.seasonIdx}" data-w="${!seaAll}">${ico(seaAll ? "undo" : "check")}<span>${seaAll ? "Unwatch season" : "Mark season watched"}</span></button>` : ""}${s.seasons.length > 1 && flat.length ? `<button class="gb" data-a="bulk" data-s="" data-w="${!showAll}">${ico(showAll ? "undo" : "check")}<span>${showAll ? "Unwatch all" : "Mark all watched"}</span></button>` : ""}`}${flat.length ? `<button class="gb${S.sel?.show === s.id ? " on" : ""}" data-a="selmode">${ico("checkc")}<span>${S.sel?.show === s.id ? "Done" : "Select"}</span></button>` : ""}<i class="gsep"></i>${!S.settings?.phone && flat.length ? `<button class="gb ic" aria-label="Custom subtitles" title="Custom subtitles" data-a="subshow" data-v="${esc(s.id)}">${ico("cc")}</button>` : ""}<button class="gb ic" aria-label="Add to playlist" title="Add to playlist" data-a="pladd" data-r="${esc(plShowRef(s))}" data-t="${esc(s.title)}" data-p="${esc(s.poster || "")}">${ico("list")}</button>${s.path && flat.length ? `<button class="gb ic" aria-label="Open the folder" title="Open the folder" data-a="folder" data-v="${esc(s.id)}">${ico("folder")}</button>` : ""}</span></div>
   </div>${s.poster ? `<div class="hp">${poster(s.title, s.poster)}</div>` : ""}</div>
   ${matched ? "" : `<div class="matchbox">${(autoSuggest([s]), matchTease(s))}</div>`}
-  <div class="eps-head"><div class="tabs2">${s.seasons.length > 1 ? `<div class="rels" data-glide="seasons">${s.seasons.map((x, i) => `<button class="${i === S.seasonIdx ? "on" : ""}" data-a="season" data-v="${i}">${esc(x.label)}${x.episodes.length ? `<span class="n">· ${x.episodes.length}</span>` : ""}</button>`).join("")}</div>` : `<h2>${movie ? "Movie" : "Episodes"}</h2>`}</div>
+  <div class="eps-head"><div class="tabs2">${s.seasons.length > 1 ? `<div class="rels" data-glide="seasons">${s.seasons.map((x, i) => `<button class="${i === S.seasonIdx ? "on" : ""}" data-a="season" data-v="${i}">${esc(seaLabel(x))}${x.episodes.length ? `<span class="n">· ${x.episodes.length}</span>` : ""}</button>`).join("")}</div>` : `<h2>${movie ? "Movie" : "Episodes"}</h2>`}</div>
     <div class="ctl">${sea && sea.episodes.length > 4 ? `<button class="arr" data-a="strip" data-d="-1" aria-label="Scroll left">${ico("chevl")}</button><button class="arr" data-a="strip" data-d="1" aria-label="Scroll right">${ico("chevr")}</button>` : ""}</div></div>
   ${sea && sea.episodes.length ? `<div class="eps strip">${sea.episodes.map((ep, i) => epTile(s, sea, ep, tg && !tg.wait && tg.ep.id, i)).join("")}</div>` : '<p class="sub eps-note">No episodes.</p>'}
   </div>`;
@@ -7342,7 +7346,8 @@ function setSections(s) {
         + srow("Blurred backdrop", "Full-screen blurred show artwork behind pages. Off uses a fast colour gradient instead.", sw("Blurred backdrop", "pblur", ps.blur))
         + srow("Card hover effects", "Poster zoom, lift, sheen and hover colour shift across the grid.", sw("Card hover effects", "phover", ps.hover))
         + srow("Interface animations", "Page entrances, card waves, edge fades and idle pulses.", sw("Interface animations", "panim", ps.anim)))
-        + (s.android || wifiPhone(s) ? "" : g("Video", srow("Hardware decoding", "The graphics chip decodes the video, so a slower PC plays without stutter.", mpvSeg(s.mpv || {}, "hwdec", "Hardware decoding"))));
+        + (s.android || wifiPhone(s) ? "" : g("Video", srow("Hardware decoding", "The graphics chip decodes the video, so a slower PC plays without stutter.", mpvSeg(s.mpv || {}, "hwdec", "Hardware decoding"))
+          + (s.mpv?.sharp ? srow("Sharper video", "Cleaner lines for video up to 1080p. Lowers itself on a PC that can't keep up.", mpick(s.mpv, "sharp", "Sharper video", [...(s.mpv.own_shaders ? [["none", "Off"], ["off", "My config"]] : [["off", "Off"]]), ["light", "Light"], ["medium", "Medium"], ["strong", "Strong"], ["max", "Max"]])) : "")));
     })(),
     library: s.android && !s.files_ok ? g("Your files", filesAsk()) + g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow())
       : wifiPhone(s) ? g("Shows", srow("Hide spoilers", "Unstarted episodes show no title and a blurred picture. Also in mpv's list.", onoff("hide_spoilers", "Hide spoilers", s.hide_spoilers)) + plFanRow()) + g("Menu", lmGroup()) : g("Folders", srow("Library folder", `${esc(stateTxt[s.scan?.state] || "")}${s.scan?.state === "unconfigured" ? " Choose the folder that holds your anime." : pcTxt("", " Browse to pick another one.")}${changed ? " The configured folder differs from the indexed one — connect it to pick your shows back up." : ""}`,
@@ -9210,7 +9215,7 @@ const SETTINGS_INDEX = [
   ["Quality", "online", "quality resolution 1080 720 stream download"], ["Load episodes early", "online", "prepare keep closed resume next episode speed faster ready", "prepare_online"], ["Automatic downloads", "online", "auto download new episodes airing by itself"], ["Preload while watching", "online", "mpv cache buffer preload ram memory unlimited online stream seek preview back"], ["ani-cli", "online", "ani-cli update version install streaming"],
   ["Accent colour", "appearance", "colour color accent theme follow"], ["Text font", "appearance", "font fonts typeface text letters serif"], ["Title font", "appearance", "font fonts typeface title heading"], ["Your fonts", "appearance", "font fonts import add installed system pc upload ttf otf woff own remove"], ["Zoom", "appearance", "zoom size scale bigger smaller"],
   ["Top bar", "appearance", "top bar nav search settings button style island capsule tabs"], ["Background art", "appearance", "background art blur wallpaper image"], ["Film grain", "appearance", "grain noise texture"], ["Motion", "appearance", "motion animation animations calm reduce always windows effects"],
-  ["Graphics mode", "performance", "performance graphics mode auto quality balanced fast custom slow vm lag fps gpu software lean"], ["Frosted glass", "performance", "performance frosted glass blur backdrop filter transparent bars menus vm"], ["Blurred backdrop", "performance", "performance blurred backdrop background haze gradient art slow gpu"], ["Card hover effects", "performance", "performance card hover zoom lift sheen colour shift grid scroll"], ["Interface animations", "performance", "performance animations transitions waves pulses calm motion"], ["Hardware decoding", "performance", "mpv hwdec gpu graphics card stutter slow pc choppy performance video"],
+  ["Graphics mode", "performance", "performance graphics mode auto quality balanced fast custom slow vm lag fps gpu software lean"], ["Frosted glass", "performance", "performance frosted glass blur backdrop filter transparent bars menus vm"], ["Blurred backdrop", "performance", "performance blurred backdrop background haze gradient art slow gpu"], ["Card hover effects", "performance", "performance card hover zoom lift sheen colour shift grid scroll"], ["Interface animations", "performance", "performance animations transitions waves pulses calm motion"], ["Hardware decoding", "performance", "mpv hwdec gpu graphics card stutter slow pc choppy performance video"], ["Sharper video", "performance", "mpv anime4k upscale upscaling sharp sharper shader picture quality video gpu"],
   ["Library folder", "library", "folder path library directory browse rescan scan"], ["Extra folders", "library", "extra second another folder drive library add"], ["Rescan", "library", "rescan scan refresh metadata"], ["Show episode lengths", "library", "episode length duration minutes runtime ffprobe measure", "measure_lengths"],
   ["Hide spoilers", "library", "spoiler spoilers hide blur unwatched episode title picture", "hide_spoilers"], ["Sharper banners", "library", "upscayl upscale banner sharper quality gpu", "upscale_banners"], ["Banner look", "library", "upscayl upscale banner natural digital art tta model"], ["Playlist stacks", "library", "playlist stack hover fan wide cascade peek open cards"], [LM_SET, "library", "right click context menu hold long press rows customize customise order play status score download delete library"],
   ["Desktop notifications", "notify", "notifications notify alerts desktop phone airing episode ping", "notify_enabled"], ["New episodes", "notify", "notifications airing new episode schedule calendar ping", "notify_airing"], ["Lists to watch", "notify", "notifications airing lists watching planning paused"], ["Wait after air time", "notify", "notifications airing delay wait minutes hours after"], ["Downloads", "notify", "notifications download finished failed complete", "notify_downloads"], ["Updates", "notify", "notifications update new version anicli release", "notify_updates"], ["Test notification", "notify", "notifications test sample check"],
@@ -9310,7 +9315,8 @@ const srW = { items: [], sel: -1, key: null, kept: false, on: false, art: "", ar
 const SR_EASE = "cubic-bezier(.2,.8,.2,1)";
 /* AniList's descriptions are HTML: read as text in an inert template, nothing in it loads or runs. */
 const srText = (h) => { const t = document.createElement("template"); t.innerHTML = String(h || "").replace(/<br\s*\/?>/g, " "); return t.content.textContent.replace(/\(Source:.*$/s, "").replace(/\s+/g, " ").trim(); };
-const srBusy = () => { const qq = S.q.trim(); return !!qq && alSearchable() && (S.alBusy || (S.alq !== qq && qq.length >= 2)); };
+const SR_LIST = new Set(["set", "cmd", "pl", "st"]); // rows, not posters
+const srBusy = () => { const qq = S.q.trim(); return !!qq && alSearchable() && (S.alBusy || S.pplBusy || (S.alq !== qq && qq.length >= 2)); };
 /* One item per thing you can pick. */
 function srOfLib(s, attrs) {
   const sp = spineOf(s), p = pickTarget(s), m = s.meta || {};
@@ -9324,6 +9330,15 @@ function srOfAl(x, i, attrs) {
 }
 const srOfSet = ([t, tab, , key]) => ({ key: "set:" + tab + ":" + t, k: "set", t, attrs: `data-a="setgo" data-v="${esc(t)}" data-t="${tab}"`, ic: tab === "player" ? "sliders" : setIco(tab), sub: setTabName(tab), sw: S.settings && key });
 const srOfCmd = (c, i) => ({ key: "cmd:" + i, k: "cmd", t: c[0], attrs: `data-a="cmd" data-v="${i}"`, ic: c[4] || "arrowr", kb: c[3] });
+/* An episode: Enter plays it. Its name and state stay as quiet as on the show's page (Hide spoilers). */
+const srEpKind = (y) => resumable(y.ep) ? "resume" : slotSeen(y.s, y.ep) ? "rewatch" : "play";
+const srEpSub = (y) => [epName(y.s, y.sea, y.ep), { resume: "started", rewatch: "watched", play: "" }[srEpKind(y)], isStream(y.s) ? "online" : ""].filter(Boolean).join(" · ");
+const srOfEp = (y) => ({ key: "ep:" + y.ep.id, rk: "s:" + y.s.id, k: "ep", t: y.s.title, attrs: srEpAttrs(y), code: epCode(y.sea, y.ep), poster: y.s.poster, banner: y.s.banner, sub: srEpSub(y), show: y.s.id,
+  name: epName(y.s, y.sea, y.ep) || `Episode ${y.ep.number}`, still: safeThumb(y.sea, y.ep) || y.s.banner || y.s.poster, at: srEpKind(y) === "resume" ? Math.round(100 * y.ep.position / y.ep.duration) : 0, seen: srEpKind(y) === "rewatch",
+  play: { id: y.ep.id, label: `${KIND_WORD[srEpKind(y)]} ${epCode(y.sea, y.ep)}` } });
+const srOfPl = ({ p }) => ({ key: "pl:" + p.id, k: "pl", t: p.name, attrs: srPlAttrs(p), ic: "list", icH: plIcon(p), icC: p.color && plColor(p), sub: plCount(p.items.length) });
+const srOfPpl = ({ k, x }) => k === "vo" ? { key: "vo:" + x.id, k, t: x.name, attrs: srPplAttrs(k, x), poster: x.image, sub: x.native } : { key: "st:" + x.id, k, t: x.name, attrs: srPplAttrs(k, x), ic: "tv", sub: "Studio" };
+const SR_OF = { ep: srOfEp, pl: srOfPl, vo: srOfPpl, st: srOfPpl, lib: (y) => srOfLib(y.s), al: (y) => srOfAl(y.x, y.i), set: (y) => srOfSet(y.x), cmd: (y) => srOfCmd(y.c, y.i) };
 /* What the shelf shows: [{ k, items }], best group first. */
 function srGroups() {
   const qq = S.q.trim();
@@ -9355,7 +9370,7 @@ function srGroups() {
   });
   /* AniList's details are on the way (alMore): cards without a picture wait for them, unless there's nothing else. */
   if (S.alMore) for (const g of gs) if (g.k === "al" && g.items.some((y) => !y.x.stub)) g.items = g.items.filter((y) => !y.x.stub || y === m.top);
-  return gs.filter((g) => g.items.length).map((g) => ({ k: g.k, items: g.items.map((y) => y.k === "lib" ? srOfLib(y.s) : y.k === "al" ? srOfAl(y.x, y.i) : y.k === "set" ? srOfSet(y.x) : srOfCmd(y.c, y.i)) }));
+  return gs.filter((g) => g.items.length).map((g) => ({ k: g.k, items: g.items.map((y) => SR_OF[y.k](y)) }));
 }
 /* A long name that starts like the one before it ("Demon Slayer: Kimetsu no
    Yaiba Swordsmith Village Arc") shows what's different. */
@@ -9372,10 +9387,13 @@ function srShort(items) {
     return n ? "… " + words[i].slice(n).join(" ").replace(/^[^\p{L}\p{N}]+/u, "") : x.t;
   });
 }
-const srLine = (x) => x.st || [x.year, x.fmt && fmtName(x.fmt)].filter(Boolean).join(" · ");
+const srEpMark = (x) => `<em>${x.seen ? ico("check") : ""}${esc(x.code)}</em>${x.at ? `<i style="width:${x.at}%"></i>` : ""}`;
+const srLine = (x) => x.k === "vo" ? "Voice actor" : x.st || [x.year, x.fmt && fmtName(x.fmt)].filter(Boolean).join(" · ");
 const srSwitch = (x) => `<button class="switch" role="switch" aria-checked="${!!S.settings?.[x.sw]}" aria-label="${esc(x.t)}" data-a="srsw" data-v="${x.sw}"></button>`;
 function srCard(x, i) {
-  if (x.ic) return `<div class="mi ln" style="--i:${i}" data-i="${i}" ${x.attrs}><i class="sic">${ico(x.ic)}</i><span class="tx"><b>${hl(x.t, S.q.trim())}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ""}</span>${x.sw ? srSwitch(x) : x.kb ? `<kbd class="kb">${esc(x.kb)}</kbd>` : ""}</div>`;
+  if (x.ic) return `<div class="mi ln" style="--i:${i}" data-i="${i}" ${x.attrs}><i class="sic"${x.icC ? ` style="--plc:${esc(x.icC)};color:var(--plc)"` : ""}>${x.icH || ico(x.ic)}</i><span class="tx"><b>${hl(x.t, S.q.trim())}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ""}</span>${x.sw ? srSwitch(x) : x.kb ? `<kbd class="kb">${esc(x.kb)}</kbd>` : ""}</div>`;
+  /* An episode is its own picture, wide, with its number on it: never mistaken for the show's poster. */
+  if (x.k === "ep") return `<div class="mi pc ept" style="--i:${i}" data-i="${i}" ${x.attrs}><div class="stl">${poster(x.name, x.still)}${srEpMark(x)}</div><b>${esc(x.name)}</b><small>${esc(x.t)}</small></div>`;
   return `<div class="mi pc" style="--i:${i}" data-i="${i}" ${x.attrs}>${poster(x.t, x.poster)}<b>${esc(x.cap || x.t)}</b><small>${esc(srLine(x))}</small>${x.rec ? `<button class="srx" data-a="srforget" data-v="${esc(x.rec)}" aria-label="Remove ${esc(x.t)} from recent">${ico("close")}</button>` : ""}</div>`;
 }
 /* Cards keep their element while you type: a picture never loads twice, and
@@ -9474,7 +9492,7 @@ function paintSrPc() {
   for (const g of gs) {
     let n = was.get(g.k);
     if (!n) { n = document.createElement("section"); n.dataset.k = g.k; n.innerHTML = `<h2>${g.k === "all" ? "&nbsp;" : g.k === "rec" ? 'Recent<button class="link-btn" data-a="srclr">Clear</button>' : SR_HEAD[g.k]}</h2><div class="shr"></div>`; }
-    n.className = "sg" + (g.k === "set" || g.k === "cmd" ? " list" : ""); shelf.append(n); stay.add(n);
+    n.className = "sg" + (SR_LIST.has(g.k) ? " list" : ""); shelf.append(n); stay.add(n);
     if (g.k === "all") srKeyed(n.lastChild, [["all", `<div class="mi pc all" style="--i:${i}" data-i="${i}" data-a="brsearch" data-v="${esc(qq)}"><div class="poster">${ico("search")}</div><b>All results</b><small>in Browse <kbd class="kb">⇧↵</kbd></small></div>`]]);
     else srKeyed(n.lastChild, g.items.map((x, j) => [x.key, srCard(x, i + j)]), !first && !calm);
     i += g.items.length;
@@ -9542,6 +9560,9 @@ function srInfo() {
     let h = "";
     if (x?.k === "lib" || x?.k === "al") h = `<div class="mt">${x.fmt ? `<em>${esc(fmtName(x.fmt))}</em>` : ""}<span>${[x.year, x.eps, x.st, x.wait].filter(Boolean).map((v) => esc(String(v))).join(" · ")}</span>${x.score ? `<strong>AniList ${Math.round(x.score)}</strong>` : ""}</div><p class="ds">${esc(srText(x.desc))}</p>
       <div class="ac">${x.play ? `<button class="btn pri" data-a="srplay" data-v="${esc(x.play.id)}" title="Ctrl + Enter">${ico("play")}<span>${esc(x.play.label)}</span></button><button class="btn" data-a="sropenpick"><span>Open</span><kbd class="kb">↵</kbd></button>` : open("Open")}${x.plan ? `<button class="btn plan" data-a="srplan" data-v="${x.id}"${added ? " disabled" : ""}>${ico(added ? "check" : "plus")}<span>${added ? "On Planning" : "Planning"}</span></button>` : ""}</div>`;
+    else if (x?.k === "ep") h = `<div class="mt"><em>${esc(x.code)}</em><span>${esc(x.sub)}</span></div>
+      <div class="ac"><button class="btn pri" data-a="sropenpick">${ico("play")}<span>${esc(x.play.label)}</span><kbd class="kb">↵</kbd></button><button class="btn" data-a="open" data-v="${esc(x.show)}"><span>Open the show</span></button></div>`;
+    else if (x?.k === "vo" || x?.k === "st" || x?.k === "pl") h = `<div class="mt"><span>${esc(x.k === "vo" ? ["Voice actor", x.sub].filter(Boolean).join(" · ") : x.k === "pl" ? `Playlist · ${x.sub}` : x.sub)}</span></div><div class="ac">${open("Open")}</div>`;
     else if (x?.k === "set") h = `<div class="mt"><span>Settings · ${esc(x.sub)}</span></div><div class="ac">${x.sw ? srSwitch(x) : ""}${open("Open in Settings")}</div>`;
     else if (x?.k === "cmd") h = `<div class="mt"><span>Command</span></div><div class="ac">${open("Run")}</div>`;
     else if (x) h = `<div class="mt"><span>${srW.items.length > 1 ? "Every match, with filters" : busy ? "Searching AniList…" : S.alErr?.q === S.q.trim() ? "AniList didn't answer, so only your own shows were searched" : "Nothing here by that name"}</span></div><div class="ac">${open("Open Browse")}</div>`;
@@ -9607,13 +9628,30 @@ function srKey(e) {
   if (e.key === "Enter" || /^Arrow/.test(e.key)) { srFlush(); srW.keyT = 0; }
   const n = srW.items.length, end = q.selectionStart === q.value.length && q.selectionEnd === q.value.length;
   clearTimeout(srRest); srOver = undefined;
-  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { const x = srW.items[srW.sel]; if (x?.play) { q.blur(); srAdd({ k: x.key }); A.srplay(x.play.id); } return true; }
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { const x = srW.items[srW.sel]; if (x?.play) { q.blur(); srAdd({ k: x.rk || x.key }); A.srplay(x.play.id); } return true; }
   if (e.key === "Enter" && !e.shiftKey && srW.sel < 0) return true; // nothing typed, nothing picked
   const d = e.key === "ArrowDown" || (e.key === "ArrowRight" && end) ? 1 : e.key === "ArrowUp" || (e.key === "ArrowLeft" && end && srW.sel > 0) ? -1 : 0;
   if (!d || !n || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return false;
   srW.kept = true; srPick(srW.sel < 0 && d < 0 ? n - 1 : (srW.sel + d + n) % n);
   $("#sr .mi.sel")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduceMotion() ? "instant" : "smooth" });
   return true;
+}
+/* Voice actors and studios come from AniList itself: asked once you pause, from
+   three letters on, and not again for more letters of a word nobody has. */
+let pplT = 0;
+function srPplSoon() {
+  clearTimeout(pplT);
+  const qq = S.q.trim(), low = qq.toLowerCase(), old = S.ppl;
+  S.pplBusy = alSearchable() && qq.length >= 3 && !srEpAsk(low) && old?.q !== low && !(old?.none && low.startsWith(old.q));
+  if (!S.pplBusy) return;
+  pplT = setTimeout(async () => {
+    let r = null;
+    try { r = await api("/api/catalog?list=people&q=" + encodeURIComponent(qq)); } catch { /* AniList is busy: the shows are there */ }
+    if (S.q.trim() !== qq) return;
+    S.pplBusy = false;
+    if (r?.actors) S.ppl = { ...r, q: low, none: !r.actors.length && !r.studios.length };
+    paintSr();
+  }, 600);
 }
 /* AniList's catalog search needs no account: offered in AniList mode, and to
    anyone with ani-cli (finding something to stream). */
@@ -9853,24 +9891,30 @@ function delMetricHTML(m) {
   }
   return `<div class="delc left"><span>Removing from ${where}</span><small>${n} episode${n === 1 ? "" : "s"}</small></div>`;
 }
+const delLabel = (m) => { const n = m.info?.files || (m.ids || []).length; return n === 1 ? "Delete file" : `Delete ${n} files`; };
+/* An episode with a second file (sub and dub, 4K) loses them all: they are named here. */
+const delKeepHTML = (m) => `<li><i class="deli ok">${ico("check")}</i><span>Watched progress stays</span></li>${m.info?.versions
+  ? `<li><i class="deli">${ico("trash")}</i><span>Every version goes: ${m.info.versions.slice(0, 4).map(esc).join(", ")}${m.info.versions.length > 4 ? ` and ${m.info.versions.length - 4} more` : ""}</span></li>` : ""}`;
 function DelEpDlg() {
   const m = S.modal || {}, n = (m.ids || []).length;
   const where = S.settings?.android ? "from this phone" : "from disk";
   const head = dlHead(esc(m.title || (n === 1 ? "Delete episode" : `Delete ${n} episodes`)), esc(m.sub || ""), m.art || null, `<span class="dlcap">Remove ${where}</span>`, "var(--bad)");
   const body = `<div class="delm" id="delm">${delMetricHTML(m)}</div>
-    <ul class="delk"><li><i class="deli ok">${ico("check")}</i><span>Watched progress stays</span></li></ul>`;
-  const btn = `<button class="btn danger" data-a="delepgo"${m.busy ? " disabled" : ""}>${m.busy ? '<i class="spin"></i><span>Deleting…</span>' : `${ico("trash")}<span>${n === 1 ? "Delete file" : `Delete ${n} files`}</span>`}${kb("↵")}</button>`;
+    <ul class="delk" id="delk">${delKeepHTML(m)}</ul>`;
+  const btn = `<button class="btn danger" data-a="delepgo"${m.busy ? " disabled" : ""}>${m.busy ? '<i class="spin"></i><span>Deleting…</span>' : `${ico("trash")}<span id="delbt">${delLabel(m)}</span>`}${kb("↵")}</button>`;
   return head + dlBody(body, "delbody") + dlFoot("", escBtn("close", "Cancel") + btn);
 }
 function openDelEp(ids, opts = {}, after) {
   if (!ids.length) return;
   const m = { t: "delep", ids, ...(typeof opts === "string" ? { title: opts } : opts), after };
   openModal(m);
-  api("/api/delete-files", { episode_ids: ids, dry_run: true }).then((r) => {
+  m.asked = api("/api/delete-files", { episode_ids: ids, dry_run: true }).then((r) => {
     if (!r?.ok || S.modal !== m) return;
     m.info = r;
-    const el = $("#delm");
+    const el = $("#delm"), keep = $("#delk"), bt = $("#delbt");
     if (el) el.innerHTML = delMetricHTML(m);
+    if (keep && r.versions) keep.innerHTML = delKeepHTML(m);
+    if (bt && !m.busy) bt.textContent = delLabel(m);
   }).catch(() => {});
 }
 const DL_RING_C = 72.26; // 2 * pi * 11.5
@@ -10056,7 +10100,7 @@ function subOpenEp(epId) {
     if (ctx) {
       slot = `ep:${epId}`;
       title = `Episode ${String(ctx.ep.number).padStart(2, "0")}`;
-      subtitle = [ctx.s.title, ctx.sea.label].filter(Boolean).join(" · ");
+      subtitle = [ctx.s.title, seaLabel(ctx.sea)].filter(Boolean).join(" · ");
       art = ctx.s.banner || ctx.s.poster || null;
     }
   }
@@ -11190,7 +11234,47 @@ function srShows() {
    order. An exact command or setting beats AniList's loose guesses.
    srModel: { top, groups: [{ k, items, more }], n: { lib, al, set } }. */
 /* @srtouch:start */
-const SR_KIND = ["lib", "cmd", "set", "al"]; // a tie goes to the earlier kind
+const SR_KIND = ["ep", "lib", "pl", "cmd", "set", "al", "vo", "st"]; // a tie goes to the earlier kind
+/* "frieren 12", "frieren s2 e5", "frieren 2x05", "frieren episode 12": the show's words, the season and the episode. */
+const srEpAsk = (ql) => {
+  const m = /^(.+?)\s+(?:(?:(?:s|season\s*)(\d{1,2})(?:\s*(?:episode|ep|e|#)\.?\s*|\s+)|(\d{1,2})x)|(?:episode|ep|e|#)\.?\s*)?(\d{1,4})$/i.exec(ql.trim());
+  return m && /[^\s\d]|\d\d/.test(m[1]) ? { t: m[1], sea: +(m[2] || m[3]) || 0, n: +m[4] } : null;
+};
+/* Your episodes by that number, on disk and online alike; three at most. The
+   show you watched last leads, in it the season you're in. One slot is one
+   row, from the source the show plays from. `epal`: the shows the title list
+   knows by that name ("aot"). */
+function srEps(ql) {
+  const ask = srEpAsk(ql);
+  if (!ask) return [];
+  const known = S.epal?.q === ql ? S.epal.ids : null, out = [], seen = new Map();
+  const idsOf = (s) => [s.meta?.anilist_id, ...s.seasons.flatMap((x) => (x.releases || []).map((r) => r.id))];
+  const shows = allShows().filter((s) => !s.movie).map((s) => {
+    const f = srFuzzy(s.title, ask.t), i = srRank(s.title, ask.t);
+    const r = i < 3 ? i : f === 0 ? 1 : srRank(s.collection, ask.t) < 2 || (known && idsOf(s).some((x) => known.has(x))) ? 2 : f === null ? null : 4 + f;
+    return { s, r, at: s.seasons.reduce((a, x) => x.episodes.reduce((b, e) => (e.last_played || "") > b ? e.last_played : b, a), "") };
+  }).filter((x) => x.r !== null).sort((a, b) => a.r - b.r || (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  const real = shows.some((x) => x.r < 3);
+  for (const { s, r } of shows) {
+    if (real && r > 3) break;
+    const own = ask.sea && (s.seasons[0]?.shown === ask.sea || s.seasons.length === 1 && new RegExp(`\\b(season ${ask.sea}|${ask.sea}(st|nd|rd|th) season|${ask.sea}$)`, "i").test(s.title)); // "Blue Box Season 2" is a show of its own
+    const now = pickTarget(s)?.sea;
+    for (const sea of [...s.seasons].sort((a, b) => (b === now) - (a === now))) {
+      if (ask.sea && !own && !(sea.season === ask.sea && (s.seasons.length > 1 || ask.sea === 1 && !/season [2-9]/i.test(s.title)))) continue;
+      const ep = sea.episodes.find((e) => e.number === ask.n);
+      if (!ep) continue;
+      const c = applySourcePref(s, sea, ep), key = epSlot(s, sea, ep) || ep.id;
+      if (seen.has(key)) { if (!isStream(s)) seen.get(key).home = s; continue; }
+      const y = { k: "ep", r, home: s, ...c }; // home: the show in your library, when it's in both
+      seen.set(key, y); out.push(y);
+      if (out.length === 3) return out;
+    }
+  }
+  return out;
+}
+/* Voice actors and studios (S.ppl, the hub's last answer) by the start of their words, in any order. */
+const srNamed = (t, ql) => { const l = srFold(t), w = srFold(ql).split(/\s+/).filter(Boolean); return !w.length || !w.every((x) => (" " + l.replace(/[^\p{L}\p{N}]+/gu, " ")).includes(" " + x)) ? null : l === srFold(ql) ? -.1 : l.startsWith(srFold(ql)) ? 0 : 1; }; // the very name leads: "mappa" is the studio
+const srPpl = (k, ql, n) => (S.ppl?.[k] || []).map((x, i) => ({ k: k === "actors" ? "vo" : "st", r: srNamed(x.name, ql) ?? srNamed(x.native, ql), x, i })).filter((y) => y.r !== null).sort((a, b) => a.r - b.r || a.i - b.i).slice(0, n);
 const srPop = (x) => [x.popularity || 0, x.averageScore || 0];
 /* How well an AniList hit fits: the name it shows, then its other names and
    typos, which the hub counted ("slips": "aot" is Attack on Titan's very name,
@@ -11207,7 +11291,15 @@ function srModel(ql, scope = "all") {
     const r = srAlRank(x, ql), s = r !== 3 && !have.has(x.id) && S.data?.shows?.find((y) => y.meta?.anilist_id === x.id);
     if (s) { have.add(x.id); local.push({ k: "lib", r, s }); }
   }
+  const own = local.some((y) => y.r < 3); // a title with the number in it ("Mob Psycho 100") leads
+  let eps = srEps(ql).map((y) => (own ? { ...y, r: Math.max(y.r, 2.9) } : y));
+  for (const y of eps) if (S.data?.shows?.includes(y.home)) { // the show itself, too
+    const z = local.find((x) => x.s === y.home);
+    if (z) z.r = Math.min(z.r, y.r); else { have.add(y.home.meta?.anilist_id); local.push({ k: "lib", r: y.r, s: y.home }); }
+  }
   local.sort((a, b) => a.r - b.r);
+  const pl = (S.data?.playlists || []).map((p) => ({ k: "pl", r: srRank(p.name, ql), p })).filter((y) => y.r < (ql.length < 3 ? 2 : 3)).sort((a, b) => a.r - b.r).slice(0, 3);
+  const vo = srPpl("actors", ql, 4), st = srPpl("studios", ql, 3);
   /* Same match, better known first: AniList's own order put "001" above ONE PIECE for "one". */
   const al = (alSearchable() && S.alres || []).map((x, i) => ({ k: "al", r: srAlRank(x, ql), x, i })).filter((y) => !have.has(y.x.id))
     .sort((a, b) => { const p = srPop(a.x), o = srPop(b.x), at = (y) => y.r <= 1 ? 0 : y.r; return at(a) - at(b) || o[0] - p[0] || o[1] - p[1]; }).slice(0, 8); // a whole word is a whole word, first or not
@@ -11216,12 +11308,12 @@ function srModel(ql, scope = "all") {
   const set = srSets(ql, 4).map((x) => ({ k: "set", r: near(srFuzzy(`${x[0]} ${x[2]} ${x[1]}`, ql), x[0]), x })).sort((a, b) => a.r - b.r);
   const cmd = COMMANDS.map((c, i) => ({ k: "cmd", f: srFuzzy(`${c[0]} ${c[1]}`, ql), c, i })).filter((y) => y.f !== null).map((y) => ({ ...y, r: near(y.f, y.c[0]) })).sort((a, b) => a.r - b.r).slice(0, 3);
   /* "frieren" is not a typo of "preferences", nor "kimetsu" of "Tekketsu": once anything really matched, what only fits through a typo goes. */
-  const exact = [local, al, set, cmd].some((xs) => xs.some((y) => y.r < 3));
-  if (exact) local = local.filter((y) => y.r < 4);
+  const exact = [eps, local, pl, al, set, cmd, vo, st].some((xs) => xs.some((y) => y.r < 3));
+  if (exact) { local = local.filter((y) => y.r < 4); eps = eps.filter((y) => y.r < 4); }
   const set2 = exact ? set.filter((y) => y.r < 4) : set, cmd2 = exact ? cmd.filter((y) => y.r < 4) : cmd;
-  const n = { lib: local.length, al: al.length, set: set2.length + cmd2.length };
-  const want = (k) => scope === "all" || scope === k || (scope === "set" && k === "cmd");
-  const groups = [["lib", local], ["cmd", cmd2], ["set", set2], ["al", al]].filter(([k, xs]) => xs.length && want(k)).map(([k, items]) => ({ k, items: items.slice() }));
+  const n = { lib: eps.length + local.length + pl.length, al: al.length + vo.length + st.length, set: set2.length + cmd2.length };
+  const want = (k) => scope === "all" || scope === k || k === "cmd" && scope === "set" || (k === "ep" || k === "pl") && scope === "lib" || (k === "vo" || k === "st") && scope === "al";
+  const groups = [["ep", eps], ["lib", local], ["pl", pl], ["cmd", cmd2], ["set", set2], ["al", al], ["vo", vo], ["st", st]].filter(([k, xs]) => xs.length && want(k)).map(([k, items]) => ({ k, items: items.slice() }));
   const rank = (g) => [g.items[0].r, SR_KIND.indexOf(g.k)];
   groups.sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1]; });
   const top = groups.length ? groups[0].items.shift() : null;
@@ -11231,7 +11323,7 @@ function srModel(ql, scope = "all") {
 }
 /* @srtouch:end */
 const SR_SCOPES = [["all", "All"], ["lib", "Library"], ["al", "AniList"], ["set", "Settings"]];
-const SR_HEAD = { lib: "Your library", al: "On AniList", set: "Settings", cmd: "Commands" };
+const SR_HEAD = { ep: "Episodes", pl: "Playlists", vo: "Voice actors", st: "Studios", lib: "Your library", al: "On AniList", set: "Settings", cmd: "Commands" };
 const srEntry = (x) => aniMode() ? S.data.spine.entries.find((z) => z.id === x.id) : null;
 /* + Planning on an AniList hit: only with an AniList account, only when it isn't on a list yet. */
 function srPlanBtn(x, big) {
@@ -11240,7 +11332,13 @@ function srPlanBtn(x, big) {
   return big ? `<button class="btn${on ? "" : " pri"}" data-a="srplan" data-v="${x.id}"${on ? " disabled" : ""}>${ico(on ? "check" : "plus")}<span>${on ? "On Planning" : "Planning"}</span></button>`
     : `<button class="srplus${on ? " on" : ""}" data-a="srplan" data-v="${x.id}" aria-label="Add ${esc(candLabel(x))} to Planning"${on ? " disabled" : ""}>${ico(on ? "check" : "plus")}</button>`;
 }
+const srEpAttrs = (y) => `data-a="srplay" data-v="${esc(y.ep.id)}"`, srPlAttrs = (p) => `data-a="plgoto" data-v="${p.id}"`;
+const srPplAttrs = (k, x) => `data-a="${k === "vo" ? "brperson" : "brstudio"}" data-v="${x.id}" data-n="${esc(x.name)}"`;
 const srYear = (x) => [x.seasonYear || x.startDate?.year, fmtName(x.format)].filter(Boolean).join(" · ");
+/* An episode, playlist, voice actor or studio as a phone row: the PC's item, drawn like the other rows. */
+const srRowNew = (y, qq) => { const x = SR_OF[y.k](y);
+  if (y.k === "ep") return [x.attrs, `<span class="stl">${poster(x.name, x.still, { c: "t" })}${srEpMark(x)}</span><span class="tx"><b>${esc(x.name)}</b><small>${esc(x.t)}</small></span>`];
+  return [x.attrs, `${x.ic ? `<i class="sic"${x.icC ? ` style="--plc:${esc(x.icC)};color:var(--plc)"` : ""}>${x.icH || ico(x.ic)}</i>` : poster(x.t, x.poster, { c: "t" })}<span class="tx"><b>${hl(x.t, qq)}</b><small>${esc([y.k === "pl" ? "playlist" : y.k === "vo" ? "Voice actor" : "", x.sub].filter(Boolean).join(" · "))}</small></span>`]; };
 let srTopKey = "";
 function srHTMLTouch() {
   const qq = S.q.trim(), ql = qq.toLowerCase();
@@ -11250,7 +11348,7 @@ function srHTMLTouch() {
   const scope = S.srScope || "all", m = srModel(ql, scope), parts = [];
   const sic = (name) => `<i class="sic">${ico(name)}</i>`;
   const sw = (t, key) => key && S.settings ? `<button class="switch" role="switch" aria-checked="${!!S.settings[key]}" aria-label="${esc(t)}" data-a="srsw" data-v="${key}"></button>` : "";
-  const t = m.top, tkey = t ? t.k + ":" + (t.s?.id ?? t.x?.id ?? t.x?.[0] ?? t.i) : "";
+  const t = m.top, tkey = t ? t.k + ":" + (t.ep?.id ?? t.p?.id ?? t.s?.id ?? t.x?.id ?? t.x?.[0] ?? t.i) : "";
   const fresh = tkey !== srTopKey ? " fresh" : ""; srTopKey = tkey; // a new top hit rises in; the same one stays put while AniList answers
   if (t?.k === "lib") {
     const s = t.s, sp = spineOf(s), p = pickTarget(s), art = s.banner || s.poster;
@@ -11269,10 +11367,17 @@ function srHTMLTouch() {
     const [st, tab, , key] = t.x;
     parts.push(mi(`data-a="setgo" data-v="${esc(st)}" data-t="${tab}"`, "srtop row" + fresh, `${sic(setIco(tab))}<span class="tx"><b>${hl(st, qq)}</b><small>Settings · ${esc(setTabName(tab))}</small></span>${sw(st, key) || `<button class="btn pri" data-a="setgo" data-v="${esc(st)}" data-t="${tab}">Open</button>`}`));
   }
+  else if (t?.k === "ep") {
+    const x = srOfEp(t), art = x.still;
+    parts.push(mi(x.attrs, "srtop art" + fresh, `<span class="ta"${art ? ` style="background-image:${esc(cssUrl(art))}"` : ` style="--h:${hueOf(x.t)}"`}></span>
+      <span class="tk">${esc(x.code)}</span><b class="tt">${esc(x.t)}</b><small>${esc(x.sub)}</small>
+      <span class="acts"><button class="btn pri" ${x.attrs}>${ico("play")}<span>${esc(x.play.label)}</span></button><button class="btn" data-a="open" data-v="${esc(x.show)}">Open the show</button></span>`));
+  } else if (t) { const [attrs, inner] = srRowNew(t, qq); parts.push(mi(attrs, "srtop row" + fresh, `${inner}<button class="btn pri" ${attrs}>Open</button>`)); }
   for (const g of m.groups) {
     let rows;
     if (g.more) rows = [mi(`data-a="srscope" data-v="al"`, "srrow more", `${sic("star")}<span class="tx"><b>${g.more} guess${g.more === 1 ? "" : "es"} on AniList</b><small>${esc(g.items.slice(0, 2).map((y) => candLabel(y.x)).join(", "))}</small></span>${ico("chevr")}`)];
     else rows = g.items.map((y) => {
+      if (!["lib", "al", "set", "cmd"].includes(g.k)) { const [attrs, inner] = srRowNew(y, qq); return mi(attrs, "srrow", inner); }
       if (g.k === "lib") { const s = y.s, sp = spineOf(s), p = pickTarget(s);
         return mi(`data-a="open" data-v="${esc(s.id)}"`, "srrow", `${poster(s.title, s.poster, { c: "t" })}<span class="tx"><b>${hl(s.title, qq)}</b><small>${esc([sp ? statusLabel(sp.status) : `${epTotal(s)} episodes`, p?.wait ? waitText(p.wait) : p ? KIND_WORD[p.kind].toLowerCase() + " " + epCode(p.sea, p.ep) : ""].filter(Boolean).join(" · "))}</small></span>`); }
       if (g.k === "al") { const x = y.x, e = srEntry(x);
@@ -11284,7 +11389,7 @@ function srHTMLTouch() {
     parts.push(...rows); // stacked from the bottom: the heading lands above its rows
     if (!g.more) parts.push(`<h2 class="srlab">${SR_HEAD[g.k]}</h2>`);
   }
-  if (alSearchable() && (scope === "all" || scope === "al") && (S.alBusy || (S.alq !== qq && qq.length >= 2))) parts.push('<p class="srnone"><i class="spin"></i> searching AniList…</p>');
+  if (alSearchable() && (scope === "all" || scope === "al") && srBusy()) parts.push('<p class="srnone"><i class="spin"></i> searching AniList…</p>');
   if (qq) parts.push(mi(`data-a="brsearch" data-v="${esc(qq)}"`, "srrow more", `${sic("search")}<span class="tx"><b>Browse “${esc(qq)}”</b><small>all matching anime with filters</small></span>${ico("chevr")}`));
   if (!t) parts.unshift(`<p class="srnone">Nothing for “${esc(qq)}”.</p>`);
   const kinds = SR_SCOPES.filter(([k]) => k === "all" || m.n[k]);
@@ -11330,9 +11435,9 @@ vv?.addEventListener("scroll", fitPal);
 /* Opening a show from the results puts it in Recent; settings and commands don't count. */
 document.addEventListener("click", (e) => {
   const m = e.target.closest?.("#sr .mi"), b = e.target.closest?.("[data-a]");
-  if (srW.on && !m && b?.dataset.a === "srplay" && S.q.trim()) srAdd({ k: srW.key }); // Play beside the picked show's name
+  if (srW.on && !m && b?.dataset.a === "srplay" && S.q.trim()) srAdd({ k: srW.items[srW.sel]?.rk || srW.key }); // Play beside the picked show's name
   if (!m || S.menu !== "sr" || !S.q.trim() || (b !== m && b?.dataset.a !== "srplay")) return;
-  const v = m.dataset.v, x = m.dataset.a === "catpick" ? S.alres?.[+v] : null, s = m.dataset.a === "open" ? showById(v) : null;
+  const v = m.dataset.v, x = m.dataset.a === "catpick" ? S.alres?.[+v] : null, s = m.dataset.a === "open" ? showById(v) : m.dataset.a === "srplay" ? findEpContext(v)?.s : null;
   if (s) srAdd({ k: "s:" + s.id });
   else if (x) srAdd({ k: "a:" + x.id, t: candLabel(x), p: x.coverImage?.extraLarge, b: x.bannerImage });
 }, true);
@@ -11465,7 +11570,7 @@ function rmtEpisodes(ctx, nowId, pc) {
       art, pos: rt ? "50% 50%" : "50% 22%", num: "E" + String(ep.number).padStart(2, "0"), watched: ep.watched && !cur, title: (cur ? epTitle(s, sea, ep) : epName(s, sea, ep)) || "Episode " + ep.number, meta, menu: "" })
       .replace(/<button class="dots"[\s\S]*?<\/button>/, "");
   }).join("");
-  return `<div class="eps-head"><h2>${esc(sea.label || sea.name || "Episodes")}</h2><span class="rk">${at + 1} of ${eps.length}</span></div><div class="eps strip mr" data-at="${at}">${tiles}</div>`;
+  return `<div class="eps-head"><h2>${esc(seaLabel(sea) || sea.name || "Episodes")}</h2><span class="rk">${at + 1} of ${eps.length}</span></div><div class="eps strip mr" data-at="${at}">${tiles}</div>`;
 }
 function paintRemote() {
   const el = $("#rmt"), now = rmtNow();
@@ -11597,7 +11702,7 @@ function openCm(id, x, y, targetEl = null) {
   const mins = minsOf(ep.duration || ep.length), lang = fileLangs(ep);
   const fact = part ? `${fmtLeft(ep.duration, ep.position)} left · disk · ${lang}` : `${mins ? mins + " min · " : ""}disk · ${lang}`;
   const hasTitle = !!(title && !spoils(ep));
-  const head = cmHead({ eyebrow: hasTitle ? epCode(sea, ep) : sea.label || "", title: hasTitle ? title : `Episode ${String(ep.number).padStart(2, "0")}`, fact, art, kind: "still", pos, pct, spoil: !!(rt && spoils(ep)) });
+  const head = cmHead({ eyebrow: hasTitle ? epCode(sea, ep) : seaLabel(sea), title: hasTitle ? title : `Episode ${String(ep.number).padStart(2, "0")}`, fact, art, kind: "still", pos, pct, spoil: !!(rt && spoils(ep)) });
   m.innerHTML = cmWrap(head, cmItems({ id, ep, files: ep.files || [], verId: id, online: false, local: true, watched: slotSeen(s, ep) }));
   cmShow(m, x, y, targetEl, accentHex(s) || "");
 }
@@ -12975,7 +13080,7 @@ function dip(f) {
   if (reduceMotion()) return;
   a.classList.remove("enter"); void a.offsetWidth; a.classList.add("enter");
 }
-function clearSearch() { if (S.menu === "sr") ovDrop("sr"); S.srScope = null; S.q = ""; S.alres = null; S.alq = null; S.alBusy = S.alMore = false; S.menu = null; $("#q").value = ""; }
+function clearSearch() { if (S.menu === "sr") ovDrop("sr"); clearTimeout(pplT); S.pplBusy = false; S.srScope = null; S.q = ""; S.alres = null; S.alq = null; S.alBusy = S.alMore = false; S.menu = null; $("#q").value = ""; }
 /* Switching Home · Library · Journal · Calendar on a touch screen slides the page in
    from the side of the tab you went to (one transform on #app, no fill,
    so nothing stays transformed afterwards). */
@@ -14725,6 +14830,7 @@ const A = {
   delepgo: async () => {
     const m = S.modal;
     if (!m || m.t !== "delep" || m.busy) return;
+    if (!m.info) { await m.asked; if (S.modal !== m || m.busy || m.info?.versions) return; } // clicked before the versions stood there: read them first
     m.busy = true;
     const b = $("#modal [data-a=delepgo]"); if (!b) paintModal();
     const r = await btnRun(b, () => api("/api/delete-files", { episode_ids: m.ids }).catch(() => null), { busy: "Deleting…", done: "Deleted", min: 900, ok: (x) => !!x?.ok });
@@ -14734,7 +14840,8 @@ const A = {
     closeModal();
     after?.();
     const freed = fmtBytes(r.freed_bytes);
-    toast(`Deleted ${r.deleted} episode${r.deleted === 1 ? "" : "s"}${freed ? ` · ${freed} freed` : ""}`);
+    if (r.errors?.length) toast(r.errors[0], "err"); // some of it is still there
+    else toast(`Deleted ${r.deleted} episode${r.deleted === 1 ? "" : "s"}${freed ? ` · ${freed} freed` : ""}`);
     await reload();
     if (S.view === "show" && !showById(S.showId)) nav("library");
   },
@@ -14924,6 +15031,12 @@ const A = {
       const r = await api("/api/title-search", { query: mine });
       srW.local = !!r?.ready;
       if (S.alq !== mine || late()) return; // a newer search took over
+      const ask = srEpAsk(mine.toLowerCase());
+      if (ask && r?.ready) { // "aot 5": your show by another name
+        const by = await api("/api/title-search", { query: ask.t });
+        if (S.alq !== mine || late()) return;
+        S.epal = { q: mine.toLowerCase(), ids: new Set((by?.hits || []).filter((x) => x.slips <= 0).map((x) => x.id)) };
+      }
       if (r?.ready && r.hits?.length) {
         local = true; S.alres = r.hits; S.alresq = mine.toLowerCase(); S.alBusy = false; S.alMore = r.hits.some((x) => x.stub); paintSr();
         if (!r.hits.some((x) => x.stub)) return;
@@ -16050,7 +16163,7 @@ const A = {
     const p = plById(v) || plCurrent();
     if (p && await plPost({ op: "edit", id: p.id, pinned: !p.pinned })) { plFx(() => render(true)); toast(p.pinned ? "Taken off Home" : "Pinned to Home"); }
   },
-  plgoto: (v) => { S.lib.tab = "PLAYLISTS"; S.lib.pl = v ? +v : null; S.plq = ""; saveLib(); S.fadeNext = true; nav("library"); },
+  plgoto: (v) => { if (S.menu === "sr") { clearSearch(); q.blur(); } S.lib.tab = "PLAYLISTS"; S.lib.pl = v ? +v : null; S.plq = ""; saveLib(); S.fadeNext = true; nav("library"); },
   plnew: (v) => openModal({ t: "pln", item: v === "item" ? S.plItem : null, name: "", note: "", icon: "", color: null }),
   pledit: (v) => {
     const p = plById(v) || plCurrent(); if (!p) return;
@@ -16842,7 +16955,7 @@ q.addEventListener("input", () => {
   S.q = q.value; S.menu = "sr";
   if (!S.q.trim()) { S.alres = null; S.alq = null; S.alBusy = false; } S.alMore = false; // a search still out is dropped: its spinner goes too
   if (!open) paintNav(); else if (srW.on) srTyped(); else paintSr();
-  clearTimeout(alTimer);
+  clearTimeout(alTimer); srPplSoon();
   if (alSearchable() && S.q.trim().length >= 2) alTimer = setTimeout(() => { if (S.q.trim() !== S.alq) A.alsearch(); }, srW.on && srW.local ? Math.max(0, Math.min(150, srW.from + 300 - Date.now())) : 150); // the local list answers in milliseconds: no need to wait for a pause
 });
 q.addEventListener("focus", () => { if (S.menu !== "sr") { S.menu = "sr"; paintNav(); } });

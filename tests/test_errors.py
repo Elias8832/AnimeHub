@@ -4,12 +4,14 @@ outage costs one log line per background pass, not one per show."""
 import io
 import json
 import socket
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError, URLError
 
 from tests import support
-from animehub import anilist, franchise
+from animehub import anilist, franchise, mal, util
 
 
 def http(code):
@@ -105,6 +107,28 @@ class Background(unittest.TestCase):
         with mock.patch.object(franchise.util, "log") as log:
             self.assertEqual(franchise.refresh_franchises({999991, 999992, 999993}, fetch=down), 0)
         log.assert_called_once_with("franchise refresh: 3 failed: HTTP Error 403: Forbidden")
+
+
+
+class Unreadable(unittest.TestCase):
+    """What used to fail without a word (TODO 349, N8) says so, once."""
+
+    def setUp(self):
+        util._logged.clear()
+        self.addCleanup(util._logged.clear)
+
+    def test_a_broken_login_is_said_once_and_a_missing_one_never(self):
+        for module, name in ((anilist, "ANILIST_TOKEN_FILE"), (mal, "MAL_TOKEN_FILE")):
+            with tempfile.TemporaryDirectory() as d:
+                f = Path(d) / "token.json"
+                with mock.patch.object(module.config, name, f), mock.patch.object(util, "log") as log:
+                    self.assertIsNone(module.load_token())
+                    log.assert_not_called()
+                    f.write_text('{"access_token": "secret', encoding="utf-8")
+                    self.assertIsNone(module.load_token())
+                    self.assertIsNone(module.load_token())
+                    log.assert_called_once()
+                    self.assertNotIn("secret", log.call_args[0][0])
 
 
 if __name__ == "__main__":

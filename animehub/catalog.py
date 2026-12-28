@@ -42,6 +42,10 @@ STUDIO_QUERY = """query($id:Int,$page:Int,$per:Int,$sort:[MediaSort]){
 Studio(id:$id){ id name favourites isAnimationStudio
 media(page:$page,perPage:$per,sort:$sort,isMain:true){ pageInfo{hasNextPage}
 nodes{ type isAdult %s } } } }""" % FIELDS
+PEOPLE_QUERY = """query($q:String){
+staff: Page(perPage:25){ staff(search:$q,sort:[SEARCH_MATCH,FAVOURITES_DESC]){ id name{full native} image{large medium}
+primaryOccupations characterMedia(perPage:1){ edges{ node{ id } } } } }
+studios: Page(perPage:10){ studios(search:$q,sort:[SEARCH_MATCH]){ id name isAnimationStudio } } }"""
 GENRES = "query{ GenreCollection }"
 
 _lock = threading.Lock()
@@ -306,11 +310,31 @@ def studio_page(studio_id, sort="popularity", n=1):
     return dict(_cached(key, build), page=n)
 
 
+def people(q):
+    """The search's voice actors and studios, in one request: only who has a
+    page here (person_page: roles, studio_page: anime of their own)."""
+    def build():
+        data = _ask(PEOPLE_QUERY, {"q": q})
+        actors, studios = [], []
+        for st in (data.get("staff") or {}).get("staff") or []:
+            jobs = st.get("primaryOccupations") or []
+            if not (st.get("characterMedia") or {}).get("edges") or (jobs and "Voice Actor" not in jobs):
+                continue
+            nm, img = st.get("name") or {}, st.get("image") or {}
+            actors.append({"id": st["id"], "name": nm.get("full") or nm.get("native") or "",
+                           "native": nm.get("native"), "image": img.get("large") or img.get("medium")})
+        for st in (data.get("studios") or {}).get("studios") or []:
+            if st.get("isAnimationStudio"):
+                studios.append({"id": st["id"], "name": st.get("name") or ""})
+        return {"actors": actors, "studios": studios}
+    return _cached(("people", q.casefold()), build)
+
+
 def parse(qs):
     """The query string → a spec, checked. Raises ValueError with what's wrong."""
     one = lambda k: (qs.get(k) or [""])[0].strip()
     lst = one("list") or "overview"
-    if lst not in LISTS and lst not in ("overview", "genres", "person", "studio"):
+    if lst not in LISTS and lst not in ("overview", "genres", "person", "studio", "people"):
         raise ValueError("unknown list %r" % lst)
     spec = {"list": lst}
     if lst in ("person", "studio"):
@@ -320,6 +344,8 @@ def parse(qs):
         spec["id"] = int(raw_id)
     if one("q"):
         spec["q"] = one("q")[:120]
+    if lst == "people" and len(spec.get("q", "")) < 2:
+        raise ValueError("'q' needs at least 2 letters")
     if one("season"):
         if one("season") not in SEASONS or not one("year").isdigit():
             raise ValueError("'season' needs one of %s and a 'year'" % ", ".join(SEASONS))
@@ -356,6 +382,8 @@ def catalog(qs, now=None):
         return overview(now)
     if spec["list"] == "genres":
         return {"genres": genres()}
+    if spec["list"] == "people":
+        return people(spec["q"])
     n = spec.pop("page")
     if spec["list"] == "person":
         return person_page(spec["id"], spec.get("sort") or "popularity", n)

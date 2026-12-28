@@ -10,7 +10,7 @@ import subprocess
 import threading
 import time
 
-from . import database, settings, system
+from . import database, settings, system, util
 from .config import config
 
 
@@ -49,8 +49,8 @@ def _load():
             with database.db() as c:
                 for path, size, mtime, secs in c.execute("SELECT path, size, mtime, seconds FROM file_lengths"):
                     _known[path] = (size, mtime, secs)
-        except Exception:
-            pass
+        except Exception as e:
+            util.log("measured lengths can't be read, every file is measured again: %r" % e)
         _loaded["db"] = config.DB
 
 
@@ -177,8 +177,8 @@ def _work():
                 with database.db() as c:
                     c.execute("INSERT OR REPLACE INTO file_lengths(path, size, mtime, seconds) VALUES(?,?,?,?)",
                               (path, size, mtime, secs))
-            except Exception:
-                pass
+            except Exception as e:
+                util.log_once("measured lengths aren't saved: %r" % e)
             status["done"] += 1
             status["left"] = max(0, status["left"] - 1)
 

@@ -220,8 +220,8 @@ def check():
         try:
             from . import notify
             notify.on_update_found("app", found["label"])
-        except Exception:
-            pass
+        except Exception as e:
+            util.log("no notification for the new version: %r" % e)
     return {"ok": True, "found": found}
 
 

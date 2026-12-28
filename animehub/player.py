@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 
 from . import anicli, database, fonts, gpu, library, mapping, pages, prepare, progress, settings, skips, streaming, subtitles, system, tracks, util
-from .config import config, PLAYER_FONTS, PLAYER_LOOKS, PLAYER_MOUSE_LUA, PLAYER_THUMB_LUA, SKIP_CREDITS_LUA, SUB_EASYREAD_LUA
+from .config import config, PLAYER_FONTS, PLAYER_LOOKS, PLAYER_MOUSE_LUA, PLAYER_SHARP_LUA, PLAYER_THUMB_LUA, SKIP_CREDITS_LUA, SUB_EASYREAD_LUA
 
 
 _active = {}
@@ -781,12 +781,73 @@ def easy_read_args(path=str):
 
 def sync_easy_read():
     """Push Easy-read subtitle settings live to any running mpv window."""
-    payload = json.dumps(settings.easy_read_prefs())
+    _tell_mpv("anime-hub-easyread", json.dumps(settings.easy_read_prefs()))
+
+
+def sharp_args(path=str):
+    """The script behind "Sharper video" (Decision 147). It comes along when
+    it's off too: the player's own menu can turn it on."""
+    if not PLAYER_SHARP_LUA.exists():
+        return []
+    rest = time.time() < _sharp_rest
+    mode = "none" if rest else settings.mpv_choice("mpv_sharp")
+    return [f"--script={path(PLAYER_SHARP_LUA)}", f"--script-opts-append=animehub_sharp-mode={mode}"]
+
+
+# mpv crashes when the graphics memory runs out under its shaders (a game open
+# beside it): libplacebo trips over the buffer it couldn't make. Until then the
+# player starts without any, the user's own from mpv.conf too.
+SHARP_REST = 600
+_sharp_rest = 0.0
+
+
+def _crashed(rc):
+    """Exit codes of a crash, not of someone ending mpv: a signal, the shell's
+    128 + signal (ani-cli runs mpv), or Windows' 0xC0000005 and its kind."""
+    return -rc in (4, 6, 7, 8, 11) or rc - 128 in (4, 6, 7, 8, 11) or rc & 0xF0000000 == 0xC0000000 and rc != 0xC000013A  # closed with its console
+
+
+def _reopen_plain(ep_id, pos, duration, version, expected_gen):
+    """After a crash with shaders on: the episode again where it was, without
+    them. False when they weren't the cause, or it can't be reopened."""
+    global _sharp_rest
+    mode = settings.mpv_choice("mpv_sharp")
+    if time.time() < _sharp_rest or mode == "none" or mode == "off" and not system.mpv_conf_sets("glsl-shaders"):
+        return False
+    stream = ep_id.startswith("stream:")
+    if stream and not settings.site_ok():
+        return False
+    _sharp_rest = time.time() + SHARP_REST
+    util.log("the player crashed at %ds of %s, reopened without shaders" % (int(pos), ep_id))
+    if duration > 0:
+        save_position(ep_id, pos, duration)
+    kw = {"expected_gen": expected_gen} if expected_gen is not None else {}
+    r = streaming.start_stream(ep_id, cold=True, start=pos, **kw) if stream else start_play(ep_id, version, **kw)
+    if isinstance(r, dict) and r.get("error"):
+        _record_session_error(ep_id, r["error"])
+    else:
+        streaming._session_notice.update(msg="The player crashed and is back without Sharper video. The graphics memory may be full, for example from a game.", ts=time.time())
+    return True
+
+
+def _sharp_again():
+    """Someone picked a level: the pause after a crash is over."""
+    global _sharp_rest
+    _sharp_rest = 0.0
+
+
+def sync_sharp():
+    """"Sharper video" picked in Settings, live in any running mpv window."""
+    _sharp_again()
+    _tell_mpv("anime-hub-sharp", settings.mpv_choice("mpv_sharp"))
+
+
+def _tell_mpv(message, arg):
     with _active_lock:
         socks = [e.get("sock") for e in _active.values() if e.get("sock")]
     for sock in socks:
         try:
-            mpv_ipc(sock, ["script-message", "anime-hub-easyread", payload])
+            mpv_ipc(sock, ["script-message", message, arg])
         except Exception:
             pass
 
@@ -1257,7 +1318,7 @@ def _take_reconnect(ep_id, pos):
         return True
 
 
-def _handle_premature_exit(ep_id, last_time, duration, rc, seen, eof, expected_gen=None):
+def _handle_premature_exit(ep_id, last_time, duration, rc, seen, eof, expected_gen=None, version=0):
     """Handle an episode ending mid-way without the user quitting: auto-reconnect
     once (when VPN allows) on a dropped online stream, else surface a clear error."""
     if expected_gen is not None and play_gen() != expected_gen:
@@ -1300,6 +1361,8 @@ def _handle_premature_exit(ep_id, last_time, duration, rc, seen, eof, expected_g
             )
             return
     if seen and rc not in (0, 4):
+        if _crashed(rc) and _reopen_plain(ep_id, last_time, duration, version, expected_gen):
+            return
         log_name = "anicli-stderr.log" if ep_id.startswith("stream:") else "mpv-stderr.log"
         _record_session_error(ep_id, f"The player stopped unexpectedly (exit code {rc}). See {log_name} in the data dir.")
 
@@ -1355,7 +1418,7 @@ def _watch(proc, ep_id, sock_path, startup, failure, keep=None):
     custom_subs = {"map": {}, "seen_ext": set(), "delays": {}, "active": None, "seeded": False}
     picks = {} if tracks.enabled() else None
     speed_set = False
-    last_volume = sleep_seen = audio_seen = easy_seen = None
+    last_volume = sleep_seen = audio_seen = easy_seen = sharp_seen = None
     prepared = False
     video_path = None
     with _active_lock:
@@ -1510,6 +1573,12 @@ def _watch(proc, ep_id, sock_path, startup, failure, keep=None):
                         anc = er_obj.get("anchors")
                         if anc in settings.MPV_CHOICES["mpv_sub_er_anchors"][1]:
                             settings.set_setting("mpv_sub_er_anchors", anc)
+                sharp = (mpv_ipc(sock_path, ["get_property", "user-data/anime-hub/sharp"]) or {}).get("data")
+                if isinstance(sharp, str) and sharp != sharp_seen:
+                    sharp_seen = sharp  # "light 2": the number tells the same pick twice apart
+                    if sharp.split(" ")[0] in settings.MPV_CHOICES["mpv_sharp"][1]:
+                        _sharp_again()
+                        settings.set_setting("mpv_sharp", sharp.split(" ")[0])
                 if sleep_due():
                     with _active_lock:
                         entry = _active.get(ep_id)
@@ -1664,7 +1733,7 @@ def _watch(proc, ep_id, sock_path, startup, failure, keep=None):
     elif do_autoplay:
         autoplay_next(ep_id, version, expected_gen=my_gen)
     elif do_premature:
-        _handle_premature_exit(ep_id, last_time, duration, rc, seen, eof, expected_gen=my_gen)
+        _handle_premature_exit(ep_id, last_time, duration, rc, seen, eof, expected_gen=my_gen, version=version)
     if hid:
         # Out of _active first: a click from here on takes the kept player.
         if owned and not retired and not finished and keep(last_time):
@@ -1818,8 +1887,8 @@ def _slot_ids(ep_id):
                 sid = src and src.get("id")
                 if sid and sid not in ids:
                     ids.append(sid)
-    except Exception:
-        pass
+    except Exception as e:
+        util.log("other copies of episode %s not found: %r" % (ep_id, e))
     return ids
 
 
@@ -1916,6 +1985,7 @@ def start_play(ep_id, version=0, from_start=False, handoff=None, expected_gen=No
     if SKIP_CREDITS_LUA.exists():
         args.append(f"--script={SKIP_CREDITS_LUA}")
     args += easy_read_args()
+    args += sharp_args()
     args += design_args()
     args += mouse_args()
     args += gpu.args(plain_file=gpu.plain(looking))

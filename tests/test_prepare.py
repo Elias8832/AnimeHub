@@ -581,6 +581,15 @@ class Prepared(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(sent[0], ["set_property", "volume", 35.0])
 
+    def test_sharper_video_changed_since_keeps_the_prepared_run(self):
+        said = ["script-message", "anime-hub-sharp", "light"]
+        for slot in (self.ahead(), self.kept()):
+            flags = [prepare.SHARP + "light" if f.startswith(prepare.SHARP) else f for f in slot["ahead"]]
+            self.assertIn(prepare.SHARP + "light", flags)
+            ok, sent = self.click(slot, flags)
+            self.assertTrue(ok)
+            self.assertIn(said, sent)
+
     def test_starting_an_episode_drops_its_own_preparing(self):
         streaming.prepare_episode("stream:900:2")
         slot = self.slot()
