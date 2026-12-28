@@ -942,7 +942,7 @@ class AndroidPlayerFullscreen(unittest.TestCase):
     def test_downloads_sheet_scroll_and_gpu_guards(self):
         # Scrolling up inside .dqs must scroll the list instead of dismissing the sheet,
         # and touch screens skip the 28 px Gaussian blur on the sheet header.
-        self.assertIn('scroller: (el, t) => t?.closest?.(".dqs, .rcbody")', APP)
+        self.assertIn('scroller: (el, t) => t?.closest?.(".dqs, .rcbody, .wnbody")', APP)
         self.assertIn("const el = t.closest(L.sel), sc = L.scroller(el, t);", APP)
         self.assertIn("sheet: true", APP)
         self.assertIn(".dq .dqh::before{filter:none;inset:0;opacity:.22}", CSS)

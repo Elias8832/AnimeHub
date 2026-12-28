@@ -3054,7 +3054,7 @@ console.log(JSON.stringify(r));""".replace("%s", json.dumps(code)))
         # "This can only be changed on the PC" (TODO 305). They're left out there, as in the Android app.
         from animehub.server import REMOTE_BLOCKED_SETTINGS
         code = "".join(fn_src(n) for n in ("setSections", "playerGroup", "subsGroup", "skipGroup", "privacyGroup",
-                                           "updateRows", "toolsFold", "easyReadRows", "lengthRow", "upscaleRow", "discordRow", "gfxGroup"))
+                                           "updateRows", "whatsNewRow", "toolsFold", "easyReadRows", "lengthRow", "upscaleRow", "discordRow", "gfxGroup"))
         code += "\n" + re.search(r"const hwdecRow = .*", APP).group(0) + "\n"
         code += re.search(r"const bgRows = [\s\S]*?\n(?=function )", APP).group(0)
         code += re.search(r"const wifiPhone = .*", APP).group(0) if "const wifiPhone" in APP else ""
@@ -3350,7 +3350,7 @@ const defs = { S: { settings: { phone: true, port: 8787, window: "browser", conf
   pkdo: (x) => x, esc: (x) => String(x ?? ""), onoff: (k) => k, pick: (l, a, k) => `[pick:${a}]`, ico: () => "",
   acct: () => "AniList", syncAgo: () => "now", obChange: () => "ep 1", obState: () => "waiting",
   playerGroup: () => "", subsGroup: () => "", skipGroup: () => "", streamGroup: () => "", privacyGroup: () => "",
-  moreRow: (k, ...r) => r.join(""), updateRows: () => "", toolsFold: () => "", bgRows: () => "", plFanRow: () => "", fontRows: () => "", lookSeg: () => "",
+  moreRow: (k, ...r) => r.join(""), updateRows: () => "", whatsNewRow: () => "", toolsFold: () => "", bgRows: () => "", plFanRow: () => "", fontRows: () => "", lookSeg: () => "",
   motionLine: () => "", accentGet: () => "follow", ACCENT_ICONS: {}, ACCENT_FOLLOW: "#fff", ACCENTS: [], zoomGet: () => 100,
   ZOOM_MIN: 100, ZOOM_MAX: 100, ZOOM_STEP: 10, isPhone: () => true };
 defs.s = defs.S.settings; defs.ani = defs.S.ani;

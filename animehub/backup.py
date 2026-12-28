@@ -66,6 +66,7 @@ JSON_COLUMNS = (("shows_meta", "episodes_meta"), ("media", "data"), ("stream_lin
 # Settings that are about this PC or this run, not about the user.
 LOCAL = ("library_root", "library_extra_known", "phone_remote", "tour_done", "start_menu_exe", "download_running",
          "update_checked", "update_found", "update_git_build", "anicli_update_checked", "anicli_update_found",
+         "whats_new_seen", "whats_new_ver", "whats_new_last",
          "backup_dir", "backup_at", "backup_error", "backup_files", "backup_undo", "backup_app", "page_look")
 # The page's own Appearance picks (localStorage). Performance stays: it is about the graphics chip.
 LOOK_KEYS = ("accent", "motion", "art", "bar", "fan", "glow", "grain", "font_text", "font_title", "font_num", "hubZoom")

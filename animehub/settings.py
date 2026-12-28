@@ -967,8 +967,9 @@ def settings_payload():
 
 
 def _settings_payload():
-    from . import notify
+    from . import notify, whats_new
     up = upscale.payload()
+    upd = _update_payload()
     return {
         "auto_progress_sync": automation_enabled("auto_progress_sync"),
         "auto_add_watch": automation_enabled("auto_add_watch"),
@@ -1014,7 +1015,9 @@ def _settings_payload():
         "background_ok": background.launcher() is not None,
         "keep_running": config.KEEP_RUNNING,
         "start_at_login": config.START_AT_LOGIN,
-        "update": _update_payload(),
+        "update": upd,
+        # additive: bundled highlights for Stable releases and Unstable builds
+        "whats_new": whats_new.payload(upd),
         # Flat as well: a Settings switch reads its own key (`adv` in app.js).
         "update_check": automation_enabled("update_check"),
         "update_vpn_only": automation_enabled("update_vpn_only"),
