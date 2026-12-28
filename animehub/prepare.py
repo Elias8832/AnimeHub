@@ -123,6 +123,7 @@ MEMORY_LOW = 1536 * 1024 ** 2  # less free than this: nothing waits hidden
 PAGE_DELAY = 0.5  # opening a show and leaving at once prepares nothing
 FAILED_WAIT = 3 * 60  # pages are read often: a run that failed isn't tried again at once
 AHEAD = 30  # seconds of the episode mpv may read before the click (his mpv.conf reads all of it)
+SHARP = "--script-opts-append=animehub_sharp-mode="  # player.sharp_args
 SHOW_WAIT = 10  # a click while mpv is still starting: how long the click waits for its socket
 
 _lock = threading.Lock()
@@ -508,6 +509,9 @@ def show(slot, flags):
                 volume = _volume(flags)
                 if volume is not None and volume != _volume(slot["ahead"]):
                     _ipc(sock, ["set_property", "volume", volume])  # changed since it was prepared
+                sharp = _sharp(flags)
+                if sharp and (kept or sharp != _sharp(slot["ahead"])):  # the menu of a kept one can have changed it, too
+                    _ipc(sock, ["script-message", "anime-hub-sharp", sharp])
                 _ipc(sock, ["script-message", "anime-hub-back" if kept else "animehub-ahead-show"])
                 _playing(sock)
                 return True
@@ -543,9 +547,13 @@ def _ipc(sock, command):
 
 def same_settings(a, b):
     """Whether two starts differ only in what the player itself changes (its
-    volume, Easy-read) and where they start."""
-    own = ("--start=", "--volume=", "--script-opts-append=animehub_easyread-on=", "--script-opts-append=animehub_easyread-anchors=")
+    volume, Easy-read, "Sharper video") and where they start."""
+    own = ("--start=", "--volume=", SHARP, "--script-opts-append=animehub_easyread-on=", "--script-opts-append=animehub_easyread-anchors=")
     return [f for f in a if not f.startswith(own)] == [f for f in b if not f.startswith(own)]
+
+
+def _sharp(flags):
+    return next((f[len(SHARP):] for f in flags if f.startswith(SHARP)), None)
 
 
 def _volume(flags):
@@ -554,7 +562,7 @@ def _volume(flags):
 
 def _but_start(flags):
     """What an mpv that runs already can't take any more."""
-    return [f for f in flags if not f.startswith(("--start=", "--volume="))]
+    return [f for f in flags if not f.startswith(("--start=", "--volume=", SHARP))]
 
 
 def _start(flags):

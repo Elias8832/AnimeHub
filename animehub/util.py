@@ -37,3 +37,17 @@ def normalize_timestamp(value):
 
 def log(msg):
     print("anime-hub: %s" % msg, file=sys.stderr, flush=True)
+
+
+_logged = set()
+
+
+def log_once(msg):
+    """For code that runs again and again: the same trouble is one line, not
+    one per request."""
+    if msg in _logged:
+        return
+    if len(_logged) >= 500:
+        _logged.clear()
+    _logged.add(msg)
+    log(msg)

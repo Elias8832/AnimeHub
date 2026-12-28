@@ -273,8 +273,8 @@ def _poster_path(media_id, entry=None):
                     p = config.DATA / p
                 if p.is_file():
                     return str(p)
-        except Exception:
-            pass
+        except Exception as e:
+            util.log_once("notification without its poster: %r" % e)
         # Check cached AniList PNG→JPEG copy if available.
         cover = (entry or {}).get("cover") or (entry or {}).get("poster") or ""
         if isinstance(cover, str) and cover.startswith(alpics.BASE):
@@ -324,8 +324,8 @@ def _episode_watched_locally(media_id, ep_num):
         for e in files or ():
             if e.get("number") == int(ep_num) and e.get("id") in watched_ids:
                 return True
-    except Exception:
-        pass
+    except Exception as e:
+        util.log_once("can't tell whether an episode is watched, so it may be announced: %r" % e)
     return False
 
 

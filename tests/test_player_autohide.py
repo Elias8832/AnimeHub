@@ -1172,8 +1172,28 @@ elseif scenario:sub(1, 5) == "menu_" then
         r.four_three = picked("4:3") and not picked("Auto")
         press("1.5×")
         r.speed = props.speed
+        local function count(s) local n = 0 for line in (ov.data .. "\n"):gmatch("(.-)\n") do if line:sub(-#s - 1) == "}" .. s then n = n + 1 end end return n end
+        advance(0.3)
+        r.speed_once = count("1.5×") == 1
+        set_prop("speed", 1.35)
+        advance(0.3)
+        r.speed_between = count("1.35×") == 1 and picked("1.35×")
         press("Fill screen")
         r.fill = props.panscan
+        r.no_sharp = not shows("Sharper video") -- without its script there is no row
+        set_prop("user-data/anime-hub/sharp-now", { mode = "off", no = "", own = false })
+        advance(0.3)
+        press("Strong")
+        r.sharp = props["user-data/anime-hub/sharp"]
+        set_prop("user-data/anime-hub/sharp-now", { mode = "strong", no = "HDR", own = true })
+        advance(0.3)
+        r.sharp_own = shows("My own") and shows("not for HDR")
+        local ox, oy = at("My own")
+        click(ox - 48, oy) -- Off, in this row
+        r.sharp_none = props["user-data/anime-hub/sharp"]
+        set_prop("user-data/anime-hub/sharp-now", { mode = "max", no = "", own = false, drawn = "medium", why = "memory" })
+        advance(0.3)
+        r.sharp_eased = picked("Medium") and not picked("Max") and shows("graphics memory full")
         press("60m")
         r.sleep = props["user-data/anime-hub/sleep"]
         click(X.subs, BY)
@@ -1792,6 +1812,10 @@ class PlayerAutoHideTests(unittest.TestCase):
         for res in self.in_both("menu_values"):
             self.assertTrue(res["auto"] and res["four_three"])
             self.assertEqual((res["set"], res["speed"], res["fill"]), ("4:3", 1.5, "1"))
+            self.assertTrue(res["speed_once"] and res["speed_between"], "the speed stands once, under the knob")
+            self.assertTrue(res["no_sharp"] and res["sharp_own"] and res["sharp_eased"])
+            self.assertEqual(res["sharp_none"], "none 2", "with shaders of their own, Off takes those out, too")
+            self.assertEqual(res["sharp"], "strong 1")
             self.assertAlmostEqual(res["sleep"], 60, delta=0.01)
             self.assertAlmostEqual(res["once"], 0.05)
             self.assertGreater(res["held"], 0.3)

@@ -1042,8 +1042,8 @@ def reconcile_apply(decisions):
         data = anilist.anilist_user_data()
         remote_known = {e["id"]: e for e in data.get("entries", [])}
         fmt = data.get("score_format") or fmt
-    except Exception:
-        pass
+    except Exception as e:
+        util.log("your list can't be read while comparing, so its values weren't taken over: %r" % e)
     for d in decisions or []:
         try:
             media_id = int(d.get("media_id"))

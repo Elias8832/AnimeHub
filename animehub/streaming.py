@@ -890,7 +890,7 @@ def session_label(sea, ep):
     if label == "Episodes":
         return f"E{ep['number']}"
     if label.startswith("Season"):
-        short = f"S{sea['season']}"
+        short = f"S{sea.get('shown') or sea['season']}"
     elif label == "Specials":
         short = "SP"
     else:
@@ -931,6 +931,7 @@ def player_flags(ep_id, sock, from_start=False, handoff=None, start=None):
     if script:
         flags.append(script)
     return (flags + player.easy_read_args(system.space_free_path)
+            + player.sharp_args(system.space_free_path)
             + player.design_args(system.space_free_path)
             + player.mouse_args(system.space_free_path)
             + gpu.args(system.space_free_path)

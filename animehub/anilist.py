@@ -1148,8 +1148,10 @@ def load_token():
         tok = json.loads(system.read_bytes(config.ANILIST_TOKEN_FILE))
         if isinstance(tok, dict) and isinstance(tok.get("access_token"), str) and tok["access_token"]:
             return tok
-    except Exception:
-        pass
+    except FileNotFoundError:
+        pass  # never connected
+    except Exception as e:
+        util.log_once("the AniList login can't be read, so AniList counts as not connected: %s" % type(e).__name__)
     return None
 
 

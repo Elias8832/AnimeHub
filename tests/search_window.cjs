@@ -143,3 +143,10 @@ test("emptying the field: the art goes at once and doesn't flash back", () => {
   assert.equal(runs.length, 2);
   assert.ok(runs.every((o) => o.fill === "forwards"), "it stays gone until it's removed");
 });
+
+test("an episode's card is its own picture with its number, not the show's poster", () => {
+  const card = shelf("").srCard({ k: "ep", key: "ep:1", t: "Frieren", name: "A Real Hero", code: "S1E12", still: "still.jpg", poster: "poster.jpg", seen: true, at: 0, attrs: 'data-a="srplay"' }, 0);
+  assert.match(card, /class="mi pc ept"/);
+  assert.match(card, /still\.jpg.*S1E12.*A Real Hero.*Frieren/);
+  assert.doesNotMatch(card, /poster\.jpg/);
+});

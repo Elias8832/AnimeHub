@@ -181,6 +181,7 @@ MPV_CHOICES = {"mpv_start_volume": ("last", ("own", "last", "25", "50", "75", "1
                "mpv_sub_er_font": ("lexend", ("keep", "lexend", "atkinson")),
                "mpv_sub_er_tracking": ("subtle", ("off", "subtle", "wide")),
                "mpv_sub_er_contrast": ("on", ("off", "on")),
+               "mpv_sharp": ("off", ("off", "none", "light", "medium", "strong", "max")),  # player-sharp.lua (Decision 147); off = the own mpv.conf decides
                # Read by the player look, not flags.
                "mpv_skip_seconds": ("10", ("5", "10", "15", "30")),
                # The click rows share one list (Decision 74); left click splits fullscreen vs
@@ -998,6 +999,9 @@ def _settings_payload():
                 "sub_sdh": automation_enabled("mpv_sub_sdh"),
                 "look": player_look(), "looks": list(PLAYER_LOOKS),
                 **{key[4:]: mpv_choice(key) for key in MPV_CHOICES},
+                # additive (Decision 147): their mpv.conf has shaders, which "Sharper video: off" keeps
+                "own_shaders": (own := system.mpv_conf_sets("glsl-shaders")),
+                "sharp": "off" if not own and mpv_choice("mpv_sharp") == "none" else mpv_choice("mpv_sharp"),
                 "sub_size": sub_size(), "sub_color": sub_color("mpv_sub_color"),
                 "sub_outline_color": sub_color("mpv_sub_outline_color"), "sub_font": sub_font(),
                 **SUB_PROFILES.payload("sub"),

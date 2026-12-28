@@ -35,7 +35,8 @@ def load_overrides():
     if f.exists():
         try:
             return json.loads(f.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as e:
+            util.log_once("overrides.json can't be read, your own matches don't count: %r" % e)
             return {}
     return {}
 
@@ -805,8 +806,8 @@ def refresh_meta():
                 try:
                     _meta_status["current"] = s["title"]
                     fetch_show_meta(s, overrides.get(s["path"]) or overrides.get(s["title"]))
-                except Exception:
-                    pass
+                except Exception as e:
+                    util.log_once("no details found for %s: %r" % (s["title"], e))
                 _meta_status["pending"] -= 1
                 time.sleep(2.2)
             library.merge_db(scan)

@@ -308,7 +308,8 @@ def _local_history(year):
                         media_rows[mid] = json.loads(raw)
                     except Exception:
                         pass
-    except Exception:
+    except Exception as e:
+        util.log_once("journal: this PC's history can't be read: %r" % e)
         return [], {}, {}
     return rows, shows, media_rows
 
@@ -393,8 +394,8 @@ def _build_local_review(year, avail_years):
                     k = None
                 if k and k in med:
                     completed.append((fd.isoformat(), k))
-    except Exception:
-        pass
+    except Exception as e:
+        util.log_once("journal: the year's finished shows can't be read: %r" % e)
     completed_ids = list(dict.fromkeys(k for _, k in sorted(completed, reverse=True)))
 
     top_keys = sorted(per_show, key=lambda k: (-per_show[k], (med[k].get("title") or "").lower()))[:5]

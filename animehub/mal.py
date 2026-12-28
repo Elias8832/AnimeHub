@@ -23,7 +23,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
-from . import database, system
+from . import database, system, util
 from .config import config
 
 AUTH_URL = "https://myanimelist.net/v1/oauth2/authorize"
@@ -77,8 +77,10 @@ def load_token():
             tok = json.loads(system.read_bytes(config.MAL_TOKEN_FILE))
             if isinstance(tok, dict) and isinstance(tok.get("access_token"), str) and tok["access_token"]:
                 return tok
-        except Exception:
-            pass
+        except FileNotFoundError:
+            pass  # never connected
+        except Exception as e:
+            util.log_once("the MyAnimeList login can't be read, so it counts as not connected: %s" % type(e).__name__)
         return None
 
 

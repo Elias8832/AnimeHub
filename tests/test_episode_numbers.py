@@ -4,7 +4,7 @@ Needs a look), and the numbers the user stores for them."""
 import unittest
 
 from tests import support
-from animehub import database, library
+from animehub import database, library, streaming
 from animehub.config import config, CONFIG, apply_config
 
 
@@ -159,6 +159,20 @@ class GuessTests(unittest.TestCase):
         scan = self.library(["Other S01E01.mkv", "Other S02E01.mkv"], folder="Other/Season 3")
         other = next(s for s in scan if s["title"] == "Other")
         self.assertEqual([sea["label"] for sea in other["seasons"]], ["Season 3"])
+
+    def test_a_folder_that_is_a_later_season_shows_that_number(self):
+        """"Blue Box Season 2" read S1E2 everywhere. Its season stays 1 for
+        matching; the number shown is the folder's own."""
+        for folder, shown in (("Box Season 2", 2), ("Box 3rd Season", 3), ("Box S2", 2), ("Box", None), ("Box Season 1", None), ("Box 2", None)):
+            with self.subTest(folder):
+                scan = self.library(["Box Episode 1.mp4", "Box Episode 2.mp4"], folder=folder)
+                sea = next(s for s in scan if s["title"] == folder)["seasons"][0]
+                self.assertEqual((sea["season"], sea["label"], sea.get("shown")), (1, "Season 1", shown))
+                n = shown or 1
+                self.assertEqual(library.ep_label(sea, sea["episodes"][1]), f"S{n}E2")
+                self.assertEqual(streaming.session_label(sea, sea["episodes"][1]), f"S{n} · E2")
+        scan = self.library(["Box S01E01.mkv", "Box S02E01.mkv"], folder="Two Season 2")
+        self.assertFalse(any("shown" in x for x in next(s for s in scan if s["title"] == "Two Season 2")["seasons"]))
 
     def test_subsplease_sequels_in_one_folder_split_into_seasons(self):
         """S6-4: 'Show S2 - 01' and 'Show 2nd Season - 01' split out of Season 1."""

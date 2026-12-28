@@ -73,7 +73,7 @@ class Parse(unittest.TestCase):
     def test_bad_values_are_refused(self):
         for qs in ({"list": ["nope"]}, {"format": ["CD"]}, {"score": ["101"]}, {"score": ["x"]}, {"score": ["90-70"]}, {"sort": ["random"]},
                    {"season": ["FALL"]}, {"season": ["AUTUMN"], "year": ["2026"]}, {"fyear": ["soon"]}, {"fyear": ["2010-2020-2030"]}, {"page": ["0"]},
-                   {"list": ["person"]}, {"list": ["person"], "id": ["0"]}, {"list": ["studio"], "id": ["abc"]}):
+                   {"list": ["person"]}, {"list": ["person"], "id": ["0"]}, {"list": ["studio"], "id": ["abc"]}, {"list": ["people"]}, {"list": ["people"], "q": ["k"]}):
             with self.subTest(qs=qs), self.assertRaises(ValueError):
                 catalog.parse(qs)
 
@@ -140,6 +140,21 @@ class Answers(unittest.TestCase):
         with mock.patch.object(catalog.anilist, "anilist_request", return_value={"errors": [{"message": "bad"}]}):
             with self.assertRaises(RuntimeError):
                 catalog.catalog({"list": ["popular"]})
+
+    def test_people_are_voice_actors_and_anime_studios_in_one_request(self):
+        def staff(i, name, jobs, roles=1):
+            return {"id": i, "name": {"full": name, "native": None}, "image": {"large": "l%d.png" % i},
+                    "primaryOccupations": jobs, "characterMedia": {"edges": [{"node": {"id": 1}}] * roles}}
+        reply = {"data": {"staff": {"staff": [staff(1, "Kana Hanazawa", ["Voice Actor", "Vocalist"]), staff(2, "Kana Akatsuki", ["Writer"], 0),
+                                              staff(3, "Hayao Miyazaki", ["Director"]), staff(4, "Kana Yuuki", [])]},
+                          "studios": {"studios": [{"id": 8, "name": "Kaname Production", "isAnimationStudio": True},
+                                                  {"id": 9, "name": "TV Kanagawa", "isAnimationStudio": False}]}}}
+        with mock.patch.object(catalog.anilist, "anilist_request", return_value=reply) as req:
+            got = catalog.catalog({"list": ["people"], "q": ["Kana"]})
+            catalog.catalog({"list": ["people"], "q": ["kana"]})
+        self.assertEqual(req.call_count, 1)
+        self.assertEqual([x["name"] for x in got["actors"]], ["Kana Hanazawa", "Kana Yuuki"])
+        self.assertEqual(got["studios"], [{"id": 8, "name": "Kaname Production"}])
 
     def test_person_and_studio_pages_dedup_and_cache(self):
         staff_reply = {"data": {"Staff": {

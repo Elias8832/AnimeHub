@@ -1,6 +1,8 @@
 """The HTTP server, its API routes and app startup."""
 
+import base64
 import contextlib
+import functools
 import gzip
 import hashlib
 import hmac
@@ -183,6 +185,26 @@ document.getElementById("w").onclick = () => {
 ASSET_STAMP = re.compile(r"/(app\.js|style\.css)\?v=auto")
 
 
+# Content-Security-Policy (Decision 145): the second lock behind esc() in
+# app.js. A page runs the hub's own script files and the scripts written into
+# that very page, each named by its hash; anything a title or a description
+# smuggled in stays text. Styles are free: the page sets them everywhere.
+# Pictures come from AniList, Crunchyroll and other sites. blob: is hls.js,
+# the phone player. The hashes are made from the finished page, so the small
+# pages above must escape what they fill in.
+INLINE_SCRIPT = re.compile(rb"<script>(.*?)</script>", re.S)
+CSP = ("default-src 'self'; script-src 'self'%s; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; "
+       "media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; "
+       "frame-src 'none'; frame-ancestors 'self'")
+
+
+@functools.lru_cache(maxsize=16)
+def csp(page):
+    """The policy for one HTML page (bytes)."""
+    return CSP % "".join(" 'sha256-%s'" % base64.b64encode(hashlib.sha256(s).digest()).decode()
+                         for s in INLINE_SCRIPT.findall(page))
+
+
 def asset_code(body):
     return hashlib.sha1(body).hexdigest()[:10]
 
@@ -252,7 +274,7 @@ REMOTE_BLOCKED_SETTINGS = frozenset({
     "mpv_start_volume", "mpv_skip_seconds",
     "mpv_click", "mpv_click_windowed", "mpv_double", "mpv_wheel",
     "mpv_right", "mpv_right_double", "mpv_priority",
-    "mpv_loaded", "mpv_thumb", "mpv_cache",
+    "mpv_loaded", "mpv_thumb", "mpv_cache", "mpv_sharp",
     "mpv_alang", "mpv_slang",
     "mpv_sub_font", "mpv_sub_size", "mpv_sub_bold", "mpv_sub_color",
     "mpv_sub_outline", "mpv_sub_outline_color", "mpv_sub_blur",
@@ -607,6 +629,7 @@ class Handler(BaseHTTPRequestHandler):
         code = asset_code(body)
         v = (parse_qs(urlparse(self.path).query).get("v") or [""])[0]
         zipped = len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or "")
+        policy = csp(body) if ctype.startswith("text/html") else None
         tag = '"%s%s"' % (code, "-gz" if zipped else "")
         fresh = self.headers.get("If-None-Match") != tag
         if fresh and zipped:
@@ -620,6 +643,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("ETag", tag)
         self.send_header("Cache-Control", "max-age=31536000, immutable" if v == code else "no-cache")
         self.send_header("Vary", "Accept-Encoding")
+        if policy:  # on a 304 too: it replaces the one kept with the page
+            self.send_header("Content-Security-Policy", policy)
         self.end_headers()
         if fresh:
             self.wfile.write(body)
@@ -628,6 +653,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        if ctype.startswith("text/html"):
+            self.send_header("Content-Security-Policy", csp(body))
         if nosniff:
             self.send_header("X-Content-Type-Options", "nosniff")
         if corp:
@@ -1330,6 +1357,8 @@ class Handler(BaseHTTPRequestHandler):
                     settings.set_setting(key, body[key])
             if any(k in body for k in ("mpv_sub_easy_read", "mpv_sub_er_anchors", "mpv_sub_er_dim", "mpv_sub_er_font", "mpv_sub_er_tracking", "mpv_sub_er_contrast")):
                 player.sync_easy_read()
+            if "mpv_sharp" in body:
+                player.sync_sharp()
             if "upscale_style" in body:
                 upscale.style_changed()
             for key in keys:

@@ -365,11 +365,26 @@ def _file_season(v):
     return None
 
 
+def _title_season(title):
+    m = SEASON_HINT_RE.search(TAGS_RE.sub(" ", title or "").replace("_", " "))
+    return int(m.group(1) or m.group(2) or m.group(3)) if m else None
+
+
 def _title_has_season(title):
     """True when the folder title itself already names a season ("Show S2",
     "Show Season 2", "Show 2nd Season"), so a single-season folder stays at
     season 1 and resolve_match doesn't hop an extra sequel past it."""
-    return bool(SEASON_HINT_RE.search(TAGS_RE.sub(" ", title or "").replace("_", " ")))
+    return _title_season(title) is not None
+
+
+def _name_season(s):
+    """`shown` (additive): the number to show for the one season of a folder
+    that is a later season itself ("Blue Box Season 2" → S2E1). `season` stays
+    1, which matching counts from (_title_has_season). Shown only."""
+    numbered = [x for x in s["seasons"] if re.fullmatch(r"Season \d+", x["label"])]
+    n = _title_season(s["title"])
+    if n and n > 1 and len(numbered) == 1 and numbered[0]["season"] == 1:
+        numbered[0]["shown"] = n
 
 
 def _seasons_by_name(videos, title=""):
@@ -580,6 +595,7 @@ def _scan_library_with_state():
         # Authoritative season order (TODO 24): the same rank the UI shows,
         # so autoplay's "next" is the section the user sees next.
         s["seasons"].sort(key=player.season_rank)
+        _name_season(s)
         for sea in s["seasons"]:
             seen = set()
             for ep in sea["episodes"]:
@@ -678,7 +694,7 @@ def ep_label(sea, ep):
     if lab == "Episodes":  # an online release's own page
         return f"E{n}"
     if lab.startswith("Season"):
-        return f"S{sea['season']}E{n}"
+        return f"S{sea.get('shown') or sea['season']}E{n}"
     return f"{lab} · E{n}" if lab else f"E{n}"
 
 
@@ -959,7 +975,8 @@ def _auto_dl():
     try:
         from . import autodl
         return autodl.payload()
-    except Exception:
+    except Exception as e:
+        util.log_once("automatic downloads can't be read: %r" % e)
         return {}
 
 
@@ -967,7 +984,8 @@ def _notify_prefs():
     try:
         from . import notify
         return notify.all_prefs()
-    except Exception:
+    except Exception as e:
+        util.log_once("notification choices can't be read: %r" % e)
         return {}
 
 
@@ -1197,18 +1215,14 @@ def storage():
     eps = {}
     for s in scan_library():
         for ep in eps_of(s):
-            rels = [f["rel"] for f in (ep.get("files") or []) if f.get("rel")] or \
-                ([ep["rel"]] if ep.get("rel") else [])
+            paths = [p for p in map(abs_path, damage.rels_of(ep)) if p is not None]
             size = 0
-            for rel in rels:
-                p = abs_path(rel)
-                if p is None:
-                    continue
-                for x in (p, p.with_suffix(".vtt")):
-                    try:
-                        size += x.stat().st_size
-                    except OSError:
-                        pass
+            # A set: two versions named alike (E01.mkv, E01.mp4) share one .vtt.
+            for x in {x for p in paths for x in (p, p.with_suffix(".vtt"))}:
+                try:
+                    size += x.stat().st_size
+                except OSError:
+                    pass
             if size:
                 eps[ep["id"]] = size
     drives = {}
@@ -1223,10 +1237,11 @@ def storage():
 
 
 def delete_episode_files(episode_ids, dry_run=False):
-    """Delete local video file(s) (plus ani-cli's matching .vtt sidecar) for
-    the given local episode IDs. Keeps watched marks and AniList progress;
+    """Delete every version of the given local episodes (plus ani-cli's
+    matching .vtt sidecars). Keeps watched marks and AniList progress;
     refuses anything outside the configured library folders. With dry_run=True,
-    returns the exact file count and byte size on disk without deleting."""
+    returns the exact file count and byte size on disk without deleting, and
+    the names of the files where an episode has more than one ("versions")."""
     want = {str(x) for x in (episode_ids or []) if isinstance(x, str) and x}
     if not want:
         return {"error": "No episodes selected."}
@@ -1254,11 +1269,11 @@ def delete_episode_files(episode_ids, dry_run=False):
     freed_bytes = 0
     errors = []
     prune = []
+    versions = []
+    vtts = set()  # two versions named alike (E01.mkv, E01.mp4) share one
     for ep in matched:
-        rels = [f["rel"] for f in (ep.get("files") or []) if f.get("rel")]
-        if not rels and ep.get("rel"):
-            rels = [ep["rel"]]
-        ep_ok = False
+        rels = damage.rels_of(ep)
+        names, failed = [], len(errors)
         for rel in rels:
             p = abs_path(rel)
             if p is None:
@@ -1274,10 +1289,12 @@ def delete_episode_files(episode_ids, dry_run=False):
                     prune.append((p.parent, root))
                 freed_bytes += size
                 deleted_files += 1
-                ep_ok = True
+                names.append(p.name)
                 # Clean up the matching .vtt subtitle ani-cli -d saves beside the video.
                 vtt = p.with_suffix(".vtt")
-                if not vtt.is_symlink() and vtt.is_file() and _inside_root(vtt, real_roots) is not None:
+                if vtt not in vtts and not vtt.is_symlink() and vtt.is_file() \
+                        and _inside_root(vtt, real_roots) is not None:
+                    vtts.add(vtt)
                     try:
                         freed_bytes += vtt.stat().st_size
                         if not dry_run:
@@ -1289,13 +1306,15 @@ def delete_episode_files(episode_ids, dry_run=False):
                 errors.append(f"Could not delete {p.name} — close it in the player first.")
             except OSError as e:
                 errors.append(f"Could not delete {p.name}: {e}")
-        if ep_ok:
+        if names and len(errors) == failed:  # an episode with a version left isn't gone
             deleted_eps += 1
+        if len(names) > 1:
+            versions += names
     if dry_run:
         if not deleted_files:
             return {"error": errors[0] if errors else "No local files found for those episodes."}
         return {"ok": True, "dry_run": True, "episodes": deleted_eps, "files": deleted_files,
-                "subs": sub_files, "bytes": freed_bytes}
+                "subs": sub_files, "bytes": freed_bytes, **({"versions": versions} if versions else {})}
     for folder, root in prune:
         _prune_empty_dirs(folder, root)
     if deleted_files:
