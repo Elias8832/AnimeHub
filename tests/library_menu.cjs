@@ -146,3 +146,48 @@ test("a filter only holds, counts and deletes the episodes it names", () => {
   assert.deepEqual(seen.json("stRows()[0].files.map((x) => x.ep.id)"), ["a1"]);
   assert.deepEqual(seen.json("Object.values(stSum()).map((b) => b / 1024 ** 3)"), [13, 9, 4]);
 });
+
+test("airing notifications only show for airing/upcoming/hiatus shows on an active list", () => {
+  const mk = (entries, opts = {}) => app({ spine: { mode: opts.mode || "anilist", entries }, notify_prefs: opts.prefs || {} }, { settings: opts.settings || {} });
+  const c = mk([
+    { id: 1, title: "Done", status: "CURRENT", airing: "FINISHED" },
+    { id: 2, title: "Cut", status: "CURRENT", airing: "CANCELLED" },
+    { id: 3, title: "Live", status: "CURRENT", airing: "RELEASING" },
+    { id: 4, title: "Soon", status: "PLANNING", airing: "NOT_YET_RELEASED" },
+    { id: 5, title: "Pause", status: "PAUSED", airing: "HIATUS" },
+    { id: 6, title: "Drop", status: "DROPPED", airing: "RELEASING" },
+  ], { prefs: { "1": "on" } });
+  // Finished & cancelled stay hidden even with a Watching status or leftover pref.
+  assert.equal(c.run("notifyCanShow({ id: 1, status: 'FINISHED' }, 'FINISHED')"), false);
+  assert.equal(c.run("notifyCanShow({ id: 2, status: 'CANCELLED' }, 'CANCELLED')"), false);
+  // Airing, upcoming, and hiatus on active lists are shown.
+  assert.equal(c.run("notifyCanShow({ id: 3, status: 'RELEASING' }, 'RELEASING')"), true);
+  assert.equal(c.run("notifyCanShow({ id: 4, status: 'NOT_YET_RELEASED' }, 'NOT_YET_RELEASED')"), true);
+  assert.equal(c.run("notifyCanShow({ id: 5, status: 'HIATUS' }, 'HIATUS')"), true);
+  // Dropped or unlisted airing shows stay hidden.
+  assert.equal(c.run("notifyCanShow({ id: 6, status: 'RELEASING' }, 'RELEASING')"), false);
+  assert.equal(c.run("notifyCanShow({ id: 99, status: 'RELEASING' }, 'RELEASING')"), false);
+  // No-account mode and paired Wi-Fi phones stay hidden; standalone Android keeps it.
+  assert.equal(mk([{ id: 3, status: "CURRENT", airing: "RELEASING" }], { mode: "local" }).run("notifyCanShow({ id: 3, status: 'RELEASING' }, 'RELEASING')"), false);
+  assert.equal(mk([{ id: 3, status: "CURRENT", airing: "RELEASING" }], { settings: { phone: true } }).run("notifyCanShow({ id: 3, status: 'RELEASING' }, 'RELEASING')"), false);
+  assert.equal(mk([{ id: 3, status: "CURRENT", airing: "RELEASING" }], { settings: { phone: true, android: true } }).run("notifyCanShow({ id: 3, status: 'RELEASING' }, 'RELEASING')"), true);
+  // Show page passes a franchise entry whose .status is media airing status, not list status:
+  // notifyRow must still look up the user's real list status from spine.entries / S.entry.
+  assert.match(c.run("notifyRow(3, { id: 3, status: 'RELEASING' })"), /Mute airing notifications/);
+  assert.match(c.run("notifyRow(4, { id: 4, status: 'NOT_YET_RELEASED' })"), /Notify when episodes air/);
+  const wp = mk([{ id: 4, status: "PLANNING", airing: "NOT_YET_RELEASED" }], { settings: { notify: { airing_lists: "watching_planning" } } });
+  assert.match(wp.run("notifyRow(4, { id: 4, status: 'NOT_YET_RELEASED' })"), /Mute airing notifications/);
+  // Live S.entry status on the show page takes precedence (e.g. just added to Planning or removed).
+  c.run("S.entry = { mid: 99, svc: null, f: { status: 'PLANNING' } }");
+  assert.equal(c.run("notifyCanShow({ id: 99, status: 'RELEASING' }, 'RELEASING')"), true);
+  c.run("S.entry = { mid: 3, svc: null, f: { status: null } }");
+  assert.equal(c.run("notifyCanShow({ id: 3, status: 'RELEASING' }, 'RELEASING')"), false);
+  c.run("S.entry = null");
+  // Library menu uses the same rule: finished has no bell, hiatus gets one.
+  const enFin = { id: 1, title: "Done", status: "CURRENT", airing: "FINISHED", episodes: 14, progress: 6 };
+  c.L = { en: enFin, sh: null, mid: 1, title: "Done", ref: "aid:1", color: "" };
+  assert.equal(c.json("lmRows(L)").bell, undefined);
+  const enHi = { id: 5, title: "Pause", status: "PAUSED", airing: "HIATUS", episodes: 12, progress: 3 };
+  c.L = { en: enHi, sh: null, mid: 5, title: "Pause", ref: "aid:5", color: "" };
+  assert.match(c.json("lmRows(L)").bell, /Notify when episodes air/);
+});
