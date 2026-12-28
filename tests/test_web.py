@@ -1877,6 +1877,91 @@ console.log(JSON.stringify({ anims, idleSwap: swaps[swaps.length - 1], text: tx.
         self.assertIn(".btn[data-st]{justify-content:flex-start;white-space:nowrap}", CSS)
         self.assertIn(".set2 .btn{gap:8px;height:34px;padding:0 12px;border-radius:10px;background:none;box-shadow:none;backdrop-filter:none;font:500 15.5px var(--ui);color:var(--ink);white-space:nowrap}", CSS)
 
+    def test_button_state_transitions_keep_spin_color_and_settings_ring(self):
+        """btnState/icoSwap/lblRoll: seamless spin angle, outgoing colors preserved, independent scale, and tight checkmark ring in Settings."""
+        src = APP[APP.index("const LOOPS ="):APP.index("async function btnRun(")]
+        out = json.loads(subprocess.run(["node", "-e", """
+const EZ = "ease", fxOn = () => true, drawIn = () => {}, ico = (k) => `<svg class="ico i-${k}"></svg>`;
+const fxCalls = [], nowAnims = [], oldAnims = [], appended = [], cancelled = [];
+const fxOut = (n, frames, duration, delay) => fxCalls.push({ cls: n.className, color: n.style.color || "", frames, duration, delay });
+const mkIcon = (cls) => ({
+  outerHTML: `<svg class="ico ${cls}"></svg>`,
+  classList: { contains: (c) => cls.split(" ").includes(c) },
+  getAttribute: () => `ico ${cls}`,
+  style: { props: {}, setProperty(k, v) { this.props[k] = v; } },
+  getBoundingClientRect: () => ({ left: b.dataset.st === "busy" ? 34 : b.dataset.st === "done" ? 40 : 12, top: 9, width: 16, height: 16 }),
+  getAnimations: () => [{ animationName: "", cancel() { cancelled.push("waapi"); } }, { animationName: "spin", cancel() { cancelled.push("css"); } }],
+  animate(frames) { oldAnims.push(frames); },
+  replaceWith(n) { curIc = n; },
+});
+let curIc = mkIcon("i-refresh");
+const tx = { textContent: "Check for updates", offsetLeft: 36, animate() {} };
+const b = {
+  isConnected: true, dataset: {}, style: { minWidth: "" },
+  classList: { remove() {}, add() {} },
+  setAttribute() {},
+  closest: (s) => s === ".set2" ? {} : null,
+  append(n) { appended.push(n); },
+  getBoundingClientRect: () => ({ left: 0, top: 0, width: 176, height: 34 }),
+  get offsetWidth() { return 176; },
+  querySelector: (q) => q.includes(">span") ? tx : curIc,
+  querySelectorAll: () => [],
+  animate() {},
+};
+globalThis.DOMMatrix = class { constructor(t) { const m = /rotate\\(([-\\d.]+)deg\\)/.exec(t); const r = (m ? +m[1] : 0) * Math.PI / 180; this.a = Math.cos(r); this.b = Math.sin(r); } };
+globalThis.getComputedStyle = (el) => {
+  if (el === tx) return { color: b.dataset.st === "done" ? "rgb(110, 212, 138)" : "rgb(243, 243, 241)" };
+  if (el === curIc) return { color: b.dataset.st === "done" ? "rgb(110, 212, 138)" : "rgb(154, 155, 164)", transform: b.dataset.st === "busy" ? "rotate(120deg)" : "rotate(60deg)", width: "16px", height: "16px" };
+  return { color: "" };
+};
+globalThis.document = {
+  createElement: (tag) => tag === "template"
+    ? { set innerHTML(h) { const m = /i-\\w+/.exec(h); const ic = mkIcon(m ? m[0] : ""); ic.animate = (frames) => nowAnims.push(frames); this.content = { firstElementChild: ic }; } }
+    : { className: "", style: {}, setAttribute() {}, append(c) { this.child = c; } },
+};
+""" + src + """
+btnState(b, "busy", "Checking…");
+const spin0 = curIc.style.props["--spin0"];
+btnState(b, "done", "Checked");
+btnState(b, "idle");
+const ringEl = appended.find((n) => n.className.includes("fxr"));
+console.log(JSON.stringify({
+  spin0,
+  cancelled,
+  oldAnims,
+  nowScaleUsesIndependentProp: nowAnims.every((f) => "scale" in f[0] && !("transform" in f[0])),
+  ringCall: fxCalls.find((c) => c.cls.includes("fxr")),
+  ringStyle: ringEl?.style?.cssText || "",
+  doneLabelColorKept: fxCalls.filter((c) => c.cls.includes("fxt")).map((c) => c.color),
+  doneIconColorKept: appended.filter((n) => n.className.includes("fxi")).map((n) => n.child?.style?.color || ""),
+}));
+"""], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout)
+        self.assertEqual(out["spin0"], "60deg")
+        self.assertEqual(out["cancelled"], ["waapi"])
+        self.assertEqual(out["oldAnims"], [
+            [{"translate": "-22px 0"}, {"translate": "0px 0"}],
+            [{"transform": "rotate(120deg)"}, {"transform": "rotate(175deg)"}],
+        ])
+        self.assertTrue(out["nowScaleUsesIndependentProp"])
+        self.assertEqual(out["ringCall"]["delay"], 210)
+        self.assertIn("left:40px;", out["ringStyle"])
+        self.assertEqual(out["doneLabelColorKept"], ["rgb(243, 243, 241)", "rgb(243, 243, 241)", "rgb(110, 212, 138)"])
+        self.assertEqual(out["doneIconColorKept"], ["rgb(154, 155, 164)", "rgb(110, 212, 138)"])
+        self.assertIn(".set2 .btn[data-st]{justify-content:center}", CSS)
+        self.assertIn(".set2 .btn[data-st=done]{animation:none}", CSS)
+        self.assertIn(".fxr{position:absolute;border-radius:50%;box-shadow:0 0 0 1.5px var(--ok);opacity:0;pointer-events:none}", CSS)
+        self.assertIn("button[data-st],.btn[data-st]{cursor:default}", CSS)
+        self.assertIn('done: "Up to date", hold: 1400, turns: (x) => !!x?.found', APP)
+        self.assertIn('if (!b || !fxOn() || r.error) toast(', APP)
+        self.assertIn('typeof o.done === "function" ? o.done(r) : o.done', APP)
+        self.assertIn('done: (x) => (x?.caught_up ? `Caught up ${x.caught_up}` : "Up to date")', APP)
+        self.assertIn('if (!onBtn || !fxOn()) toast("Rescanning + fetching metadata…");', APP)
+        self.assertIn('if (!fxOn()) toast(name, undefined, "Added to Planning");', APP)
+        self.assertIn('if (!fxOn()) toast(name || "Added", undefined, "Added to Planning");', APP)
+        self.assertIn('if (errOnBtn && shortErr) toastDone(); else toast(res.error, "err");', APP)
+        self.assertIn('if (!b || !fxOn()) toast("Episodes updated");', APP)
+        self.assertIn('if (!b || !fxOn()) toast(r.count === 1 ? "Subtitle added" : `${r.count} subtitles added`);', APP)
+
     def test_button_change_animates_and_cleans_up(self):
         """btnFx: only what changed moves, nothing moves on phones, and a repaint keeps what is leaving."""
         fx = APP[APP.index("const fxOut ="):APP.index("/* The summary at the top")]

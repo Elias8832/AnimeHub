@@ -1780,7 +1780,7 @@ const BR_A = {
       /* every copy of it on the page says so now, in the line under the poster (no pills on the art, Elias) */
       if (fxOn()) for (const m of $$(`#brmain [data-v="${id}"] :is(.brst,.bron)`)) m.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 280, easing: EZ });
       if (fxOn()) drawIn($(`#brmain .brhero[data-v="${id}"] .bron .ico`), 80);
-      toast(name, undefined, "Added to Planning");
+      if (!fxOn()) toast(name, undefined, "Added to Planning");
       return refreshData();
     }
     t.disabled = true; t.classList.add("busy");
@@ -5058,7 +5058,7 @@ function iconAct(b) {
   })[k]?.();
 }
 document.addEventListener("click", (e) => { const b = e.target.closest?.("button,a"); if (b && !b.disabled && fxOn()) iconAct(b); }, true);
-const fxOut = (n, frames, duration, delay = 0) => n.animate(frames, { duration, delay, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" }).finished.then(() => n.remove(), () => n.remove());
+const fxOut = (n, frames, duration, delay = 0, easing = "cubic-bezier(.4,0,1,1)") => n.animate(frames, { duration, delay, easing, fill: "forwards" }).finished.then(() => n.remove(), () => n.remove());
 function btnFx(root, paint) {
   if (!root || !fxOn() || !root.closest(".sp2,.setmain")) return paint();
   const bits = (b) => [b.querySelector(":scope>:is(.ico,.spin):not(.fxo)"), b.querySelector(":scope>span:not(.fxo,.rpl)")];
@@ -5110,30 +5110,55 @@ function btnFx(root, paint) {
    once the tick was seen, so the caller can close or repaint then. A job counts
    as failed when it throws or answers { error } (or by o.ok). */
 const LOOPS = /\bi-(trash|download|refresh)\b/, waitMs = (ms) => new Promise((r) => setTimeout(r, ms));
+const icoDeg = (el) => {
+  if (!el || typeof getComputedStyle !== "function" || typeof DOMMatrix !== "function") return 0;
+  const t = getComputedStyle(el).transform;
+  if (!t || t === "none") return 0;
+  const m = new DOMMatrix(t);
+  return (Math.atan2(m.b, m.a) * 180 / Math.PI + 360) % 360;
+};
 function lblRoll(b, text) {
   const tx = b.querySelector(":scope>span:not(.fxo,.rpl)");
   if (!tx || text == null || tx.textContent === text) return;
-  const was = tx.textContent, w0 = b.offsetWidth, x = tx.offsetLeft;
+  const was = tx.textContent, col = typeof getComputedStyle === "function" ? getComputedStyle(tx).color : "", w0 = b.offsetWidth, x = tx.offsetLeft;
   b.querySelectorAll(":scope>.fxt").forEach((n) => n.remove());
   tx.textContent = text;
   if (!fxOn() || !w0) return;
-  const g = document.createElement("span"), w1 = b.offsetWidth; g.className = "fxo fxt"; g.setAttribute("aria-hidden", "true"); g.textContent = was; g.style.left = x + "px"; b.append(g);
-  fxOut(g, [{ opacity: 1, transform: "none", filter: "none" }, { opacity: 0, transform: "translateY(-7px)", filter: "blur(2px)" }], 140);
-  tx.animate([{ opacity: 0, transform: "translateY(7px)", filter: "blur(2px)" }, { opacity: 1, transform: "none", filter: "none" }], { duration: 260, delay: 70, easing: EZ, fill: "backwards" });
+  const g = document.createElement("span"), w1 = b.offsetWidth; g.className = "fxo fxt"; g.setAttribute("aria-hidden", "true"); g.textContent = was; g.style.left = x + "px"; if (col) g.style.color = col; b.append(g);
+  fxOut(g, [{ opacity: 1, transform: "none", filter: "none" }, { opacity: 0, transform: "translateY(-8px)", filter: "blur(1.2px)" }], 105, 0, "cubic-bezier(.25,.1,.5,1)");
+  tx.animate([{ opacity: 0, transform: "translateY(8px)", filter: "blur(1.2px)" }, { opacity: 1, transform: "none", filter: "none" }], { duration: 240, delay: 85, easing: EZ, fill: "backwards" });
   if (w1 !== w0) b.animate([{ width: w0 + "px" }, { width: w1 + "px" }], { duration: 300, easing: EZ });
 }
+const icoBox = (el, b) => {
+  const q = el.getBoundingClientRect(), z = b.getBoundingClientRect();
+  const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null, w = parseFloat(cs?.width) || q.width, h = parseFloat(cs?.height) || q.height;
+  return `left:${q.left + q.width / 2 - z.left - w / 2}px;top:${q.top + q.height / 2 - z.top - h / 2}px;width:${w}px;height:${h}px`;
+};
 function icoSwap(b, html, draw) {
   const old = b.querySelector(":scope>:is(.ico,.spin):not(.fxo)");
   if (!old) return;
+  const col = typeof getComputedStyle === "function" ? getComputedStyle(old).color : "", deg = icoDeg(old), spin = old.classList?.contains("i-refresh") && b.dataset.st === "busy";
   const t = document.createElement("template"); t.innerHTML = html;
-  const now = t.content.firstElementChild, q = old.getBoundingClientRect(), z = b.getBoundingClientRect();
+  const now = t.content.firstElementChild, at = icoBox(old, b);
   old.replaceWith(now);
   if (!fxOn()) return;
+  if (col && old.style) old.style.color = col;
+  if (spin) old.animate?.([{ transform: `rotate(${deg}deg)` }, { transform: `rotate(${deg + 55}deg)` }], { duration: 110, easing: "linear", fill: "forwards" });
+  else if (deg && old.style) old.style.transform = `rotate(${deg}deg)`;
   const g = document.createElement("span"); g.className = "fxo fxi"; g.setAttribute("aria-hidden", "true"); g.append(old);
-  g.style.cssText = `left:${q.left - z.left}px;top:${q.top - z.top}px;width:${q.width}px;height:${q.height}px`; b.append(g);
-  fxOut(g, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.5)" }], 130);
-  now.animate([{ opacity: 0, transform: "scale(.5)" }, { opacity: 1, transform: "none" }], { duration: 240, delay: 60, easing: EZ, fill: "backwards" });
-  if (draw) drawIn(now, 110, 260);
+  g.style.cssText = at; b.append(g);
+  fxOut(g, [{ opacity: 1, scale: "1" }, { opacity: 0, scale: ".55" }], 110, 0, "cubic-bezier(.25,.1,.5,1)");
+  now.animate([{ opacity: 0, scale: ".55" }, { opacity: 1, scale: "1" }], { duration: 220, delay: 75, easing: EZ, fill: "backwards" });
+  if (draw) drawIn(now, 95, 230);
+}
+function tickRing(b) {
+  if (!fxOn() || !b.closest?.(".set2")) return;
+  const ic = b.querySelector(":scope>.ico:not(.fxo)");
+  if (!ic) return;
+  b.querySelectorAll?.(":scope>.fxr").forEach((n) => n.remove());
+  const ring = document.createElement("span"); ring.className = "fxo fxr"; ring.setAttribute("aria-hidden", "true");
+  ring.style.cssText = icoBox(ic, b); b.append(ring);
+  fxOut(ring, [{ opacity: .6, scale: ".9" }, { opacity: 0, scale: "1.85" }], 400, 210, "cubic-bezier(.2,.6,.3,1)");
 }
 function btnState(b, st, label) {
   if (!b?.isConnected) return;
@@ -5142,11 +5167,24 @@ function btnState(b, st, label) {
   b.setAttribute("aria-busy", String(st === "busy"));
   b.classList.remove("bfail");
   if (st === "idle") { if (b._was.ico) icoSwap(b, b._was.ico); lblRoll(b, b._was.label); delete b.dataset.st; b.style.minWidth = b._was.mw; b._was = null; return; }
-  b.dataset.st = st;
+  const keepLoop = st === "busy" && ic && LOOPS.test(ic.getAttribute("class"));
+  const icCx0 = keepLoop ? (() => { const r = ic.getBoundingClientRect(); return r.left + r.width / 2; })() : null;
+  if (keepLoop) {
+    const at = icoDeg(ic);
+    ic.getAnimations?.({ subtree: true }).forEach((n) => { if (!n.animationName) n.cancel(); });
+    if (ic.classList?.contains("i-refresh")) ic.style?.setProperty("--spin0", at + "deg");
+  }
   if (st === "busy" && ic && !LOOPS.test(ic.getAttribute("class"))) icoSwap(b, '<i class="spin"></i>');
   if (st === "done") icoSwap(b, ico("check"), true);
-  if (st === "err") { icoSwap(b, ico("close")); if (fxOn()) { void b.offsetWidth; b.classList.add("bfail"); } }
+  if (st === "err") icoSwap(b, ico("close"));
   lblRoll(b, label ?? (st === "err" ? b._was.label : null)); // it didn't happen: the button offers itself again
+  b.dataset.st = st;
+  if (keepLoop && fxOn()) {
+    const r = ic.getBoundingClientRect(), dx = icCx0 - (r.left + r.width / 2);
+    if (Math.abs(dx) > 0.5) ic.animate?.([{ translate: `${dx}px 0` }, { translate: "0px 0" }], { duration: 240, delay: 65, easing: EZ, fill: "backwards" });
+  }
+  if (st === "done") tickRing(b);
+  if (st === "err" && fxOn()) { void b.offsetWidth; b.classList.add("bfail"); }
 }
 async function btnRun(b, job, o = {}) {
   if (b?.dataset.st) return; // a second click while it works
@@ -5156,7 +5194,7 @@ async function btnRun(b, job, o = {}) {
   try { r = await job(); } catch (e) { err = e; }
   if (fx) await waitMs(Math.max(0, (o.min ?? 420) - (Date.now() - t0))); // long enough to see it work
   if (!err && o.turns?.(r)) return r; // it becomes something else: the caller repaints it, still working until then
-  if (!err && (o.ok ? o.ok(r) : !r?.error)) { btnState(b, "done", o.done); if (fx) await waitMs(o.hold ?? 560); if (o.back) btnState(b, "idle"); }
+  if (!err && (o.ok ? o.ok(r) : !r?.error)) { btnState(b, "done", typeof o.done === "function" ? o.done(r) : o.done); if (fx) await waitMs(o.hold ?? (o.back ? 780 : 560)); if (o.back) btnState(b, "idle"); }
   else { btnState(b, "err", o.fail); setTimeout(() => btnState(b, "idle"), fx ? 1500 : 0); }
   if (err) throw err;
   return r;
@@ -5238,22 +5276,25 @@ function homeFx(paint) {
 /* Play on Home answers until the episode is up (PC): a ring while mpv starts, a tick when it plays, a shake and
    back when it couldn't. Repaints leave the button's box alone meanwhile (_own). */
 let homeGo = null;
-function homePlay(id, st) {
-  if (isPhone() || (st !== "busy" && homeGo?.id !== id)) return;
+function homePlay(id, st, label) {
+  if (isPhone() || (st !== "busy" && homeGo?.id !== id)) return false;
   if (st === "busy" && homeGo && homeGo.id !== id) homePlay(homeGo.id, "idle"); // another episode instead
+  const btns = S.view === "home" || plOn() ? [...$$('#app .home2.wide :is(.upn .btn,.hc .eplay)[data-a="play"],#app .plup .btn[data-a="play"]')].filter((b) => b.dataset.v === id) : [];
+  const labeled = fxOn() && btns.some((b) => b.querySelector(":scope>span:not(.fxo,.rpl)"));
   const soon = st === "err" && fxOn() ? 420 - (Date.now() - homeGo.t0) : 0;
-  if (soon > 0) { setTimeout(() => homePlay(id, st), soon); return; } // an answer at once: the ring is seen before the no
+  if (soon > 0) { setTimeout(() => homePlay(id, st, label), soon); return labeled; } // an answer at once: the ring is seen before the no
   if (st === "busy") homeGo ||= { id, t0: Date.now(), at: Date.now() }; else homeGo = null;
-  if (S.view !== "home" && !plOn()) return;
-  for (const b of $$('#app .home2.wide :is(.upn .btn,.hc .eplay)[data-a="play"],#app .plup .btn[data-a="play"]')) {
-    if (b.dataset.v !== id || (st === "busy") === (b.dataset.st === "busy")) continue;
+  if (!btns.length) return false;
+  for (const b of btns) {
+    if ((st === "busy") === (b.dataset.st === "busy")) continue;
     if (st !== "busy" && !b.dataset.st) continue;
     const box = b.parentNode, free = () => { if (b.dataset.st && b._was) btnState(b, "idle"); setTimeout(() => { box._own = false; if (S.view === "home" || plOn()) render(true); }, fxOn() ? 320 : 0); };
     if (st === "busy") { box._own = true; btnState(b, "busy", "Opening…"); }
     else if (st === "done") { btnState(b, "done", "Playing"); setTimeout(free, 1100); }
-    else if (st === "err") { btnState(b, "err"); setTimeout(free, fxOn() ? 1500 : 0); }
+    else if (st === "err") { btnState(b, "err", label || "Couldn't play"); setTimeout(free, fxOn() ? 1500 : 0); }
     else free();
   }
+  return labeled;
 }
 /* Every look at what's playing (pollNow) moves it on. */
 function homePlayTick(now) {
@@ -8755,11 +8796,11 @@ function streamGroup(s) {
     : a.broken ? esc(aniLine(s)) + (st.upgrade_method === "scoop" ? " Updates through Scoop, no admin rights needed." : st.can_get ? " Fetches the latest official version from GitHub." : "")
     : a.upd ? `Version ${esc(st.version || "?")} installed · ${esc(a.upd.version)} is out.`
     : `${esc(aniLine(s))}${st.own ? " · Anime Hub's copy." : ""}`;
-  const aniTitle = `ani-cli${a.broken ? swarn(a.old ? "Too old" : "Update needed") : a.upd ? ` <span class="supd">${esc(a.upd.version)} is out</span>` : ""}`;
+  const aniTitle = `ani-cli${a.broken ? swarn(a.old ? "Too old" : "Update needed") : a.upd ? ` <span class="supd">${esc(a.upd.version)} is out</span>` : !off && !isPhone() && st.version ? `<span class="sver">${esc(st.version)}</span>` : ""}`;
   const aniCtl = a.remote ? (a.broken ? dotTxt("Update on PC", "warn") : dotTxt(off ? "Not found" : "Found", off ? "" : "ok"))
     : off ? aniBtn(s)
     : a.need ? ((a.upd?.url ? `<button class="btn" data-a="aninotes">What's new</button>` : "") + (a.can ? actBtn("aniupgrade", "download", a.busy ? "Updating…" : "Update ani-cli", { cls: "pri", off: a.busy }) : `<button class="btn" data-a="aniopen">How to update</button>`))
-    : `${actBtn("anicheck", "refresh", S.aniCheck ? "Checking…" : "Check for updates", { off: S.aniCheck })}${dotTxt("Found")}`;
+    : `${actBtn("anicheck", "refresh", S.aniCheck ? "Checking…" : "Check for updates", { off: S.aniCheck })}${isPhone() ? dotTxt("Found") : ""}`;
   const aniErr = !off && a.job.state === "failed" && a.job.error ? `<p class="note">${swarn("Update failed.")} ${esc(a.job.error)}</p>` : "";
   const aniCmd = !off && a.need && !a.can && st.upgrade_cmd ? `<div class="tcmd"><code>${esc(st.upgrade_cmd)}</code>${actBtn("copy", "copy", "Copy", { v: st.upgrade_cmd, cls: "sm" })}</div>` : "";
   const getRow = srow(aniTitle, aniDesc, pkdo(aniCtl), off || a.need ? "keep" : "", rowProg(a.busy)) + aniErr + aniCmd;
@@ -9273,6 +9314,7 @@ async function setRun(b, job, o) {
   let r;
   try { r = await btnRun(b, job, { back: true, ...o }); } finally { b._run = false; }
   if (b.dataset.st && !o?.turns?.(r)) { b._run = true; setTimeout(() => { b._run = false; }, 1600); } // it failed: btnRun shows that a moment
+  else if (!b.dataset.st && o?.back !== false && !o?.turns?.(r) && fxOn()) { b._run = true; setTimeout(() => { b._run = false; }, 340); } // let the return-to-idle roll finish before a caller repaints
   return r;
 }
 function askTwice(b, q) {
@@ -10273,12 +10315,12 @@ async function subCommitBatch(b = null) {
   m.busy = `Adding ${picks.length} subtitle${picks.length === 1 ? "" : "s"}…`; m.err = "";
   paintModal();
   try {
-    const r = await setRun(b, () => api("/api/subtitles/batch-commit", { token: m.batch.token, picks }), { busy: "Adding…", done: "Added", back: false, hold: 420, ok: (x) => !!x?.ok });
+    const r = await setRun(b, () => api("/api/subtitles/batch-commit", { token: m.batch.token, picks }), { busy: "Adding…", done: (x) => (x?.count > 1 ? `Added ${x.count}` : "Added"), back: false, hold: 600, ok: (x) => !!x?.ok });
     if (S.modal !== m) return;
     m.busy = "";
     if (!r.ok) { m.err = r.error || "Could not save subtitles."; paintModal(); return; }
     m.batch = null;
-    toast(r.count === 1 ? "Subtitle added" : `${r.count} subtitles added`);
+    if (!b || !fxOn()) toast(r.count === 1 ? "Subtitle added" : `${r.count} subtitles added`);
     subRefreshViews();
     await subReloadModal();
   } catch {
@@ -14480,9 +14522,11 @@ async function play(id, version = 0, mode, asked, fromStart, skipOk, where, rewa
   S.playBusy = false;
   if (homeGo) homeGo.at = Date.now();
   if (res.error) {
-    markLoading(null); loadShown = null; homePlay(id, "err");
+    markLoading(null); loadShown = null;
+    const shortErr = /^(could not|couldn't) play\b/i.test(res.error) || /isn't available|not available/i.test(res.error);
+    const errOnBtn = homePlay(id, "err", /isn't available|not available/i.test(res.error) ? "Not available" : "Couldn't play");
     if (res.anicli_update) { toastDone(); return openAniUp({ err: res.error, retryLabel: "Play now", retry: () => play(id, version, mode, true, fromStart, skipOk, where, rewatch) }); }
-    toast(res.error, "err");
+    if (errOnBtn && shortErr) toastDone(); else toast(res.error, "err");
   }
   else if (rewatch) { refreshData(); if (S.view === "fr" && S.fr) frLoad(S.fr.eid); }
   pollSoon(600);
@@ -14572,7 +14616,7 @@ async function upCheck(tell, b) {
   if (S.upBusy) return;
   const had = S.settings?.update?.found, news = (r) => !!r?.found && upName(r.found) !== (had && upName(had));
   S.upBusy = true; if (S.view === "settings" && !b) render(true);
-  const r = await setRun(b, () => api("/api/update-check", {}).catch(() => ({ error: "Could not reach the hub." })), { busy: "Checking…", done: "Checked", turns: news });
+  const r = await setRun(b, () => api("/api/update-check", {}).catch(() => ({ error: "Could not reach the hub." })), { busy: "Checking…", done: "Up to date", hold: 1400, turns: news });
   if (b && news(r)) { // the row itself says what was found
     b._run = true; await loadSettings(); b._run = false; S.upBusy = false;
     const ic = b.querySelector(":scope>.ico"), m = ic && new DOMMatrix(getComputedStyle(ic).transform), at = m ? (Math.atan2(m.b, m.a) * 180 / Math.PI + 360) % 360 : 0;
@@ -14589,7 +14633,8 @@ async function upCheck(tell, b) {
   }
   S.upBusy = false; await loadSettings();
   if (S.view === "settings") render(true);
-  if (tell) toast(r.error || (r.found ? `${upName(r.found)} is out` : r.anicli ? `ani-cli ${r.anicli.version} is out` : "You have the latest version"), r.error ? "err" : undefined);
+  const toldOnBtn = !!b && fxOn() && !r.error && !r.found && !r.anicli && !b.classList.contains("upre");
+  if (tell && !toldOnBtn) toast(r.error || (r.found ? `${upName(r.found)} is out` : r.anicli ? `ani-cli ${r.anicli.version} is out` : "You have the latest version"), r.error ? "err" : undefined);
 }
 async function setToggle(key, on) {
   const wasOn = key === "recap_ask" ? S.settings?.recap_ask !== false : key === "upscale_banners" ? !!S.settings?.upscale?.on : false;
@@ -14926,7 +14971,7 @@ const A = {
     if (!r || st.busy) return;
     const b = isPhone() ? null : t || $("#modal [data-a=sllink]");
     st.busy = "Loading its episodes…"; st.err = ""; paintModal();
-    const m = S.modal, res = await setRun(b, () => api("/api/stream/link", { media_id: mid, query: st.q, title: r.title, index: r.index, display: m.title }).catch(() => null), { busy: "Loading episodes…", done: "Updated", back: false, hold: 420, ok: (x) => !!x && !x.error });
+    const m = S.modal, res = await setRun(b, () => api("/api/stream/link", { media_id: mid, query: st.q, title: r.title, index: r.index, display: m.title }).catch(() => null), { busy: "Loading episodes…", done: "Updated", back: false, hold: 600, ok: (x) => !!x && !x.error });
     st.busy = "";
     if (!res || res.error) {
       if (res?.anicli_update) return openAniUp({ err: res.error, retryLabel: "Try again", retry: () => { openModal({ t: "src", mid, title: S.modal?.title || st.q }); A.sllink(); } });
@@ -14934,7 +14979,7 @@ const A = {
     }
     delete S.slink[mid];
     if (S.modal === m || !b) closeModal(); // closed while it worked: nothing of the next pop-up goes
-    toast("Episodes updated");
+    if (!b || !fxOn()) toast("Episodes updated");
     await refreshData();
     if (S.view === "fr") frLoad(S.fr.eid);
   },
@@ -15173,8 +15218,9 @@ const A = {
   rescan: (v, t) => {
     if (t.dataset.scan) return libScan();
     if (t.disabled || t.dataset.st) return;
-    toast("Rescanning + fetching metadata…");
-    if (!isPhone() && t.querySelector(":scope>.i-refresh")) return void setRun(t, refreshAndWatch, { busy: "Rescanning…", done: "Rescanned", ok: () => true });
+    const onBtn = !isPhone() && !!t.querySelector(":scope>.i-refresh");
+    if (!onBtn || !fxOn()) toast("Rescanning + fetching metadata…");
+    if (onBtn) return void setRun(t, refreshAndWatch, { busy: "Rescanning…", done: "Rescanned", hold: 1100, ok: () => true });
     t.disabled = true; t.classList.add("busy"); refreshAndWatch();
   },
   adopt: (v, t) => { t.disabled = true; api("/api/adopt-root", {}).then((r) => { if (!r.ok) { toast(r.error || "Could not connect the folder."); t.disabled = false; return; } toast("Library folder connected."); loadSettings().then(reload); }).catch(() => { t.disabled = false; }); },
@@ -15792,9 +15838,11 @@ const A = {
   aniout: async (v, t) => {
     const which = v === "mal" ? "mal" : "anilist";
     if (t && !isPhone() && !askTwice(t, "Really disconnect?")) return;
-    const r = await setRun(isPhone() ? null : t, () => api("/api/auth/logout", { service: which }).catch(() => null), { busy: "Disconnecting…", done: "Disconnected", ok: (x) => x && !x.error });
+    const b = isPhone() ? null : t;
+    const r = await setRun(b, () => api("/api/auth/logout", { service: which }).catch(() => null), { busy: "Disconnecting…", done: "Disconnected", back: false, hold: 600, ok: (x) => x && !x.error });
     if (!r || r.error) return toast(r?.error || "Could not disconnect — try again.", "err");
-    toast(`${which === "mal" ? "MyAnimeList" : "AniList"} disconnected`); S.alData = null; closeModal(); await aniStatusRefresh(); reload();
+    if (!b || !fxOn()) toast(`${which === "mal" ? "MyAnimeList" : "AniList"} disconnected`);
+    S.alData = null; closeModal(); await aniStatusRefresh(); reload();
   },
   anitoken: async (v, t) => {
     const tok = ($("#tok")?.value || "").trim();
@@ -15963,11 +16011,13 @@ const A = {
     if (S.aniCheck) return;
     const b = !isPhone() && t?.closest?.(".setmain") ? t : null;
     S.aniCheck = true; if (S.view === "settings" && !b) render(true);
-    const r = await setRun(b, () => api("/api/anicli-check", {}).catch(() => ({ error: "Could not reach the hub." })), { busy: "Checking…", done: "Checked" });
+    const r = await setRun(b, () => api("/api/anicli-check", {}).catch(() => ({ error: "Could not reach the hub." })), { busy: "Checking…", done: "Up to date", hold: 1400, turns: (x) => !!x?.found });
     S.aniCheck = false; await loadSettings();
-    if (S.view === "settings" || S.view === "home" || S.view === "fr") render(true); else paintNav();
+    if (b && r?.found) { delete b.dataset.st; b.style.minWidth = b._was?.mw || ""; b._was = null; }
+    if (S.view === "settings" && b && r?.found) btnFx(b.closest(".srow"), () => render(true));
+    else if (S.view === "settings" || S.view === "home" || S.view === "fr") render(true); else paintNav();
     if (S.modal?.t === "aniup") paintModal();
-    toast(r.error || (r.found ? `ani-cli ${r.found.version} is out` : `ani-cli ${r.current || ""} is up to date`), r.error ? "err" : undefined);
+    if (!b || !fxOn() || r.error) toast(r.error || (r.found ? `ani-cli ${r.found.version} is out` : `ani-cli ${r.current || ""} is up to date`), r.error ? "err" : undefined);
   },
   /* The dialog's own button (PC): it works, ticks, and only then the dialog says it is ready. */
   aniupgo: async (v, t) => {
@@ -16079,12 +16129,12 @@ const A = {
     const b = !isPhone() && t?.closest?.(".setmain") ? t : null;
     S.alRefreshing = true; if (S.view === "settings" && !b) render(true);
     try {
-      const r = await setRun(b, () => api("/api/anilist/refresh", { force: true }), { busy: "Refreshing…", done: "Refreshed", ok: (x) => x?.ok });
+      const r = await setRun(b, () => api("/api/anilist/refresh", { force: true }), { busy: "Refreshing…", done: (x) => (x?.caught_up ? `Caught up ${x.caught_up}` : "Up to date"), hold: 1400, ok: (x) => x?.ok });
       if (!r || !r.ok) { toast(r?.error || `Could not refresh ${acct()} lists.`, "err"); }
       else {
         if (r.stamp) S.lists = { ...(S.lists || {}), stamp: r.stamp, loading: undefined };
         await reload();
-        toast(r.caught_up ? `Caught up ${r.caught_up} episode${r.caught_up === 1 ? "" : "s"} from ${acct()}` : `${acct()} lists refreshed`);
+        if (!b || !fxOn()) toast(r.caught_up ? `Caught up ${r.caught_up} episode${r.caught_up === 1 ? "" : "s"} from ${acct()}` : `${acct()} lists refreshed`);
       }
     } catch { toast(`Could not refresh ${acct()} lists.`, "err"); }
     S.alRefreshing = false; if (S.view === "settings") render(true);
@@ -16143,7 +16193,7 @@ const A = {
       if (!r || r.error) { setTimeout(() => { card._own = false; }, 1900); return toast(r?.error || "Could not add it — try again", "err"); }
       card._own = false; (S.recsAdded ||= new Set()).add(+v);
       if (S.view === "home") render(true);
-      toast(name || "Added", undefined, "Added to Planning");
+      if (!fxOn()) toast(name || "Added", undefined, "Added to Planning");
       return refreshData();
     }
     t.disabled = true; t.classList.add("busy");
@@ -16447,7 +16497,7 @@ document.addEventListener("click", (e) => {
   }
   if (S.menu && !e.target.closest(".rel,#srb,#pal .pbox,#toast")) { S.menu = null; paintNav(); }
   if (S.cal && !e.target.closest(".datef")) calClose();
-  if (t && !t.disabled && !isField(t) && A[t.dataset.a]) A[t.dataset.a](t.dataset.v, t, e);
+  if (t && !t.disabled && !t.dataset.st && !isField(t) && A[t.dataset.a]) A[t.dataset.a](t.dataset.v, t, e);
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && ["plname", "plnote"].includes(e.target.id)) { e.preventDefault(); A.plsave(); }
@@ -17082,7 +17132,7 @@ $("#brand").addEventListener("click", () => nav("home"));
 document.addEventListener("pointerdown", (e) => {
   if (!isPhone() || reduceMotion() || e.button) return;
   const t = e.target.closest(".btn,.pill,.dl-btn,.choice");
-  if (!t || t.disabled) return;
+  if (!t || t.disabled || t.dataset.st) return;
   const r = t.getBoundingClientRect(), d = Math.max(r.width, r.height) * 2.2, s = document.createElement("span");
   s.className = "rpl";
   s.style.cssText = `width:${d}px;height:${d}px;left:${e.clientX - r.left - d / 2}px;top:${e.clientY - r.top - d / 2}px`;
