@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import LOADED_AT, alpics, android, anicli, anilist, artsize, autodl, background, backup, catalog, damage, database, discord, downloader, firewall, fonts, franchise, journal, lengths, library, mal, mapping, metadata, notify, pages, peersync, phoneplay, player, playlists, progress, recap, recommend, schedule, remote, settings, streaming, subtitles, sync, system, tools, upscale, update, util
+from . import LOADED_AT, alpics, android, anicli, anilist, artsize, autodl, background, backup, catalog, damage, database, discord, downloader, firewall, fonts, franchise, journal, lengths, library, mal, mapping, metadata, notify, pages, peersync, phoneplay, player, playlists, progress, recap, recommend, schedule, remote, settings, streaming, subtitles, sync, system, tools, upscale, update, util, whats_new
 from .config import config, APP_BROWSERS, CONFIG_PATH, CONFIG_WARNINGS, WEB
 
 
@@ -266,7 +266,7 @@ REMOTE_BLOCKED_SETTINGS = frozenset({
     "notify_enabled", "notify_airing", "notify_airing_lists", "notify_airing_delay",
     "notify_downloads", "notify_updates",
     "upscale_banners", "upscale_style",
-    "update_check", "update_vpn_only", "update_channel", "update_asked",
+    "update_check", "update_vpn_only", "update_channel", "update_asked", "whats_new_seen",
     "vpn_warn", "aniskip_vpn_warn",
     "measure_lengths", "discord_status",
     "mpv_keys", "mpv_keys2", "mpv_look", "mpv_marks", "mpv_sub_sdh",
@@ -1320,9 +1320,14 @@ class Handler(BaseHTTPRequestHandler):
                 if key in body and body[key] not in allowed:
                     self._bad("'%s' must be one of: %s" % (key, ", ".join(allowed)))
                     return
-            if not any(key in body for key in (*keys, *choices, "mpv_keys", "mpv_keys2", *custom_sub)):
-                self._bad("nothing to change — send one of: %s" % ", ".join((*keys, *choices, "mpv_keys", "mpv_keys2", *custom_sub)))
+            if not any(key in body for key in (*keys, *choices, "mpv_keys", "mpv_keys2", *custom_sub, "whats_new_seen")):
+                self._bad("nothing to change — send one of: %s" % ", ".join((*keys, *choices, "mpv_keys", "mpv_keys2", *custom_sub, "whats_new_seen")))
                 return
+            if "whats_new_seen" in body:
+                v = body["whats_new_seen"]
+                if not (v is True or (isinstance(v, int) and not isinstance(v, bool) and v >= 0)):
+                    self._bad("'whats_new_seen' must be true or a non-negative integer")
+                    return
             if "mpv_keys" in body or "mpv_keys2" in body:
                 # Settings → mpv → Keys: the whole set of moved keys (first, and second: TODO 296).
                 try:
@@ -1366,6 +1371,8 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 if key in ("tour_done", "play_tip_done", "update_asked", "aniskip_asked"):
                     settings.set_setting(key, "1" if body[key] else "0")
+                    if key == "tour_done" and body[key] and whats_new.raw_seen() is None:
+                        whats_new.mark_seen(fresh=True)
                 elif key == "upscale_banners":
                     try:
                         settings.set_upscale(body[key])
@@ -1393,6 +1400,9 @@ class Handler(BaseHTTPRequestHandler):
                         peersync.refresh_bg_schedule()
                     elif key == "discord_status":
                         discord.refresh()
+            if "whats_new_seen" in body:
+                v = body["whats_new_seen"]
+                whats_new.mark_seen(None if v is True else v)
             notify_keys = [k for k in body if k.startswith("notify_")]
             if notify_keys:
                 notify.on_settings_changed(notify_keys, prev_enabled=prev_notify_enabled)

@@ -7361,7 +7361,7 @@ const upName = (f) => f.label || "v" + f.version;
 /* New versions (Decision 58): how to get one depends on how this copy got here. */
 function updateRows(s) {
   const u = s.update || {}, f = u.found, j = u.job || {}, one = !!u.installable, busy = j.state === "working", done = j.state === "done";
-  const more = f?.url && (j.state !== "failed" || isPhone()) ? `<button class="btn" data-a="upnotes" data-v="1">What's new</button>` : "";
+  const more = f?.url && (j.state !== "failed" || isPhone()) ? `<button class="btn" data-a="upnotes" data-v="1">Release notes</button>` : "";
   const how = done ? (u.kind === "android" ? "Downloaded. Android asks you to install it: tap Update. Your data stays." : S.upRestart ? "Restarting… the page reloads when the new version answers." : `Updated. Restart AnimeHub to start the new version.${j.note ? " " + esc(j.note) : ""}`)
     : busy ? (u.kind === "git" ? "Getting it with git…" : `Downloading… ${j.percent || 0}%`)
     : j.state === "failed" ? esc(j.error || "Nothing changed.")
@@ -7372,7 +7372,7 @@ function updateRows(s) {
   const b = u.build, unstableHere = !!b && u.channel !== "unstable" && !f;
   const ver = `AnimeHub v${esc(u.version || "")}${b ? ` · build ${esc(String(b.number))} (${esc(b.commit.slice(0, 7))})` : u.head ? (u.git_build ? ` · build ${esc(String(u.git_build))} (${esc(u.head)})` : ` · commit ${esc(u.head)}`) : ""}`
     + (unstableHere ? ". This is an unstable build: Stable takes over at the next release." : "");
-  if (wifiPhone(s)) return srow("Version", ver, "", "keep"); // checks, installs and the update settings stay on the PC
+  if (wifiPhone(s)) return srow("Version", ver, "", "keep") + (typeof whatsNewRow === "function" ? whatsNewRow(s) : ""); // checks, installs and the update settings stay on the PC
   const chan = u.channel === "unstable" ? "A new build after every change. Newest fixes first, and sometimes broken." + (u.kind === "windows" ? " Not tested on Windows." : "")
     : "Every numbered release on GitHub.";
   const a = aniState(s);
@@ -7394,8 +7394,22 @@ function updateRows(s) {
       pkdo((busy || done ? "" : `<button class="btn upre" data-a="upcheck" data-v="1" title="Check again" aria-label="Check again"${S.upBusy ? " disabled" : ""}>${ico("refresh")}</button>`) + act), "keep", prog);
   return app
     + aniUpRow
+    + (typeof whatsNewRow === "function" ? whatsNewRow(s) : "")
     + moreRow("updates", srow("Updates from", chan, pick("Updates from", "spref", "update_channel", [["stable", "Stable"], ["unstable", "Unstable"]], u.channel || "stable")),
       srow("Tell me about new versions", "Asks GitHub once a day for AnimeHub and ani-cli. GitHub sees your IP address, nothing else.", onoff("update_check", "Tell me about new versions", u.check)));
+}
+/* Bundled "What's new" highlights for Stable releases and Unstable builds. */
+function whatsNewRow(s) {
+  const wn = s.whats_new, cur = wn?.releases?.[0];
+  if (!cur) return "";
+  const fresh = wifiPhone(s) ? 0 : (wn.unseen || 0);
+  const title = fresh ? `What's new <span class="supd">${fresh} new</span>` : "What's new";
+  const desc = fresh && wn.since
+    ? `Everything added since ${wn.since.from_label}.`
+    : wn.since
+      ? `${cur.label} · view changes since ${wn.since.from_label} or any earlier release.`
+      : (cur.unstable ? `${cur.label} — ${cur.summary}` : `Highlights from ${cur.label} and earlier releases.`);
+  return srow(title, esc(desc), pkdo('<button class="btn" data-a="wnopen">Show</button>'), fresh ? "keep" : "");
 }
 const toolRow = (name, path, hint, extra = "", st = null) => srow(name, path ? `<code>${esc(path)}</code>` : esc(hint), pkdo(`${extra || (path ? "" : name === "mpv" ? MPV_BTN : name === "upscayl" ? UPSCAYL_BTN : "")}<span class="chip${st === "warn" ? " warn" : ""}"><i class="dot ${st || (path ? "ok" : "")}"></i>${st === "warn" ? "Too old" : path ? "Found" : "Not found"}</span>`));
 /* What each section holds. Built whole for the filter too, which keeps only the rows that match. */
@@ -9452,6 +9466,7 @@ const COMMANDS = [
   ["Open settings", "settings preferences options", () => nav("settings"), ",", "sliders"], ["Rescan library", "rescan scan refresh", () => { api("/api/refresh", {}).catch(() => {}); toast("Rescanning + fetching metadata…"); setTimeout(reload, 2500); }, "", "refresh"],
   ["Refresh account lists", "refresh sync anilist mal lists catch up", () => A.alrefresh(), "", "refresh"],
   ["Show downloads", "downloads queue", () => { S.menu = "dl"; paintNav(); }, "", "download"], ["Show keys", "keys keyboard shortcuts", () => { S.menu = "keys"; paintNav(); }, "?", "keyb"],
+  ["What's new", "changelog release notes new features updates", () => openWhatsNew(), "", "star"],
 ];
 /* One typo still finds it (TODO 175). typoEdits: fewest letter changes (a
    swap of two neighbours counts as one) that put w somewhere in t. srFuzzy:
@@ -10238,7 +10253,7 @@ const dotTxt = (t, c = "ok") => `<span class="chip${c === "live" || c === "warn"
 const setLink = (tab, row, label) => `<button class="lnk" data-a="setgo" data-t="${tab}" data-v="${esc(row)}">${esc(label)} settings ›</button>`;
 const whoTxt = (u) => `<span class="who"><i class="avatar">${esc((u || "?")[0].toUpperCase())}</i>${esc(u || "")}</span>`;
 /* The pop-ups drawn this way (paintModal gives them the .dl2 frame). */
-const DL2 = new Set(["vpn", "skp", "skoffer", "nxt", "tip", "up", "aniup", "dl", "dlsetup", "delep", "where", "src", "pin", "ani", "mal", "tour", "pln", "fonts", "done", "peer", "subs", "backup", "damage"]);
+const DL2 = new Set(["vpn", "skp", "skoffer", "nxt", "tip", "up", "wnew", "aniup", "dl", "dlsetup", "delep", "where", "src", "pin", "ani", "mal", "tour", "pln", "fonts", "done", "peer", "subs", "backup", "damage"]);
 
 /* ---------- custom subtitles (episode + whole-season batch) ---------- */
 const readB64 = (file) => new Promise((ok, no) => {
@@ -10526,6 +10541,102 @@ function TipDlg() {
 function UpDlg() {
   return dlHead("New versions?") + dlBody(`<p class="sub">Once a day, AnimeHub can ask GitHub for AnimeHub and ani-cli updates. GitHub sees your IP address.</p>`)
     + dlFoot("", '<button class="btn" data-a="upask" data-v="0">No thanks</button><button class="btn" data-a="upask" data-v="vpn">Only with a VPN</button><button class="btn pri" data-a="upask" data-v="1">Yes' + kb("↵") + '</button>', "three");
+}
+/* Bundled "What's new" showcase (Stable releases + Unstable builds). */
+const WN_WHERE = { pc: "Desktop", windows: "Windows", android: "Android", linux: "Linux" };
+const WN_KINDS = [["new", "New"], ["improved", "Improved"], ["fixed", "Fixed"]];
+function wnDate(iso) {
+  if (!iso) return "";
+  const d = new Date(iso + "T12:00:00Z");
+  return isNaN(d) ? iso : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+async function openWhatsNew(opts = {}) {
+  if (!S.settings) await loadSettings();
+  const wn = S.settings?.whats_new, rels = wn?.releases || [];
+  if (!rels.length) return;
+  const defTab = opts.rel || (wn.since ? "since" : rels[0].key);
+  openModal({ t: "wnew", rel: defTab === "since" && !wn.since ? rels[0].key : defTab, from: "last", auto: !!opts.auto });
+}
+function wnMarkSeen() {
+  const wn = S.settings?.whats_new;
+  if (!wn || wifiPhone(S.settings)) return;
+  const had = (wn.unseen || 0) > 0 || (wn.unseen_all || 0) > 0;
+  if (!had) return;
+  wn.unseen = 0; wn.unseen_all = 0; wn.seen = wn.latest;
+  for (const r of wn.releases || []) { r.unseen = 0; for (const it of r.items || []) it.unseen = false; }
+  setPost({ whats_new_seen: wn.latest }).catch(() => {});
+  if (S.view === "settings") render(true);
+}
+function wnSincePick(wn, fromKey) {
+  const rels = wn.releases || [], s = wn.since;
+  if (s && (!fromKey || fromKey === "last")) {
+    return { key: "last", fromId: s.from_id, toId: s.to_id, label: s.from_label, ref: s.from_ref, url: s.url, isLast: true };
+  }
+  const base = rels.find((r) => r.key === fromKey && r.max_id < wn.latest) || rels.find((r) => r.max_id < wn.latest);
+  if (!base) return null;
+  const url = base.ref && wn.cur_ref && base.ref !== wn.cur_ref && wn.repo_url ? `${wn.repo_url}/compare/${base.ref}...${wn.cur_ref}` : (rels[0]?.url || "");
+  return { key: base.key, fromId: base.max_id, toId: wn.latest, label: base.short, ref: base.ref, url, isLast: !!(s && s.from_id === base.max_id) };
+}
+function WhatsNewDlg() {
+  const m = S.modal || {}, wn = S.settings?.whats_new || {}, rels = wn.releases || [];
+  if (!rels.length) return dlHead("What's new") + dlBody('<p class="sub">Nothing to show yet.</p>') + dlFoot("", '<button class="btn pri" data-a="wnclose">Got it' + kb("↵") + "</button>");
+  const customFrom = m.from && m.from !== "last";
+  const hasSince = !!(wn.since || customFrom);
+  const inSince = hasSince && m.rel === "since";
+  const sincePick = inSince ? wnSincePick(wn, m.from) : null;
+  /* When "Since v0.6" covers the exact same items as the Unstable bucket, fold them into one tab. */
+  const foldTop = !!(wn.since && rels[0]?.unstable && !customFrom && rels[0].items.every((it) => it.id > wn.since.from_id && it.id <= wn.since.to_id) && wn.since.count === rels[0].items.length);
+  const tabRels = foldTop ? rels.slice(1) : rels;
+  const rel = inSince ? null : (rels.find((r) => r.key === m.rel) || rels[0]);
+  const plat = wn.platform || "";
+  const showWhere = (w) => {
+    if (!w || !WN_WHERE[w]) return "";
+    if (w === "pc" && (plat === "linux" || plat === "windows")) return "";
+    if (w === plat) return "";
+    return `<span class="wn-tag">${esc(WN_WHERE[w])}</span>`;
+  };
+  const row = (it) => {
+    const tag = showWhere(it.where);
+    const go = it.go ? `<button class="wn-go" data-a="wngo" data-v="${esc(JSON.stringify(it.go))}"><span>${esc(it.go.label)}</span>${ico("chevr")}</button>` : "";
+    return `<div class="wn-row" data-k="${esc(it.kind)}"><span class="wn-ico" aria-hidden="true">${ico(it.icon || "star")}</span><div class="wn-tx"><div class="wn-hd"><b>${esc(it.title)}</b>${tag}</div><p>${esc(it.text)}</p></div>${go}</div>`;
+  };
+  const byKind = (items) => WN_KINDS.map(([k, label]) => {
+    const list = items.filter((it) => it.kind === k);
+    return list.length ? `<div class="wn-sec"><h3 class="wn-h">${label}</h3>${list.map(row).join("")}</div>` : "";
+  }).join("");
+  const sinceTabLabel = sincePick ? `Since ${sincePick.label}` : wn.since ? `Since ${wn.since.from_label}` : "Since…";
+  const unseenDot = (wn.unseen || 0) > 0 && !wifiPhone(S.settings);
+  const tabs = `<div class="wn-tabs" role="tablist" aria-label="Releases">${hasSince ? `<button class="wn-tab${inSince ? " on" : ""}" role="tab" aria-selected="${inSince}" data-a="wntab" data-v="since">${esc(sinceTabLabel)}${unseenDot ? '<i class="wn-dot" aria-hidden="true"></i>' : ""}</button>` : ""}${tabRels.map((r) => `<button class="wn-tab${!inSince && r.key === rel.key ? " on" : ""}" role="tab" aria-selected="${!inSince && r.key === rel.key}" data-a="wntab" data-v="${esc(r.key)}">${esc(r.short)}</button>`).join("")}</div>`;
+
+  let sub = "", content = "", gh = "";
+  if (inSince) {
+    const pick = sincePick;
+    const groups = pick ? rels.map((r) => ({ r, items: r.items.filter((it) => it.id > pick.fromId && it.id <= pick.toId) })).filter((g) => g.items.length) : [];
+    const total = groups.reduce((n, g) => n + g.items.length, 0);
+    const meta = pick?.isLast && rels[0]?.unstable ? rels[0].label : pick ? `Since ${pick.label}` : "";
+    sub = esc(meta ? `${meta} · ${total} ${total === 1 ? "change" : "changes"}${groups.length > 1 ? ` across ${groups.length} releases` : ""}` : `${total} changes`);
+    if (!total) {
+      content = '<p class="wn-sum">Nothing new in this range.</p>';
+    } else if (groups.length === 1) {
+      content = byKind(groups[0].items);
+    } else {
+      content = groups.map((g) => {
+        const gm = g.r.unstable ? g.r.label.replace(/^Unstable\s*·\s*/i, "") : wnDate(g.r.date);
+        return `<div class="wn-sec"><h3 class="wn-h wn-relh"><span>${esc(g.r.short)}</span>${gm && gm !== g.r.short ? `<em>${esc(gm)}</em>` : ""}</h3>${g.items.map(row).join("")}</div>`;
+      }).join("");
+    }
+    if (pick?.url) gh = `<button class="lnk" data-a="wnext" data-v="${esc(pick.url)}">Compare on GitHub ${ico("ext")}</button>`;
+  } else {
+    const canCompare = rel.max_id < wn.latest && (!wn.since || rel.max_id !== wn.since.from_id);
+    const d = rel.unstable ? rel.label : wnDate(rel.date);
+    sub = esc(d) + (canCompare ? `<button class="wn-cmp" data-a="wnfrom" data-v="${esc(rel.key)}">Everything since ${esc(rel.short)} ›</button>` : "");
+    content = byKind(rel.items);
+    if (rel.url) gh = `<button class="lnk" data-a="wnext" data-v="${esc(rel.url)}">${rel.unstable ? "Commits on GitHub" : "Release on GitHub"} ${ico("ext")}</button>`;
+  }
+  return dlHead("What's new", sub)
+    + tabs
+    + `<div class="dlb wnbody">${content}</div>`
+    + dlFoot(gh, '<button class="btn pri" data-a="wnclose">Got it' + kb("↵") + "</button>");
 }
 /* Dedicated Update ani-cli dialog: opened from the status bar, Home/show notices,
    Settings, or automatically when Play/Download hits an outdated ani-cli. */
@@ -12441,7 +12552,7 @@ function paintModal(focus) {
     else if (o) { o.classList.add("leave"); setTimeout(() => { if (!S.modal) el.innerHTML = ""; }, 200); }
     return;
   }
-  const body = (isPhone() && m.t !== "tour" ? grab : "") + { ani: AniDlg, mal: MalDlg, tour: Tour, rec: Rec, done: Done, src: SrcDlg, vpn: VpnDlg, skp: SkpDlg, tip: TipDlg, skoffer: SkOfferDlg, up: UpDlg, aniup: AniUpDlg, dl: DlDlg, dlsetup: DlSetupDlg, delep: DelEpDlg, pin: PinDlg, pln: PlNameDlg, plfd: PlFindDlg, fonts: FontDlg, subs: SubDlg, where: WhereDlg, peer: PeerDlg, recap: RecapDlg, backup: BackupDlg, damage: DmgDlg, nxt: NextDlg, entry: EntryDlg, match: MatchDlg }[m.t]();
+  const body = (isPhone() && m.t !== "tour" ? grab : "") + { ani: AniDlg, mal: MalDlg, tour: Tour, rec: Rec, done: Done, src: SrcDlg, vpn: VpnDlg, skp: SkpDlg, tip: TipDlg, skoffer: SkOfferDlg, up: UpDlg, wnew: WhatsNewDlg, aniup: AniUpDlg, dl: DlDlg, dlsetup: DlSetupDlg, delep: DelEpDlg, pin: PinDlg, pln: PlNameDlg, plfd: PlFindDlg, fonts: FontDlg, subs: SubDlg, where: WhereDlg, peer: PeerDlg, recap: RecapDlg, backup: BackupDlg, damage: DmgDlg, nxt: NextDlg, entry: EntryDlg, match: MatchDlg }[m.t]();
   const cur = el.querySelector(".overlay:not(.leave)");
   if (cur && cur.dataset.t === m.t) {
     const dlg = cur.querySelector(".dialog");
@@ -12524,7 +12635,7 @@ function modalAsk(key) {
 function modalDismiss(key) {
   if (!modalAsk(key)) return;
   const t = S.modal?.t;
-  if (t === "done") A.dnskip(); else if (t === "rec") recDone(); else if (t === "nxt") A.nxstop(); else if (t === "backup") A.bkclose(); else closeModal(); // each one's own "no"
+  if (t === "done") A.dnskip(); else if (t === "rec") recDone(); else if (t === "nxt") A.nxstop(); else if (t === "backup") A.bkclose(); else if (t === "wnew") A.wnclose(); else closeModal(); // each one's own "no"
 }
 function closeModal() {
   if (S.modal?.t === "entry" && !isPhone() && document.activeElement?.matches?.("#entrybox input")) document.activeElement.blur(); // a typed date is saved, not dropped
@@ -12661,6 +12772,13 @@ function finishTour(skipped) {
 function maybeAskUpdates() {
   const u = S.settings?.update;
   if (u && !u.asked && S.settings.tour_done && !S.modal && !isPhone()) openModal({ t: "up" });
+}
+/* Once after an update (Stable or Unstable): show unseen highlights for this platform. */
+function maybeWhatsNew() {
+  const s = S.settings, wn = s?.whats_new;
+  if (!s || !s.tour_done || wifiPhone(s) || S.modal || !(wn?.unseen > 0)) return;
+  if (location.hash.includes("#show=") || location.hash.includes("#f=") || location.hash.includes("#franchise/") || location.hash.includes("#settings/")) return;
+  openWhatsNew({ auto: true });
 }
 function maybeTour() {
   if (!S.settings || S.settings.tour_done || location.hash.includes("#show=") || location.hash.includes("#f=") || location.hash.includes("#franchise/") || location.hash.includes("#settings/") || S.modal) return;
@@ -16114,6 +16232,21 @@ const A = {
   upcheck: (v, t) => upCheck(true, isPhone() ? null : t),
   upopen: () => { setClear(); S.setTab = "data"; nav("settings"); },
   upnotes: () => { const f = S.settings?.update?.found; if (f?.url) openExternal(f.url); },
+  wnopen: () => openWhatsNew(),
+  wntab: (v) => { if (S.modal?.t === "wnew") { S.modal.rel = v; if (v === "since") S.modal.from = "last"; paintModal(false); const b = $("#modal .wnbody"); if (b) b.scrollTop = 0; } },
+  wnfrom: (v) => { if (S.modal?.t === "wnew") { S.modal.rel = "since"; S.modal.from = v; paintModal(false); const b = $("#modal .wnbody"); if (b) b.scrollTop = 0; } },
+  wnclose: () => { wnMarkSeen(); closeModal(); },
+  wnext: (v) => { if (v) openExternal(v); },
+  wngo: (v) => {
+    wnMarkSeen(); closeModal();
+    let g; try { g = JSON.parse(v); } catch { return; }
+    if (g.view) return nav(g.view);
+    if (g.tab) {
+      setClear(); S.setTab = g.tab; S.setOpen = true;
+      if (g.row) S.setFlash = g.row;
+      if (S.view === "settings") render(); else nav("settings");
+    }
+  },
   upinstall: async () => {
     const u = S.settings?.update; // the row answers the click, not the hub's reply
     if (u && !isPhone() && S.view === "settings") { u.job = { ...u.job, state: "working", percent: 0 }; upPaint(); }
@@ -17650,7 +17783,7 @@ const PULL = [
   { sel: "#deck .deck", scroller: () => ({ scrollTop: S.deck?.i ? 3 : 0 }), close: () => closeDeck() }, // deckPager moves a transform, not a scroll
   { sel: "#pal .pbox", scroller: (el) => { const l = el.querySelector(".plist"); return l?.closest(".up") ? { scrollTop: l.scrollHeight - l.clientHeight + l.scrollTop } : l; }, close: () => A.srclose(), when: () => touchSearch(), fade: () => $("#pal") },
   { sel: ".fsheet .filters", scroller: (el) => el, close: () => A.fltclose() },
-  { sel: "#modal .dialog", scroller: (el, t) => t?.closest?.(".dqs, .rcbody") || (t?.closest?.(".dqh, .dqhd, .grabber") ? null : el.querySelector(".rcbody, .dqs") || el), close: () => modalDismiss(), fade: () => $("#modal .overlay") || { style: {} }, /* the connect dialog and downloads sheet scroll their own list */ when: () => isPhone() && S.modal && S.modal.t !== "tour", sheet: true },
+  { sel: "#modal .dialog", scroller: (el, t) => t?.closest?.(".dqs, .rcbody, .wnbody") || (t?.closest?.(".dqh, .dqhd, .grabber") ? null : el.querySelector(".rcbody, .dqs, .wnbody") || el), close: () => modalDismiss(), fade: () => $("#modal .overlay") || { style: {} }, /* the connect dialog and downloads sheet scroll their own list */ when: () => isPhone() && S.modal && S.modal.t !== "tour", sheet: true },
   { sel: "#cm", scroller: (el) => el, close: () => { cmHide(); ovClosed("cm"); }, when: () => isPhone() },
 ];
 const NO_PULL = "input[type=range], .fsl, .rng .rt, .seg, .strip, .eps.strip, .srposters, .hstrip, .srscope, .dgen, .gtray, .switch";
@@ -18328,7 +18461,7 @@ reload().then(() => {
   if (hashShow && showById(hashDec(hashShow[1]))) { S.showId = hashDec(hashShow[1]); S.view = "show"; const s = showById(S.showId), t = pickTarget(s); S.seasonIdx = t ? Math.max(0, s.seasons.indexOf(t.sea)) : 0; S.navIn = true; render(); }
   else if (hashSetTab) { S.setTab = hashSetTab[1]; S.setOpen = true; S.view = "settings"; S.navIn = true; render(); history.replaceState(navSnap(), "", navUrl()); }
   else if (hashView) { S.view = hashView[1]; S.navIn = true; render(); history.replaceState(navSnap(), "", navUrl()); }
-}).then(pollNow).then(loadSettings).then(maybeTour).then(bkSay).then(maybeAskUpdates).then(lookPush);
+}).then(pollNow).then(loadSettings).then(maybeTour).then(bkSay).then(maybeAskUpdates).then(maybeWhatsNew).then(lookPush);
 
 addEventListener("error", (e) => { if (e.target === window) toast("UI error: " + e.message); });
 addEventListener("unhandledrejection", (e) => toast("UI error: " + (e.reason?.message || e.reason)));
