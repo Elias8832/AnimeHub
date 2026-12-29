@@ -12,7 +12,7 @@ from unittest.mock import patch
 from tests import support  # noqa: F401
 from animehub import backup, database, server, settings, system, whats_new
 
-APP = (support.ROOT / "web" / "app.js").read_text()
+APP = (support.ROOT / "web" / "app.js").read_text(encoding="utf-8")
 
 
 def _js_keys(const_name):
@@ -216,7 +216,7 @@ class FrontendRender(unittest.TestCase):
     def test_dialog_since_last_version_rollup_and_auto_trigger(self):
         script = r"""
 const fs = require("fs");
-const app = fs.readFileSync(%s, "utf8");
+const app = fs.readFileSync(%s, "utf8").replace(/\r\n/g, "\n");
 function fnSrc(name) {
   const m = app.match(new RegExp(`(?:async\\s+)?function\\s+${name}\\b[\\s\\S]*?\\n\\}`));
   if (!m) throw new Error("missing " + name);
@@ -265,7 +265,7 @@ const fn = new Function("S","esc","ico","kb","cssUrl","srow","pkdo","wifiPhone",
 const res = fn(S, esc, ico, kb, cssUrl, srow, pkdo, wifiPhone, location, openWhatsNew);
 console.log(JSON.stringify(res));
 """ % json.dumps(str(support.ROOT / "web" / "app.js"))
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
         out = json.loads(proc.stdout)
         self.assertIn("Since v0.4", out["dlg"])
         self.assertIn("3 changes across 2 releases", out["dlg"])
