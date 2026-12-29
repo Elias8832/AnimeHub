@@ -194,9 +194,13 @@ svg.ico.i16:is(.i-refresh,.i-gear,.i-close,.i-plus,.i-undo,.i-search,.i-edit,.i-
 [data-st=busy]>.i-refresh{animation:spin .8s linear infinite}
 button[data-st],.btn[data-st]{cursor:default}.btn[data-st]{justify-content:flex-start;white-space:nowrap}.btn>.kb{transition:opacity .16s}.btn[data-st]>.kb{opacity:0}
 .btn[data-st=busy] .spin{width:14px;height:14px;margin:1px;border-color:color-mix(in srgb,currentColor 25%,transparent);border-top-color:currentColor}
+.btn>.fxi .spin{border-color:color-mix(in srgb,currentColor 25%,transparent);border-top-color:currentColor} /* the ring that leaves keeps the button's colour */
 .btn[data-st=done]:not(.pri),.btn[data-st=done]:not(.pri)>.ico{color:var(--ok)!important}
 .btn[data-st=done]{animation:btnOk .52s var(--ease) .16s}
+:is(.dmgact,.lookctl,.looksec) .btn[data-st=done]{animation:none} /* the green tick is enough there */
 @keyframes btnOk{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ok) 44%,transparent)}100%{box-shadow:0 0 0 7px transparent}}
+:is(.home2.wide .upn,.plup,.pltools,.sp2 .cta) .btn[data-st]{justify-content:center}
+.sp2 .gb[data-st=done]{color:var(--ok)}
 .bfail{animation:btnNo .4s ease-in-out}
 @keyframes btnNo{20%{transform:translateX(-5px)}40%{transform:translateX(4px)}60%{transform:translateX(-3px)}80%{transform:translateX(2px)}}
 
@@ -946,7 +950,7 @@ span.tline{flex:1;height:6px;padding:0;margin:0;border-radius:3px;background:rgb
 .sp2 .cta{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px;align-items:center}
 .cta>.ctamore{display:none} /* the phone's ⋯ beside Play while the remote's bar floats (TODO 263) */
 .sp2 .cta .btn.big{height:48px;font-size:15px;padding:0 26px 0 22px}
-.sp2 .cta .btn.loading{opacity:.85}
+.sp2 .cta .btn.loading:not([data-st]){opacity:.85}
 .sp2 .grp{height:48px;display:inline-flex;align-items:center;gap:2px;padding:0 5px;border-radius:999px;background:var(--glass);box-shadow:var(--edge);backdrop-filter:blur(14px)}
 .sp2 .grp:empty{display:none}
 .sp2 .grp #entryacts{display:contents}
@@ -6414,12 +6418,18 @@ button.yir-mom:active{transform:scale(.985)}
   .sp2 .seg .glide{border-radius:999px;background:rgba(255,255,255,.17);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);transition-duration:.32s;transition-timing-function:cubic-bezier(.32,.72,0,1)}
   :root .sp2 .seg[data-glide] button.on,:root .sp2 .eps-head .ctl .seg[data-glide] button.on{color:var(--ink)}
   :root .sp2 .seg[data-glide] button:not(.on){color:rgba(243,243,241,.62)}
+  /* Sub/Dub: the knob is on the picked side at once; a check that takes a moment turns the word into the ring, in the same place */
+  .sp2 .seg[data-glide=smode] button>span{display:block;transition:opacity .18s .1s,scale .26s cubic-bezier(.32,.72,0,1) .1s}
+  .sp2 .seg[data-glide=smode] button>.spin{position:absolute;left:50%;top:50%;width:14px;height:14px;margin:-7px;opacity:0;scale:.55;animation-play-state:paused;transition:opacity .11s,scale .2s cubic-bezier(.32,.72,0,1)}
+  .sp2 .seg[data-glide=smode] button[aria-busy]>span{opacity:0;scale:.8;transition-duration:.11s,.2s;transition-delay:.24s}
+  .sp2 .seg[data-glide=smode] button[aria-busy]>.spin{opacity:1;scale:1;animation-play-state:running;transition-duration:.18s,.26s;transition-delay:.34s}
   /* Resume fills up like the bar on the episode's picture */
   :root .sp2 .btn.part{position:relative;overflow:hidden;background:#cdcdd0}
   :root .sp2 .btn.part::before{content:"";position:absolute;inset:0;z-index:0;background:var(--ink);transform-origin:0 50%;width:var(--p);animation:growx .7s .25s cubic-bezier(.32,.72,0,1) both;transition:width .4s var(--ease),background .18s}
   :root .sp2 .btn.part:hover{background:#d8d8da}
   :root .sp2 .btn.part:hover::before{background:#fff}
   :root .sp2 .btn.part>:is(svg,span:not(.rpl,.fxo),small){position:relative;z-index:1}
+  :root .sp2 .btn.part[data-st]::before{opacity:0;transition:opacity .2s}:root .sp2 .btn.part[data-st]{background:var(--ink)}:root .sp2 .btn.part[data-st] small{display:none}
   :root .sp2 .btn.part small{display:inline;font:600 13px var(--ui);color:rgba(17,17,17,.66);margin-left:2px}
   /* Buttons (TODO 338): they give way fast and come back slowly, and the icon leans the way it works before the click. */
   .sp2 :is(.btn,.gb,.arr,.dots,.seg button,.link-btn,.mline),#selbar .btn{transition:transform .32s cubic-bezier(.32,.72,0,1),background .18s,color .18s,opacity .2s}
@@ -6442,10 +6452,10 @@ button.yir-mom:active{transform:scale(.985)}
   .sp2 .fxi{position:absolute;display:grid;place-items:center;pointer-events:none}.sp2 .fxi>*{margin:0;width:100%;height:100%}.sp2 .btn>.fxo{z-index:1}
   .sp2 .fxt{position:absolute;top:0;bottom:0;display:flex;align-items:center;white-space:nowrap;pointer-events:none}
   /* the switches' knob leans toward the side you press */
-  .sp2 .seg .glide{transition-property:transform,width,height,translate,scale}
+  .sp2 .seg .glide{transition-property:transform,width,height,translate,scale;transition-delay:0s,0s,0s,.09s,0s} /* let go: the lean waits for the slide, or the knob steps back first */
   .sp2 .seg:has(button.on:active) .glide{scale:.94;transition-duration:.12s}
-  .sp2 .seg:has(.on~button:active) .glide{translate:4px;transition-duration:.12s}
-  .sp2 .seg:has(button:not(.on):active~.on) .glide{translate:-4px;transition-duration:.12s}
+  .sp2 .seg:has(.on~button:active) .glide{translate:4px;transition-duration:.12s;transition-delay:0s}
+  .sp2 .seg:has(button:not(.on):active~.on) .glide{translate:-4px;transition-duration:.12s;transition-delay:0s}
   /* Episodes. Marking: the picture dims, the circle lands, its tick draws itself, a ring runs out. Back: the tick undraws, the circle folds.
      A tick you just set stays in sight under the pointer; ⋯ takes its place a moment later. */
   .sp2 .ep:has(.dots:active){transform:none}

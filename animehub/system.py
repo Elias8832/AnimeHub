@@ -417,6 +417,18 @@ def ipc_tried(address):
     return marker.with_name(marker.name + ".tried")
 
 
+def ipc_opened(address):
+    """Where skip-credits.lua says the episode is opened: its window is next."""
+    marker = ipc_marker(address)
+    return marker.with_name(marker.name + ".open")
+
+
+def ipc_shown(address):
+    """Where skip-credits.lua says the player's window is there."""
+    marker = ipc_marker(address)
+    return marker.with_name(marker.name + ".shown")
+
+
 def ipc_kept(address):
     """Where keep-ready.lua says it hid instead of quitting (Decision 141)."""
     marker = ipc_marker(address)

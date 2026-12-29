@@ -922,11 +922,13 @@ function toast(m, kind, sub) {
   if (k !== "busy") toast.h = setTimeout(() => t.classList.remove("on"), 2800);
 }
 function toastDone() { const t = $("#toast"); if (t.dataset.k === "busy") t.classList.remove("on"); }
-/* An episode on its way: from the click (or autoplay) until mpv answers. */
+/* An episode on its way: from the click (or autoplay) until mpv's window is there. On the PC the popup only speaks
+   where nothing on screen does (Play in search, a menu, autoplay): a Play button or tile says it itself. */
 let loadShown = null;
+const playSeen = () => !isPhone() && [...$$('#app :is([data-a="play"][data-st=busy],.ep.loading .eplay)')].some((n) => { const r = n.getBoundingClientRect(); return r.width > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; });
 function loadToast(now) {
   const id = now.playing && now.loading ? now.episode_id : null;
-  if (id && id !== loadShown) { loadShown = id; toast(`Loading ${now.show} · ${now.label}`, "busy"); }
+  if (id && id !== loadShown) { loadShown = id; if (!playSeen()) toast(`Loading ${now.show} · ${now.label}`, "busy"); }
   else if (!id && loadShown && !S.playBusy) { loadShown = null; toastDone(); }
 }
 /* "always" (Elias): moves even when the system asks for less motion (Windows: Animation effects off). */
@@ -3195,7 +3197,7 @@ function dmgList(rows = dmgOpen(), opts = {}) {
   return `<p class="intro mintro lookcap"><span>${cap}</span>${btn}</p><div class="wall plrows dmgl">${rows.map((r, i) => dmgRow(r, i, hidden)).join("")}</div>`;
 }
 /* Progress, in place: the row's own nodes change, so a bar grows on and a button keeps the pointer and the focus. */
-function dmgPatch() {
+function dmgPatch(b0, look0) { // the button that just answered, and what it showed
   if (S.view !== "library" || S.lib?.tab !== "MATCH" || !$("#app .dmgl")) return;
   const hidden = S.lookF === "hid", map = new Map(dmgAll().map((r) => [r.path, r])), t = document.createElement("template");
   for (const row of $$("#app .dmgr[data-dmg]")) {
@@ -3205,16 +3207,31 @@ function dmgPatch() {
     const now = t.content.firstElementChild, st = [row, now].map((n) => n.querySelector(".dmgst")), act = [row, now].map((n) => n.querySelector(".dmgact"));
     row.classList.toggle("busy", now.classList.contains("busy"));
     if (st[0].className === st[1].className) morphNode(...st);
-    else { st[0].replaceWith(st[1]); if (fxOn()) st[1].animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: EZ }); }
+    else {
+      const o = st[0], at = fxOn() && o.offsetWidth ? `position:absolute;margin:0;left:${o.offsetLeft}px;top:${o.offsetTop}px;width:${o.offsetWidth}px;height:${o.offsetHeight}px` : "";
+      o.replaceWith(st[1]);
+      if (at) { // the old bar fades out over the new one
+        o.classList.add("fxo"); o.style.cssText = at; st[1].after(o); fxOut(o, [{ opacity: 1 }, { opacity: 0 }], 200);
+        st[1].animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, delay: 60, easing: EZ, fill: "backwards" });
+      }
+    }
     if (row.querySelector(".btn")?._run) continue; // its button is still answering the click
-    const says = () => act[0].querySelector(".btn>span:not(.fxo)")?.textContent, was = says();
+    const b = act[0].querySelector(".btn"), look = b && b === b0 ? look0 : btnLook(b);
     morphNode(...act);
-    if (says() !== was && fxOn()) act[0].querySelector(".btn")?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: EZ });
+    btnTurn(act[0].querySelector(".btn:not(.fxo)"), look);
     const x = [row, now].map((n) => n.querySelector(".dmgx"));
     if (x[0].nodeName !== x[1].nodeName) x[0].replaceWith(x[1]);
   }
   const ctl = $("#app .lookctl");
-  if (ctl && !ctl.querySelector(".btn")?._run) { t.innerHTML = `<div class="lookctl">${lookHeadAct(lookModel(libModel()))}</div>`; morphNode(ctl, t.content.firstElementChild); }
+  const cb = ctl?.querySelector(".btn:not(.fxo)");
+  if (ctl && !cb?._run) {
+    const look = cb && cb === b0 ? look0 : btnLook(cb);
+    t.innerHTML = `<div class="lookctl">${lookHeadAct(lookModel(libModel()))}</div>`; morphNode(ctl, t.content.firstElementChild);
+    const now = ctl.querySelector(".btn:not(.fxo)");
+    if (now && cb) btnTurn(now, look);
+    else if (now && fxOn()) now.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: EZ });
+    else if (look) { cb.classList.add("fxo"); cb.inert = true; cb.removeAttribute("data-a"); cb.style.cssText += `;min-width:${look.w}px;justify-content:flex-start`; ctl.append(cb); fxOut(cb, [{ opacity: 1 }, { opacity: 0 }], 200); } // nothing left to start
+  }
 }
 /* A new copy took its file's place: the bar fills, a tick draws, the row leaves, the counts follow. */
 async function dmgDone(jobs) {
@@ -3291,12 +3308,12 @@ function DmgDlg() {
     + dlFoot("", escBtn("close", "Not now"));
 }
 /* true: started. false: it failed. Nothing: it asks something first. */
-async function dmgFix(paths, mode, asked) {
+async function dmgFix(paths, mode, asked, quiet) { // quiet: the pressed button says it
   if (!paths.length) return;
-  if (!asked) return vpnGate(() => dmgFix(paths, mode, true));
+  if (!asked) { let now = true; const r = vpnGate(() => dmgFix(paths, mode, true, quiet && now)); now = false; return r; } // after a question the button has moved on
   const r = await api("/api/damage", { op: "fix", paths, ...(mode ? { mode } : {}) }).catch(() => null);
   if (!r || r.error) { if (r?.dl_setup) { openDlSetup({ err: r.error, retry: () => dmgFix(paths, mode, true) }); return; } toast(r?.error || "Could not reach the hub.", "err"); return false; }
-  if (r.queued) toast(`Downloading ${r.queued} episode${r.queued === 1 ? "" : "s"} again`);
+  if (r.queued && !quiet) toast(`Downloading ${r.queued} episode${r.queued === 1 ? "" : "s"} again`);
   if (r.ask?.length && !mode) openModal({ t: "damage", paths: r.ask, total: r.ask.length });
   pollSoon(250);
   return r.queued || mode ? true : undefined;
@@ -3362,13 +3379,14 @@ async function dmgRun(t, paths) {
   if (!b || ask) return dmgFix(paths);
   b._run = true;
   const t0 = Date.now();
-  btnState(b, "busy");
-  const ok = await dmgFix(paths).catch(() => false);
+  btnState(b, "busy", "Starting…");
+  const ok = await dmgFix(paths, undefined, false, fxOn()).catch(() => false);
   if (fxOn() && ok != null) await waitMs(Math.max(0, 420 - (Date.now() - t0)));
-  if (ok != null) { btnState(b, ok ? "done" : "err"); await waitMs(fxOn() ? (ok ? 620 : 1300) : 0); }
-  btnState(b, "idle");
+  if (ok != null) { btnState(b, ok ? "done" : "err", ok ? "Downloading" : undefined); await waitMs(fxOn() ? (ok ? 900 : 1300) : 0); }
+  const look = ok ? btnLook(b) : null; // the tick, as it stands: the next state comes out of it
+  if (ok) btnOver(b); else btnState(b, "idle");
   b._run = false;
-  dmgPatch();
+  ok ? dmgPatch(b, look) : dmgPatch();
 }
 /* The next episode's question, in the same pop-up: the art fades over, the words and answers come in one after another. */
 function dmgNext() {
@@ -4699,6 +4717,9 @@ const dlWhere = () => (S.settings?.android ? (S.pcPaired && lsGet("dlWhere", nul
 const dlJobs = () => (dlWhere() === "pc" ? (S.pcDl || []) : S.dl);
 const dlJob = (id) => dlJobs().find((j) => `stream:${j.media_id}:${j.token}` === id && (j.status === "running" || j.status === "queued"));
 const dlFailed = (id) => { const all = dlJobs().filter((j) => `stream:${j.media_id}:${j.token}` === id); const last = all[all.length - 1]; return last?.status === "failed" ? last : null; };
+/* What Play says until the episode is up. */
+const playWord = (id) => (isPhone() ? "Loading…" : id.startsWith("stream:") ? "Finding…" : "Opening…");
+const playBusy = (id) => `<i class="spin"></i><span>${playWord(id)}</span>`, playBusyAt = () => (isPhone() ? "" : ' data-st="busy" aria-busy="true"');
 const epLoading = (id) => id === S.loadingEp || (!!S.data.now?.loading && S.data.now.episode_id === id);
 const dlBtn = (mid, eps, label) => `<button class="dl-btn" data-a="dlmany" data-v="${mid}" data-eps="${esc(JSON.stringify(eps))}">${ico("download")}${label}</button>`;
 
@@ -5178,7 +5199,10 @@ function tickRing(b) {
   if (!ic) return;
   b.querySelectorAll?.(":scope>.fxr").forEach((n) => n.remove());
   const ring = document.createElement("span"); ring.className = "fxo fxr"; ring.setAttribute("aria-hidden", "true");
+  const wide = b.getAnimations?.().find((n) => n.effect?.getKeyframes?.()[0]?.width), at = wide?.currentTime; // a shorter word pulls the button in: the ring goes where the tick ends up
+  if (wide) wide.currentTime = wide.effect.getComputedTiming().endTime;
   ring.style.cssText = icoBox(ic, b); b.append(ring);
+  if (wide) wide.currentTime = at;
   fxOut(ring, [{ opacity: .6, scale: ".9" }, { opacity: 0, scale: "1.85" }], 400, 210, "cubic-bezier(.2,.6,.3,1)");
 }
 function btnState(b, st, label) {
@@ -5207,6 +5231,34 @@ function btnState(b, st, label) {
   if (st === "done") tickRing(b);
   if (st === "err" && fxOn()) { void b.offsetWidth; b.classList.add("bfail"); }
 }
+/* A repaint turned the button into another one (Downloading → Cancel → Download again): from what it showed
+   (btnLook, taken before) the old icon and word leave and the new ones come, instead of starting over. */
+const btnBits = (b) => [b.querySelector(":scope>:is(.ico,.spin):not(.fxo)"), b.querySelector(":scope>span:not(.fxo,.rpl)")];
+function btnLook(b) {
+  if (!b || !fxOn() || !b.offsetWidth) return null;
+  const [ic, tx] = btnBits(b), col = (n) => n && getComputedStyle(n).color;
+  return { w: b.offsetWidth, ic: ic?.outerHTML, at: ic && icoBox(ic, b), icCol: col(ic), tx: tx?.textContent, x: tx?.offsetLeft, txCol: col(tx) };
+}
+function btnTurn(b, was) {
+  if (!was || !b?.isConnected) return;
+  const [ic, tx] = btnBits(b), icNew = (ic?.outerHTML || "") !== (was.ic || ""), txNew = tx?.textContent !== was.tx;
+  if (!icNew && !txNew) return;
+  b.querySelectorAll(":scope>.fxo").forEach((n) => n.remove());
+  const ghost = (cls, css) => { const g = document.createElement("span"); g.className = "fxo " + cls; g.setAttribute("aria-hidden", "true"); g.style.cssText = css; b.append(g); return g; };
+  if (icNew && was.ic) {
+    const g = ghost("fxi", was.at + ";color:" + was.icCol); g.innerHTML = was.ic;
+    fxOut(g, [{ opacity: 1, scale: "1" }, { opacity: 0, scale: ".55" }], 130, 0, "cubic-bezier(.25,.1,.5,1)");
+  }
+  if (icNew) ic?.animate([{ opacity: 0, scale: ".55" }, { opacity: 1, scale: "1" }], { duration: 240, delay: 95, easing: EZ, fill: "backwards" });
+  if (txNew && was.tx) {
+    const g = ghost("fxt", `left:${was.x}px;color:${was.txCol}`); g.textContent = was.tx;
+    fxOut(g, [{ opacity: 1, transform: "none", filter: "none" }, { opacity: 0, transform: "translateY(-8px)", filter: "blur(1.2px)" }], 130, 0, "cubic-bezier(.25,.1,.5,1)");
+  }
+  if (txNew) tx?.animate([{ opacity: 0, transform: "translateY(8px)", filter: "blur(1.2px)" }, { opacity: 1, transform: "none", filter: "none" }], { duration: 260, delay: 95, easing: EZ, fill: "backwards" });
+  if (b.offsetWidth !== was.w) b.animate([{ width: was.w + "px" }, { width: b.offsetWidth + "px" }], { duration: 300, easing: EZ });
+}
+/* The button turns into something else now: its state goes, the caller's repaint draws the rest. */
+function btnOver(b) { delete b.dataset.st; b.removeAttribute("aria-busy"); if (b._was) b.style.minWidth = b._was.mw; b._was = null; }
 async function btnRun(b, job, o = {}) {
   if (b?.dataset.st) return; // a second click while it works
   const t0 = Date.now(), fx = fxOn();
@@ -5294,34 +5346,56 @@ function homeFx(paint) {
     if (art) { im.src = art; im.decode().then(go, go); setTimeout(go, 500); } else go();
   }
 }
-/* Play on Home answers until the episode is up (PC): a ring while mpv starts, a tick when it plays, a shake and
-   back when it couldn't. Repaints leave the button's box alone meanwhile (_own). */
-let homeGo = null;
-function homePlay(id, st, label) {
-  if (isPhone() || (st !== "busy" && homeGo?.id !== id)) return false;
-  if (st === "busy" && homeGo && homeGo.id !== id) homePlay(homeGo.id, "idle"); // another episode instead
-  const btns = S.view === "home" || plOn() ? [...$$('#app .home2.wide :is(.upn .btn,.hc .eplay)[data-a="play"],#app .plup .btn[data-a="play"]')].filter((b) => b.dataset.v === id) : [];
+/* Play answers until the episode is up (PC; Home, playlists, a show's page): a ring while an online
+   episode is found or a file opens, a tick just before the player's window covers it (playWatch), which stays
+   until the window is there, a shake and back when it couldn't. Repaints leave it alone
+   meanwhile (its box on Home: _own; the button itself on a show's page: _run). */
+let playGo = null;
+const playBtns = (id) => (S.view === "home" || plOn() ? [...$$('#app .home2.wide :is(.upn .btn,.hc .eplay)[data-a="play"],#app .plup .btn[data-a="play"]')]
+  : ["fr", "show"].includes(S.view) ? [...$$('#app .sp2 .hero .cta .btn.pri[data-a="play"]')] : []).filter((b) => b.dataset.v === id);
+/* st: busy, done (its window is next), up (there it is), err, idle */
+function playAns(id, st, label) {
+  if (isPhone() || (st !== "busy" && playGo?.id !== id)) return false;
+  if (st === "busy" && playGo && playGo.id !== id) playAns(playGo.id, "idle"); // another episode instead
+  const btns = playBtns(id);
   const labeled = fxOn() && btns.some((b) => b.querySelector(":scope>span:not(.fxo,.rpl)"));
-  const soon = st === "err" && fxOn() ? 420 - (Date.now() - homeGo.t0) : 0;
-  if (soon > 0) { setTimeout(() => homePlay(id, st, label), soon); return labeled; } // an answer at once: the ring is seen before the no
-  if (st === "busy") homeGo ||= { id, t0: Date.now(), at: Date.now() }; else homeGo = null;
-  if (!btns.length) return false;
+  const soon = fxOn() && playGo && ["done", "up", "err"].includes(st) ? (st === "err" ? 420 : 180) - (Date.now() - playGo.t0) : 0;
+  if (soon > 0) { setTimeout(() => playAns(id, st, label), soon); return labeled; } // an answer at once: the ring is seen before it
+  const go = playGo ||= { id, t0: Date.now(), at: Date.now(), err: lastNowError };
+  if (st === "done" || st === "up") go.done ||= Date.now();
+  if (st !== "busy" && st !== "done") playGo = null;
   for (const b of btns) {
-    if ((st === "busy") === (b.dataset.st === "busy")) continue;
-    if (st !== "busy" && !b.dataset.st) continue;
-    const box = b.parentNode, free = () => { if (b.dataset.st && b._was) btnState(b, "idle"); setTimeout(() => { box._own = false; if (S.view === "home" || plOn()) render(true); }, fxOn() ? 320 : 0); };
-    if (st === "busy") { box._own = true; btnState(b, "busy", "Opening…"); }
-    else if (st === "done") { btnState(b, "done", "Playing"); setTimeout(free, 1100); }
+    if (st === "busy" ? b.dataset.st === "busy" : !b.dataset.st || !b._was) continue; // drawn as busy by its page: that draws the rest too
+    const page = !!b.closest(".sp2"), box = b.parentNode, hold = (on) => { if (page) b._run = on; else box._own = on; };
+    const free = () => { if (playGo?.id === id) return; if (b.dataset.st && b._was) btnState(b, "idle"); setTimeout(() => { if (b.dataset.st) return; hold(false); if (page) pagePatch(); else if (S.view === "home" || plOn()) render(true); }, fxOn() ? 320 : 0); };
+    if (st === "busy") { hold(true); btnState(b, "busy", playWord(id)); }
+    else if (st === "done" || st === "up") { if (b.dataset.st !== "done") btnState(b, "done", "Playing"); if (st === "up") setTimeout(free, Math.max(300, 1100 - (Date.now() - go.done))); }
     else if (st === "err") { btnState(b, "err", label || "Couldn't play"); setTimeout(free, fxOn() ? 1500 : 0); }
     else free();
   }
   return labeled;
 }
+/* The hub answers the moment the start gets a step further (GET /api/start): once the episode is opened, its
+   window is about 0.7 s away, so the tick is seen in full before that. */
+async function playWatch(go) {
+  for (let step = ""; go && playGo === go;) {
+    const r = await api(`/api/start?id=${encodeURIComponent(go.id)}&step=${step}`).catch(() => null);
+    if (playGo !== go) return;
+    if (typeof r?.step !== "string") { await waitMs(1000); continue; } // pollNow goes on without it
+    if (r.step === step) continue;
+    const old = !step && S.playBusy && r.step !== "wait" && r.step !== "open"; // the click isn't there yet: that's this episode playing until now
+    if (old) { await waitMs(40); continue; }
+    step = r.step;
+    if (step === "open") playAns(go.id, "done");
+    else if (step !== "wait") { if (step) playAns(go.id, "up"); return pollSoon(0); } // up, or it ended: pollNow says why
+  }
+}
 /* Every look at what's playing (pollNow) moves it on. */
-function homePlayTick(now) {
-  if (!homeGo || S.playBusy) return;
-  if (now.playing && now.episode_id === homeGo.id) homePlay(homeGo.id, now.loading ? "busy" : "done");
-  else if (Date.now() - homeGo.at > 3000) homePlay(homeGo.id, now.error ? "err" : "idle");
+function playAnsTick(now) {
+  if (!playGo || S.playBusy) return;
+  if (now.playing && now.episode_id === playGo.id) playAns(playGo.id, !now.loading ? "up" : playGo.done ? "done" : "busy");
+  else if (now.error && lastNowError !== playGo.err) playAns(playGo.id, "err"); // together with its message
+  else if (Date.now() - playGo.at > 3000) playAns(playGo.id, now.error ? "err" : "idle");
 }
 /* Home's arrows turn whole pages: the first card you couldn't see comes first. */
 function homePage(st, d) {
@@ -5385,7 +5459,7 @@ function Fran() {
   const e = frEntry() || p.entries[0];
   if (e.id !== fr.eid) fr.eid = e.id;
   const tg = frTarget(e), movie = e.format === "MOVIE" && e.slots.length <= 1;
-  const goBusy = tg && slotIds(tg.x).some(epLoading);
+  const goBusy = tg && slotIds(tg.x).find(epLoading);
   const goLabel = tg ? `${KIND_WORD[tg.kind]}${movie || tg.kind === "rewatch" ? "" : " E" + String(tg.x.number).padStart(2, "0")}` : "";
   const goPct = tg && tg.kind === "resume" && !goBusy && !isPhone() && tg.x.duration ? Math.min(100, (100 * tg.x.position) / tg.x.duration) : 0;
   /* The top line (Decision 67): format as a small badge, then plain facts.
@@ -5398,7 +5472,7 @@ function Fran() {
     MEDIA_STATUS[e.status] && e.status !== "FINISHED" && !(e.status === "RELEASING" && airing) ? MEDIA_STATUS[e.status].toLowerCase() : ""].filter(Boolean);
   const upcoming = e.status === "NOT_YET_RELEASED", starts = upcoming ? startLabel(e) : "";
   const nowId = S.data.now?.episode_id;
-  const playing = nowId && e.slots.some((x) => slotIds(x).includes(nowId)) ? `<span class="playing"><i class="led"></i>${S.data.now.loading ? "loading" : "playing"} · ${esc(S.data.now.label)}</span>` : "";
+  const playing = nowId && !(goBusy && !isPhone()) && e.slots.some((x) => slotIds(x).includes(nowId)) ? `<span class="playing"><i class="led"></i>${S.data.now.loading ? "loading" : "playing"} · ${esc(S.data.now.label)}</span>` : "";
   const main = p.entries.filter((x) => x.group === "main"), extra = p.entries.filter((x) => x.group === "extra");
   const chip = (x, fmt) => { const n = entryCount(x);
     return `<button class="${x.id === e.id ? "on" : ""}" data-a="frsel" data-v="${x.id}" title="${esc(x.title || x.label)}">${fmt ? `<small>${esc(x.format_label)}</small>` : ""}${esc(x.label)}${n ? `<span class="n">· ${n}</span>` : ""}</button>`; };
@@ -5419,13 +5493,13 @@ function Fran() {
       : []);
   const resolving = p.resolving.includes(e.id);
   const mBusy = S.modeBusy?.id === e.id, mTarget = mBusy ? S.modeBusy.mode : null;
-  const curMode = e.online.mode || S.settings?.stream?.mode || "sub";
+  const segFx = fxOn(), curMode = (segFx && mTarget) || e.online.mode || S.settings?.stream?.mode || "sub"; // the knob goes to the picked side at once, and back if it can't
   const canOnline = ready && e.online.available && !upcoming;
   const hasLocal = e.slots.some((x) => x.local);
   const hasOnline = canOnline && (e.slots.some((x) => x.online) || resolving);
   const curSrc = e.online.source === "online" ? "online" : "local";
   const srcSeg = hasLocal && hasOnline ? `<span class="seg" role="group" aria-label="Playback source" title="Where episodes play from"${knob("ssrc")}>${SLSRCS.map(([k, l]) => `<button class="${curSrc === k ? "on" : ""}" aria-pressed="${curSrc === k}" data-a="ssrc" data-v="${k}">${l}</button>`).join("")}</span>` : "";
-  const modeSeg = canOnline ? `<span class="seg${mBusy ? " busy" : ""}" role="group" aria-label="Audio for online episodes" title="Audio for online episodes"${knob("smode")}>${SLMODES.map(([m, l]) => `<button class="${curMode === m ? "on" : ""}" aria-pressed="${curMode === m}" data-a="smode" data-v="${m}" ${mBusy ? "disabled" : ""}>${mBusy && mTarget === m ? '<i class="spin"></i> Checking…' : l}</button>`).join("")}</span>` : "";
+  const modeSeg = canOnline ? `<span class="seg${mBusy && !segFx ? " busy" : ""}" role="group" aria-label="Audio for online episodes" title="Audio for online episodes"${knob("smode")}>${SLMODES.map(([m, l]) => `<button class="${curMode === m ? "on" : ""}" aria-pressed="${curMode === m}" data-a="smode" data-v="${m}" ${mBusy ? "disabled" : ""}${segFx && mTarget === m ? ' aria-busy="true"' : ""}>${segFx ? `<span>${l}</span><i class="spin"></i>` : mBusy && mTarget === m ? '<i class="spin"></i> Checking…' : l}</button>`).join("")}</span>` : "";
   const local = e.slots.filter((x) => x.local).map((x) => x.number), online = e.slots.filter((x) => !x.local && x.online).map((x) => x.number);
   const allDisk = local.length > 0 && local.length === e.slots.length;
   const srcLine = [allDisk ? (local.length === 1 ? "on disk" : `all ${local.length} on disk`) : local.length ? `${epSpan(local, e.slots.length)} on disk` : "", online.length && ready && e.online.available ? `${epSpan(online)} online` : ""].filter(Boolean).join(" · ");
@@ -5456,7 +5530,7 @@ function Fran() {
   const ph = isPhone(); // phones show these as a row of icons with short words (TODO 177)
   const dlBtn = dlEps.length ? `<button class="gb" data-a="dlmany" data-v="${e.id}" data-eps="${esc(JSON.stringify(dlEps.map((x) => x.t)))}">${ico("download")}<span>${esc(ph ? (pcDl ? "Download on PC" : "Download") : dlLabel)}</span>${pcDl ? "" : vpnTag}</button>` : "";
   const bulkBtn = rw ? `<button class="gb" data-a="rwend" data-v="aid:${e.id}">${ico("undo")}<span>End rewatch</span></button>`
-    : seen.length ? `<button class="gb" data-a="frbulk" data-w="${!allW}">${ico(allW ? "undo" : "check")}<span>${allW ? (movie || ph ? "Unwatch" : "Unwatch all") : movie ? "Mark watched" : ph ? "All watched" : "Mark all watched"}</span></button>` : "";
+    : seen.length ? `<button class="gb" data-a="frbulk" data-v="${e.id}" data-w="${!allW}">${ico(allW ? "undo" : "check")}<span>${allW ? (movie || ph ? "Unwatch" : "Unwatch all") : movie ? "Mark watched" : ph ? "All watched" : "Mark all watched"}</span></button>` : "";
   return `<div class="sp2 frpage">${backBtn()}
   <div class="fold">
   <div class="hero${framed ? " framed" : ""}"><div class="hl2">
@@ -5464,7 +5538,7 @@ function Fran() {
     <h1 class="${title.length > 26 ? "long" : title.length > 14 ? "mid" : ""}">${esc(title)}</h1>
     ${descBox(e.overview)}
     <div class="stats2" id="entrystats"></div>
-    <div class="cta">${tg?.wait && !goBusy ? `${waitBox(tg.wait)}<button class="btn ic ctamore" aria-label="More" data-a="frmore">${ico("dots")}</button>` : tg ? `<button class="btn pri big${goBusy ? " loading" : ""}${goPct ? " part" : ""}" data-a="play" data-v="${esc(tg.x.id)}"${tg.kind === "rewatch" ? ' data-rw="1"' : ""}${goPct ? ` style="--p:${goPct.toFixed(1)}%"` : ""}>${goBusy ? '<i class="spin"></i>' : ico("play")}<span>${goBusy ? "Loading…" : esc(goLabel)}</span>${goPct ? `<small>${fmtLeft(tg.x.duration, tg.x.position)} left</small>` : ""}</button><button class="btn ic ctamore" aria-label="More" data-a="frmore">${ico("dots")}</button>` : ""}<span class="grp">${dlBtn}${bulkBtn}<span id="entryacts">${entryActs(S.entry?.mid === e.id ? S.entry.f : null, false)}</span><i class="gsep"></i><button class="gb ic" aria-label="More" title="More" data-a="frmore">${ico("dots")}</button></span></div>
+    <div class="cta">${tg?.wait && !goBusy ? `${waitBox(tg.wait)}<button class="btn ic ctamore" aria-label="More" data-a="frmore">${ico("dots")}</button>` : tg ? `<button class="btn pri big${goBusy ? " loading" : ""}${goPct ? " part" : ""}" data-a="play" data-v="${esc(tg.x.id)}"${tg.kind === "rewatch" ? ' data-rw="1"' : ""}${goPct ? ` style="--p:${goPct.toFixed(1)}%"` : ""}${goBusy ? playBusyAt() : ""}>${goBusy ? playBusy(goBusy) : `${ico("play")}<span>${esc(goLabel)}</span>`}${goPct ? `<small>${fmtLeft(tg.x.duration, tg.x.position)} left</small>` : ""}</button><button class="btn ic ctamore" aria-label="More" data-a="frmore">${ico("dots")}</button>` : ""}<span class="grp">${dlBtn}${bulkBtn}<span id="entryacts">${entryActs(S.entry?.mid === e.id ? S.entry.f : null, false)}</span><i class="gsep"></i><button class="gb ic" aria-label="More" title="More" data-a="frmore">${ico("dots")}</button></span></div>
   </div>${framed ? `<div class="hp">${poster(title, e.poster || p.poster)}</div>` : ""}</div>
   ${p.building ? '<p class="sub frbuild"><i class="spin"></i> Finding the other seasons and movies…</p>' : ""}
   <div class="eps-head"><div class="tabs2">${tabs || (byOrder ? frPick(p, e) : `<h2>${esc(movie ? "Movie" : "Episodes")}</h2>`)}</div><span class="srcl">${esc(srcLine)}</span><div class="ctl">${srcSeg}${modeSeg}${e.slots.length > 4 ? `<button class="arr" data-a="strip" data-d="-1" aria-label="Scroll left">${ico("chevl")}</button><button class="arr" data-a="strip" data-d="1" aria-label="Scroll right">${ico("chevr")}</button>` : ""}</div></div>
@@ -5966,13 +6040,13 @@ function Det() {
   const goBusy = tg && epLoading(tg.ep.id);
   const flat = s.seasons.flatMap((x) => x.episodes), rw = S.data?.rewatches?.["sid:" + s.id] || null;
   const seaAll = sea && sea.episodes.length > 0 && sea.episodes.every((e) => slotSeen(s, e)), showAll = flat.length > 0 && flat.every((e) => slotSeen(s, e));
-  const playing = isPlayingShow(s.id) ? `<span class="playing"><i class="led"></i>${S.data.now.loading ? "loading" : "playing"} · ${esc(S.data.now.label)}</span>` : "";
+  const playing = isPlayingShow(s.id) && !(goBusy && !isPhone()) ? `<span class="playing"><i class="led"></i>${S.data.now.loading ? "loading" : "playing"} · ${esc(S.data.now.label)}</span>` : "";
   const facts = [s.path_label || s.path || s.title, `${epTotal(s)} episodes`, matched ? "AniList unreachable — showing the folder" : s.kept_local ? `on ${here()} only` : "not matched yet"];
   return `<div class="sp2">${backBtn()}
   <div class="hero${s.poster ? " framed" : " bare"}"><div class="hl2">
     <div class="meta">${factLine(facts, {})}${playing}</div>
     <h1 class="${s.title.length > 26 ? "long" : s.title.length > 14 ? "mid" : ""}">${esc(s.title)}</h1>
-    <div class="cta">${tg?.wait && !goBusy ? waitBox(tg.wait) : tg ? `<button class="btn pri big${goBusy ? " loading" : ""}" data-a="play" data-v="${esc(tg.ep.id)}"${tg.kind === "rewatch" ? ' data-rw="1"' : ""}>${goBusy ? '<i class="spin"></i>' : ico("play")}<span>${goBusy ? "Loading…" : esc(goLabel)}</span></button>` : ""}<span class="grp">${rw ? `<button class="gb" data-a="rwend" data-v="sid:${esc(s.id)}">${ico("undo")}<span>End rewatch</span></button>` : `${sea && sea.episodes.length ? `<button class="gb" data-a="bulk" data-s="${S.seasonIdx}" data-w="${!seaAll}">${ico(seaAll ? "undo" : "check")}<span>${seaAll ? "Unwatch season" : "Mark season watched"}</span></button>` : ""}${s.seasons.length > 1 && flat.length ? `<button class="gb" data-a="bulk" data-s="" data-w="${!showAll}">${ico(showAll ? "undo" : "check")}<span>${showAll ? "Unwatch all" : "Mark all watched"}</span></button>` : ""}`}${flat.length ? `<button class="gb${S.sel?.show === s.id ? " on" : ""}" data-a="selmode">${ico("checkc")}<span>${S.sel?.show === s.id ? "Done" : "Select"}</span></button>` : ""}<i class="gsep"></i>${!S.settings?.phone && flat.length ? `<button class="gb ic" aria-label="Custom subtitles" title="Custom subtitles" data-a="subshow" data-v="${esc(s.id)}">${ico("cc")}</button>` : ""}<button class="gb ic" aria-label="Add to playlist" title="Add to playlist" data-a="pladd" data-r="${esc(plShowRef(s))}" data-t="${esc(s.title)}" data-p="${esc(s.poster || "")}">${ico("list")}</button>${s.path && flat.length ? `<button class="gb ic" aria-label="Open the folder" title="Open the folder" data-a="folder" data-v="${esc(s.id)}">${ico("folder")}</button>` : ""}</span></div>
+    <div class="cta">${tg?.wait && !goBusy ? waitBox(tg.wait) : tg ? `<button class="btn pri big${goBusy ? " loading" : ""}" data-a="play" data-v="${esc(tg.ep.id)}"${tg.kind === "rewatch" ? ' data-rw="1"' : ""}${goBusy ? playBusyAt() : ""}>${goBusy ? playBusy(tg.ep.id) : `${ico("play")}<span>${esc(goLabel)}</span>`}</button>` : ""}<span class="grp">${rw ? `<button class="gb" data-a="rwend" data-v="sid:${esc(s.id)}">${ico("undo")}<span>End rewatch</span></button>` : `${sea && sea.episodes.length ? `<button class="gb" data-a="bulk" data-s="${S.seasonIdx}" data-w="${!seaAll}">${ico(seaAll ? "undo" : "check")}<span>${seaAll ? "Unwatch season" : "Mark season watched"}</span></button>` : ""}${s.seasons.length > 1 && flat.length ? `<button class="gb" data-a="bulk" data-s="" data-w="${!showAll}">${ico(showAll ? "undo" : "check")}<span>${showAll ? "Unwatch all" : "Mark all watched"}</span></button>` : ""}`}${flat.length ? `<button class="gb${S.sel?.show === s.id ? " on" : ""}" data-a="selmode">${ico("checkc")}<span>${S.sel?.show === s.id ? "Done" : "Select"}</span></button>` : ""}<i class="gsep"></i>${!S.settings?.phone && flat.length ? `<button class="gb ic" aria-label="Custom subtitles" title="Custom subtitles" data-a="subshow" data-v="${esc(s.id)}">${ico("cc")}</button>` : ""}<button class="gb ic" aria-label="Add to playlist" title="Add to playlist" data-a="pladd" data-r="${esc(plShowRef(s))}" data-t="${esc(s.title)}" data-p="${esc(s.poster || "")}">${ico("list")}</button>${s.path && flat.length ? `<button class="gb ic" aria-label="Open the folder" title="Open the folder" data-a="folder" data-v="${esc(s.id)}">${ico("folder")}</button>` : ""}</span></div>
   </div>${s.poster ? `<div class="hp">${poster(s.title, s.poster)}</div>` : ""}</div>
   ${matched ? "" : `<div class="matchbox">${(autoSuggest([s]), matchTease(s))}</div>`}
   <div class="eps-head"><div class="tabs2">${s.seasons.length > 1 ? `<div class="rels" data-glide="seasons">${s.seasons.map((x, i) => `<button class="${i === S.seasonIdx ? "on" : ""}" data-a="season" data-v="${i}">${esc(seaLabel(x))}${x.episodes.length ? `<span class="n">· ${x.episodes.length}</span>` : ""}</button>`).join("")}</div>` : `<h2>${movie ? "Movie" : "Episodes"}</h2>`}</div>
@@ -6331,17 +6405,22 @@ function entryFlush() {
   const key = job.svc ? job.mid + ":" + job.svc : job.mid;
   entrySave(job.mid, patch, job.fav, job.svc).then((res) => {
     const here = S.entry?.mid === job.mid && (S.entry.svc || null) === job.svc;
-    if (res && res.error) { if (here && edKeep(job, res.error)) return; toast(res.error); if (here) loadEntry(job.mid); return; }
+    if (res && res.error) { if (here && edKeep(job, res.error)) return; toast(res.error, "err"); if (here) entryBack(job.mid); return; }
     const later = `Saved — will sync when ${SVC_NAME[job.svc] || acct()} is reachable`;
-    if (!here || entryPend || !edSay("ok", res && res.queued ? "Saved here, syncs later" : "")) { if (!(entryPend && $("#edfoot"))) toast(res && res.queued ? later : patch.status ? `Listed: ${statusLabel(patch.status)}` : "Saved"); }
+    if (!here || entryPend || !edSay("ok", res && res.queued ? "Saved here, syncs later" : "")) { if (!(entryPend && $("#edfoot")) && !(job.told && here && !res?.queued)) toast(res && res.queued ? later : patch.status ? `Listed: ${statusLabel(patch.status)}` : "Saved"); }
     if (res && res.queued) res.patch = patch;
     if (!res.queued) entryMemo[key] = res; else delete entryMemo[key];
     if (here && !entryPend) entryDraw(res); // newer edits are still on screen: keep them
     if (patch.status || patch.progress !== undefined || job.fav !== undefined) refreshData();
-  }).catch(() => { if (S.entry?.mid === job.mid && (S.entry.svc || null) === job.svc && edKeep(job, "Not saved: can't reach the hub.")) return; toast("Could not save — is the hub running?"); if (S.entry?.mid === job.mid && (S.entry.svc || null) === job.svc) loadEntry(job.mid); })
+  }).catch(() => { if (S.entry?.mid === job.mid && (S.entry.svc || null) === job.svc && edKeep(job, "Not saved: can't reach the hub.")) return; toast("Could not save — is the hub running?"); if (S.entry?.mid === job.mid && (S.entry.svc || null) === job.svc) entryBack(job.mid); })
     .finally(() => { entryFlight = false; if (entryPend) entryFlush(); });
 }
 
+/* It wasn't saved: the page shows the entry as it was before the click, then asks the hub again. */
+function entryBack(mid) {
+  if (!entryPend && S.entry.res) entryDraw(S.entry.res);
+  loadEntry(mid);
+}
 /* A save failed with the editor open: your picks stay on screen and the foot can send them again. */
 function edKeep(job, why) {
   if (isPhone() || !$("#edfoot")) return false;
@@ -7590,7 +7669,7 @@ function accountGroup(ani) {
     ${row("AniList", al, "ani", use === "anilist")}${row("MyAnimeList", ml, "mal", use === "mal")}
     ${both && !ro ? srow("Lists from", "Your library's sections, and where watched episodes and scores go.", pick("Lists from", "acctuse", null, [["anilist", "AniList"], ["mal", "MyAnimeList"]], use)) : ""}
     ${use && ani.connected ? srow("Refresh lists", S.alRefreshing || S.lists?.loading ? `Fetching your ${acct()} lists…` : S.lists?.stamp ? `Updated ${syncAgo(new Date(S.lists.stamp * 1000).toISOString().replace("T", " ").slice(0, 19))}.` : `Fetch your latest ${acct()} progress now.`, pkdo(actBtn("alrefresh", "refresh", S.alRefreshing || S.lists?.loading ? "Refreshing…" : "Refresh", { off: S.alRefreshing || S.lists?.loading })), "keep") : ""}
-    ${use && ani.connected && !ro ? srow(`Compare with ${acct()}`, "The check you get when connecting, any time.", pkdo(`<button class="btn" data-a="reccheck">Compare</button>`)) : ""}</div>
+    ${use && ani.connected && !ro ? srow(`Compare with ${acct()}`, "The check you get when connecting, any time.", pkdo(actBtn("reccheck", "layers", "Compare"))) : ""}</div>
   `;
 }
 /* Device-local native notifications (Linux, Windows, Android). */
@@ -10903,7 +10982,7 @@ function paintNav() {
   paintKeys();
   if (html === nrLast || ((S.menu === "dl" || S.menu === "ob") && Date.now() < dlHold)) {
     /* Only the playback percent or the running download moved: patch in place. */
-    const pc = nr.querySelector(".np .pc");
+    const pc = now && nr.querySelector(".np:not(.fxo) .pc"); // it just stopped: the chip may still be on its way out
     if (pc && !now.loading) pc.textContent = pct + "%";
     const big = dv.lead && nr.querySelector(".dqpc"), mt = dv.lead && nr.querySelector(".dqmt"); // (none while a cancelled one still slides off: no 0 % on its way out)
     if (dv.lead) for (const i of nr.querySelectorAll(".dli i,.dqb i")) i.style.width = dn.w + "%";
@@ -13904,7 +13983,7 @@ async function pollNow() {
       if (moved && S.view === "settings") { if ($(".adlset")) render(true); } else if (moved) pagePatch();
     }
     if (now.notice && now.notice.ts !== lastNotice) { lastNotice = now.notice.ts; toast(now.notice.msg); }
-    loadToast(now); homePlayTick(now);
+    playAnsTick(now);
     if (!S.playBusy) {
       const nl = now.playing && now.loading ? now.episode_id : null;
       if (nl !== S.loadingEp) { S.loadingEp = nl; if (was === now.playing) pagePatch(); }
@@ -13918,6 +13997,7 @@ async function pollNow() {
       if (wasLoading !== !!now.loading) pagePatch();
       if (prevEp && prevEp !== now.episode_id) { await reload(); reloaded = true; } // autoplay moved on: refresh ticks / next-up
     }
+    loadToast(now); // after the page: it may show it already
     const obDrained = S.outbox > 0 && outbox < S.outbox;
     if (S.outbox > 0 && outbox === 0) toast(`Waiting changes synced to ${acct()}`);
     if (outbox !== S.outbox) { S.outbox = outbox; if (S.menu === "ob") outbox ? obLoad() : (S.menu = null); }
@@ -14765,10 +14845,12 @@ async function play(id, version = 0, mode, asked, fromStart, skipOk, where, rewa
   if (online && !asked) return vpnGate((ok) => play(id, version, mode, true, fromStart, ok, undefined, rewatch), aniskipAsk());
   if (skipOk === undefined && aniskipAsk()) return openModal({ t: "skp", go: (ok) => play(id, version, mode, true, fromStart, ok, undefined, rewatch) });
   S.playBusy = true;
-  if (online) markLoading(id);
-  homePlay(id, "busy");
+  playAns(id, "busy"); // before the page draws itself: this button already answers
+  playWatch(playGo);
+  if (online || !isPhone()) markLoading(id);
   const ctx = findEpContext(id);
-  loadShown = id; toast(online ? `Finding ${ctx ? ctx.s.title + " · " + epCode(ctx.sea, ctx.ep) : "the episode"} online…` : `Loading ${ctx ? ctx.s.title + " · " + epCode(ctx.sea, ctx.ep) : "the episode"}`, "busy");
+  loadShown = id;
+  if (playSeen()) toastDone(); else toast(online ? `Finding ${ctx ? ctx.s.title + " · " + epCode(ctx.sea, ctx.ep) : "the episode"} online…` : `Loading ${ctx ? ctx.s.title + " · " + epCode(ctx.sea, ctx.ep) : "the episode"}`, "busy");
   const body = { id, version };
   if (mode) body.mode = mode;
   if (fromStart) body.from_start = true;
@@ -14778,11 +14860,11 @@ async function play(id, version = 0, mode, asked, fromStart, skipOk, where, rewa
   if (accent) body.accent = accent;
   const res = await api("/api/play", body).catch(() => ({ error: "Could not reach the hub." }));
   S.playBusy = false;
-  if (homeGo) homeGo.at = Date.now();
+  if (playGo) playGo.at = Date.now();
   if (res.error) {
     markLoading(null); loadShown = null;
     const shortErr = /^(could not|couldn't) play\b/i.test(res.error) || /isn't available|not available/i.test(res.error);
-    const errOnBtn = homePlay(id, "err", /isn't available|not available/i.test(res.error) ? "Not available" : "Couldn't play");
+    const errOnBtn = playAns(id, "err", /isn't available|not available/i.test(res.error) ? "Not available" : "Couldn't play");
     if (res.anicli_update) { toastDone(); return openAniUp({ err: res.error, retryLabel: "Play now", retry: () => play(id, version, mode, true, fromStart, skipOk, where, rewatch) }); }
     if (errOnBtn && shortErr) toastDone(); else toast(res.error, "err");
   }
@@ -14841,20 +14923,41 @@ async function rwSet(ref, active, restore) {
 /* Queue ani-cli downloads; they land in the library folder as ordinary files.
    On Android: the phone's own library through Termux (TODO 249), or the
    paired PC's via /api/peer (TODO 250), as dlWhere says. */
-async function download(mid, eps, asked, where) {
+async function download(mid, eps, asked, where, quiet) { // quiet: the pressed button says it
   const w = where || dlWhere();
   if (w === "pc") return pcDownload(mid, eps);
   if (!asked) return vpnGate(() => download(mid, eps, true, w));
   S.dlAsked = Date.now();
   const r = await api("/api/download", { media_id: mid, episodes: eps }).catch(() => null);
   if (!r || r.error) {
-    if (r?.anicli_update) return openAniUp({ err: r.error, retryLabel: "Download now", retry: () => download(mid, eps, true, w) });
-    if (r?.dl_setup) return openDlSetup({ err: r.error, retry: () => download(mid, eps, true, w) });
-    return toast(r?.error || "Could not reach the hub.", "err");
+    if (r?.anicli_update) return void openAniUp({ err: r.error, retryLabel: "Download now", retry: () => download(mid, eps, true, w) });
+    if (r?.dl_setup) return void openDlSetup({ err: r.error, retry: () => download(mid, eps, true, w) });
+    toast(r?.error || "Could not reach the hub.", "err");
+    return false;
   }
-  toast(r.queued ? `Downloading ${r.queued} episode${r.queued === 1 ? "" : "s"}` : "Already downloaded or downloading");
+  if (!quiet || !r.queued) toast(r.queued ? `Downloading ${r.queued} episode${r.queued === 1 ? "" : "s"}` : "Already downloaded or downloading");
   pollSoon(250);
   return true;
+}
+/* The show page's Download (PC): it starts, ticks, and only then goes (or offers what is left). */
+async function dlRun(b, mid, eps) {
+  const box = b.closest(".sp2 .grp");
+  if (!box || !b.isConnected || !fxOn()) return download(mid, eps, true);
+  if (b._run) return;
+  b._run = box._own = true; // repaints leave it alone meanwhile
+  const t0 = Date.now();
+  btnState(b, "busy", "Starting…");
+  const ok = await download(mid, eps, true, undefined, true).catch(() => false);
+  if (ok != null) await waitMs(Math.max(0, 420 - (Date.now() - t0)));
+  if (ok) {
+    btnState(b, "done", "Downloading");
+    await waitMs(900);
+  } else { if (ok === false) { btnState(b, "err"); await waitMs(1300); } btnState(b, "idle"); await waitMs(320); }
+  const mw = b.style.minWidth;
+  if (ok) { btnOver(b); b.style.minWidth = mw; } // it closes from the width it has
+  b._run = box._own = false;
+  pagePatch();
+  if (ok && b.isConnected && !b.classList.contains("fxo")) { const w = b.offsetWidth; b.style.minWidth = ""; if (b.offsetWidth !== w) b.animate([{ width: w + "px" }, { width: b.offsetWidth + "px" }], { duration: 300, easing: EZ }); }
 }
 /* Queue downloads on the paired PC from the Android app (TODO 250).
    The PC checks its own VPN first (like pcPlay, TODO 274). */
@@ -15147,7 +15250,7 @@ const A = {
     if (st) { st.style.scrollSnapType = "none"; st.addEventListener("scroll", () => { st.style.scrollSnapType = ""; }, { once: true }); } // stays put while it grows, snaps again from the next move on
     S.histMax += 200; render(true); if (!fxOn() || isPhone()) histIn(had); // the PC's jrFx brings the new days in itself
   },
-  play: (v, t) => play(v, 0, undefined, undefined, undefined, undefined, undefined, t?.dataset?.rw === "1"), playep: (v, t, e) => (t.classList.contains("ep") && (S.sel?.show === selKey() || e?.ctrlKey || e?.metaKey)) ? selToggle(v, e?.shiftKey) : play(v, +t.dataset.ver || 0),
+  play: (v, t) => ["busy", "done"].includes(t?.dataset?.st) ? 0 : play(v, 0, undefined, undefined, undefined, undefined, undefined, t?.dataset?.rw === "1"), playep: (v, t, e) => (t.classList.contains("ep") && (S.sel?.show === selKey() || e?.ctrlKey || e?.metaKey)) ? selToggle(v, e?.shiftKey) : play(v, +t.dataset.ver || 0),
   rwstart: async (v) => { if (await rwSet(v, true)) toast("Rewatch started"); },
   rwend: async (v) => { const r = await rwSet(v, false); if (r) toastUndo("Ended rewatch", () => rwSet(v, true, r.prev)); },
   cm: (v, t, e) => openCm(v, e.clientX, e.clientY, t.closest(".ep")),
@@ -15247,7 +15350,12 @@ const A = {
   pcplay: (v) => play(v, 0, undefined, false, undefined, undefined, "pc"), // the remote's episodes, app on the PC (TODO 263)
   unavail: (v, t, e) => (S.sel?.show === selKey() || e?.ctrlKey || e?.metaKey) ? selToggle(v, e?.shiftKey) : toast(S.data.stream_ready ? "This episode isn't available to watch online." : "Install ani-cli to watch this online."),
   dlep: (v, t) => { const [, mid, ep] = v.split(":"); download(+mid, [ep], false, t?.dataset?.where); },
-  dlmany: (v, t) => download(+v, JSON.parse(t.dataset.eps || "[]")),
+  dlmany: (v, t) => {
+    const eps = JSON.parse(t.dataset.eps || "[]");
+    if (t.dataset.st) return;
+    if (isPhone() || dlWhere() === "pc" || !t.closest(".sp2 .grp")) return download(+v, eps);
+    vpnGate(() => dlRun(t, +v, eps));
+  },
   delep: (v) => {
     const f = S.view === "fr" ? frFind(v) : null;
     const ctx = !f ? findEpContext(v) : null;
@@ -15527,7 +15635,7 @@ const A = {
     openFranchise(x.id);
   },
   /* AniList entry panel */
-  eadd: (v, t) => { t.disabled = true; entryPatch({ status: "PLANNING" }); },
+  eadd: (v, t) => { t.disabled = true; entryPatch({ status: "PLANNING" }); if (fxOn() && t.closest("#entryacts") && entryPend) entryPend.told = true; }, // its tick says it (btnFx)
   eset: (v, t, e) => {
     const k = t.dataset.k, keys = !isPhone() && e?.detail === 0 && t.tagName === "BUTTON" ? 450 : 0; // the arrows run over the ones between: only where they stop is saved
     if (k === "status") { if (v && (isPhone() || v !== S.entry?.f?.status)) entryPatch({ status: v }, undefined, keys); return; }
@@ -15617,12 +15725,15 @@ const A = {
     vpnGate(() => {
       S.modeBusy = { id: e.id, mode: v }; pagePatch();
       api("/api/stream/mode", { media_id: e.id, mode: v }).then((r) => {
+        const now = S.fr?.page?.entries.find((x) => x.id === e.id);
+        if (now && !r?.error && !r?.anicli_update) now.online.mode = v; // the reload after this says the same: the switch stays put meanwhile
         S.modeBusy = null; pagePatch();
         if (r?.anicli_update) { openAniUp({ err: r.error, retryLabel: "Try again", retry: () => A.smode(v) }); return; }
         if (r?.error) { toast(r.error); return; }
-        toast(r?.source_changed && r.source === "online" ? (v === "dub" ? "Playing online (Dub)" : "Playing online (Sub)")
+        const say = (m) => m && toast(m);
+        say(r?.source_changed && r.source === "online" ? (v === "dub" ? "Playing online (Dub)" : "Playing online (Sub)")
           : r?.source_changed && r.source === "local" ? (v === "dub" ? "Back on disk (Dub)" : "Back on disk (Sub)")
-          : (v === "dub" ? "Online episodes are dubbed now" : "Online episodes are subbed now"));
+          : fxOn() ? null : (v === "dub" ? "Online episodes are dubbed now" : "Online episodes are subbed now")); // the switch says it
         refreshData();
       }).catch(() => { S.modeBusy = null; pagePatch(); toast("Could not switch — is the hub running?"); }).finally(() => frLoad(e.id));
     });
@@ -15886,7 +15997,8 @@ const A = {
     btnRun(t, () => api("/api/episode-numbers", { show_id: v, numbers }), { busy: "Saving", done: "Saved", fail: "Not saved", ok: (r) => !!r && !r.error }).then(async (r) => {
       if (!r) return;
       if (r.error) { msg.textContent = r.error; return; }
-      toast("Episode numbers saved"); cardLeave(card, ".mgrid"); await libCounts(reload);
+      if (!fxOn()) toast("Episode numbers saved"); // the button said it
+      cardLeave(card, ".mgrid"); await libCounts(reload);
     }).catch(() => { msg.textContent = "Could not save — is the hub running?"; });
   },
   mrefresh: (v) => { const m = mst(v); if (!m.busy) runSearch(v, m.q || showById(v)?.title || "", true); },
@@ -16456,22 +16568,21 @@ const A = {
     S.alRefreshing = false; if (S.view === "settings") render(true);
   },
   /* Settings → Account → Compare (TODO 191): the connect check on demand. */
-  reccheck: (v, t) => {
-    if (S.rec) return;
-    t.disabled = true; t.textContent = "Comparing…";
-    const done = () => { t.disabled = false; t.textContent = "Compare"; };
-    api("/api/reconcile/start", {}).then((r) => {
-      if (!r || r.error) throw new Error(r?.error || "");
-      return api("/api/reconcile", {});
-    }).then((res) => {
-      done();
-      if (!res || res.error) return toast(res?.error || "Could not compare — try again");
-      if (!res.conflicts.length && !res.facts.length && !res.marks?.length) {
-        api("/api/reconcile/dismiss", {}).catch(() => {});
-        return toast(`${here(true)} and ${acct()} match`);
-      }
-      recOpen(res);
-    }).catch((e) => { done(); toast(e?.message || "Could not compare — is the hub running?"); });
+  reccheck: async (v, t) => {
+    if (S.rec || t.dataset.st || t.disabled) return;
+    const b = isPhone() ? null : t, differs = (x) => !!(x && !x.error && (x.conflicts.length || x.facts.length || x.marks?.length));
+    if (!b) { t.disabled = true; t.textContent = "Comparing…"; }
+    const res = await setRun(b, async () => {
+      try {
+        const r = await api("/api/reconcile/start", {});
+        return !r || r.error ? { error: r?.error || "Could not compare — is the hub running?" } : await api("/api/reconcile", {}) || { error: "Could not compare — try again" };
+      } catch (e) { return { error: e?.message || "Could not compare — is the hub running?" }; }
+    }, { busy: "Comparing…", done: "All match", hold: 1400, turns: differs });
+    if (!b) { t.disabled = false; t.textContent = "Compare"; }
+    if (res.error) return toast(res.error, "err");
+    if (differs(res)) { if (b) btnState(b, "idle"); return recOpen(res); }
+    api("/api/reconcile/dismiss", {}).catch(() => {});
+    if (!b || !fxOn()) toast(`${here(true)} and ${acct()} match`);
   },
   recapply: (v, t) => {
     const b = isPhone() ? null : t, m0 = S.modal;
@@ -16687,9 +16798,17 @@ const A = {
     cards.forEach((n) => { n.classList.remove("going"); if (!ok && fxOn()) n.animate([{ translate: "0" }, { translate: "-5px" }, { translate: "4px" }, { translate: "-2px" }, { translate: "0" }], { duration: 360, easing: "ease-in-out" }); });
     if (ok) toastUndo(s?.title || "Show", () => contHide(v, false), "Removed until you play it again");
   },
-  plpin: async (v) => {
-    const p = plById(v) || plCurrent();
-    if (p && await plPost({ op: "edit", id: p.id, pinned: !p.pinned })) { plFx(() => render(true)); toast(p.pinned ? "Taken off Home" : "Pinned to Home"); }
+  plpin: async (v, t) => {
+    const p = plById(v) || plCurrent(), b = fxOn() ? t?.closest?.(".pltools .btn") : null; // from a menu: the popup says it
+    if (!p || b?._run) return;
+    if (b) b._run = true;
+    const ok = await plPost({ op: "edit", id: p.id, pinned: !p.pinned });
+    if (ok) plFx(() => render(true));
+    if (!b) { if (ok) toast(p.pinned ? "Taken off Home" : "Pinned to Home"); return; }
+    btnState(b, ok ? "done" : "err");
+    await waitMs(ok ? 780 : 1300);
+    icoSwap(b, ico("pin")); btnOver(b); b._run = false;
+    if (b.isConnected) render(true); // lit, or not any more
   },
   plgoto: (v) => { if (S.menu === "sr") { clearSearch(); q.blur(); } S.lib.tab = "PLAYLISTS"; S.lib.pl = v ? +v : null; S.plq = ""; saveLib(); S.fadeNext = true; nav("library"); },
   plnew: (v) => openModal({ t: "pln", item: v === "item" ? S.plItem : null, name: "", note: "", icon: "", color: null }),

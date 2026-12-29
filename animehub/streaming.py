@@ -1118,7 +1118,10 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
             if old:
                 player.finish_superseded(old, ep_id, handoff)
                 player.retire_session(old["proc"], handoff)
+        if not handoff:
+            player.coming(ep_id, sock)
         if not prepare.go(prep, flags):
+            player.came(sock)
             prepare.end(prep)
             prep = None
             sock = player.ipc_socket_path()
@@ -1126,6 +1129,7 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
         with player._launch_lock:
             if player.play_gen() != my_gen:
                 if prep:
+                    player.came(sock)
                     prepare.end(prep)
                 return {"ok": False, "aborted": True}
             if prep:
@@ -1140,7 +1144,8 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
                 player._active.clear()
                 player._active[ep_id] = {"proc": proc, "ep_id": ep_id, "show_title": s["title"],
                                          "label": label, "percent": 0, "version": 0, "loading": True,
-                                         "mode": play_mode, "gen": my_gen}
+                                         "mode": play_mode, "gen": my_gen, "starts": sock}
+            player.came(sock)
     else:
         with player._launch_lock:
             if expected_gen is not None and player.play_gen() != expected_gen:
@@ -1160,7 +1165,7 @@ def start_stream(ep_id, mode=None, sub_once=False, rematched=False, from_start=F
                 player._active.clear()
                 player._active[ep_id] = {"proc": proc, "ep_id": ep_id, "show_title": s["title"],
                                          "label": label, "percent": 0, "version": 0, "loading": True,
-                                         "mode": play_mode, "gen": my_gen}
+                                         "mode": play_mode, "gen": my_gen, "starts": sock}
 
     def failure(rc):
         try:

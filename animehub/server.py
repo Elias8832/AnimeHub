@@ -883,7 +883,7 @@ class Handler(BaseHTTPRequestHandler):
                 a = next(iter(player._active.values()))
                 payload = {"playing": True, "show": a["show_title"], "label": a["label"],
                            "percent": a.get("percent") or 0, "episode_id": a["ep_id"],
-                           "loading": bool(a.get("loading")), "vpn": vpn, "auto_dl": auto_dl}
+                           "loading": player.is_loading(a), "vpn": vpn, "auto_dl": auto_dl}
                 if meta:
                     payload["meta"] = meta
                 if phone_now:
@@ -927,6 +927,14 @@ class Handler(BaseHTTPRequestHandler):
                 # background work — a card's hover prefetch.
                 peek = qs.get("peek", ["0"])[0] == "1"
                 self.send_json(pages.franchise_view(mid, peek=peek))
+        elif route == "/api/start":
+            # Additive (Decision 152): how far an episode's start is, answered
+            # the moment it is another step than the one the page knows.
+            ep, had = qs.get("id", [""])[0], qs.get("step", [""])[0]
+            end = time.monotonic() + 10
+            while (step := player.start_step(ep)) == had and time.monotonic() < end:
+                time.sleep(0.03)
+            self.send_json({"step": step})
         elif route == "/api/recap":
             # Additive (TODO 133, Decision 85): before the first episode of a
             # season, whether to remind of the season before, and with what.

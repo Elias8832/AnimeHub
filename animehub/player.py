@@ -1247,8 +1247,72 @@ def _remove_ipc_files(sock_path):
         system.ipc_played(sock_path).unlink(missing_ok=True)
         system.ipc_tried(sock_path).unlink(missing_ok=True)
         system.ipc_kept(sock_path).unlink(missing_ok=True)
+        forget_start(sock_path)
     except OSError:
         pass
+
+
+# How far a start is, for the app's Play button (Decision 152). mpv's socket
+# answers long before its window shows, and then not at all while the picture
+# is set up, so skip-credits.lua leaves two files beside the socket instead.
+_coming = {"ep_id": None, "sock": None}  # a prepared player being shown: not in _active yet
+
+
+def forget_start(sock_path):
+    for p in (system.ipc_opened(sock_path), system.ipc_shown(sock_path)):
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def coming(ep_id, sock_path):
+    """A prepared player is about to show. One that was closed and kept has
+    had its window before: that doesn't count."""
+    try:
+        system.ipc_shown(sock_path).unlink(missing_ok=True)
+    except OSError:
+        pass
+    with _active_lock:
+        _coming.update(ep_id=ep_id, sock=sock_path)
+
+
+def came(sock_path):
+    """It is in _active now, or won't come."""
+    with _active_lock:
+        if _coming["sock"] == sock_path:
+            _coming.update(ep_id=None, sock=None)
+
+
+def _entry_step(entry):
+    """"wait", "open" (the window is next) or "shown", for a session (under
+    _active_lock). Should the window never be told (mpv runs no scripts, or
+    shows none), having a position for a while counts: longer when the script
+    does run, since a slow stream has one before its first picture."""
+    sock = entry.get("starts")
+    if not sock or entry.get("up"):
+        return "wait" if entry.get("loading") else "shown"
+    opened = system.ipc_opened(sock).exists()
+    if system.ipc_shown(sock).exists() or time.monotonic() - entry.get("seen", float("inf")) > (10 if opened else 1):
+        entry["up"] = True
+        return "shown"
+    return "open" if opened else "wait"
+
+
+def is_loading(entry):
+    """Nothing to see of this session yet (under _active_lock)."""
+    return _entry_step(entry) != "shown"
+
+
+def start_step(ep_id):
+    """How far this episode's start is; "" when it isn't starting or playing."""
+    with _active_lock:
+        if ep_id and _coming["ep_id"] == ep_id:
+            sock = _coming["sock"]
+            return ("shown" if system.ipc_shown(sock).exists()
+                    else "open" if system.ipc_opened(sock).exists() else "wait")
+        entry = _active.get(ep_id)
+        return _entry_step(entry) if entry else ""
 
 
 # Automatic reconnect when an online stream cuts off mid-episode (premature
@@ -1572,6 +1636,10 @@ def _watch(proc, ep_id, sock_path, startup, failure, keep=None):
                     last_time = t["data"]
                     if not seen:
                         seen = True
+                        with _active_lock:
+                            entry = _active.get(ep_id)
+                            if entry is not None and entry.get("proc") is proc:
+                                entry["seen"] = time.monotonic()
                         if ep_id.startswith("stream:"):
                             try:
                                 system.ipc_played(sock_path).touch()
@@ -1685,10 +1753,12 @@ def _watch(proc, ep_id, sock_path, startup, failure, keep=None):
                     if time.time() >= deadline:
                         break
                     need_init = True
+                    forget_start(sock_path)  # the next mirror's player starts over
                     with _active_lock:
                         entry = _active.get(ep_id)
                         if entry is not None and entry.get("proc") is proc:
                             entry["loading"] = True
+                            entry["up"] = False
                             entry["sock"] = None
                     try:
                         proc.wait(timeout=0.25)
@@ -2107,7 +2177,7 @@ def start_play(ep_id, version=0, from_start=False, handoff=None, expected_gen=No
             _active.clear()
             _active[ep_id] = {"proc": proc, "ep_id": ep_id, "show_title": s["title"],
                               "label": streaming.session_label(sea, ep), "percent": 0, "version": version,
-                              "loading": True, "gen": my_gen}
+                              "loading": True, "gen": my_gen, "starts": sock}
     threading.Thread(target=watch_process, args=(proc, ep_id, sock), daemon=True).start()
     return {"ok": True}
 

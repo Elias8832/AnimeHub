@@ -696,7 +696,7 @@ class PlayOnTheOtherSide(unittest.TestCase):
         self.assertIn('cmRow("delep", verId || id, "trash"', APP)
         self.assertIn('data-a="seldel"', APP)
         self.assertIn('cmRow("delsea", String(e.id), "trash"', APP)
-        self.assertIn('if (r?.dl_setup) return openDlSetup(', APP)
+        self.assertIn('if (r?.dl_setup) return void openDlSetup(', APP)
         self.assertIn('<div id="dlset-box" class="dlset-box">${dlEmbeddedHTML()}</div>', APP)
         self.assertIn('const TERMUX_DL_TOOLS = "pkg install -y python-yt-dlp ffmpeg";', APP)
         self.assertIn('const TERMUX_DL_STORAGE = "termux-setup-storage";', APP)
