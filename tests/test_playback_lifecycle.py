@@ -17,12 +17,14 @@ import os
 import signal
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path, PureWindowsPath
 from unittest.mock import MagicMock, Mock, patch
 
 from tests import support
-from animehub import anicli, database, library, player, streaming, system
+from animehub import anicli, database, library, player, server, streaming, system
 from animehub.config import config
 
 
@@ -380,6 +382,69 @@ class NaturalEndTests(LifecycleBase):
         auto.assert_not_called()
         with database.db() as c:
             self.assertEqual(c.execute("SELECT watched FROM episodes WHERE id='ep1'").fetchone()[0], 1)
+
+
+class StartSteps(LifecycleBase):
+    """How far a start is, for the Play button (Decision 152)."""
+
+    def setUp(self):
+        super().setUp()
+        self.sock = Path(self.directory.name) / "s.sock"
+        marker = patch.object(system, "ipc_marker", lambda sock: Path(str(sock) + ".skip"))
+        marker.start()
+        self.addCleanup(marker.stop)
+        self.addCleanup(player.came, self.sock)
+
+    def entry(self, **more):
+        self.register("ep1", Mock())
+        player._active["ep1"].update({"loading": True, "starts": self.sock, **more})
+        return player._active["ep1"]
+
+    def test_the_socket_answering_is_not_the_window(self):
+        a = self.entry()
+        self.assertEqual((player.start_step("ep1"), player.start_step("other")), ("wait", ""))
+        a["loading"] = False  # mpv's socket answers
+        self.assertEqual((player.start_step("ep1"), player.is_loading(a)), ("wait", True))
+        system.ipc_opened(self.sock).touch()
+        self.assertEqual((player.start_step("ep1"), player.is_loading(a)), ("open", True))
+        system.ipc_shown(self.sock).touch()
+        self.assertEqual((player.start_step("ep1"), player.is_loading(a)), ("shown", False))
+        player._remove_ipc_files(self.sock)
+        self.assertEqual(list(Path(self.directory.name).glob("s.sock.skip*")), [])
+        self.assertFalse(player.is_loading(a))  # once there, it stays
+
+    def test_an_mpv_that_tells_nothing_counts_once_it_plays(self):
+        a = self.entry(loading=False)
+        a["seen"] = time.monotonic()
+        self.assertTrue(player.is_loading(a))
+        a["seen"] -= 2
+        system.ipc_opened(self.sock).touch()
+        self.assertEqual(player.start_step("ep1"), "open")  # its script runs: a slow stream, the window is still to come
+        system.ipc_opened(self.sock).unlink()
+        self.assertFalse(player.is_loading(a))
+
+    def test_a_kept_player_starts_at_open(self):
+        """It had its window before; the click brings it back before the session is registered."""
+        system.ipc_opened(self.sock).touch()
+        system.ipc_shown(self.sock).touch()
+        player.coming("ep1", self.sock)
+        self.assertEqual(player.start_step("ep1"), "open")
+        system.ipc_shown(self.sock).touch()
+        self.assertEqual(player.start_step("ep1"), "shown")
+        player.came(self.sock)
+        self.assertEqual(player.start_step("ep1"), "")
+
+    def test_the_route_answers_at_the_next_step(self):
+        self.entry()
+        sent, asked = [], Mock(path="/api/start?id=ep1&step=wait", remote_device=None)
+        asked.send_json = lambda body, **kw: sent.append(body)
+        t = threading.Thread(target=server.Handler._get, args=(asked,))
+        t.start()
+        time.sleep(0.15)
+        self.assertEqual(sent, [])
+        system.ipc_opened(self.sock).touch()
+        t.join(5)
+        self.assertEqual(sent, [{"step": "open"}])
 
 
 class StartPlayTransitionTests(LifecycleBase):

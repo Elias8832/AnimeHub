@@ -157,8 +157,10 @@ local function any_binding(prefix)
     return false
 end
 
+local hooks = {}
 _G.mp = {
     get_time = function() return now end,
+    add_hook = function(name, _, fn) hooks[name] = fn end,
     add_timeout = function(delay, fn) return make_timer(delay, fn, false) end,
     add_periodic_timer = function(delay, fn) return make_timer(delay, fn, true) end,
     observe_property = function(name, kind, fn)
@@ -1488,6 +1490,16 @@ elseif scenario == "ending_pill_finishes_the_episode" then
     emit_msg("anime-hub-skip-click")
     emit_result({ finish_label = text:find("Finish episode", 1, true) ~= nil,
         skip_label = text:find("Skip ending", 1, true) ~= nil, quits = quits, seeks = #seeks })
+elseif scenario == "start_is_told" then
+    local real, told = io.open, {}
+    os.getenv = function() return "/run/x.skip" end
+    io.open = function(path, how) told[#told + 1] = path:match("[^.]*$") .. how return { close = function() end } end
+    hooks.on_preloaded()
+    set_prop("current-vo", "null") set_prop("vo-configured", true) -- it waits hidden
+    local hidden = table.concat(told, " ")
+    set_prop("current-vo", "gpu-next")
+    io.open = real
+    emit_result({ hidden = hidden, shown = table.concat(told, " ") })
 elseif scenario == "auto_skip_jumps_and_says_so" then
     local raw = "auto-op"
     json_values[raw] = { segments = { { kind = "op", start = 5, ["end"] = 95, auto = true } } }
@@ -1892,6 +1904,11 @@ class PlayerAutoHideTests(unittest.TestCase):
         self.assertFalse(res["skip_label"])
         self.assertEqual(res["quits"], 1)
         self.assertEqual(res["seeks"], 0)
+
+    def test_the_start_is_told_step_by_step(self):
+        """Opened, then its window; one that waits hidden has no window yet (Decision 152)."""
+        res = self.run_scenario("skip-credits.lua", "start_is_told")
+        self.assertEqual((res["hidden"], res["shown"]), ("openw", "openw shownw"))
 
     def test_auto_skip_jumps_past_and_says_so_briefly(self):
         res = self.run_scenario("skip-credits.lua", "auto_skip_jumps_and_says_so")

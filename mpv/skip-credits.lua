@@ -164,6 +164,23 @@ local function marker_path()
     return marker
 end
 
+-- How far the start is, for the app's Play button (Decision 152): ".open"
+-- once the episode is opened (its window follows about 0.7 s later, and mpv
+-- answers nobody while it sets the picture up), ".shown" once the window is
+-- there. A player that waits hidden (vo=null) has no window yet.
+local function tell_start(step)
+    local marker = marker_path()
+    local f = marker and marker ~= "" and io.open(marker .. "." .. step, "w")
+    if f then f:close() end
+end
+mp.add_hook("on_preloaded", 50, function() tell_start("open") end)
+local function window_there()
+    local vo = mp.get_property("current-vo")
+    if vo and vo ~= "" and vo ~= "null" and mp.get_property_bool("vo-configured") then tell_start("shown") end
+end
+mp.observe_property("vo-configured", "bool", window_there)
+mp.observe_property("current-vo", "string", window_there)
+
 local function finish()
     local marker = marker_path()
     if marker and marker ~= "" then

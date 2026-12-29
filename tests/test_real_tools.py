@@ -940,6 +940,20 @@ class RealMpv(unittest.TestCase):
         self.assertIsNone(a["proc"].poll())
         self.assertGreater(a["position"], 7)
 
+    def test_the_start_is_told(self):
+        """The Play button's steps come from files mpv's script leaves (Decision 152)."""
+        ep = self.episodes()[0]["id"]
+        self.assertEqual(player.start_play(ep), {"ok": True})
+        sock = self.session()["starts"]
+        self.assertEqual(player.start_step(ep), "wait")
+        self.assertTrue(wait_for(lambda: system.ipc_opened(sock).exists(), 30), "never said it was open")
+        self.playing()["seen"] -= 10  # no window here: playing for a while counts too
+        self.assertEqual(player.start_step(ep), "shown")
+        self.assertFalse(player.is_loading(self.session()))
+        self.end_session()
+        self.assertFalse(system.ipc_opened(sock).exists())
+        self.assertEqual(player.start_step(ep), "")
+
     def test_the_window_says_show_and_episode(self):
         """On Windows by itself; elsewhere the title is mpv's own, so asked for here."""
         ep = self.episodes()[1]["id"]

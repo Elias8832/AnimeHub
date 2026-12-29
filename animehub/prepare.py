@@ -216,7 +216,7 @@ def end(slot):
     sock = slot.get("sock")
     if sock:
         for p in (system.ipc_eof(sock), system.ipc_played(sock), system.ipc_tried(sock),
-                  system.ipc_kept(sock)):
+                  system.ipc_kept(sock), system.ipc_opened(sock), system.ipc_shown(sock)):
             try:
                 p.unlink(missing_ok=True)
             except OSError:

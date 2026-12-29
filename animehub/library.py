@@ -1065,7 +1065,7 @@ def _full_library():
         if player._active:
             a = next(iter(player._active.values()))
             now = {"episode_id": a["ep_id"], "show": a["show_title"], "label": a["label"],
-                   "percent": a.get("percent") or 0, "loading": bool(a.get("loading"))}
+                   "percent": a.get("percent") or 0, "loading": player.is_loading(a)}
     return {"shows": scan, "continue": continue_row[:20], "history": history,
             # Additive (Decision 81): show id -> when it was taken off Continue
             # watching; the UI hides it until something of it plays after that.

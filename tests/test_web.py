@@ -443,6 +443,97 @@ class Toast(unittest.TestCase):
         self.assertIn('if (k !== "busy") toast.h = setTimeout', APP)
         self.assertIn("loadToast(now);", APP)
 
+    def test_play_answers_in_the_button_not_in_a_popup(self):
+        """PC: an episode being looked for shows in the pressed button or tile; the popup is only for plays with neither on screen."""
+        src = fn_src("play")
+        self.assertIn('if (playSeen()) toastDone(); else toast(online ? `Finding', src)
+        self.assertLess(src.index('playAns(id, "busy")'), src.index("markLoading(id)"))
+        self.assertIn('if (!playSeen()) toast(`Loading ${now.show}', fn_src("loadToast"))
+        seen = APP[APP.index("const playSeen ="):APP.index("\n", APP.index("const playSeen ="))]
+        out = json.loads(subprocess.run(["node", "-e", """
+let phone = false, at = [];
+const innerHeight = 900, innerWidth = 1500, isPhone = () => phone, $$ = () => at.map(([left, top, w = 40]) => ({ getBoundingClientRect: () => ({ left, top, width: w, right: left + w, bottom: top + 40 }) }));
+""" + seen + """
+const say = (p, a) => { phone = p; at = a; return playSeen(); };
+console.log(JSON.stringify([say(false, []), say(false, [[60, 400]]), say(false, [[60, 950]]), say(false, [[1600, 400]]), say(false, [[0, 0, 0]]), say(false, [[60, 950], [60, 400]]), say(true, [[60, 400]])]));
+"""], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout)
+        self.assertEqual(out, [False, True, False, False, False, True, False])
+
+    def test_play_button_answers_until_the_episode_is_up(self):
+        """playAns: finding online, opening a file; done, an error and another pick give the button back."""
+        a, z = APP.index("let playGo = null;"), APP.index("/* Home's arrows turn whole pages")
+        out = json.loads(subprocess.run(["node", "-e", """
+const S = { view: "fr", playBusy: false }, isPhone = () => false, plOn = () => false, fxOn = () => true, render = () => {}, pagePatch = () => said.push("patch");
+let lastNowError = null, said = [], T = [];
+const setTimeout = (f, ms) => { T.push([f, ms]); return T.length; }, clearTimeout = () => {}, playWord = (id) => id === "file" ? "Opening…" : "Finding…";
+const btn = (v) => ({ dataset: { v }, closest: () => true, querySelector: (q) => (q.includes("span") ? {} : null) });
+const all = [btn("stream:1:2"), btn("file")], $$ = () => all;
+const btnState = (b, st, l) => { said.push([b.dataset.v, st, l || ""].join("|")); if (st === "idle") { delete b.dataset.st; b._was = null; } else { b.dataset.st = st; b._was = {}; } };
+""" + APP[a:z] + """
+const out = [], take = () => { out.push(said); said = []; }, run = (ms) => { const t = T; T = []; t.forEach(([f, n]) => { if (n === ms) f(); }); };
+playAns("stream:1:2", "busy"); out.push(all[0]._run);
+playGo.t0 -= 1000; // the ring has been seen
+playAnsTick({ playing: true, episode_id: "stream:1:2", loading: true }); playAns("stream:1:2", "done"); // opened: its window is next
+playAnsTick({ playing: true, episode_id: "stream:1:2", loading: true }); out.push(T.length); // the tick waits for it
+playGo.done -= 5000; playAnsTick({ playing: true, episode_id: "stream:1:2", loading: false }); take();
+run(300); run(320); out.push(all[0]._run); take();
+playAns("file", "busy"); playAns("file", "done"); take(); out.push(T.map((t) => t[1] > 100 && t[1] <= 180)); T = []; // at once: the ring is seen first
+playGo.t0 = 0; playGo.at = Date.now(); lastNowError = 7; playAnsTick({ error: "mpv exited" }); take(); run(1500);
+said = []; T = []; lastNowError = 7; playAns("file", "busy"); playGo.at = Date.now(); playAnsTick({ error: "mpv exited" }); take(); // still the last one's error
+playAns("stream:1:2", "busy"); take();
+console.log(JSON.stringify(out));
+"""], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout)
+        self.assertEqual(out, [True, 0, ["stream:1:2|busy|Finding…", "stream:1:2|done|Playing"], False, ["stream:1:2|idle|", "patch"],
+                               ["file|busy|Opening…"], [True], ["file|err|Couldn't play"], ["file|busy|Opening…"], ["file|idle|", "stream:1:2|busy|Finding…"]])
+
+    def test_play_button_follows_the_players_window(self):
+        """playWatch: the tick once the episode is open, back once its window is there; what played until the click doesn't count."""
+        out = json.loads(subprocess.run(["node", "-e", """
+const S = { playBusy: true }; let playGo, said = [], steps = [];
+const waitMs = async () => { S.playBusy = steps.length > 3; }, pollSoon = (ms) => said.push("poll" + ms), playAns = (id, st) => { said.push(st); if (st === "up") playGo = null; };
+const api = async (u) => { said.push(u.split("step=")[1]); return { step: steps.shift() }; };
+""" + fn_src("playWatch") + """
+const run = async (l, busy) => { said = []; steps = l; S.playBusy = busy; await playWatch(playGo = { id: "a:1" }); return said.join(" "); };
+(async () => console.log(JSON.stringify([await run(["wait", "open", "shown"], true), await run(["shown", "", "wait", "open", "shown"], true), await run(["open", "shown"], true), await run(["wait", ""], false)])))();
+"""], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout)
+        self.assertEqual(out, [" wait done open up poll0", "   wait done open up poll0", " done open up poll0", " wait poll0"])
+
+    def test_a_button_that_answers_needs_no_popup(self):
+        """Seven buttons on the PC say it themselves (Decision 153); the popup stays with animations off, on phones and from menus."""
+        self.assertIn("if (r.queued && !quiet) toast(", fn_src("dmgFix"))
+        run = fn_src("dmgRun")  # Downloading → Cancel → Download again: each comes out of the one before, read before the tick is cleared
+        self.assertLess(run.index("btnLook(b)"), run.index("btnOver(b)"))
+        self.assertIn("btnTurn(", fn_src("dmgPatch"))
+        self.assertIn("quiet && now", fn_src("dmgFix"))  # a VPN question in between: the button has moved on
+        self.assertIn('if (!fxOn()) toast("Episode numbers saved")', APP)
+        self.assertIn('fxOn() ? t?.closest?.(".pltools .btn") : null', APP)
+        self.assertIn("!(job.told && here && !res?.queued)", fn_src("entryFlush"))
+        self.assertIn("if (!b || !fxOn()) toast(`${here(true)} and ${acct()} match`)", APP)
+        self.assertIn("fxOn() ? null : (v === \"dub\" ? \"Online episodes are dubbed now\"", APP)
+        out = json.loads(subprocess.run(["node", "-e", """
+let answer, said = [];
+const S = {}, openAniUp = () => said.push("update"), openDlSetup = () => said.push("setup"), dlWhere = () => "here", vpnGate = (f) => f(), pollSoon = () => {}, api = async () => answer, toast = (m) => said.push(m);
+""" + fn_src("download") + """
+const run = async (a, quiet) => { answer = a; said = []; return [await download(1, ["1"], true, undefined, quiet) ?? null, said.join()]; };
+(async () => console.log(JSON.stringify([await run({ queued: 2 }, true), await run({ queued: 2 }), await run({ queued: 0 }, true), await run({ error: "no" }, true), await run({ error: "x", dl_setup: 1 }, true)])))();
+"""], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout)
+        self.assertEqual(out, [[True, ""], [True, "Downloading 2 episodes"], [True, "Already downloaded or downloading"], [False, "no"], [None, "setup"]])
+
+    def test_a_failed_list_edit_goes_back(self):
+        """The hub's unchanged answer redraws nothing, so "Edit" stayed although nothing was added."""
+        self.assertEqual(fn_src("entryFlush").count("entryBack(job.mid)"), 2)
+        self.assertIn("if (!entryPend && S.entry.res) entryDraw(S.entry.res);", fn_src("entryBack"))
+
+    def test_status_line_survives_the_end_of_playback(self):
+        """Stopped a moment ago: nothing plays, but its chip is still leaving the bar ("now is null", 2026-12-29)."""
+        src = fn_src("paintNav")
+        a = src.index("const pc = "); line = src[a:src.index("const big", a)]
+        out = json.loads(subprocess.run(["node", "-e", """
+const run = (now) => { const chip = { textContent: "5%" }, nr = { querySelector: () => chip }, pct = 9; """ + line + """ return chip.textContent; };
+console.log(JSON.stringify([run(null), run({ loading: true }), run({ loading: false })]));
+"""], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout)
+        self.assertEqual(out, ["5%", "5%", "9%"])
+
     def test_first_play_explains_enter(self):
         self.assertIn('S.settings?.play_tip_done === false', APP)
         self.assertIn('tip: TipDlg', APP)
@@ -1236,7 +1327,7 @@ class Discovery(unittest.TestCase):
         self.assertIn("catpick: (v) => {", APP)
         self.assertIn("openFranchise(x.id)", APP)
         self.assertIn("Not on your list yet.", APP)
-        self.assertIn('eadd: (v, t) => { t.disabled = true; entryPatch({ status: "PLANNING" }); }', APP)
+        self.assertIn('eadd: (v, t) => { t.disabled = true; entryPatch({ status: "PLANNING" });', APP)
 
 
 class NextSource(unittest.TestCase):
@@ -3394,3 +3485,6 @@ runWith(%s + "; ctx.accountConnected = accountConnected; ctx.aniStatusRefresh = 
         self.assertNotIn("Checking for a dubbed version", seg)
         self.assertIn("S.modeBusy = null; pagePatch();", seg)
         self.assertIn("if (r?.anicli_update)", seg)
+        # On the PC the knob goes to the picked side at the click and stays there when the answer comes (no second move).
+        self.assertIn("curMode = (segFx && mTarget) || e.online.mode", APP)
+        self.assertLess(seg.index("now.online.mode = v"), seg.index("S.modeBusy = null; pagePatch();"))
