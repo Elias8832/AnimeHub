@@ -268,10 +268,7 @@ body.srch .search{background:var(--glass-h);color:var(--ink-2)} /* the palette o
 #nr button.st{transition:color .16s,background .16s,transform .12s var(--ease)}
 #nr button.st:hover,#nr button.st[aria-expanded=true]{color:var(--ink);background:rgba(255,255,255,.07)}
 #nr button.st:active{transform:scale(.96)}
-#nr .led{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent);animation:led 2.2s ease-in-out infinite;flex:none}
 @keyframes led{50%{box-shadow:0 0 16px var(--accent);opacity:.55}}
-#nr .np{max-width:420px;min-width:0;overflow:hidden;text-overflow:ellipsis}
-#nr .np .npt{overflow:hidden;text-overflow:ellipsis;min-width:0}
 #nr .ok{color:var(--accent)}#nr .warn{color:var(--accent);border:0;padding:0 10px;font-size:inherit;max-width:none}
 #nr .vpn.ok{color:var(--ink-2)} /* the status line's warnings speak in the show's colour (Elias); a VPN that's up is just a fact */
 #nr .ib .ico,#nr .st .ico{width:14px;height:14px}
@@ -782,7 +779,7 @@ code{background:var(--s2);padding:1px 6px;border-radius:6px;font:400 13px var(--
 
 /* ───────── responsive (the app is often zoomed to 150–175%, so ~1100–1300px matters) ───────── */
 @media (max-width:1250px){
-  .wrap{padding:0 28px}#nav{padding:0 18px;gap:10px}.link{padding:6px 11px}.search{width:200px;margin-left:4px}.search:focus-within{width:280px}.np{max-width:150px}.backbtn{left:28px}
+  .wrap{padding:0 28px}#nav{padding:0 18px;gap:10px}.link{padding:6px 11px}.search{width:200px;margin-left:4px}.search:focus-within{width:280px}.backbtn{left:28px}
 }
 @media (max-width:1000px){
   .two,.body{grid-template-columns:1fr}.hero{grid-template-columns:150px 1fr;gap:24px}.hero h1{font-size:38px}
@@ -790,7 +787,7 @@ code{background:var(--s2);padding:1px 6px;border-radius:6px;font:400 13px var(--
   .search{display:none}.eps{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}.strip{grid-auto-columns:minmax(300px,70%)}
   .brand span{display:none}
 }
-@media (max-width:640px){.wrap{padding:0 16px}#links{gap:0}.link{padding:6px 8px;font-size:14px}.hero{grid-template-columns:1fr}.hero .poster{display:none}.backbtn{left:16px}.np,.chip.sync{display:none}}
+@media (max-width:640px){.wrap{padding:0 16px}#links{gap:0}.link{padding:6px 8px;font-size:14px}.hero{grid-template-columns:1fr}.hero .poster{display:none}.backbtn{left:16px}.chip.sync{display:none}}
 
 /* ───────── motion preferences ───────── */
 /* Motion "Always" (Elias, v0.5 Windows pass): moves even when the system asks for less. */
@@ -857,7 +854,6 @@ code{background:var(--s2);padding:1px 6px;border-radius:6px;font:400 13px var(--
 .rt input:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 35%,transparent)}
 .pop.sr .mi>em{margin-left:auto;font-style:normal;flex:none}
 .chip.vpn{font-weight:600}.chip.vpn .ico{width:14px;height:14px}.chip.vpn.on{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,var(--line))}.chip.vpn.on .ico{fill:color-mix(in srgb,var(--ok) 25%,transparent)}
-.chip.nx{font-size:12px;color:var(--mute)}.chip.nx.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,var(--line))}
 .chip.vpn.off{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,var(--line))}
 
 /* franchise page: every season, movie and special of an anime on one page */
@@ -870,7 +866,6 @@ code{background:var(--s2);padding:1px 6px;border-radius:6px;font:400 13px var(--
 .card .more{font-size:11px;font-weight:650;padding:2px 8px;border-radius:999px;background:var(--s2);color:var(--ink-2)}
 
 /* ───────── Motion setting (Decision 38): full / calm / off ───────── */
-:root[data-motion=calm] #nr .led,:root[data-motion=calm] .np{animation:none!important}
 :root[data-motion=off] *,:root[data-motion=off] *::before,:root[data-motion=off] *::after{animation:none!important;transition:none!important}
 
 /* Step 1 bridge (TODO 60): the canvas now shows the show's art behind the page;
@@ -6565,7 +6560,7 @@ button.yir-mom:active{transform:scale(.985)}
 /* 4. Interface animations off: no entrance waves, strip masks, or infinite idle pulses. */
 :root[data-p-anim=off] .lnav,:root[data-p-anim=off] .home2.wide .hstrip,:root[data-p-anim=off] .sp2 .eps.strip{-webkit-mask:none;mask:none}
 :root[data-p-anim=off] #app.nav-in *,:root[data-p-anim=off] .wall.fade .card,:root[data-p-anim=off] .wall.fade .prog i,:root[data-p-anim=off] .brrow.fade .card,:root[data-p-anim=off] .wall.fade .plbox,:root[data-p-anim=off] .wall.fade .plit,:root[data-p-anim=off] .srwin *{animation:none!important}
-:root[data-p-anim=off] :where(.dot.ok,#nr .led,.sp2 .led,.live,.adot,.emptyx .eico,.score button.pick::after,.tabs .attn:before,.meta .live-t:before){animation:none!important}
+:root[data-p-anim=off] :where(.dot.ok,.sp2 .led,.live,.adot,.emptyx .eico,.score button.pick::after,.tabs .attn:before,.meta .live-t:before){animation:none!important}
 
 /* ───────── The Library's right-click menu (Decision 136) ───────── */
 #cm .cmh .cmht{flex:1;min-width:0}
