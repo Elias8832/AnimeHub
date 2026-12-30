@@ -23,6 +23,7 @@ SUB_EASYREAD_LUA = MPV / "sub-easyread.lua"
 PLAYER_SHARP_LUA = MPV / "player-sharp.lua"
 QUICK_START_LUA = MPV / "quick-start.lua"
 KEEP_READY_LUA = MPV / "keep-ready.lua"
+STREAM_GUARD_LUA = MPV / "stream-guard.lua"
 # The player's looks (Decision 52): id → its script. A look is a whole script,
 # so one can differ from another as much as it likes.
 PLAYER_LOOKS = {"soft": MPV / "player-soft.lua", "deck": MPV / "player-deck.lua"}

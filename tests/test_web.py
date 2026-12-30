@@ -3007,7 +3007,7 @@ const PP = { tok: 1, id: "e", closing: false }, r = { hls: true, src: "/x.m3u8" 
 PP.r = r;
 const ppVideo = () => v, ppLoadHls = async () => {}, toast = () => { toasts++; }, $ = () => null;
 class Hls {
-  constructor() { this.h = {}; this.loads = 0; this.fixes = 0; this.dead = false; }
+  constructor(cfg) { this.cfg = cfg; this.h = {}; this.loads = 0; this.fixes = 0; this.dead = false; }
   static isSupported() { return true; }
   on(e, f) { this.h[e] = f; } emit(e, d) { this.h[e]?.(e, d); }
   loadSource() {} attachMedia() {} startLoad() { this.loads++; } recoverMediaError() { this.fixes++; } destroy() { this.dead = true; }
@@ -3017,12 +3017,17 @@ const window = { Hls };
 """ + fn_src("ppSource") + """
 (async () => {
   await ppSource(v, r, false); const h = PP.hls;
+  const er = h.cfg.fragLoadPolicy.default.errorRetry;
+  const retry429 = er.shouldRetry(er, 0, false, { code: 429 }, false);
+  const retry404 = er.shouldRetry(er, 0, false, { code: 404 }, false);
+  const retryCap = er.shouldRetry(er, er.maxNumRetry, false, { code: 429 }, false);
   h.emit("parsed"); h.emit("error", { fatal: true, type: "net" }); h.emit("error", { fatal: true, type: "media" });
   const mid = { loads: h.loads, fixes: h.fixes, toasts, alive: PP.hls === h };
   h.emit("error", { fatal: true, type: "net" }); h.emit("error", { fatal: true, type: "net" }); // the 4th within a minute gives up
-  console.log(JSON.stringify({ mid, end: { loads: h.loads, toasts, dead: h.dead, gone: PP.hls === null } }));
+  console.log(JSON.stringify({ retry429, retry404, retryCap, mid, end: { loads: h.loads, toasts, dead: h.dead, gone: PP.hls === null } }));
 })();""")
-        self.assertEqual(out, {"mid": {"loads": 1, "fixes": 1, "toasts": 0, "alive": True},
+        self.assertEqual(out, {"retry429": True, "retry404": False, "retryCap": False,
+                               "mid": {"loads": 1, "fixes": 1, "toasts": 0, "alive": True},
                                "end": {"loads": 2, "toasts": 1, "dead": True, "gone": True}})
 
     def test_phone_next_episode_pill_finishes_this_one(self):

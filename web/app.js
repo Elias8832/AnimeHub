@@ -14286,8 +14286,21 @@ async function ppSource(v, r, forceHls, tok = PP.tok) {
     if (PP.tok !== tok || PP.id !== id || PP.r !== r || PP.closing || ppVideo() !== v) return false;
     if (window.Hls?.isSupported()) {
       /* The full build (split audio, TODO 322) would also draw captions baked into the video
-         over our own subtitles: those stay off, as the light build had them. */
-      const h = PP.hls = new Hls({ maxBufferLength: 60, enableCEA708Captions: false });
+         over our own subtitles: those stay off, as the light build had them.
+         hls.js treats all 4xx (including 429 rate limits) as non-retryable by default, so allow
+         exponential backoff on 429 alongside normal 5xx/network retries. */
+      const hlsRetry = (cfg, n, _to, http, def) => def || (n < cfg.maxNumRetry && http?.code === 429);
+      const hlsLoad = {
+        maxTimeToFirstByteMs: 1e4, maxLoadTimeMs: 12e4,
+        timeoutRetry: { maxNumRetry: 4, retryDelayMs: 1000, maxRetryDelayMs: 8000 },
+        errorRetry: { maxNumRetry: 6, retryDelayMs: 1500, maxRetryDelayMs: 10000, shouldRetry: hlsRetry },
+      };
+      const h = PP.hls = new Hls({
+        maxBufferLength: 45, maxMaxBufferLength: 60, enableCEA708Captions: false,
+        fragLoadPolicy: { default: hlsLoad },
+        playlistLoadPolicy: { default: hlsLoad },
+        manifestLoadPolicy: { default: hlsLoad },
+      });
       /* Keep the stream's own HLS subtitle tracks off so they never draw over the app's <track>s (S4-6). */
       h.subtitleDisplay = false;
       h.subtitleTrack = -1;

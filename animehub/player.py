@@ -1554,6 +1554,7 @@ def _watch(proc, ep_id, sock_path, startup, failure, keep=None):
     picks = {} if tracks.enabled() else None
     speed_set = False
     last_volume = sleep_seen = audio_seen = easy_seen = sharp_seen = None
+    hole_logged = False
     prepared = False
     video_path = None
     with _active_lock:
@@ -1718,6 +1719,10 @@ def _watch(proc, ep_id, sock_path, startup, failure, keep=None):
                     if sharp.split(" ")[0] in settings.MPV_CHOICES["mpv_sharp"][1]:
                         _sharp_again()
                         settings.set_setting("mpv_sharp", sharp.split(" ")[0])
+                if ep_id.startswith("stream:") and not hole_logged:
+                    if (mpv_ipc(sock_path, ["get_property", "user-data/anime-hub/stream-hole"]) or {}).get("data") is True:
+                        hole_logged = True
+                        util.log("stream %s skipped HLS segments during playback (rate limit or CDN error)" % ep_id)
                 if sleep_due():
                     with _active_lock:
                         entry = _active.get(ep_id)

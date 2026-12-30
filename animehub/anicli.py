@@ -182,7 +182,7 @@ for a in "$@"; do
 done
 [ "$net" = 0 ] && exec "$real" "$@"
 fetch() {
-    yt-dlp ${ref:+--referer "$ref"} ${hdr:+--add-header "$hdr"} --no-playlist --fixup never -N 16 \
+    yt-dlp ${ref:+--referer "$ref"} ${hdr:+--add-header "$hdr"} --no-playlist --fixup never -N 6 \
         --no-skip-unavailable-fragments --retries 15 --fragment-retries 15 \
         --retry-sleep exp=1:20 --retry-sleep fragment:exp=1:20 \
         -f "$1" -o "$(printf '%s' "$2" | sed 's/%/%%/g')" $4 "$3"
@@ -196,12 +196,27 @@ if [ "$n" = 2 ] && [ "$net" = 2 ] && [ ! -e "$out" ] && command -v yt-dlp >/dev/
     fi
     rm -f "$out" "$base.sound.part"* "$base.picture.part"*
 fi
-prev=
+prev= pending_i=0
 for a in "$@"; do
     shift
-    [ "$prev" = -loglevel ] && [ "$a" = error ] && set -- "$@" level+warning || set -- "$@" "$a"
+    if [ "$pending_i" = 1 ]; then
+        pending_i=0
+        case $a in
+            http://*|https://*)
+                set -- "$@" -reconnect 1 -reconnect_on_network_error 1 \
+                    -reconnect_on_http_error 429,500,502,503,504 -reconnect_delay_max 4 -reconnect_max_retries 4 -i "$a" ;;
+            *) set -- "$@" -i "$a" ;;
+        esac
+    elif [ "$a" = -i ]; then
+        pending_i=1
+    elif [ "$prev" = -loglevel ] && [ "$a" = error ]; then
+        set -- "$@" level+warning
+    else
+        set -- "$@" "$a"
+    fi
     prev=$a
 done
+[ "$pending_i" = 1 ] && set -- "$@" -i
 exec "$real" "$@"
 """
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")

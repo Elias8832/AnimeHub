@@ -836,6 +836,7 @@ class PlayerThumbLuaTests(unittest.TestCase):
         self.assertIn("--cookies=yes", args)
         self.assertIn("--cookies-file=/tmp/cookies.txt", args)
         self.assertIn("--demuxer-max-bytes=16MiB", args)
+        self.assertIn("--cache-secs=2", args)
         self.assertIn("--start=480.000", args)
         self.assertGreaterEqual(res["overlays_after_first"], 1)
         self.assertEqual(res["last_ov_on_miss"], "overlay-remove")

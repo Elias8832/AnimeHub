@@ -1076,7 +1076,16 @@ class PrematureCutoffTests(LifecycleBase):
     def test_player_flags_enables_hls_segment_retries(self):
         flags = streaming.player_flags("stream:141391:1", "/tmp/test.sock")
         self.assertIn("--demuxer-lavf-o-append=seg_max_retry=5", flags)
+        self.assertIn("--stream-lavf-o-append=reconnect_on_http_error=429,500,502,503,504", flags)
+        self.assertIn("--stream-lavf-o-append=reconnect_on_network_error=1", flags)
+        self.assertTrue(any(f.startswith("--script=") and "stream-guard.lua" in f for f in flags))
         self.assertTrue(all(" " not in f for f in flags))
+
+    def test_stream_reconnect_args_checks_curl_support(self):
+        with patch.object(streaming, "_mpv_supports", return_value=True):
+            self.assertIn("--curl-enabled=no", streaming.stream_reconnect_args())
+        with patch.object(streaming, "_mpv_supports", return_value=False):
+            self.assertNotIn("--curl-enabled=no", streaming.stream_reconnect_args())
 
     def test_archive_prep_stderr_keeps_errors_and_skips_empty(self):
         err = Path(self.directory.name) / "prep-stderr.log"
@@ -1184,6 +1193,166 @@ class PrematureCutoffTests(LifecycleBase):
                     proc.kill()
                     proc.wait(timeout=5)
             self.assertIsNone(player._eof_marker(sock3))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_real_mpv_hls_429_backoff_and_hole_guard(self):
+        """HTTP 429 cooldowns on split video+audio HLS streams back off cleanly
+        with zero skipped segments; a permanent 404 hole sets stream-hole so
+        keep-ready.lua refuses to keep the poisoned cache."""
+        import http.server
+        import os
+        import shutil
+        import threading
+        import time
+        from animehub.config import KEEP_READY_LUA, STREAM_GUARD_LUA
+        if not (shutil.which("mpv") and shutil.which("ffmpeg")):
+            self.skipTest("mpv and ffmpeg required")
+        d = Path(self.directory.name) / "hls429"
+        v_dir, a_dir = d / "v", d / "a"
+        v_dir.mkdir(parents=True)
+        a_dir.mkdir(parents=True)
+        subprocess.run([
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "testsrc=duration=12:size=160x90:rate=10",
+            "-c:v", "libx264", "-preset", "ultrafast", "-g", "20",
+            "-f", "hls", "-hls_time", "2", "-hls_playlist_type", "vod",
+            "-hls_segment_filename", str(v_dir / "seg%03d.ts"),
+            str(v_dir / "index.m3u8"),
+        ], check=True)
+        subprocess.run([
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=12",
+            "-c:a", "aac", "-b:a", "64k",
+            "-f", "hls", "-hls_time", "2", "-hls_playlist_type", "vod",
+            "-hls_segment_filename", str(a_dir / "seg%03d.ts"),
+            str(a_dir / "index.m3u8"),
+        ], check=True)
+
+        state = {"mode": "429", "ban_until": 0.0, "reqs": 0, "ok_v": set(), "ok_a": set(), "429s": 0}
+        lock = threading.Lock()
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_GET(self):
+                rel = self.path.lstrip("/")
+                if rel.endswith(".ts"):
+                    with lock:
+                        if state["mode"] == "404" and rel == "v/seg002.ts":
+                            self.send_response(404); self.end_headers(); return
+                        if state["mode"] == "429":
+                            now = time.monotonic()
+                            if now < state["ban_until"]:
+                                state["429s"] += 1
+                                self.send_response(429); self.end_headers(); return
+                            state["reqs"] += 1
+                            if state["reqs"] == 4:
+                                state["ban_until"] = now + 2.5
+                                state["429s"] += 1
+                                self.send_response(429); self.end_headers(); return
+                        if rel.startswith("v/"):
+                            state["ok_v"].add(rel)
+                        elif rel.startswith("a/"):
+                            state["ok_a"].add(rel)
+                data = (d / rel).read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            # 1) 429 cooldown with unlimited cache: reconnect backoff fetches all 6/6 video + 6/6 audio with 0 skips.
+            log1 = d / "ok429.log"
+            subprocess.run([
+                "mpv", "--no-config", "--vo=null", "--ao=null", "--speed=10",
+                f"--audio-file=http://127.0.0.1:{port}/a/index.m3u8",
+                "--cache=yes", "--demuxer-readahead-secs=86400",
+                "--demuxer-max-bytes=100GiB", "--demuxer-max-back-bytes=100GiB",
+                "--demuxer-lavf-o-append=seg_max_retry=5",
+                *streaming.stream_reconnect_args(),
+                f"--script={STREAM_GUARD_LUA}",
+                f"--log-file={log1}", "--msg-level=all=warn,ffmpeg/demuxer=v",
+                f"http://127.0.0.1:{port}/v/index.m3u8",
+            ], capture_output=True, timeout=25, check=True)
+            txt1 = log1.read_text(encoding="utf-8", errors="replace")
+            self.assertGreater(state["429s"], 0)
+            self.assertEqual(len(state["ok_v"]), len(list(v_dir.glob("*.ts"))))
+            self.assertEqual(len(state["ok_a"]), len(list(a_dir.glob("*.ts"))))
+            self.assertNotIn("failed too many times, skipping", txt1)
+
+            # 1b) Verify preloading still reaches eof while paused (and survives 429s with 0 skips).
+            with lock:
+                state.update(mode="429", ban_until=0.0, reqs=0, ok_v=set(), ok_a=set(), **{"429s": 0})
+            obs = d / "obs.lua"
+            obs.write_text(
+                'mp.add_periodic_timer(0.25, function()\n'
+                '  local c = mp.get_property_native("demuxer-cache-state") or {}\n'
+                '  if c["eof"] then\n'
+                '    print("PAUSED_PRELOAD_OK")\n'
+                '    mp.command("quit")\n'
+                '  end\n'
+                'end)\n',
+                encoding="utf-8",
+            )
+            r_paused = subprocess.run([
+                "mpv", "--no-config", "--vo=null", "--ao=null", "--pause",
+                f"--audio-file=http://127.0.0.1:{port}/a/index.m3u8",
+                "--cache=yes", "--demuxer-readahead-secs=86400",
+                "--demuxer-max-bytes=100GiB", "--demuxer-max-back-bytes=100GiB",
+                "--demuxer-lavf-o-append=seg_max_retry=5",
+                *streaming.stream_reconnect_args(),
+                f"--script={STREAM_GUARD_LUA}",
+                f"--script={obs}",
+                f"http://127.0.0.1:{port}/v/index.m3u8",
+            ], capture_output=True, text=True, timeout=25, check=True)
+            self.assertIn("PAUSED_PRELOAD_OK", r_paused.stdout)
+            self.assertGreater(state["429s"], 0)
+            self.assertEqual(len(state["ok_v"]), len(list(v_dir.glob("*.ts"))))
+            self.assertEqual(len(state["ok_a"]), len(list(a_dir.glob("*.ts"))))
+
+            # 2) Permanent 404 hole -> stream-guard sets user-data/anime-hub/stream-hole=true
+            # and keep-ready.lua refuses to hide/keep the poisoned cache.
+            with lock:
+                state.update(mode="404", ok_v=set(), ok_a=set())
+            sock = player.ipc_socket_path()
+            env = {**os.environ, **player.mpv_env(sock)}
+            proc = subprocess.Popen([
+                "mpv", "--no-config", "--vo=null", "--ao=null", "--pause",
+                f"--input-ipc-server={sock}",
+                "--cache=yes", "--demuxer-readahead-secs=86400",
+                "--demuxer-lavf-o-append=seg_max_retry=1",
+                *streaming.stream_reconnect_args(),
+                f"--script={STREAM_GUARD_LUA}",
+                f"--script={KEEP_READY_LUA}",
+                f"http://127.0.0.1:{port}/v/index.m3u8",
+            ], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(player._remove_ipc_files, sock)
+            try:
+                hole = False
+                deadline = time.time() + 15
+                while time.time() < deadline and proc.poll() is None:
+                    if system.ipc_ready(sock):
+                        try:
+                            r = player.mpv_ipc(sock, ["get_property", "user-data/anime-hub/stream-hole"])
+                            if r and r.get("data") is True:
+                                hole = True
+                                break
+                        except OSError:
+                            pass
+                    time.sleep(0.1)
+                self.assertTrue(hole, "stream-guard.lua should flag stream-hole on skipped HLS segment")
+                # Asking keep-ready.lua to close must quit outright instead of creating .kept.
+                player.mpv_ipc(sock, ["script-message", "anime-hub-close"])
+                proc.wait(timeout=10)
+                self.assertFalse(system.ipc_kept(sock).exists())
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
         finally:
             srv.shutdown()
             srv.server_close()
