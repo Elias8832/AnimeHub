@@ -11,7 +11,7 @@ import unicodedata
 from urllib.error import HTTPError
 
 from . import anicli, anilist, database, gpu, library, mapping, metadata, player, prepare, settings, system, upscale, util
-from .config import config, KEEP_READY_LUA, SKIP_CREDITS_LUA
+from .config import config, KEEP_READY_LUA, SKIP_CREDITS_LUA, STREAM_GUARD_LUA
 
 
 STREAM_COLS = "media_id, query, title, idx, mode, episodes, episodes_ts, meta, updated_at, matched_by"
@@ -918,19 +918,69 @@ def _prepare_key(link, ep_id, mode):
     return (ep_id, mode, anicli.stream_prefs()["quality"], link["query"], link["title"], link["idx"])
 
 
+STREAM_LAVF_OPTS = (
+    "reconnect=1",
+    "reconnect_on_network_error=1",
+    "reconnect_on_http_error=429,500,502,503,504",
+    "reconnect_delay_max=8",
+    "reconnect_max_retries=8",
+    "respect_retry_after=1",
+)
+_mpv_opt_cache = {}
+
+
+def _mpv_supports(flag):
+    """Whether the installed mpv accepts `flag` (probed once per binary)."""
+    exe = system.find_program("mpv")
+    if not exe:
+        return False
+    key = (exe, flag)
+    if key in _mpv_opt_cache:
+        return _mpv_opt_cache[key]
+    try:
+        r = subprocess.run([exe, "--no-config", flag, "--version"],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=3, **system.quiet())
+        ok = r.returncode == 0 and "mpv " in (r.stdout or "")
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    except ValueError:
+        return False
+    _mpv_opt_cache[key] = ok
+    return ok
+
+
+def stream_reconnect_args():
+    """HTTP backoff for online HLS streams: mpv 0.42+ defaults to stream_curl,
+    which fails immediately on HTTP 429 without backing off so FFmpeg's HLS
+    demuxer burns through seg_max_retry in milliseconds and skips minutes of
+    segments into RAM cache. Switching to FFmpeg's http protocol with
+    reconnect_on_http_error=429,5xx backs off cleanly on the same segment."""
+    args = ["--curl-enabled=no"] if _mpv_supports("--curl-enabled=no") else []
+    return args + [f"--stream-lavf-o-append={o}" for o in STREAM_LAVF_OPTS]
+
+
+def stream_guard_args():
+    """The script that paces HLS readahead and flags skipped segments."""
+    script = system.space_free_path(STREAM_GUARD_LUA) if STREAM_GUARD_LUA.exists() else None
+    return [f"--script={script}"] if script else []
+
+
 def player_flags(ep_id, sock, from_start=False, handoff=None, start=None):
     """mpv's flags for an online episode (on top of ani-cli's own): the
     hub's socket, where it starts, Settings → mpv, the hub's scripts. The
-    first one is the socket. seg_max_retry lets FFmpeg's HLS demuxer retry
-    failed segments instead of skipping the rest of the episode on a brief
-    CDN or VPN hiccup (FFmpeg's default is 0)."""
+    first one is the socket. seg_max_retry + stream_reconnect_args let
+    FFmpeg's HLS demuxer back off and retry failed/rate-limited segments
+    instead of skipping minutes of the episode into RAM cache."""
     flags = [f"--input-ipc-server={sock}", "--no-input-terminal",
              "--demuxer-lavf-o-append=seg_max_retry=5",
+             *stream_reconnect_args(),
              *player.start_args(ep_id, from_start, handoff, start=start), *settings.mpv_flags()]
     script = mpv_script_flag()
     if script:
         flags.append(script)
-    return (flags + player.easy_read_args(system.space_free_path)
+    return (flags + stream_guard_args()
+            + player.easy_read_args(system.space_free_path)
             + player.sharp_args(system.space_free_path)
             + player.design_args(system.space_free_path)
             + player.mouse_args(system.space_free_path)

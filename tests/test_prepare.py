@@ -182,7 +182,8 @@ class Prepared(unittest.TestCase):
         self.script.write_bytes(STAND_IN)
         self.mpv = self.dir / "mpv"
         # Started paused (ahead), it stays like a real one until the test lets it go.
-        self.mpv.write_bytes(b'#!/bin/sh\nfor a; do printf "%s\\n" "$a"; done >"$HUB_TEST_ARGS.tmp"\n'
+        self.mpv.write_bytes(b'#!/bin/sh\nfor a; do [ "$a" = "--version" ] && exit 1; done\n'
+                             b'for a; do printf "%s\\n" "$a"; done >"$HUB_TEST_ARGS.tmp"\n'
                              b'mv "$HUB_TEST_ARGS.tmp" "$HUB_TEST_ARGS"\n'
                              b'n=0\nfor a; do [ "$a" = "--pause" ] || continue\n'
                              b'    while [ ! -e "$HUB_TEST_ARGS.end" ] && [ $n -lt 300 ]; do sleep 0.05; n=$((n + 1)); done\ndone\n')

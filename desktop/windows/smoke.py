@@ -22,7 +22,7 @@ NEEDED = ("AnimeHub.exe", "README.txt", "Add to Start menu.cmd", "python/python.
           "app/bundled/LICENSE-python.txt", "app/bundled/cacert.pem", "app/bundled/LICENSE-certifi.txt",
           "app/hub.py", "app/animehub/server.py", "app/web/index.html", "app/LICENSE",
           "app/mpv/skip-credits.lua", "app/mpv/player-soft.lua", "app/mpv/player-deck.lua", "app/mpv/player-menus.lua", "app/mpv/player-glass.glsl", "app/mpv/player-mouse.lua",
-          "app/mpv/player-thumb.lua", "app/mpv/sub-easyread.lua", "app/mpv/quick-start.lua", "app/mpv/keep-ready.lua", "app/mpv/LICENSE-thumbfast.txt",
+          "app/mpv/player-thumb.lua", "app/mpv/sub-easyread.lua", "app/mpv/quick-start.lua", "app/mpv/keep-ready.lua", "app/mpv/stream-guard.lua", "app/mpv/LICENSE-thumbfast.txt",
           "app/web/icons/LICENSE-lucide.txt", "app/web/vendor/LICENSE-hls.js.txt", "app/web/vendor/hls.min.js")
 # Every bundled font and its license, as the repo has them (a new font is checked without editing this list).
 NEEDED += tuple(f"app/{p.relative_to(REPO).as_posix()}" for p in sorted((REPO / "mpv" / "fonts").glob("*.ttf")))

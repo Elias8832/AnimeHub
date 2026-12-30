@@ -687,6 +687,7 @@ local function spawn_helper(kind, start_t, init_bucket)
         args[#args + 1] = "--macos-app-activation-policy=accessory"
     end
     if kind == "net" then
+        args[#args + 1] = "--cache-secs=2"
         args[#args + 1] = "--network-timeout=10"
         local ref = mp.get_property("referrer")
         if ref and ref ~= "" then

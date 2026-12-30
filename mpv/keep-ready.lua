@@ -21,6 +21,7 @@ local function worth_it()
     local pos, dur = mp.get_property_number("time-pos"), mp.get_property_number("duration")
     return pos and dur and pos > 5 and dur - pos > 30 and pos / dur < 0.85
         and not mp.get_property_bool("eof-reached")
+        and not mp.get_property_bool("user-data/anime-hub/stream-hole")
         and mp.get_property("audio-exclusive") ~= "yes" and mp.del_property ~= nil
 end
 

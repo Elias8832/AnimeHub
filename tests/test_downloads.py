@@ -221,8 +221,19 @@ class Holes(Downloads):
         """No yt-dlp, or one that gave up. Files on disk are left as asked."""
         out = self.lib / "Show Episode 4.mp4"
         self.shim(apart("http://127.0.0.1:9/", system.shell_path(out)), self.fakes(ok=1))
-        self.assertEqual(self.log()[-1], "|".join(
-            "level+warning" if a == "error" else a for a in apart("http://127.0.0.1:9/", system.shell_path(out))) + "|")
+        expected = []
+        raw = apart("http://127.0.0.1:9/", system.shell_path(out))
+        i = 0
+        while i < len(raw):
+            if raw[i] == "-i" and i + 1 < len(raw) and raw[i + 1].startswith(("http://", "https://")):
+                expected += ["-reconnect", "1", "-reconnect_on_network_error", "1",
+                             "-reconnect_on_http_error", "429,500,502,503,504",
+                             "-reconnect_delay_max", "4", "-reconnect_max_retries", "4", "-i", raw[i + 1]]
+                i += 2
+            else:
+                expected.append("level+warning" if i > 0 and raw[i - 1] == "-loglevel" and raw[i] == "error" else raw[i])
+                i += 1
+        self.assertEqual(self.log()[-1], "|".join(expected) + "|")
         self.assertEqual(os.listdir(self.lib), [out.name])
         joined = system.shell_path(self.lib / "x.mkv")
         self.shim(["-loglevel", "error", "-i", "a b.mp4", joined], self.fakes())
