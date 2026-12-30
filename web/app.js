@@ -10308,17 +10308,6 @@ function vpnChip() {
   if (!v?.known || !S.data.stream_ready || S.settings?.vpn_icon === false) return "";
   return `<button class="st vpn ${v.active ? "ok" : "warn"}" data-a="setgo" data-t="privacy" data-v="Online episodes and downloads" title="${v.active ? `VPN active (${esc(v.iface)})` : "No VPN detected: streaming sites see your IP"}">${ico(v.active ? "shield" : "shieldx")}${v.active ? "vpn on" : "no vpn"}</button>`;
 }
-/* Next-episode source warning (TODO 10, Decision 2): beside the
-   now-playing chip when the next episode comes from somewhere else (or
-   can't play) — online carries the VPN state, since autoplay won't ask. */
-function nextChip(now) {
-  const src = now?.next?.source, here = now?.episode_id?.startsWith("stream:") ? "online" : "local";
-  if (!src || now.loading || (src !== "missing" && src === here)) return "";
-  if (src === "missing") return `<span class="st nx warn" title="The next episode isn't on disk or online — autoplay stops here">next: not available</span>`;
-  if (src === "local") return `<span class="st nx" title="The next episode plays from your files">next: from disk</span>`;
-  const v = S.data?.vpn, vpn = !v?.known ? "" : v.active ? " · vpn" : " · no vpn";
-  return `<span class="st nx${v?.known && !v.active ? " warn" : ""}" title="The next episode plays online through ani-cli">next: online${vpn}</span>`;
-}
 /* Pop-ups (TODO 226) are built from Settings' parts (Decision 73): a head with
    the show's art or a soft glow, the big title and a mono note, rows with a
    line and a value, states as a dot and a word, and a bar of quiet buttons
@@ -10970,20 +10959,16 @@ function paintNav() {
   document.body.classList.toggle("srch", S.menu === "sr");
   fitPal();
   if (!wasOpen && S.menu === "sr") { const bx = $("#pal .pbox"); bx.classList.remove("in"); void bx.offsetWidth; bx.classList.add("in"); }
-  const now = S.data?.now, ctx = now && findEpContext(now.episode_id), pct = now ? Math.round(now.percent) : 0;
   const nr = $("#nr"), dv = dlView(), dlN = dv.list.filter(dlLive).length, dn = dlNums(dv.lead);
   dlTrack(dv);
-  /* The status line (Decision 38): playing · next source · downloads · VPN · AniList sync · on the right: new version · keys. */
-  const html = `${now ? `<button class="st np" ${ctx ? `data-a="open" data-v="${esc(ctx.s.id)}"` : ""}><i class="led"></i><span class="npt">playing <b>${esc(now.show)} · ${esc(now.label)}</b></span><span class="pc">${now.loading ? "loading" : "@P@%"}</span></button>${nextChip(now)}` : ""}
-    <div class="rel"><button class="st dlb${dlN ? " on" : ""}" aria-label="Downloads" aria-expanded="${S.menu === "dl"}" data-a="menu" data-v="dl"><span class="dli">${ico("download")}<i style="width:@DW@%"></i></span><span>${dlN ? `<b>${dlN}</b>${dv.lead?.status === "running" ? ` · <span class="dpc">@DN@</span>%` : ""}` : "downloads"}</span></button>${S.menu === "dl" ? dlPop() : ""}</div>
+  /* The status line (Decision 38, amended 2026-12-30): downloads · VPN · background work · AniList sync · on the right: new version · keys. */
+  const html = `<div class="rel"><button class="st dlb${dlN ? " on" : ""}" aria-label="Downloads" aria-expanded="${S.menu === "dl"}" data-a="menu" data-v="dl"><span class="dli">${ico("download")}<i style="width:@DW@%"></i></span><span>${dlN ? `<b>${dlN}</b>${dv.lead?.status === "running" ? ` · <span class="dpc">@DN@</span>%` : ""}` : "downloads"}</span></button>${S.menu === "dl" ? dlPop() : ""}</div>
     ${vpnChip()}${workChip()}
     ${S.outbox ? `<div class="rel"><button class="st sync warn${S.syncing ? " busy" : ""}" aria-expanded="${S.menu === "ob"}" data-a="obox">${ico("refresh")}<span>${S.outbox} change${S.outbox === 1 ? "" : "s"} ${S.syncing ? "syncing" : "waiting to sync"}</span></button>${S.menu === "ob" ? obPop() : ""}</div>` : S.ani?.connected && !S.lists?.loading ? `<span class="st done">${ico("check")}${isMal() ? "mal" : "anilist"} synced</span>` : ""}
     ${aniUpChip()}${upChip()}<div class="rel rgt"><button class="st" aria-expanded="${S.menu === "keys"}" data-a="menu" data-v="keys">keys <kbd class="kb">?</kbd></button></div>`;
   paintKeys();
   if (html === nrLast || ((S.menu === "dl" || S.menu === "ob") && Date.now() < dlHold)) {
-    /* Only the playback percent or the running download moved: patch in place. */
-    const pc = now && nr.querySelector(".np:not(.fxo) .pc"); // it just stopped: the chip may still be on its way out
-    if (pc && !now.loading) pc.textContent = pct + "%";
+    /* Only the running download moved: patch in place. */
     const big = dv.lead && nr.querySelector(".dqpc"), mt = dv.lead && nr.querySelector(".dqmt"); // (none while a cancelled one still slides off: no 0 % on its way out)
     if (dv.lead) for (const i of nr.querySelectorAll(".dli i,.dqb i")) i.style.width = dn.w + "%";
     if (dv.lead) for (const n of nr.querySelectorAll(".dpc")) n.textContent = dn.n;
@@ -10993,7 +10978,7 @@ function paintNav() {
     else { clearTimeout(dlHoldT); dlHoldT = setTimeout(paintNav, dlHold - Date.now() + 20); } // a row is still sliding off: repaint once it's gone
   } else {
     const oldDq = nr.querySelector(".pop.dq:not(.out)"), oldH = oldDq?.offsetHeight, dqFocus = !!document.activeElement?.closest?.("#nr :is(.dlb,.sync,.pop.dq)"), ring = dqFocus && document.activeElement.matches(":focus-visible"), scroll = nr.querySelector(".dqs")?.scrollTop || 0, was = nrSeen(nr);
-    nr.innerHTML = html.replaceAll("@P@", pct).replaceAll("@DW@", dn.w).replaceAll("@DN@", dn.n).replaceAll("@DM@", esc(dn.m)); nrLast = html;
+    nr.innerHTML = html.replaceAll("@DW@", dn.w).replaceAll("@DN@", dn.n).replaceAll("@DM@", esc(dn.m)); nrLast = html;
     const dq = nr.querySelector(".pop.dq"), chipOf = (el) => nr.querySelector(el.matches(".ob") ? ".sync" : ".dlb");
     const fit = (el, chip) => { el.style.setProperty("--cw", chip.offsetWidth + "px"); el.style.setProperty("--ch", chip.offsetHeight + "px"); }; // the chip it grows out of
     const same = dq && oldDq && dq.matches(".ob") === oldDq.matches(".ob");
@@ -14012,7 +13997,7 @@ async function pollNow() {
     if (finished) await (S.view === "library" && S.lib.tab === "MATCH" ? dmgDone(dls) : reload()); // a finished download is a new file on disk
     else if (dlChanged) pagePatch(); // progress on the tiles
     S.metaNow = now.meta || null;
-    const sig = JSON.stringify([S.data?.now, S.outbox, S.dl, S.pcDl, S.data?.vpn, workShown()]);
+    const sig = JSON.stringify([S.outbox, S.dl, S.pcDl, S.data?.vpn, workShown()]);
     if (sig !== navSig) { navSig = sig; paintNav(); }
     paintWork();
     if (!now.playing) { if (!S.pcNow) S.live = null; } // the app keeps the PC's (pcPoll)

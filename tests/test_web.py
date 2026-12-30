@@ -524,15 +524,11 @@ const run = async (a, quiet) => { answer = a; said = []; return [await download(
         self.assertEqual(fn_src("entryFlush").count("entryBack(job.mid)"), 2)
         self.assertIn("if (!entryPend && S.entry.res) entryDraw(S.entry.res);", fn_src("entryBack"))
 
-    def test_status_line_survives_the_end_of_playback(self):
-        """Stopped a moment ago: nothing plays, but its chip is still leaving the bar ("now is null", 2026-12-29)."""
+    def test_status_line_omits_now_playing_chip(self):
+        """The desktop bottom bar no longer shows a now-playing / loading chip (2026-12-30)."""
         src = fn_src("paintNav")
-        a = src.index("const pc = "); line = src[a:src.index("const big", a)]
-        out = json.loads(subprocess.run(["node", "-e", """
-const run = (now) => { const chip = { textContent: "5%" }, nr = { querySelector: () => chip }, pct = 9; """ + line + """ return chip.textContent; };
-console.log(JSON.stringify([run(null), run({ loading: true }), run({ loading: false })]));
-"""], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True).stdout)
-        self.assertEqual(out, ["5%", "5%", "9%"])
+        self.assertNotIn('class="st np"', src)
+        self.assertNotIn("nextChip(", APP)
 
     def test_first_play_explains_enter(self):
         self.assertIn('S.settings?.play_tip_done === false', APP)
@@ -1331,10 +1327,9 @@ class Discovery(unittest.TestCase):
 
 
 class NextSource(unittest.TestCase):
-    """TODO 10: the now-playing chip names where the next episode comes
-    from; the VPN chip follows /api/now's live status, not only reloads."""
-    def test_next_chip_and_live_vpn(self):
-        self.assertIn("${nextChip(now)}", APP)
+    """TODO 10: the autoplay prompt warns before crossing disk → online;
+    the VPN chip follows /api/now's live status, not only reloads."""
+    def test_next_prompt_and_live_vpn(self):
         self.assertIn("next: now.next", APP)
         self.assertIn("S.data.vpn = now.vpn;", APP)
         self.assertIn("S.data?.vpn, workShown()]);", APP)  # a VPN change repaints the nav (and background work, TODO 320)
