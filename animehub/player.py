@@ -532,7 +532,7 @@ def control(action, value=None):
     if kind == "number":
         value = max(0, min(130, value)) if action == "volume" else max(0, value) if action == "seek_to" else value
     cmd = {"toggle": ["cycle", "pause"],
-           "seek": ["seek", value, "relative"],
+           "seek": ["seek", value, "relative+exact"],  # keyframe jumps lose a separate sound track (TODO 371)
            "seek_to": ["seek", value, "absolute"],
            "volume": ["set_property", "volume", value],
            "audio": ["set_property", "aid", value],

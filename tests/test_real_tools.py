@@ -679,6 +679,57 @@ class RealPlayerScripts(unittest.TestCase):
         self.assertIn("Speed: 1.1", lines)
         self.assertIn("Speed: 1", lines)
 
+    def test_jumps_keep_a_separate_sound_track(self):
+        """TODO 371: an online episode can bring its sound as a second file. A
+        jump to a keyframe left it silent until the picture caught up, so
+        every jump key (mpv's own too) must land on the exact second."""
+        mpv, ffmpeg = system.find_program("mpv"), system.find_program("ffmpeg")
+        if not (os.environ.get("ANIME_HUB_REAL_TOOLS") and mpv and ffmpeg):
+            self.skipTest("needs ANIME_HUB_REAL_TOOLS, mpv and ffmpeg")
+        tmp = Path(tempfile.mkdtemp(dir=support.TMP))
+        video, audio = tmp / "v.mkv", tmp / "a.mka"
+        # One keyframe every 50 s, as far apart as a jump can miss.
+        subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=200",
+                        "-c:v", "mpeg4", "-g", "500", "-sc_threshold", "1000000000", str(video),
+                        "-f", "lavfi", "-i", "sine=duration=200", "-map", "1:a", "-c:a", "aac", str(audio)],
+                       check=True, timeout=60)
+        sock = player.ipc_socket_path()
+        proc = subprocess.Popen(
+            [mpv, "--no-config", "--vo=null", "--ao=null", "--osc=no", "--pause", "--start=140",
+             f"--input-ipc-server={sock}", f"--script={player.PLAYER_MOUSE_LUA}", f"--audio-file={audio}", str(video)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+
+        def get(name):
+            try:
+                return (player.mpv_ipc(sock, ["get_property", name], timeout=0.5) or {}).get("data")
+            except OSError:
+                return None
+
+        def at(second):
+            return lambda: get("seeking") is False and abs((get("time-pos") or 0) - second) < 0.3
+
+        try:
+            self.assertTrue(wait_for(at(140)))
+            player.mpv_ipc(sock, ["script-message", "anime-hub-info", json.dumps({"prefs": {
+                "priority": "settings", "skip": 10, "keys": {"all": {"back": "LEFT", "forward": "RIGHT"}}}})])
+            time.sleep(0.2)
+            for key, second in (("LEFT", 130), ("DOWN", 70), ("RIGHT", 80)):
+                player.mpv_ipc(sock, ["keypress", key])
+                self.assertTrue(wait_for(at(second), 5), f"{key} landed on {get('time-pos')}, not {second}")
+            player.mpv_ipc(sock, ["set_property", "pause", False])
+            player.mpv_ipc(sock, ["keypress", "LEFT"])
+            time.sleep(1)
+            self.assertAlmostEqual(get("audio-pts") or 0, get("time-pos"), delta=0.5)
+            player.mpv_ipc(sock, ["quit"])
+            _, err = proc.communicate(timeout=5)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=3)
+            if isinstance(sock, str) and not sock.startswith("\\\\") and os.path.exists(sock):
+                os.unlink(sock)
+        self.assertNotIn("Lua error", err or "")
+
     def test_custom_hud_silences_raw_osd_in_real_mpv(self):
         """With Float or Dock loaded, the custom HUD silences raw mpv OSD text
         (osd-level=0, user-data/anime-hub/hud=true) while rebound speed & skip

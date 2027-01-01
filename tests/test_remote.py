@@ -398,7 +398,7 @@ class Controls(unittest.TestCase):
         player.control("sub", "no")
         player.control("audio", 2)
         cmds = [c for c in self.sent if c[0] != "get_property"]
-        self.assertEqual(cmds[1:], [["seek", -10, "relative"], ["seek", 0, "absolute"],
+        self.assertEqual(cmds[1:], [["seek", -10, "relative+exact"], ["seek", 0, "absolute"],
                                     ["set_property", "volume", 130], ["set_property", "sid", "no"],
                                     ["set_property", "aid", 2]])
         self.assertEqual(player._active["ep"]["paused"], True)  # /api/now shows it
