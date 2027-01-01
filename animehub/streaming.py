@@ -984,6 +984,7 @@ def player_flags(ep_id, sock, from_start=False, handoff=None, start=None):
         flags.append(script)
     return (flags + stream_guard_args()
             + player.easy_read_args(system.space_free_path)
+            + player.restyle_args(system.space_free_path)
             + player.sharp_args(system.space_free_path)
             + player.design_args(system.space_free_path)
             + player.mouse_args(system.space_free_path)
