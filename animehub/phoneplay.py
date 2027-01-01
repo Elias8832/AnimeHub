@@ -24,7 +24,7 @@ from http.client import HTTPException
 from urllib.parse import quote, urljoin, urlparse
 from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Request, build_opener, urlopen
 
-from . import anicli, database, library, lengths, player, prepare, settings, skips, streaming, subread, subtitles, system, util
+from . import anicli, database, library, lengths, player, prepare, progress, settings, skips, streaming, subread, subtitles, system, util
 from .config import config
 
 # A phone player still counts as playing this long after its last report
@@ -214,6 +214,7 @@ def report(ep_id, position, duration, ended=False, stop=False):
         mine = _session.get("ep_id") == ep_id
         pc = _session.get("pc") if mine else None
         segs = _session.get("segments") if mine else None
+        version = _session.get("version", 0) if mine else 0
         if mine:
             _session["seen"] = time.time()
             _session["percent"] = position / duration * 100 if duration else 0
@@ -234,7 +235,9 @@ def report(ep_id, position, duration, ended=False, stop=False):
         player.save_position(ep_id, position, duration)
     if (ended or stop) and mine:
         done = ended or bool(duration and duration - position <= 3)
-        player.finish_episode(ep_id, position, duration, done, segments=segs)
+        before_comp = progress._pending_completion()
+        player.finish_episode(ep_id, position, duration, done, segments=segs, version=version)
+        after_comp = progress._pending_completion()
         with _lock:
             if _session.get("ep_id") == ep_id:
                 _session.clear()
@@ -244,7 +247,7 @@ def report(ep_id, position, duration, ended=False, stop=False):
             except Exception as exc:
                 util.log("phone next episode: %s" % exc)
                 nxt = None
-            if nxt and nxt.get("id"):
+            if nxt and nxt.get("id") and not nxt.get("next_season"):
                 out["next"] = {k: nxt.get(k) for k in ("id", "source", "label", "show")}
                 # The AniSkip answer goes on to the next episode, as mpv's does.
                 player.carry_aniskip(ep_id, nxt["id"])
@@ -253,6 +256,8 @@ def report(ep_id, position, duration, ended=False, stop=False):
                 s2, ep2 = library.episode_by_id(nxt["id"])
                 if ep2:
                     out["next"].update(show=s2["title"], label=_label(s2, ep2, nxt["id"]))
+            if after_comp and after_comp != before_comp:
+                out["completed"] = progress.completion_payload(after_comp)
     return out
 
 

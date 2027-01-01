@@ -832,6 +832,7 @@ def _refresh():
     library._scan_memo["sig"] = None
     with progress._completion_lock:
         progress._completion_pending.clear()
+        progress._completion_next.clear()
         progress._completion_loaded = False
     with subtitles._lock:
         subtitles._undo.clear()

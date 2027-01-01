@@ -1054,7 +1054,10 @@ def _full_library():
                FROM episodes"""
         ).fetchone()
         minutes = int((mins_row[0] + mins_row[1]) // 60)
-        eps_watched = c.execute("SELECT COUNT(*) FROM episodes WHERE watched=1").fetchone()[0]
+        # A deleted file's mark whose play moved to its online episode counts there.
+        eps_watched = c.execute(
+            "SELECT COUNT(*) FROM episodes WHERE watched=1 AND NOT (last_played IS NULL AND"
+            " id IN (SELECT key FROM tombstones WHERE kind='moved'))").fetchone()[0]
         this_week = c.execute(
             "SELECT COUNT(*) FROM episodes WHERE watched=1 AND last_played >= datetime('now','-7 days')"
         ).fetchone()[0]
@@ -1236,9 +1239,57 @@ def storage():
             "free": sum(f for _, f in drives.values())}
 
 
+def _online_twins(scan, ids):
+    """{local episode id: (AniList id, number, "stream:" id)}: the online
+    episode that takes a file's place on the show page once the file is gone.
+    Left out where the page would show none (pages.entry_slots)."""
+    merge_db(scan)
+    links = {link["media_id"]: link for link in streaming.stream_links_all()}
+    missed = streaming.stream_missed_ids() if anicli.anicli_path() else None
+    out = {}
+    for s in scan:
+        for u in mapping.release_units(s):
+            mid = u["media_id"]
+            for ep, n in u["eps"]:
+                if ep["id"] not in ids:
+                    continue
+                if mid in links:
+                    token = next((t for t in links[mid]["episodes"] if streaming._stream_num(t) == n), None)
+                else:
+                    token = str(n) if missed is not None and mid not in missed else None
+                if token is not None:
+                    out[ep["id"]] = (mid, n, f"stream:{mid}:{token}")
+    return out
+
+
+def _hand_over(twins):
+    """Deleted files' progress goes to their online episodes, so the show
+    page reads the same after the delete: an older stop point of the online
+    copy must not turn a finished episode back into a half-watched one.
+    Watched when either was, the rest from the one played last (as
+    pages.entry_slots). The file's own row keeps only its mark (a new
+    download is still watched); its play moved, or History and the stats
+    would have it twice."""
+    cols = "SELECT watched, position, duration, last_played FROM episodes WHERE id=?"
+    with database.db() as c:
+        for eid, (mid, n, sid) in twins.items():
+            mine = c.execute(cols, (eid,)).fetchone()
+            if not mine or not (mine[0] or mine[1] or mine[3]):
+                continue  # never touched
+            twin = c.execute(cols, (sid,)).fetchone()
+            last = max([r for r in (mine, twin) if r], key=lambda r: r[3] or "")
+            c.execute("""INSERT INTO episodes(id, watched, position, duration, last_played, show_id, label)
+                         VALUES(?,?,?,?,?,?,?)
+                         ON CONFLICT(id) DO UPDATE SET watched=excluded.watched, position=excluded.position,
+                         duration=excluded.duration, last_played=excluded.last_played""",
+                      (sid, int(bool(mine[0] or (twin and twin[0]))), *last[1:], f"aid:{mid}", f"E{n}"))
+            c.execute("UPDATE episodes SET position=0, duration=0, last_played=NULL WHERE id=?", (eid,))
+            c.execute("INSERT OR IGNORE INTO tombstones(kind, key, ts) VALUES('moved', ?, ?)", (eid, util.utc_stamp()))
+
+
 def delete_episode_files(episode_ids, dry_run=False):
     """Delete every version of the given local episodes (plus ani-cli's
-    matching .vtt sidecars). Keeps watched marks and AniList progress;
+    matching .vtt sidecars). Keeps watched marks, stop points and AniList progress;
     refuses anything outside the configured library folders. With dry_run=True,
     returns the exact file count and byte size on disk without deleting, and
     the names of the files where an episode has more than one ("versions")."""
@@ -1263,6 +1314,8 @@ def delete_episode_files(episode_ids, dry_run=False):
                     matched.append(ep)
     if not matched:
         return {"error": "No local files found for those episodes."}
+    twins = {} if dry_run else _online_twins(scan, {ep["id"] for ep in matched})  # read while the files are there
+    gone = set()
     deleted_eps = 0
     deleted_files = 0
     sub_files = 0
@@ -1308,6 +1361,7 @@ def delete_episode_files(episode_ids, dry_run=False):
                 errors.append(f"Could not delete {p.name}: {e}")
         if names and len(errors) == failed:  # an episode with a version left isn't gone
             deleted_eps += 1
+            gone.add(ep["id"])
         if len(names) > 1:
             versions += names
     if dry_run:
@@ -1315,6 +1369,7 @@ def delete_episode_files(episode_ids, dry_run=False):
             return {"error": errors[0] if errors else "No local files found for those episodes."}
         return {"ok": True, "dry_run": True, "episodes": deleted_eps, "files": deleted_files,
                 "subs": sub_files, "bytes": freed_bytes, **({"versions": versions} if versions else {})}
+    _hand_over({eid: t for eid, t in twins.items() if eid in gone})
     for folder, root in prune:
         _prune_empty_dirs(folder, root)
     if deleted_files:

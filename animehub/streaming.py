@@ -918,13 +918,16 @@ def _prepare_key(link, ep_id, mode):
     return (ep_id, mode, anicli.stream_prefs()["quality"], link["query"], link["title"], link["idx"])
 
 
+# 0, 1, 3 and 7 s between tries, six rounds (seg_max_retry): over a minute for
+# one piece. A site's own Retry-After is passed over: FFmpeg gives up at once on
+# one longer than reconnect_delay_max, which skips pieces again.
 STREAM_LAVF_OPTS = (
     "reconnect=1",
     "reconnect_on_network_error=1",
     "reconnect_on_http_error=429,500,502,503,504",
     "reconnect_delay_max=8",
     "reconnect_max_retries=8",
-    "respect_retry_after=1",
+    "respect_retry_after=0",
 )
 _mpv_opt_cache = {}
 
@@ -961,7 +964,7 @@ def stream_reconnect_args():
 
 
 def stream_guard_args():
-    """The script that paces HLS readahead and flags skipped segments."""
+    """The script that flags skipped HLS segments."""
     script = system.space_free_path(STREAM_GUARD_LUA) if STREAM_GUARD_LUA.exists() else None
     return [f"--script={script}"] if script else []
 
@@ -981,6 +984,7 @@ def player_flags(ep_id, sock, from_start=False, handoff=None, start=None):
         flags.append(script)
     return (flags + stream_guard_args()
             + player.easy_read_args(system.space_free_path)
+            + player.restyle_args(system.space_free_path)
             + player.sharp_args(system.space_free_path)
             + player.design_args(system.space_free_path)
             + player.mouse_args(system.space_free_path)

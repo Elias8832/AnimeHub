@@ -13,6 +13,12 @@ local function quit()
     end
 end
 
+-- Every jump lands on the exact second, mpv's own keys included. mpv's default
+-- jumps to a keyframe before it, but an online episode's separate sound track
+-- jumps to the second itself: no sound until the picture caught up (TODO 371).
+-- hr-seek in mpv.conf stays the user's.
+if mp.get_property("hr-seek") == "default" then mp.set_property("hr-seek", "yes") end
+
 -- Settings → Player → Who wins: "settings" binds forced, over input.conf.
 local priority = "config"
 local step = "10" -- Settings → Player → Skip length, in seconds

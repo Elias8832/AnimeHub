@@ -103,21 +103,25 @@ local function fixation_len(n)
     return math.ceil(n * 0.4)
 end
 
--- Compute dimmed ASS primary alpha (&HAA&) from base alpha byte (00=opaque, FF=transparent).
-local function dim_alpha_tag(base_a)
-    local num = tonumber((base_a or "&H00&"):match("%x%x"), 16) or 0
-    return string.format("&H%02X&", math.min(255, num + 56))
+-- Softer word tails: a darker shade of the same colour (must match .er-tail in
+-- web/style.css). Never transparency, which lets the picture shine through.
+local TAIL_SHADE = 0.86
+local function tail_color(col)
+    local hex = ("000000" .. ((col or ""):match("&?[Hh](%x+)") or "FFFFFF")):sub(-6)
+    return "&H" .. hex:gsub("%x%x", function(ch)
+        return string.format("%02X", math.floor(tonumber(ch, 16) * TAIL_SHADE + 0.5))
+    end) .. "&"
 end
 
 -- Transform plain subtitle text (no ASS braces or \N escapes) according to anchors + dim.
-local function transform_plain(text, anchors, use_dim, cur_fs, bright_a, dim_a)
+local function transform_plain(text, anchors, use_dim, cur_fs, color)
     if text == "" or anchors == "off" then return text end
     local out = {}
     local len = #text
     local i = 1
     local big_fs = math.max(1, math.floor(cur_fs * 1.26 + 0.5))
-    local hi = use_dim and ("\\1a" .. bright_a) or ""
-    local lo = use_dim and ("\\1a" .. dim_a) or ""
+    local hi = use_dim and ("\\1c" .. color) or ""
+    local lo = use_dim and ("\\1c" .. tail_color(color)) or ""
 
     while i <= len do
         local cp, nxt = utf8_next(text, i)
@@ -191,21 +195,38 @@ local function transform_plain(text, anchors, use_dim, cur_fs, bright_a, dim_a)
     return table.concat(out)
 end
 
+-- A tag without a value ({\c} after a coloured name) goes back to the line's
+-- style, but the overlay only has mpv's OSD style: write the value out.
+-- style_of(name) gives (tags, font size, text colour); name is nil for the line itself.
+local function fill_bare_tags(text, style_of)
+    local tags, _, color = style_of(nil)
+    return (text:gsub("{[^}]*}", function(block)
+        return (block:gsub("\\([^\\}]*)", function(tag)
+            local name = tag:match("^r%s*(.-)%s*$")
+            if name then
+                tags, _, color = style_of(name ~= "" and name or nil)
+            elseif tag == "c" or tag == "1c" then
+                return "\\1c" .. color
+            elseif tag == "fs" or tag == "fn" or tag == "3c" then
+                return "\\" .. tag .. (tags:match("\\" .. tag .. "([^\\]*)") or "")
+            end
+        end))
+    end))
+end
+
 -- Transform an ASS event text while preserving {...} override blocks and \N/\n/\h escapes.
-local function transform_ass_text(text, anchors, use_dim, base_fs, bright_a, dim_a)
+-- style_of: see fill_bare_tags, which has to run first.
+local function transform_ass_text(text, anchors, use_dim, style_of)
     if anchors == "off" then return text end
     local out = {}
-    local cur_fs = base_fs
-    local cur_bright_a = bright_a
-    local cur_dim_a = dim_a
-    local cur_dim = use_dim
+    local _, cur_fs, cur_color = style_of(nil)
     local len = #text
     local i = 1
     local plain_start = 1
 
     local function flush(stop_before)
         if stop_before >= plain_start then
-            out[#out + 1] = transform_plain(text:sub(plain_start, stop_before), anchors, cur_dim, cur_fs, cur_bright_a, cur_dim_a)
+            out[#out + 1] = transform_plain(text:sub(plain_start, stop_before), anchors, use_dim, cur_fs, cur_color)
         end
     end
 
@@ -217,44 +238,23 @@ local function transform_ass_text(text, anchors, use_dim, base_fs, bright_a, dim
             local c = block:sub(p, p)
             if c == "(" then
                 paren = paren + 1
-                p = p + 1
             elseif c == ")" then
                 if paren > 0 then paren = paren - 1 end
-                p = p + 1
             elseif c == "\\" and paren == 0 then
-                local rest = block:sub(p + 1, blen)
-                local fs_num = rest:match("^fs(%d+%.?%d*)")
+                local tag = block:sub(p + 1, blen):match("^[^\\]*")
+                local fs_num = tag:match("^fs(%d+%.?%d*)")
+                local reset = tag:match("^r%s*(.-)%s*$")
                 if fs_num then
                     local num = tonumber(fs_num)
                     if num and num > 0 then cur_fs = math.floor(num + 0.5) end
-                elseif rest:match("^r$") or rest:match("^r[^%a]") or rest:match("^r[A-Za-z0-9_ ]+[\\}]") then
-                    cur_fs = base_fs
-                    cur_bright_a = bright_a
-                    cur_dim_a = dim_a
-                    cur_dim = use_dim
+                elseif reset then
+                    _, cur_fs, cur_color = style_of(reset ~= "" and reset or nil)
                 else
-                    local hex = rest:match("^alpha&?[Hh](%x%x?)") or rest:match("^1a&?[Hh](%x%x?)")
-                    if hex then
-                        local aval = tonumber(hex, 16) or 0
-                        if aval >= 0xF0 then
-                            -- Transparent inline alpha (e.g. {\alpha&HFF&}): do not emit \1a overrides.
-                            cur_dim = false
-                        else
-                            local a_tag = string.format("&H%02X&", aval)
-                            cur_bright_a = a_tag
-                            cur_dim_a = dim_alpha_tag(a_tag)
-                            cur_dim = use_dim
-                        end
-                    elseif rest:match("^alpha$") or rest:match("^alpha[\\}]") or rest:match("^1a$") or rest:match("^1a[\\}]") then
-                        cur_bright_a = bright_a
-                        cur_dim_a = dim_a
-                        cur_dim = use_dim
-                    end
+                    local hex = tag:match("^1?c&?[Hh](%x+)")
+                    if hex then cur_color = "&H" .. hex .. "&" end
                 end
-                p = p + 1
-            else
-                p = p + 1
             end
+            p = p + 1
         end
     end
 
@@ -265,7 +265,12 @@ local function transform_ass_text(text, anchors, use_dim, base_fs, bright_a, dim
             if close then
                 flush(i - 1)
                 local block = text:sub(i, close)
+                local before = cur_color
                 scan_block(block)
+                -- Digits and punctuation count as tail too, until a word starts.
+                if use_dim and cur_color ~= before then
+                    block = block:sub(1, -2) .. "\\1c" .. tail_color(cur_color) .. "}"
+                end
                 out[#out + 1] = block
                 i = close + 1
                 plain_start = i
@@ -393,15 +398,15 @@ local function style_to_tags(st, scale, force_regular, apply_er, res_y)
         bord = 1.0 * ratio
         shad = 0
     end
-    local line_a1 = (apply_er and cfg.dim and cfg.anchors ~= "off") and dim_alpha_tag(a1) or a1
+    local line_c1 = (apply_er and cfg.dim and cfg.anchors ~= "off") and tail_color(c1) or c1
     -- Dialogue lines (apply_er=true) get their outer \an\pos wrapper in render(),
     -- so omit \an here to avoid conflicting alignment tags; signs keep style \an.
     local an_tag = apply_er and "" or string.format("\\an%d", align)
     local tags = string.format(
         "\\fn%s\\fs%d\\fsp%.2f\\b%d\\i%d\\c%s\\1a%s\\3c%s\\3a%s\\4c%s\\4a%s\\bord%.2f\\shad%.2f%s",
-        fn, fs, fsp, bold, ital, c1, line_a1, c3, a3, c4, a4, bord, shad, an_tag
+        fn, fs, fsp, bold, ital, line_c1, a1, c3, a3, c4, a4, bord, shad, an_tag
     )
-    return tags, fs, align, a1, fsp
+    return tags, fs, c1, align
 end
 
 -- Build ASS tag prefix from mpv's active sub-* properties plus Easy-read overrides.
@@ -431,12 +436,12 @@ local function mpv_style_tags(res_y, force_regular)
     elseif bstyle == "background-box" then
         shad = 0
     end
-    local line_a1 = (cfg.dim and cfg.anchors ~= "off") and dim_alpha_tag(a1) or a1
+    local line_c1 = (cfg.dim and cfg.anchors ~= "off") and tail_color(c1) or c1
     local tags = string.format(
         "\\fn%s\\fs%d\\fsp%.2f\\b%d\\i0\\c%s\\1a%s\\3c%s\\3a%s\\4c%s\\4a%s\\bord%.2f\\shad%.2f\\blur%.2f",
-        fn, fs, fsp, bold, c1, line_a1, c3, a3, c4, a4, bord, shad, blur
+        fn, fs, fsp, bold, line_c1, a1, c3, a3, c4, a4, bord, shad, blur
     )
-    return tags, fs, bstyle, c4, a4, a1, fsp
+    return tags, fs, bstyle, c4, a4, c1, fsp
 end
 
 -- Detect signs, typesetting, and vector drawings that should NOT receive word transforms.
@@ -489,39 +494,44 @@ local function restyle_resets(text, tags_for)
     end))
 end
 
--- Italic/underline/strike-out state after the tags in s, in order.
-local function ius_state(s, ital, under, strike)
+-- What the tags in s leave switched on, written into state, in order.
+local CARRIED = { "fn", "fs", "b", "1c", "1a", "alpha", "i", "u", "s" }
+local function tag_state(s, state)
     for seg in s:gmatch("\\([^\\}]*)") do
-        local v = seg:match("^i([01])")
-        if v then ital = tonumber(v) end
-        v = seg:match("^u([01])")
-        if v then under = tonumber(v) end
-        v = seg:match("^s([01])")
-        if v then strike = tonumber(v) end
-        if seg:match("^r") then ital, under, strike = 0, 0, 0 end
+        if seg:match("^r") then
+            state.i, state.u, state.s, state["1a"], state.alpha = "0", "0", "0", nil, nil
+        end
+        local color = seg:match("^1?c(&.*)")
+        if color then state["1c"] = color end
+        for name, val in pairs({
+            fn = seg:match("^fn(.+)"), fs = seg:match("^fs(%d.*)"), b = seg:match("^b(%d+)$"),
+            ["1a"] = seg:match("^1a(&.*)"), alpha = seg:match("^alpha(&.*)"),
+            i = seg:match("^i([01])"), u = seg:match("^u([01])"), s = seg:match("^s([01])"),
+        }) do
+            state[name] = val
+        end
     end
-    return ital, under, strike
+    return state
 end
 
 -- Split a transformed ASS line on \N/\n into separate visual lines, carrying
--- open italic/underline/strikeout state across breaks so explicit line spacing
--- never loses formatting on line 2+.
+-- open formatting (colour, size, bold, italics, ...) across breaks so explicit
+-- line spacing never loses it on line 2+.
 local function split_visual_lines(line_tags, transformed)
     local out = {}
-    local base_ital, base_under, base_strike = ius_state(line_tags, 0, 0, 0)
-    local ital, under, strike = base_ital, base_under, base_strike
-    local start_ital, start_under, start_strike = ital, under, strike
+    local base = tag_state(line_tags, { u = "0", s = "0" })
+    local state = tag_state(line_tags, { u = "0", s = "0" })
+    local carry = ""
     local cur = {}
     local len = #transformed
     local i = 1
     local function flush_line()
-        local carry = ""
-        if start_ital ~= base_ital then carry = carry .. "\\i" .. start_ital end
-        if start_under ~= base_under then carry = carry .. "\\u" .. start_under end
-        if start_strike ~= base_strike then carry = carry .. "\\s" .. start_strike end
         out[#out + 1] = "{" .. line_tags .. carry .. "}" .. table.concat(cur)
         cur = {}
-        start_ital, start_under, start_strike = ital, under, strike
+        carry = ""
+        for _, name in ipairs(CARRIED) do
+            if state[name] and state[name] ~= base[name] then carry = carry .. "\\" .. name .. state[name] end
+        end
     end
     while i <= len do
         local ch = transformed:sub(i, i)
@@ -529,7 +539,7 @@ local function split_visual_lines(line_tags, transformed)
             local close = transformed:find("}", i + 1, true)
             if close then
                 local block = transformed:sub(i, close)
-                ital, under, strike = ius_state(block, ital, under, strike)
+                tag_state(block, state)
                 cur[#cur + 1] = block
                 i = close + 1
             else
@@ -686,7 +696,7 @@ local function render()
     local force_regular = (cfg.anchors == "bold" or cfg.anchors == "both")
     local use_dim = (cfg.dim and cfg.anchors ~= "off")
 
-    local base_tags, base_fs, bstyle, bg_c, bg_a, base_a1, base_fsp = mpv_style_tags(res_y, force_regular)
+    local base_tags, base_fs, bstyle, bg_c, bg_a, base_color, base_fsp = mpv_style_tags(res_y, force_regular)
     local sub_scale = mp.get_property_number("sub-scale", 1.0) or 1.0
     local style_scale = override == "scale" and sub_scale or 1.0
     local ratio = (res_y / 720.0) * sub_scale
@@ -701,7 +711,8 @@ local function render()
     local bot_y = math.floor(margin_v + (res_y - 2 * margin_v) * (math.max(0, math.min(100, sub_pos)) / 100))
     local top_y = margin_v + math.floor(res_y * drop / 100)
 
-    -- Tags a dialogue line starts with, and returns to after \r.
+    -- Tags, font size, text colour and placement a dialogue line starts with,
+    -- and returns to after \r.
     local function dialogue_style(st)
         if keep_ass and st then
             return style_to_tags(st, style_scale, force_regular, true, res_y)
@@ -715,7 +726,7 @@ local function render()
             if (tonumber(st.strikeout) or 0) ~= 0 then tags = tags .. "\\s1" end
             align = tonumber(st.alignment) or 2
         end
-        return tags, base_fs, align, base_a1
+        return tags, base_fs, base_color, align
     end
 
     local bottom_lines, bottom_plain = {}, {}
@@ -729,7 +740,7 @@ local function render()
                 if not text:find("\\p[1-9]") then
                     local clean = strip_ass_tags(text)
                     if clean ~= "" then
-                        local t = transform_ass_text(clean, cfg.anchors, use_dim, base_fs, base_a1, dim_alpha_tag(base_a1))
+                        local t = transform_ass_text(clean, cfg.anchors, use_dim, function() return base_tags, base_fs, base_color end)
                         for _, vl in ipairs(split_visual_lines(base_tags, t)) do
                             bottom_lines[#bottom_lines + 1] = vl
                         end
@@ -740,23 +751,22 @@ local function render()
                 end
             elseif is_typeset_event(text) then
                 -- Preserve positioned signs and vector drawings untouched.
-                local st = style_name and ass_styles[style_name]
-                local st_tags = st and style_to_tags(st, style_scale, false, false, res_y) or base_tags
-                sign_events[#sign_events + 1] = "{" .. st_tags .. "}" .. restyle_resets(text, function(name)
-                    local to = ass_styles[name]
-                    return to and (style_to_tags(to, style_scale, false, false, res_y)) or st_tags
-                end)
+                local function sign_style(name)
+                    local st = ass_styles[name or style_name or ""] or ass_styles[style_name or ""]
+                    if st then return style_to_tags(st, style_scale, false, false, res_y) end
+                    return base_tags, base_fs, base_color
+                end
+                sign_events[#sign_events + 1] = "{" .. (sign_style()) .. "}"
+                    .. restyle_resets(fill_bare_tags(text, sign_style), function(name) return (sign_style(name)) end)
             else
-                local st = style_name and ass_styles[style_name] or nil
-                local line_tags, line_fs, align, bright_a = dialogue_style(st)
+                local function line_style(name)
+                    return dialogue_style(ass_styles[name or style_name or ""] or ass_styles[style_name or ""])
+                end
+                local line_tags, _, _, align = line_style()
                 local inline_an = text:match("\\an([1-9])")
                 if inline_an then align = tonumber(inline_an) end
-                local transformed = transform_ass_text(text, cfg.anchors, use_dim, line_fs, bright_a, dim_alpha_tag(bright_a))
-                transformed = restyle_resets(transformed, function(name)
-                    local to = ass_styles[name]
-                    if to then return (dialogue_style(to)) end
-                    return line_tags
-                end)
+                local transformed = transform_ass_text(fill_bare_tags(text, line_style), cfg.anchors, use_dim, line_style)
+                transformed = restyle_resets(transformed, function(name) return (line_style(name)) end)
                 local plain = strip_ass_tags(text)
                 if align >= 7 and align <= 9 then
                     for _, vl in ipairs(split_visual_lines(line_tags, transformed)) do
