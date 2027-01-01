@@ -8,7 +8,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from . import android, anicli, damage, database, library, metadata, settings, streaming, system, util
+from . import android, anicli, damage, database, library, metadata, phoneplay, settings, streaming, subread, subtitles, system, util
 from .config import config
 
 
@@ -388,6 +388,63 @@ def _dl_mark_dub(dest, token):
             return
 
 
+def _dl_full_subs(job, dest, mode):
+    """A download whose subtitle file holds only the signs (or the dub's
+    script) gets another server's, if ani-cli offers one."""
+    video = _dl_file(dest, job["token"])
+    sub = video.with_suffix(".vtt") if video else None
+    ep_id = f"stream:{job['media_id']}:{job['token']}"
+    try:
+        if sub and sub.is_file():
+            full = subread.for_episode(ep_id, mode, _dl_cues(sub),
+                                       lambda: (phoneplay.sub_offers(ep_id, mode), phoneplay.fetch_offer))
+            if full:
+                _dl_write_subs(sub, full)
+    except Exception as exc:
+        util.log("subtitles of the download: %s" % exc)
+
+
+def _dl_cues(sub):
+    return subread.parse(subtitles.decode_subtitle_bytes(sub.read_bytes()))
+
+
+def _dl_write_subs(sub, cues):
+    tmp = sub.with_name(f".{sub.name}.tmp")
+    tmp.write_text(subread.to_vtt(cues), encoding="utf-8")
+    system.replace(tmp, sub)
+
+
+def _dl_run_subs(job):
+    """Full subtitles for a file that only has the signs; the video isn't touched."""
+    with _dl_cv:
+        job["indeterminate"] = True
+    try:
+        job["token"] = damage.begin(job)[1]
+        ep_id = f"stream:{job['media_id']}:{job['token']}"
+        video = library.abs_path(job["fix"]["path"])
+        sub = video.with_suffix(".vtt")
+        offers = phoneplay.sub_offers(ep_id, "sub")
+        full = subread.better(_dl_cues(sub), offers, phoneplay.fetch_offer)
+        why = None if full else "nosubs" if offers else "silent"
+        if full and not job.get("cancel"):
+            _dl_write_subs(sub, full)
+            damage.texts_changed(video)
+        elif why == "nosubs":
+            damage.mark(video, note=why)
+        error = why and damage.STAYS[why]
+    except anicli.AniCliError as e:
+        error = str(e)
+    except OSError as e:
+        util.log("full subtitles: %s" % e)
+        error = "Couldn't write the subtitle file."
+    with _dl_cv:
+        job.pop("indeterminate", None)
+        if job.get("cancel"):
+            job["status"] = "cancelled"
+        else:
+            job.update(status="failed" if error else "done", error=error, percent=0 if error else 100)
+
+
 def _dl_pieces(n, stem):
     """yt-dlp's own unfinished pieces of an episode: .part, its fragments,
     .ytdl, also of adaptive formats (`Episode 1.f137.mp4.part`)."""
@@ -511,6 +568,8 @@ MISSING = "pieces are missing"
 
 def _dl_run_fix(job):
     """A new copy of a damaged file, fetched into a hidden folder beside it."""
+    if job["fix"].get("subs"):
+        return _dl_run_subs(job)
     link, token = damage.begin(job)
     with _dl_cv:
         job["token"] = token
@@ -642,6 +701,8 @@ def _dl_fetch(job, link, dest, had_file, created, rematched=False, quality=None,
         rc, tail, buf = 1, [MISSING], b""
     if not cancelled and rc == 0 and _dl_has_file(dest, job["token"]):
         _dl_sweep(dest, job["token"])
+        if job.get("fix") or not had_file:
+            _dl_full_subs(job, dest, mode)
         if job.get("fix"):
             return _dl_fix_done(job, link, dest)
         if mode == "dub" and not had_file:

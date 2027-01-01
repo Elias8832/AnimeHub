@@ -1147,20 +1147,42 @@ end
 
 -- Subtitles step up out of the way while the controls show.
 local SUB_LIFT = 15
-local sub_home, sub_lifted = nil, nil
+local TEXT_SUBS = { subrip = true, webvtt = true, mov_text = true, text = true }
+local sub_home, sub_lifted, sub_drop = nil, nil, 0
+
+-- Lines at the top step down below the title by as much: for plain text
+-- subtitles a wider margin moves both, and sub-pos gives the bottom ones their
+-- share back. Easy-read draws its own lines and reads the drop.
+local function drop_subs(to)
+    if to == sub_drop then return end
+    local margin = mp.get_property_number("sub-margin-y", 34)
+    mp.set_property_number("sub-margin-y", margin + math.floor((to - sub_drop) * 7.2 + 0.5))
+    mp.set_property_number("user-data/anime-hub/sub-drop", to)
+    sub_drop = to
+end
 
 local function lift_subs(on)
     if on and not sub_home then
+        drop_subs(TEXT_SUBS[mp.get_property("current-tracks/sub/codec") or ""] and SUB_LIFT or 0)
         sub_home = mp.get_property_number("sub-pos", 100)
-        sub_lifted = math.min(sub_home, 100 - SUB_LIFT)
+        sub_lifted = math.min(sub_home, 100 - SUB_LIFT) + sub_drop
         mp.set_property_number("sub-pos", sub_lifted)
     elseif not on and sub_home then
         -- Keep a move made meanwhile (r/R): shift home by it instead of undoing it.
         local moved = mp.get_property_number("sub-pos", sub_lifted) - sub_lifted
         mp.set_property_number("sub-pos", math.max(0, math.min(150, sub_home + moved)))
         sub_home, sub_lifted = nil, nil
+        drop_subs(0)
     end
 end
+
+-- Another kind of subtitles while the controls show: lift those their way.
+mp.observe_property("current-tracks/sub/codec", "string", function(_, codec)
+    if sub_home and codec and (TEXT_SUBS[codec] and SUB_LIFT or 0) ~= sub_drop then
+        lift_subs(false)
+        lift_subs(true)
+    end
+end)
 
 local function set_visible(on)
     if not on and hide_timer then hide_timer:kill() hide_timer = nil end
@@ -1876,6 +1898,8 @@ mp.register_script_message("anime-hub-hud", function(kind, a, b, c)
     if kind == "mute-seek" then
         hud_mute("seek", 0.5)
         hud_mute("chapter", 0.5)
+    elseif kind == "mute-subs" then
+        hud_mute("subs", 1)
     elseif kind == "seek" then
         local d = tonumber(a)
         if d then

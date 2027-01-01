@@ -702,11 +702,14 @@ local function render()
     local ratio = (res_y / 720.0) * sub_scale
     local line_gap = (mp.get_property_number("sub-line-spacing", 0) or 0) * ratio
     local line_step = math.max(math.floor(base_fs * 0.85), math.floor(base_fs * 1.18 + line_gap + 0.5))
-    local sub_pos = mp.get_property_number("sub-pos", 100) or 100
+    -- While the controls show, lines at the top sit below the title; sub-pos
+    -- then leaves the bottom ones' share of that to the margin (player-*.lua).
+    local drop = mp.get_property_number("user-data/anime-hub/sub-drop", 0) or 0
+    local sub_pos = (mp.get_property_number("sub-pos", 100) or 100) - drop
     local cx = math.floor(res_x / 2)
     local margin_v = math.floor(res_y * 0.045)
     local bot_y = math.floor(margin_v + (res_y - 2 * margin_v) * (math.max(0, math.min(100, sub_pos)) / 100))
-    local top_y = margin_v
+    local top_y = margin_v + math.floor(res_y * drop / 100)
 
     -- Tags, font size, text colour and placement a dialogue line starts with,
     -- and returns to after \r.
@@ -921,7 +924,7 @@ end)
 
 local WATCH = {
     "sub-text/ass-full", "sub-ass", "sub-ass-extradata", "sid",
-    "current-tracks/sub/codec", "sub-pos", "sub-font", "sub-font-size",
+    "current-tracks/sub/codec", "sub-pos", "user-data/anime-hub/sub-drop", "sub-font", "sub-font-size",
     "sub-bold", "sub-color", "sub-outline-size", "sub-outline-color",
     "sub-blur", "sub-border-style", "sub-back-color", "sub-shadow-offset",
     "sub-line-spacing", "sub-scale", "sub-ass-override",

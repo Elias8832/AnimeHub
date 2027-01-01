@@ -16,7 +16,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from tests import support  # noqa: F401
-from animehub import database, library, pages, phoneplay, player, remote, server, subtitles, tracks
+from animehub import database, library, pages, phoneplay, player, remote, server, subread, subtitles, tracks
 from animehub.config import config
 
 SAMPLE_SRT = "1\n00:00:01,500 --> 00:00:04,250\nHello world\n\n2\n0:01:02,000 --> 0:01:05,500\nSecond line\n"
@@ -63,10 +63,25 @@ class FormatsAndConversion(unittest.TestCase):
     def test_ass_to_vtt_strips_tags_and_drawings(self):
         vtt = subtitles.to_vtt(SAMPLE_ASS, ".ass")
         self.assertTrue(vtt.startswith("WEBVTT\n"))
-        self.assertIn("00:00:02.500 --> 00:00:05.750\nTop line\nSecond line", vtt)
+        self.assertIn("00:00:02.500 --> 00:00:05.750 line:0%\nTop line\nSecond line", vtt)
         self.assertNotIn("\\p1", vtt)
         self.assertNotIn("m 0 0", vtt)
         self.assertIn("00:00:08.000 --> 00:00:10.000\nPlain space", vtt)
+
+    def test_lines_that_belong_at_the_top_stay_there_on_phones(self):
+        srt = ("1\n00:00:01,000 --> 00:00:02,000\n{\\an8}SIGN\n\n"
+               "2\n00:00:03,000 --> 00:00:04,000\n{\\an2}Speech {\\i1}here\n")
+        vtt = subtitles.to_vtt(srt, ".srt")
+        self.assertIn("00:00:01.000 --> 00:00:02.000 line:0%\nSIGN", vtt)
+        self.assertIn("00:00:03.000 --> 00:00:04.000\nSpeech here", vtt)
+        ass = ("[V4+ Styles]\nFormat: Name, Fontsize, Alignment\nStyle: Default,40,2\nStyle: Top,40,8\n\n[Events]\n"
+               "Dialogue: 0,0:00:01.00,0:00:02.00,Top,,0,0,0,,Up\n"
+               "Dialogue: 0,0:00:03.00,0:00:04.00,Top,,0,0,0,,{\\an2}Down\n"
+               "Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,Plain\n")
+        vtt = subtitles.to_vtt(ass, ".ass")
+        self.assertIn("00:00:02.000 line:0%\nUp", vtt)
+        self.assertIn("00:00:04.000\nDown", vtt)
+        self.assertIn("00:00:06.000\nPlain", vtt)
 
     def test_srt_to_vtt_pads_single_digit_hours(self):
         vtt = subtitles.to_vtt(SAMPLE_SRT, ".srt")
@@ -265,6 +280,95 @@ class MpvPlaybackAndDragDrop(unittest.TestCase):
                 # Adjusting sub-delay in mpv persists onto that captured subtitle!
                 player.follow_custom_subs("/tmp/s", ep_id, state, tlist, -1.75, video_path=video)
                 self.assertEqual(subtitles.get(saved[0]["id"])["delay"], -1.75)
+
+
+TOP_VTT = """WEBVTT
+
+NOTE made up
+
+00:00:00.000 --> 00:00:05.000 line:0% align:end size:15%
+<ruby><rt>site</rt></ruby>
+
+1
+01:02.500 --> 01:04.000 line:0%
+PROCESSING &amp; <c.x>INFORMATION</c>
+
+00:01:05.000 --> 00:01:06.000 line:85%
+<i.loud>Speech</i>
+second row
+
+00:01:07.000 --> 00:01:08.000 line:-2
+Plain
+"""
+
+
+class TopLines(unittest.TestCase):
+    """mpv drops WebVTT's line:0%, so speech landed on writing in the picture (TODO 368)."""
+
+    def test_upper_lines_are_marked_and_the_rest_left_alone(self):
+        srt = subtitles.placed_copy(TOP_VTT.encode()).read_text(encoding="utf-8")
+        self.assertIn("\n{\\an9}site\n", srt)
+        self.assertIn("00:01:02,500 --> ", srt)
+        self.assertIn("\n{\\an8}PROCESSING & INFORMATION\n", srt)
+        self.assertIn("\n<i>Speech</i>\nsecond row\n", srt)
+        self.assertIsNone(subtitles.placed_copy(b"WEBVTT\n\n00:01.000 --> 00:02.300\nHi\n"))
+
+    def test_where_a_cue_belongs(self):
+        for text, want in (("line:0%", 8), ("line:20%,start", 8), ("line:0", 8), ("line:0% align:start", 7),
+                           ("line:0% align:start position:50%", 8), ("line:5% position:90%", 9),
+                           ("line:50%", None), ("line:-1", None), ("line:12", None), ("line:auto", None), ("", None)):
+            self.assertEqual(subread.top(text), want, text)
+
+    def _swap(self, track, body=TOP_VTT, polls=2):
+        cmds, state = [], {"map": {}, "seen_ext": set(), "delays": {}, "active": None}
+        with mock.patch.object(player, "mpv_ipc", side_effect=lambda _s, c: cmds.append(c)), \
+                mock.patch.object(player, "_read_sub", return_value=body.encode()), \
+                mock.patch.object(player.threading, "Thread", support_thread):
+            for _ in range(polls):
+                player.place_subs("/tmp/s", state, [track])
+        return cmds, state
+
+    TRACK = {"id": 3, "type": "sub", "codec": "webvtt", "external": True, "title": "ep.vtt", "lang": "eng",
+             "external-filename": "https://cdn.example/ep.vtt", "selected": True, "main-selection": 0}
+
+    def test_the_track_is_swapped_once_under_its_name(self):
+        cmds, state = self._swap(self.TRACK, polls=4)
+        self.assertEqual([c[0] for c in cmds], ["script-message", "sub-add", "sub-remove"])
+        add = cmds[1]
+        self.assertEqual(add[2:], ["select", "ep.vtt", "eng"])
+        self.assertIn("{\\an8}PROCESSING", Path(add[1]).read_text(encoding="utf-8"))
+        self.assertEqual(cmds[2], ["sub-remove", 3])
+        # Not taken for a file dragged into mpv.
+        self.assertTrue(set(player._sub_path_keys(add[1])) <= state["seen_ext"])
+
+    def test_subtitles_that_are_off_stay_off(self):
+        cmds, _ = self._swap({**self.TRACK, "selected": False, "main-selection": None})
+        self.assertEqual(cmds[1][2], "auto")
+
+    def test_files_without_upper_lines_and_second_subtitles_are_left_alone(self):
+        self.assertEqual(self._swap(self.TRACK, "WEBVTT\n\n00:01.000 --> 00:02.300\nHi\n")[0], [])
+        self.assertEqual(self._swap({**self.TRACK, "main-selection": 1})[0], [])
+        self.assertEqual(self._swap({**self.TRACK, "codec": "subrip"})[0], [])
+
+    def test_a_custom_vtt_is_loaded_placed_and_removed_with_its_entry(self):
+        _fresh_db()
+        s = subtitles.add_subtitle(subtitles.aid_slot(556, 1), "ep1.vtt", TOP_VTT.encode())
+        cmds, state = [], {"map": {}, "seen_ext": set(), "delays": {}, "active": None}
+        with mock.patch.object(player, "mpv_ipc", side_effect=lambda _s, c: cmds.append(c)):
+            self.assertTrue(player.load_custom_subs("/tmp/s", "stream:556:1", state))
+        self.assertTrue(cmds[0][1].endswith(".srt"))
+        for k in player._sub_path_keys(cmds[0][1]):
+            self.assertEqual(state["map"][k], s["id"])
+
+
+class support_thread:
+    """threading.Thread that runs at once."""
+
+    def __init__(self, target, args=(), daemon=None):
+        self.run = lambda: target(*args)
+
+    def start(self):
+        self.run()
 
 
 class ParityAndHttpApi(unittest.TestCase):

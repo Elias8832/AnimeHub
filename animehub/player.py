@@ -14,7 +14,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import anicli, database, fonts, gpu, library, mapping, pages, prepare, progress, settings, skips, streaming, subtitles, system, tracks, util
+from . import anicli, database, fonts, gpu, library, mapping, pages, prepare, progress, settings, skips, streaming, subread, subtitles, system, tracks, util
 from .config import config, PLAYER_FONTS, PLAYER_LOOKS, PLAYER_MOUSE_LUA, PLAYER_SHARP_LUA, PLAYER_THUMB_LUA, SKIP_CREDITS_LUA, SUB_EASYREAD_LUA, SUB_RESTYLE_LUA
 
 
@@ -249,12 +249,12 @@ def load_custom_subs(sock_path, ep_id, state, look=False):
     there = {k for t in (tracks_now if isinstance(tracks_now, list) else ()) if t.get("external") and t.get("external-filename")
              for k in _sub_path_keys(t["external-filename"])}
     for i, item in enumerate(items):
-        p = item["path"]
+        p = subtitles.for_mpv(item["path"])
         flag = "select" if i == 0 else "auto"
         cmd = ["sub-add", p.as_posix(), flag, item["label"]]
         if item.get("lang"):
             cmd.append(item["lang"])
-        keys = _sub_path_keys(p)
+        keys = _sub_path_keys(p) + _sub_path_keys(item["path"])
         with _active_lock:
             for k in keys:
                 state["map"][k] = item["id"]
@@ -265,7 +265,7 @@ def load_custom_subs(sock_path, ep_id, state, look=False):
     first = items[0]
     with _active_lock:
         state["active"] = first["id"]
-    if there.intersection(_sub_path_keys(first["path"])):
+    if there.intersection(_sub_path_keys(first["path"]) + _sub_path_keys(subtitles.for_mpv(first["path"]))):
         return True
     if first.get("delay"):
         mpv_ipc(sock_path, ["set_property", "sub-delay", float(first["delay"])])
@@ -359,6 +359,68 @@ def follow_custom_subs(sock_path, ep_id, state, track_list, sub_delay, video_pat
         subtitles.set_delay(*save_delay)
 
 
+def _read_sub(sock_path, name):
+    """A subtitle mpv has open, as bytes: a file, or the link ani-cli gave it
+    (asked for with the same referrer and origin)."""
+    if not re.match(r"https?://", name, re.I):
+        with open(name, "rb") as f:
+            return f.read(subtitles.MAX_SUB_BYTES)
+    from . import phoneplay  # local import avoids import cycle
+    ref = (mpv_ipc(sock_path, ["get_property", "referrer"]) or {}).get("data")
+    fields = (mpv_ipc(sock_path, ["get_property", "http-header-fields"]) or {}).get("data") or ()
+    origin = next((str(h).partition(":")[2].strip() for h in fields if str(h).lower().startswith("origin:")), "")
+    return phoneplay.fetch_sub(name, ref, origin)
+
+
+def _look_at_sub(sock_path, found, ep_id, name):
+    """Beside the polls: what place_subs should give mpv instead of `name`.
+    Online, subtitles without the speech (or the dub's script) also get
+    another server's, a few seconds later."""
+    try:
+        raw = _read_sub(sock_path, name)
+        found[name] = placed = subtitles.placed_copy(raw)
+        if not ep_id.startswith("stream:") or not re.match(r"https?://", name, re.I):
+            return
+        from . import phoneplay  # local import avoids import cycle
+        with _active_lock:
+            mode = (_active.get(ep_id) or {}).get("mode")
+        full = subread.for_episode(ep_id, mode, subread.parse(subtitles.decode_subtitle_bytes(raw)),
+                                   lambda: (phoneplay.sub_offers(ep_id, mode, (name,)), phoneplay.fetch_offer))
+        if full:
+            found[placed.as_posix() if placed else name] = subtitles.placed_copy(None, full)
+    except Exception as exc:
+        util.log("subtitle check: %s" % exc)
+
+
+def place_subs(sock_path, state, track_list, ep_id=""):
+    """Called on every poll: give mpv a better file for each WebVTT track
+    (_look_at_sub), under the same name. Finding it runs beside the poll; the
+    swap waits for the next one."""
+    found = state.setdefault("placed", {})  # mpv's name for the track -> None, or its better file
+    for t in track_list if isinstance(track_list, list) else ():
+        name = t.get("external-filename")
+        if t.get("type") != "sub" or not isinstance(name, str) or not name:
+            continue
+        if name not in found:
+            if t.get("codec") == "webvtt":
+                found[name] = None
+                threading.Thread(target=_look_at_sub, args=(sock_path, found, ep_id, name), daemon=True).start()
+        elif found[name] and t.get("main-selection") != 1:  # 1: shown as the second subtitle, left alone
+            placed, found[name] = found[name], None
+            keys = _sub_path_keys(placed)
+            with _active_lock:
+                state["seen_ext"].update(keys)
+                own = next((state["map"][k] for k in _sub_path_keys(name) if k in state["map"]), None)
+                if own:
+                    state["map"].update(dict.fromkeys(keys, own))
+            mpv_ipc(sock_path, ["script-message", "anime-hub-hud", "mute-subs"])
+            cmd = ["sub-add", placed.as_posix(), "select" if t.get("selected") else "auto", t.get("title") or ""]
+            if t.get("lang"):
+                cmd.append(t["lang"])
+            if (mpv_ipc(sock_path, cmd) or {"error": "success"}).get("error") == "success":
+                mpv_ipc(sock_path, ["sub-remove", t["id"]])
+
+
 def attach_live_sub(slot, sub_record):
     """If the episode matching `slot` is currently playing in mpv, hot-load the
     newly added custom subtitle right away."""
@@ -372,6 +434,7 @@ def attach_live_sub(slot, sub_record):
     p = subtitles.file_path(sub_record["id"])
     if not p:
         return False
+    p = subtitles.for_mpv(p)
     cmd = ["sub-add", p.as_posix(), "select", sub_record["label"]]
     if sub_record.get("lang"):
         cmd.append(sub_record["lang"])
@@ -1794,6 +1857,10 @@ def _watch(proc, ep_id, sock_path, startup, failure, keep=None):
                     except Exception as exc:
                         util.log("track memory: %s" % exc)
                         picks = None
+                try:
+                    place_subs(sock_path, custom_subs, track_list, ep_id)
+                except Exception as exc:
+                    util.log("subtitle positions: %s" % exc)
                 if not prepared and duration and last_time / duration >= PREPARE_AT:
                     prepared = True
                     if settings.automation_enabled("prepare_online"):
