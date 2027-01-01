@@ -1163,7 +1163,11 @@ span.tline{flex:1;height:6px;padding:0;margin:0;border-radius:3px;background:rgb
 /* The decimal format's tenths slider under the pills (reuses the filters' .rt track) */
 .ssl{display:flex;align-items:center;gap:14px;margin-top:10px}
 /* knob centres from pill 1's centre (17px) to pill 10's (377px): 34px pills, 6px gaps, 16px knob */
-.ssl .rt{flex:0 1 376px;min-width:0;margin-left:9px}
+/* Single-handle slider: unlike .rng's two stacked inputs, the whole track is clickable/draggable directly. */
+.ssl .rt{flex:0 1 376px;min-width:0;margin-left:9px;cursor:pointer;touch-action:none}
+.ssl .rt input{pointer-events:auto}
+.ssl .rt input::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:var(--ink);border:3px solid var(--accent);cursor:grab;box-shadow:0 2px 6px rgba(0,0,0,.5)}
+@media (hover:hover){.ssl .rt:hover input::-webkit-slider-thumb{box-shadow:0 2px 6px rgba(0,0,0,.5),0 0 0 5px color-mix(in srgb,var(--accent) 18%,transparent)}}
 .ssl .ssv{min-width:3ch;text-align:right;font:600 15px var(--ui);color:var(--accent-hi);font-variant-numeric:tabular-nums}
 .score button.pick{background:var(--accent);color:#111;box-shadow:none;position:relative;isolation:isolate}
 .score button.pick::after{content:"";position:absolute;inset:-6px;border-radius:999px;background:var(--accent);z-index:-1;opacity:0;transform:scale(.8);animation:breathe 3s ease-in-out infinite}
@@ -5126,12 +5130,19 @@ body.pp-open #modal{z-index:70}
 .dl2.recon .rcbody{margin:0;padding:2px 44px 22px}
 .dl2.recon .actions{margin:0}
 .rcrow.rcsw:has(.pk){grid-template-columns:minmax(0,360px) minmax(60px,1fr) 250px}
-/* You finished: the score row's pills sit under its name */
+/* You finished: the score row's pills sit under its name, Continue sits on the left of the footer */
 .dl2 .srow.wide .scrow{margin-top:2px}
+.overlay[data-t=done] .dl2 .actions .note2{min-width:0}
+.dl2 .actions .btn.dncont{max-width:100%;min-width:0}
+.dl2 .actions .btn.dncont>span{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.dl2 .actions .btn.dncont .ico{flex:none;width:16px;height:16px;color:var(--accent-hi);transition:transform .2s var(--ease),color .2s}
+.dl2 .actions .btn.dncont:hover:not(:disabled) .ico{transform:translateX(1px)}
 @media (pointer:coarse),(max-width:700px){
   .dl2 .rcsub{padding:14px 20px 0}
   .dl2.recon .rcbody{padding:2px 20px 18px}
   .dialog.match .actions .btn.pri{flex:none;order:0;height:40px}
+  .overlay[data-t=done] .dl2 .actions:has(.dncont) .note2{padding:0}
+  .overlay[data-t=done] .dl2 .actions .btn.dncont{margin-left:-12px}
 }
 /* The pop-ups on the PC: one left and one right edge. Buttons and the note end where the rows do (their 12 px of padding hang over it). */
 @media (min-width:701px){

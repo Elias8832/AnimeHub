@@ -621,7 +621,10 @@ def next_up(ep_id):
                 first = later[0]["slots"][0]
                 if isinstance(first["number"], (int, float)) and first["number"] > 1:
                     return missing
-                return playable(later[0], first)
+                out = playable(later[0], first)
+                if out.get("id"):
+                    out["next_season"] = True
+                return out
             return missing if later[0].get("aired") else end
     s, ep = library.episode_by_id(ep_id)
     if not ep:
@@ -638,6 +641,44 @@ def next_up(ep_id):
         if eps:
             return {"id": eps[0]["id"], "source": "local"}
     return end
+
+
+def next_season_play(ep_id, version=0):
+    """First playable episode of the next main season after ep_id, for the
+    completion popup's Continue button. Follows slot_play's source parity
+    (Decision 103/123), or returns None when there is no playable sequel."""
+    at = entry_of_episode(ep_id)
+    if not at:
+        return None
+    mid, _ = at
+    page = pages.franchise_view(mid, background=False)
+    entries = page["entries"]
+    e = next((x for x in entries if x["id"] == mid), None)
+    if not e or e["group"] != "main":
+        return None
+    mains = [x for x in entries if x["group"] == "main"]
+    later = mains[mains.index(e) + 1:]
+    if not later or not later[0]["slots"]:
+        return None
+    nxt_entry = later[0]
+    first = nxt_entry["slots"][0]
+    if isinstance(first["number"], (int, float)) and first["number"] > 1:
+        return None
+    pid, online = slot_play(nxt_entry, first, ep_id)
+    if not pid:
+        return None
+    out = {
+        "id": pid,
+        "source": "online" if online else "local",
+        "media_id": nxt_entry["id"],
+        "title": nxt_entry.get("title") or nxt_entry.get("label") or page.get("title") or "",
+        "label": nxt_entry.get("label") or "",
+        "format_label": nxt_entry.get("format_label") or "",
+        "number": first.get("number"),
+    }
+    if version and not online:
+        out["version"] = int(version)
+    return out
 
 
 # Next-episode prompt (TODO 10, Decision 2): when a file finishes and the
@@ -1093,6 +1134,10 @@ def autoplay_next(ep_id, version=0, expected_gen=None):
             return
         nxt = next_up(ep_id)
         if expected_gen is not None and play_gen() != expected_gen:
+            return
+        # End of a season/release: pause for the completion popup instead of
+        # auto-playing the next season (the popup offers a Continue button).
+        if nxt.get("next_season"):
             return
         _chain_to(ep_id, nxt, version, expected_gen=expected_gen)
     except Exception as e:
@@ -1589,7 +1634,7 @@ def _watch(proc, ep_id, sock_path, startup, failure, keep=None):
             with _active_lock:
                 entry = _active.get(ep_id)
                 if entry is not None and entry.get("proc") is proc:
-                    entry["next"] = {"source": nxt["source"]}
+                    entry["next"] = {"source": None if nxt.get("next_season") else nxt["source"]}
         except Exception as exc:
             util.log("next-episode check failed: %s" % exc)
     if not connected and proc.poll() is not None and _owns_session(ep_id, proc):
@@ -1845,15 +1890,19 @@ def _watch(proc, ep_id, sock_path, startup, failure, keep=None):
             duration = eof_dur
         last_time = max(last_time, eof_pos)
     done = False if premature_exit else bool((duration and duration - last_time <= 3) or marker.exists())
+    version = 0
+    with _active_lock:
+        entry = _active.get(ep_id, {})
+        if entry.get("proc") is proc:
+            version = entry.get("version", 0)
     finished = False
     if not retired and not premature_exit:
-        finished = finish_episode(ep_id, last_time, duration, done, segments=segs)
+        finished = finish_episode(ep_id, last_time, duration, done, segments=segs, version=version)
         if finished:
             clear_thumb_cache(ep_id)
         from . import peersync  # here: peersync reaches player through library
         peersync.touched()  # a paired phone hears of it at once (Decision 99)
     owned = False
-    version = 0
     with _active_lock:
         # A same-episode replay inserts a fresh entry under the same id while
         # this watcher is winding down; only remove our own generation.
@@ -1956,7 +2005,7 @@ def _is_watched(last_time, duration, done, segments=None):
     return bool(done or last_time / duration >= WATCHED_RATIO or in_ending(last_time, duration, segments))
 
 
-def finish_episode(ep_id, last_time, duration, done, segments=None):
+def finish_episode(ep_id, last_time, duration, done, segments=None, version=0):
     """An episode stopped playing (mpv or the phone player): the watched
     rule, the completion popup and AniList, one place for both players.
     `done` = it reached its end (or the finish gesture). True if watched."""
@@ -1985,7 +2034,7 @@ def finish_episode(ep_id, last_time, duration, done, segments=None):
     # gesture both land here; manual marks never do. Rewatch replays
     # fire again by design (each is a new popup event).
     try:
-        progress.completion_for_episode(ep_id)
+        progress.completion_for_episode(ep_id, version=version)
     except Exception as exc:
         util.log("completion event failed: %s" % exc)
     # AniList automations (TODO 15, Decision 5): progress sync + optional

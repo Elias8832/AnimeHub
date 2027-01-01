@@ -17,7 +17,7 @@ from unittest import mock
 from urllib.error import HTTPError
 
 from tests import support
-from animehub import anicli, anilist, database, franchise, library, mapping, pages, peersync, player, server, settings, streaming, sync
+from animehub import anicli, anilist, database, franchise, library, mapping, pages, peersync, player, progress, server, settings, streaming, sync
 from animehub.config import config
 
 
@@ -249,10 +249,10 @@ class View(unittest.TestCase):
 
     def test_next_up_names_the_source(self):
         """TODO 10: what plays next and from where — a file, online, or
-        nothing playable (the chain stops)."""
+        nothing playable (the chain stops). Crossing seasons flags next_season."""
         show = support.folder(self.scan, "The Apothecary Diaries")
         s1, s2 = (support.season(show, f"Season {i}")["episodes"] for i in (1, 2))
-        self.assertEqual(player.next_up(s1[-1]["id"]), {"id": s2[0]["id"], "source": "local"})
+        self.assertEqual(player.next_up(s1[-1]["id"]), {"id": s2[0]["id"], "source": "local", "next_season": True})
         self.assertEqual(player.next_up(s2[-1]["id"]), {"id": "stream:176301:11", "source": "online",
                                                        "show": "The Apothecary Diaries", "label": "Season 2 · E11"})
         with mock.patch.object(anicli, "anicli_path", return_value=None):
@@ -260,7 +260,9 @@ class View(unittest.TestCase):
 
     def test_file_into_online_waits_for_the_user(self):
         """TODO 10: the last file finishing never starts ani-cli by itself —
-        it leaves a prompt for the hub; Continue (any play) clears it."""
+        it leaves a prompt for the hub; Continue (any play) clears it.
+        Intra-season file→file and online→online still autoplay; crossing
+        seasons pauses for the completion popup instead."""
         show = support.folder(self.scan, "The Apothecary Diaries")
         s1, s2 = (support.season(show, f"Season {i}")["episodes"] for i in (1, 2))
         player.dismiss_next_prompt()
@@ -270,13 +272,59 @@ class View(unittest.TestCase):
             ask = player.next_prompt()
             self.assertEqual((ask["id"], ask["label"], ask["show"]),
                              ("stream:176301:11", "Season 2 · E11", "The Apothecary Diaries"))
-            player.autoplay_next(s1[-1]["id"])  # file → file: no question
-            play.assert_called_once_with(s2[0]["id"], 0)
+            player.autoplay_next(s1[0]["id"])  # intra-season file → file: no question
+            play.assert_called_once_with(s1[1]["id"], 0)
             player.autoplay_next("stream:176301:11")  # online → online: no question
             play.assert_called_with("stream:176301:12", 0)
         with mock.patch.object(streaming, "start_stream", return_value={"ok": True}):
             player.start_play("stream:176301:11")
         self.assertIsNone(player.next_prompt())
+
+    def test_season_end_stops_autoplay_and_feeds_completion_popup(self):
+        """End of a season pauses instead of auto-playing the next season,
+        attaches the next season's first episode to the completion popup
+        (local and online parity), and still pre-warms online sequels."""
+        show = support.folder(self.scan, "The Apothecary Diaries")
+        s1, s2 = (support.season(show, f"Season {i}")["episodes"] for i in (1, 2))
+        player.dismiss_next_prompt()
+        with progress._completion_lock:
+            progress._completion_pending.clear()
+            progress._completion_next.clear()
+        self.addCleanup(lambda: (progress._completion_pending.clear(), progress._completion_next.clear()))
+
+        # Crossing Season 1 → Season 2 (disk) never autoplays or opens next_prompt.
+        with mock.patch.object(player, "start_play") as play:
+            player.autoplay_next(s1[-1]["id"])
+            play.assert_not_called()
+            self.assertIsNone(player.next_prompt())
+
+        # Completion popup carries Season 2 E1 for the Continue button.
+        progress.completion_for_episode(s1[-1]["id"])
+        pending = progress.pending_completion_payload()
+        self.assertEqual(pending["media_id"], 161645)
+        self.assertEqual(pending["next"]["id"], s2[0]["id"])
+        self.assertEqual(pending["next"]["source"], "local")
+        self.assertEqual(pending["next"]["media_id"], 176301)
+        self.assertEqual(pending["next"]["number"], 1)
+        progress._dismiss_completion(pending["media_id"], pending["count"])
+        self.assertNotIn((pending["media_id"], pending["count"]), progress._completion_next)
+
+        # Online parity: Season 2 set to Online still stops autoplay, still
+        # pre-warms Season 2 E1 online, and gives Continue the stream id.
+        streaming.source_pref_set(176301, "online")
+        self.addCleanup(streaming.source_pref_set, 176301, "local")
+        with mock.patch.object(player, "start_play") as play:
+            player.autoplay_next(s1[-1]["id"])
+            play.assert_not_called()
+            self.assertIsNone(player.next_prompt())
+        with mock.patch.object(streaming, "prepare_episode") as prep:
+            streaming.prepare_after(s1[-1]["id"])
+        prep.assert_called_once_with("stream:176301:1")
+        progress.completion_for_episode(s1[-1]["id"])
+        pending2 = progress.pending_completion_payload()
+        self.assertEqual(pending2["next"]["id"], "stream:176301:1")
+        self.assertEqual(pending2["next"]["source"], "online")
+        progress._dismiss_completion(pending2["media_id"], pending2["count"])
 
     def test_downloads_join_the_season_folder(self):
         eps, home = streaming.entry_files(self.scan, 176301)

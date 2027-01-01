@@ -846,7 +846,7 @@ class Handler(BaseHTTPRequestHandler):
                         payload["error_id"] = player._session_error.get("seq", 0)
                     # Show-completion popup event (TODO 9, Decision 25):
                     # delivered until dismissed, then never again.
-                    pending = progress._pending_completion()
+                    pending = progress.pending_completion_payload()
                     if pending:
                         payload["completed"] = pending
                     # Additive (TODO 10): a file finished, the next episode

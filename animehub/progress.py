@@ -270,6 +270,23 @@ def _pending_completion():
         return dict(_completion_pending[-1]) if _completion_pending else None
 
 
+def completion_payload(event):
+    """Add optional in-memory next-season playback data to a completion event
+    for /api/now and /api/phone/progress (additive)."""
+    if not event:
+        return None
+    out = dict(event)
+    with _completion_lock:
+        nxt = _completion_next.get((out["media_id"], out["count"]))
+    if nxt:
+        out["next"] = dict(nxt)
+    return out
+
+
+def pending_completion_payload():
+    return completion_payload(_pending_completion())
+
+
 def _dismiss_completion(media_id, count):
     with database.db() as c:
         c.execute("UPDATE completion_events SET seen=1 WHERE media_id=? AND count=?",
@@ -278,10 +295,12 @@ def _dismiss_completion(media_id, count):
         _completion_pending[:] = [e for e in _completion_pending
                                   if not (e["media_id"] == media_id
                                           and e["count"] == count)]
+        _completion_next.pop((media_id, count), None)
 
 
 _completion_lock = threading.Lock()
 _completion_pending = []
+_completion_next = {}
 _completion_loaded = False
 
 
@@ -582,7 +601,7 @@ def _bulk_aid_rewatches(s, eps, pick, watched):
     return [ep for ep in eps if ep["id"] not in in_run], synced
 
 
-def completion_for_episode(ep_id):
+def completion_for_episode(ep_id, version=0):
     """Decision 25's trigger, evaluated after a PLAYBACK session completes an
     episode (never after manual marking — separate code path). Fires when
     the finished episode is the final one of its own entry (release_units:
@@ -607,6 +626,17 @@ def completion_for_episode(ep_id):
     if not total or n != total or not mapping.unit_fits(unit, total):
         return
     _completion_event(aid, title or (s.get("meta") or {}).get("title") or s["title"])
+    with _completion_lock:
+        latest = next((e for e in reversed(_completion_pending) if e["media_id"] == aid), None)
+    if latest:
+        try:
+            from . import player
+            nxt = player.next_season_play(ep_id, version=version)
+        except Exception:
+            nxt = None
+        if nxt:
+            with _completion_lock:
+                _completion_next[(aid, latest["count"])] = nxt
 
 
 def set_watched(eid, watched):

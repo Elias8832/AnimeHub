@@ -6111,7 +6111,7 @@ document.addEventListener("input", (e) => {
   box.querySelector(".ssv").textContent = scoreTxt(v);
   (box.closest(".ef,.dlb") || box.parentElement).querySelectorAll(".score > button").forEach((b, i) => { b.className = i + 1 < n ? "lo" : i + 1 === n ? "pick" : ""; b.setAttribute("aria-checked", i + 1 === n); });
   const dn = $("#dn-score");
-  if (dn && box.closest("#dn-fine")) { dn.value = v || ""; S.modal.touched = true; }
+  if (dn && box.closest("#dn-fine")) { dn.value = v || ""; dnTouch(); }
 });
 /* The favourite pill at the end of the score row (Elias picked mockup B's pill in
    A's place, 2026-11-11): says what it is, pink when on; a tap rings and sparks. */
@@ -12552,19 +12552,56 @@ function dlArt(mid) {
   const e = S.data?.spine?.entries?.find((x) => x.id === mid || x.media_id === mid), s = showById(e?.local_show_id) || S.data?.shows?.find((x) => x.meta?.anilist_id === mid || x.seasons?.some((n) => n.releases?.some((r) => r.id === mid))), p = frMemo.get(mid);
   return e?.banner || s?.banner || p?.banner || e?.poster || s?.poster || null;
 }
+/* Next entry and playable first episode for the completion popup (Decision 25). */
+function doneNext(c) {
+  const p = frMemo.get(c.media_id);
+  const mainNext = p ? p.entries.filter((x) => x.group === "main").find((x, i, all) => all[i - 1]?.id === c.media_id) : null;
+  const extraNext = p && !mainNext ? p.entries.find((x) => x.group === "extra" && !S.data.spine?.entries?.some((y) => y.id === x.id)) : null;
+  const nx = mainNext || extraNext || (c.next?.media_id ? { id: c.next.media_id, title: c.next.title, label: c.next.label, format_label: c.next.format_label, group: "main" } : null);
+  let play = c.next?.id ? c.next : null;
+  if (!play && mainNext?.slots?.length) {
+    const first = mainNext.slots[0];
+    if (first?.id && !(typeof first.number === "number" && first.number > 1)) {
+      play = { id: first.id, source: first.source || (String(first.id).startsWith("stream:") ? "online" : "local"), number: first.number, media_id: mainNext.id };
+    }
+  }
+  return { nx, play };
+}
+function doneContLabel(nx, touched) {
+  const target = (nx?.label || nx?.title || "").trim() || "next season";
+  return `${touched ? "Save & continue" : "Continue"} with ${target}`;
+}
+function dnTouch() {
+  if (!S.modal || S.modal.t !== "done") return;
+  S.modal.touched = true;
+  const b = $("#dn-cont");
+  if (b && !b.dataset.st) {
+    const lbl = doneContLabel(doneNext(S.modal.c).nx, true);
+    b.title = lbl;
+    if (!isPhone()) lblRoll(b, lbl);
+    else { const tx = b.querySelector(":scope>span"); if (tx) tx.textContent = lbl; }
+  }
+}
 /* You finished a show (Decision 25 → 38): poster, the big title, rate it
    (1–10 pills) with ♥ beside, and what comes next in its franchise. */
 function Done() {
   const c = S.modal.c, e = S.data?.spine?.entries?.find((x) => x.id === c.media_id || x.media_id === c.media_id) || null;
-  const p = frMemo.get(c.media_id), nx = p ? p.entries.filter((x) => x.group === "main").find((x, i, all) => all[i - 1]?.id === c.media_id) || p.entries.find((x) => x.group === "extra" && !S.data.spine?.entries?.some((y) => y.id === x.id)) : null;
+  const { nx, play: nextEp } = doneNext(c);
   const nxOn = nx && S.data.spine?.entries?.find((y) => y.id === nx.id);
   const facts = [e?.episodes ? `${e.episodes} of ${e.episodes}` : "", e?.format ? fmtName(e.format) : "", S.ani?.connected ? "marked Completed on " + acct() : "saved on " + here()].filter(Boolean).map(esc).join(" · ");
+  const nxSub = nx ? [
+    nx.format_label || "",
+    nextEp && nx.format !== "MOVIE" && nx.format_label !== "Movie" && nextEp.number ? `E${nextEp.number}` : "",
+    nextEp ? (nextEp.source === "online" ? "online" : "on disk") : "",
+  ].filter(Boolean).join(" · ") : "";
+  const contLbl = nextEp ? doneContLabel(nx, !!S.modal?.touched) : "";
+  const contBtn = nextEp ? `<button class="btn dncont" id="dn-cont" data-a="dncont" title="${esc(contLbl)}">${ico("play")}<span>${esc(contLbl)}</span></button>` : "";
   /* The show's banner on top (its poster when it has none), the score as the main row, what comes next under it. */
   return dlHead(esc(c.title || "a show"), facts, dlArt(c.media_id), `<span class="dlcap${isPhone() ? "" : " dnc"}">${isPhone() ? "" : ico("check")}you finished</span>`)
     + dlBody(`${srow("How was it?", "", `<div class="scrow"><div class="score" id="dn-pills" role="radiogroup" aria-label="Score">${Array.from({ length: 10 }, (_, i) => `<button role="radio" aria-checked="false" data-a="dnscore" data-v="${i + 1}">${i + 1}</button>`).join("")}</div>${isMal() ? "" : favPill(false, 'id="dn-fav" data-a="dnfav"')}</div>`, "wide")}<div id="dn-fine" hidden>${scoreSlider("dnfine", 0)}</div>
     <input type="hidden" id="dn-score" value=""><input type="hidden" id="dn-status" value="COMPLETED"><span id="dn-max" hidden></span>
-    ${nx ? `<div class="group"><h3>Next in this franchise</h3>${srow(esc(nx.title || nx.label), esc(nx.format_label || ""), pkdo(nxOn ? dotTxt("On your list") : `<button class="btn" data-a="dnplan" data-v="${nx.id}"><span>Add to Planning</span></button>`))}</div>` : ""}`)
-    + dlFoot("", `<button class="btn" data-a="dnskip">Skip${kb("Esc")}</button><button class="btn pri" data-a="dnsave"><span>${isPhone() ? "Done" : "Save"}</span>${kb("↵")}</button>`);
+    ${nx ? `<div class="group"><h3>Next in this franchise</h3>${srow(esc(nx.title || nx.label), esc(nxSub), pkdo(nxOn ? dotTxt("On your list") : `<button class="btn" data-a="dnplan" data-v="${nx.id}"><span>Add to Planning</span></button>`))}</div>` : ""}`)
+    + dlFoot(contBtn, `<button class="btn" data-a="dnskip">Skip${kb("Esc")}</button><button class="btn pri" data-a="dnsave"><span>${isPhone() ? "Done" : "Save"}</span>${kb("↵")}</button>`);
 }
 /* The overlay is built once per dialog; later paints (tour steps, option picks) swap only the dialog body
    so the backdrop and entrance don't replay. A tour paint with no new page (a switch, a card) updates in
@@ -12776,10 +12813,16 @@ function dnPills(n) {
   const f = $("#dn-fine"), sc = +$("#dn-score")?.value || 0;
   if (f) f.innerHTML = scoreSlider("dnfine", sc);
 }
-function maybeCompletion(c) {
+async function maybeCompletion(c) {
   const key = `${c.media_id}:${c.count}`;
   if (key === lastCompletionKey || S.modal) return;
+  if (PP.id) return; // the phone player is open: its own report closes it and opens this, and Continue stays on the phone
   lastCompletionKey = key;
+  if (!frMemo.get(c.media_id)) {
+    const p = await api("/api/franchise?id=" + c.media_id).catch(() => null);
+    if (p && !p.error && p.entries) frMemo.set(c.media_id, p);
+  }
+  if (S.modal) { lastCompletionKey = null; return; }
   openModal({ t: "done", c });
   if (isPhone()) confetti(); else dnShine();
   api("/api/entry?id=" + c.media_id).then((res) => {
@@ -12794,17 +12837,18 @@ function maybeCompletion(c) {
   }).catch(() => {});
 }
 /* PC: the button works, ticks, then the pop-up goes back; a failed save leaves your score there to send again. */
-async function dnKeep(c, patch, b) {
+async function dnKeep(c, patch, b, nextEp) {
   const m = S.modal;
   if (m.busy) return;
   m.busy = true;
-  const r = await setRun(b, () => entrySave(c.media_id, patch, $("#dn-fav") ? $("#dn-fav").classList.contains("on") : undefined).catch(() => ({ error: "Could not save — is the hub running?" })), { busy: "Saving…", done: "Saved", back: false, hold: 420, ok: (x) => !!x && !x.error });
+  const r = await setRun(b, () => entrySave(c.media_id, patch, $("#dn-fav") ? $("#dn-fav").classList.contains("on") : undefined).catch(() => ({ error: "Could not save — is the hub running?" })), { busy: "Saving…", done: "Saved", back: false, hold: nextEp ? 280 : 420, ok: (x) => !!x && !x.error });
   m.busy = false;
   if (!r || r.error) return toast(r?.error || "Could not save", "err");
   api("/api/completion-seen", { media_id: c.media_id, count: c.count }).catch(() => {});
   if (r.queued) toast(`Saved — will sync when ${acct()} is reachable`);
   if (S.modal === m) closeModal();
   refreshData();
+  if (nextEp?.id) play(nextEp.id, nextEp.version || 0, undefined, undefined, undefined, undefined, c.fromPhone ? "phone" : undefined);
 }
 /* A tour pick shows at once (Elias: the outline lagged a second behind the
    click); the saved settings replace the guess, a failed save puts it back.
@@ -14777,7 +14821,10 @@ async function ppReport({ ended = false, stop = false, onward = false }) {
   }
   if (ended) { PP.ended = true; PP.endFailed = false; }
   if (r.stopped) { toast(r.stopped); ppClose(false, true); return true; }
-  if (ended && !onward) ppEnd(r.next);
+  if (ended && !onward) {
+    if (r.completed && PP.sleep !== "end") { ppClose(false, true); maybeCompletion({ ...r.completed, fromPhone: true }); }
+    else ppEnd(r.next);
+  }
   return true;
 }
 /* The end of an episode: the next file plays here after 5 s, an online one is offered on the PC. */
@@ -16600,7 +16647,7 @@ const A = {
   dnscore: (v, t, e) => {
     const sc = $("#dn-score"), off = !isPhone() && +sc.value === +v; // the picked one again takes it off
     if (off && (e?.detail !== 1 || Date.now() - (S.scoreAt || 0) < 500)) return;
-    S.scoreAt = Date.now(); S.modal.touched = true;
+    S.scoreAt = Date.now(); dnTouch();
     sc.value = off ? "" : v; dnPills(off ? 0 : +v);
   },
   dnfine: () => {}, // the input listener above already set #dn-score; it saves on Done
@@ -16635,8 +16682,29 @@ const A = {
       return void refreshData();
     }
     t.disabled = true; const say = (ok) => { t.outerHTML = ok ? dotTxt("On Planning") : dotTxt("Could not add", "warn"); }; entrySave(+v, { status: "PLANNING" }).then((r) => { say(r && !r.error); refreshData(); }).catch(() => say(false)); },
-  dnfav: (v, t) => { S.modal.touched = true; const on = !t.classList.contains("on"); if (!isPhone()) lblRoll(t, favWord(on)); favSet(t, on); t.classList.remove("pop1"); void t.offsetWidth; t.classList.add("pop1"); if (on) burstAt(t); },
+  dnfav: (v, t) => { dnTouch(); const on = !t.classList.contains("on"); if (!isPhone()) lblRoll(t, favWord(on)); favSet(t, on); t.classList.remove("pop1"); void t.offsetWidth; t.classList.add("pop1"); if (on) burstAt(t); },
   dnskip: () => { const c = S.modal.c; api("/api/completion-seen", { media_id: c.media_id, count: c.count }).catch(() => {}); closeModal(); },
+  dncont: (v, t) => {
+    const m = S.modal, c = m?.c, nextEp = c && doneNext(c).play;
+    if (!c || !nextEp?.id || m.busy) return;
+    const go = () => play(nextEp.id, nextEp.version || 0, undefined, undefined, undefined, undefined, c.fromPhone ? "phone" : undefined);
+    if (!m.touched) {
+      api("/api/completion-seen", { media_id: c.media_id, count: c.count }).catch(() => {});
+      closeModal();
+      return void go();
+    }
+    const patch = { status: $("#dn-status").value }, sc = $("#dn-score").value;
+    delete entryMemo[c.media_id];
+    if (sc !== "") patch.score = parseFloat(sc);
+    if (!isPhone()) return void dnKeep(c, patch, t, nextEp);
+    t.disabled = true;
+    entrySave(c.media_id, patch, $("#dn-fav") ? $("#dn-fav").classList.contains("on") : undefined).then((res) => {
+      if (res && res.error) { toast(res.error); t.disabled = false; return; }
+      if (res && res.queued) toast(`Saved — will sync when ${acct()} is reachable`);
+      api("/api/completion-seen", { media_id: c.media_id, count: c.count }).catch(() => {});
+      closeModal(); refreshData(); go();
+    }).catch(() => { toast("Could not save — is the hub running?"); t.disabled = false; });
+  },
   dnsave: (v, t) => {
     const c = S.modal.c, patch = { status: $("#dn-status").value }, sc = $("#dn-score").value;
     delete entryMemo[c.media_id];
