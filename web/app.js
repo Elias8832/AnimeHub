@@ -3078,14 +3078,17 @@ const dmgHidden = () => (wifiPhone() ? [] : dmgAll().filter((r) => r.hidden && s
 const dmgOf = (id) => dmgAll().find((r) => r.ep === id) || null;
 const dmgJob = (r) => (S.dl || []).filter((j) => j.fix?.path === r.path).pop() || null;
 const dmgBusy = (r) => ["queued", "running"].includes(dmgJob(r)?.status);
-const dmgKind = (r) => (r.kind === "broken" || r.kind === "cut" ? "broken" : r.kind === "short" ? "short" : "gap");
-const dmgStays = { version: "The one online is another version, so yours stays", site: "The one online has the same damage", other: "Your own version, never replaced", unsure: "Couldn't tell if the one online is the same" };
+const dmgKind = (r) => (r.kind === "broken" || r.kind === "cut" ? "broken" : r.kind === "short" || r.kind === "signs" ? r.kind : "gap");
+/* Only the writing in the picture is translated (Decision 161): the video stays, just its subtitle file is replaced. */
+const dmgSubs = (rows) => rows.length > 0 && rows.every((r) => r.kind === "signs");
+const dmgStays = { version: "The one online is another version, so yours stays", site: "The one online has the same damage", nosubs: "No server has full subtitles yet", other: "Your own version, never replaced", unsure: "Couldn't tell if the one online is the same" };
 const dmgCan = (r) => r.can && canDelete() && !!S.data?.stream_ready && r.note !== "other";
 /* Left for "Download all again": what hasn't been answered, tried or started. */
-const dmgTodo = (rows = dmgOpen()) => rows.filter((r) => dmgCan(r) && !dmgBusy(r) && !["version", "site"].includes(r.note));
+const dmgTodo = (rows = dmgOpen()) => rows.filter((r) => dmgCan(r) && !dmgBusy(r) && !["version", "site", "nosubs"].includes(r.note));
 const dmgLen = (n) => (n < 90 ? `${Math.round(n)} seconds` : `${Math.round(n / 60)} min`);
 function dmgWhy(r) {
   if (r.kind === "broken") return "Doesn't open";
+  if (r.kind === "signs") return "Only signs translated";
   if (r.kind === "cut") return "The end of the file is missing";
   if (r.kind === "short") return `Only ${Math.max(1, Math.round(r.secs / 60))} of ${Math.round(r.of / 60)} min`;
   return `${dmgLen(r.secs)}${{ video: " of picture", audio: " of sound" }[r.kind] || ""} missing at ${fmtTime(r.at)}`;
@@ -3093,7 +3096,7 @@ function dmgWhy(r) {
 function dmgState(j) {
   if (j?.status === "queued") return "Waiting to download";
   if (j?.status !== "running") return "";
-  return j.checking ? "Comparing with your file" : j.indeterminate ? `Downloading · ${j.size || "working"}` : j.percent > 0 ? `Downloading · ${Math.floor(j.percent)}%` : "Starting";
+  return j.fix.subs ? "Looking for subtitles" : j.checking ? "Comparing with your file" : j.indeterminate ? `Downloading · ${j.size || "working"}` : j.percent > 0 ? `Downloading · ${Math.floor(j.percent)}%` : "Starting";
 }
 /* A tile's line under its title: what is wrong, or how the new copy is doing. */
 function dmgTile(id) {
@@ -3111,7 +3114,7 @@ function dmgStatusHTML(r, j, st, said) {
   const cell = (bar, label = "", cls = "") => `<span class="dmgst${cls}"><span class="dmgbar${bar}</span>${label}</span>`;
   if (st) {
     const wait = j.status === "queued", chk = !!j.checking, pct = Math.min(100, Math.max(0, Math.floor(j.percent || 0)));
-    const ind = !wait && !chk && (j.indeterminate || !pct), text = chk ? "Comparing with your file" : wait ? "Waiting" : pct || j.indeterminate ? "Downloading" : "Starting";
+    const ind = !wait && !chk && (j.indeterminate || !pct), text = chk ? "Comparing with your file" : wait ? "Waiting" : j.fix.subs ? "Looking for subtitles" : pct || j.indeterminate ? "Downloading" : "Starting";
     const right = chk || wait ? "" : j.indeterminate ? j.size || "" : pct ? `${pct}%` : "";
     return cell(`${wait ? " wait" : chk ? " chk" : ind ? " ind" : ""}" aria-hidden="true"><i class="run" style="width:${wait ? 0 : chk || ind ? 100 : pct}%"></i>`, `<span class="dmglbl"><span>${esc(text)}</span><b>${esc(right)}</b></span>`, " dmg-on");
   }
@@ -3125,11 +3128,11 @@ function dmgStatusHTML(r, j, st, said) {
 function dmgActHTML(r, s, j, st, hidden) {
   if (hidden) return `<span class="dmgact"><button class="btn sm" data-a="dmgshow" data-v="${esc(r.path)}" aria-label="Restore ${esc(s.title)}, ${esc(dmgName(r))}">${ico("undo")}<span>Restore</span></button></span><span class="dmgx" aria-hidden="true"></span>`;
   const last = !dmgCan(r) || ["version", "site"].includes(r.note);
-  const ask = r.ask && j?.status !== "failed";
+  const ask = r.ask && j?.status !== "failed", subs = r.kind === "signs", again = subs ? "Get subtitles" : "Download again";
   const act = st ? `<button class="btn sm" data-a="dlcancel" data-v="${j.id}" aria-label="Cancel ${esc(s.title)}, ${esc(dmgName(r))}"><span>Cancel</span></button>`
     : last ? "" : ask
       ? `<button class="btn sm dmgask" data-a="dmgfix" data-v="${esc(r.path)}" aria-label="Pick version: ${esc(s.title)}, ${esc(dmgName(r))}"><span>Pick version</span>${ico("chevr")}</button>`
-      : `<button class="btn sm" data-a="dmgfix" data-v="${esc(r.path)}" aria-label="Download again: ${esc(s.title)}, ${esc(dmgName(r))}">${ico("download")}<span>${j?.status === "failed" ? "Try again" : "Download again"}</span></button>`;
+      : `<button class="btn sm" data-a="dmgfix" data-v="${esc(r.path)}" aria-label="${again}: ${esc(s.title)}, ${esc(dmgName(r))}">${ico(subs ? "cc" : "download")}<span>${j?.status === "failed" || r.note === "nosubs" ? "Try again" : again}</span></button>`;
   const hide = st ? `<span class="dmgx" aria-hidden="true"></span>` : `<button class="plmore dmgx" data-a="dmghide" data-v="${esc(r.path)}" aria-label="Hide ${esc(s.title)}, ${esc(dmgName(r))}" title="It's fine, hide it">${ico("close")}</button>`;
   return `<span class="dmgact">${act}</span>${hide}`;
 }
@@ -3147,27 +3150,29 @@ function lookModel(m) {
   const open = dmgOpen(), hid = dmgHidden();
   const brk = open.filter((r) => dmgKind(r) === "broken");
   const sh = open.filter((r) => dmgKind(r) === "short");
-  const gap = open.filter((r) => dmgKind(r) === "gap");
+  const gap = open.filter((r) => dmgKind(r) === "gap"), sig = open.filter((r) => dmgKind(r) === "signs");
   const un = m.unmatched || [], unc = m.unclear || [];
   const total = open.length + new Set([...un, ...unc]).size;
   const buckets = [];
   if (brk.length) buckets.push({ k: "broken", l: "Doesn't open", n: brk.length, dot: "brk" });
   if (sh.length) buckets.push({ k: "short", l: "Cut short", n: sh.length, dot: "sh" });
+  if (sig.length) buckets.push({ k: "signs", l: "Only signs", n: sig.length, dot: "sig" });
   if (gap.length) buckets.push({ k: "gap", l: "Small gaps", n: gap.length, dot: "gap" });
   if (un.length) buckets.push({ k: "un", l: "Unmatched", n: un.length, dot: "un" });
   if (unc.length) buckets.push({ k: "unc", l: "Episode numbers", n: unc.length, dot: "unc" });
   const tabs = [];
   if (buckets.length > 1 || hid.length) {
-    if (total) tabs.push({ k: "all", l: un.length || unc.length ? "All" : "Damaged", n: total });
+    if (total) tabs.push({ k: "all", l: un.length || unc.length || sig.length ? "All" : "Damaged", n: total });
     tabs.push(...buckets);
     if (hid.length) tabs.push({ k: "hid", l: "Hidden", n: hid.length });
   }
   const want = S.lookF || "all";
   const cur = tabs.some((t) => t.k === want) ? want : (tabs[0]?.k || "all");
   S.lookF = cur;
-  const rows = cur === "hid" ? hid : cur === "broken" ? brk : cur === "short" ? sh : cur === "gap" ? gap : cur === "all" ? open : [];
+  const rows = cur === "hid" ? hid : cur === "broken" ? brk : cur === "short" ? sh : cur === "gap" ? gap : cur === "signs" ? sig : cur === "all" ? open : [];
   return { tabs, buckets, cur, total, open, hid, rows, un: cur === "all" || cur === "un" ? un : [], unc: cur === "all" || cur === "unc" ? unc : [] };
 }
+const dmgAllSays = (todo) => `${ico(dmgSubs(todo) ? "cc" : "download")}<span>${dmgSubs(todo) ? `Get all ${todo.length} subtitles` : todo.some((r) => r.kind === "signs") ? `Fix all ${todo.length}` : `Download all ${todo.length} again`}</span>${dmgVpn()}`;
 function lookHeadAct(lm) {
   if (lm.cur === "un") {
     return lm.un.length > 1 ? `<button class="btn sm pri" data-a="mopen" data-v="${esc(lm.un[0].id)}"><span>Go through all ${lm.un.length}</span>${ico("arrowr")}</button>` : "";
@@ -3176,7 +3181,7 @@ function lookHeadAct(lm) {
   const todo = dmgTodo(lm.rows);
   if (todo.length <= 1) return "";
   if (todo.every((r) => r.ask)) return `<button class="btn sm pri" data-a="dmgall"><span>Pick versions (${todo.length})</span>${ico("chevr")}${dmgVpn()}</button>`;
-  return `<button class="btn sm pri" data-a="dmgall">${ico("download")}<span>Download all ${todo.length} again</span>${dmgVpn()}</button>`;
+  return `<button class="btn sm pri" data-a="dmgall">${dmgAllSays(todo)}</button>`;
 }
 function lookTabsHTML(lm) {
   if (!lm.tabs.length) return "";
@@ -3192,8 +3197,9 @@ function dmgList(rows = dmgOpen(), opts = {}) {
   if (!rows.length) return "";
   const cap = hidden ? "These stay out of the list until you restore them."
     : rows.every((r) => r.ask) ? "The app can't tell which version these were, so it asks before it downloads."
+    : dmgSubs(rows) ? "What is said has no subtitles in these. The app can look for full ones; the video stays as it is."
     : "A new copy takes a file's place only if it's the same version.";
-  const btn = !opts.inHead && todo.length > 1 ? `<button class="btn sm" data-a="dmgall">${ico("download")}<span>Download all ${todo.length} again</span>${dmgVpn()}</button>` : "";
+  const btn = !opts.inHead && todo.length > 1 ? `<button class="btn sm" data-a="dmgall">${dmgAllSays(todo)}</button>` : "";
   return `<p class="intro mintro lookcap"><span>${cap}</span>${btn}</p><div class="wall plrows dmgl">${rows.map((r, i) => dmgRow(r, i, hidden)).join("")}</div>`;
 }
 /* Progress, in place: the row's own nodes change, so a bar grows on and a button keeps the pointer and the focus. */
@@ -3313,7 +3319,8 @@ async function dmgFix(paths, mode, asked, quiet) { // quiet: the pressed button 
   if (!asked) { let now = true; const r = vpnGate(() => dmgFix(paths, mode, true, quiet && now)); now = false; return r; } // after a question the button has moved on
   const r = await api("/api/damage", { op: "fix", paths, ...(mode ? { mode } : {}) }).catch(() => null);
   if (!r || r.error) { if (r?.dl_setup) { openDlSetup({ err: r.error, retry: () => dmgFix(paths, mode, true) }); return; } toast(r?.error || "Could not reach the hub.", "err"); return false; }
-  if (r.queued && !quiet) toast(`Downloading ${r.queued} episode${r.queued === 1 ? "" : "s"} again`);
+  const subs = dmgSubs(dmgAll().filter((x) => paths.includes(x.path)));
+  if (r.queued && !quiet) toast(subs ? "Looking for full subtitles" : `Downloading ${r.queued} episode${r.queued === 1 ? "" : "s"} again`);
   if (r.ask?.length && !mode) openModal({ t: "damage", paths: r.ask, total: r.ask.length });
   pollSoon(250);
   return r.queued || mode ? true : undefined;
@@ -3382,7 +3389,7 @@ async function dmgRun(t, paths) {
   btnState(b, "busy", "Starting…");
   const ok = await dmgFix(paths, undefined, false, fxOn()).catch(() => false);
   if (fxOn() && ok != null) await waitMs(Math.max(0, 420 - (Date.now() - t0)));
-  if (ok != null) { btnState(b, ok ? "done" : "err", ok ? "Downloading" : undefined); await waitMs(fxOn() ? (ok ? 900 : 1300) : 0); }
+  if (ok != null) { btnState(b, ok ? "done" : "err", ok ? (dmgSubs(dmgAll().filter((r) => paths.includes(r.path))) ? "Looking" : "Downloading") : undefined); await waitMs(fxOn() ? (ok ? 900 : 1300) : 0); }
   const look = ok ? btnLook(b) : null; // the tick, as it stands: the next state comes out of it
   if (ok) btnOver(b); else btnState(b, "idle");
   b._run = false;
@@ -5990,7 +5997,7 @@ function cmItems({ id, ep, files, verId, online, onlineId, dlId, mode, other, lo
   /* A paired Android app: the other place too, as Play does (TODO 249, Decision 115). */
   if (dlAlt) end.push(cmRow("dlep", dlId || onlineId, "download", pcDl ? "Download to this phone" : "Download on PC", "", pcDl ? vpnTag : "", `data-where="${pcDl ? "phone" : "pc"}"`));
   const dmg = local && dmgOf(verId || id);
-  if (dmg && dmgCan(dmg) && !dmgBusy(dmg)) end.push(cmRow("dmgfix", dmg.path, "download", "Download again", "", vpnTag));
+  if (dmg && dmgCan(dmg) && !dmgBusy(dmg)) end.push(dmg.kind === "signs" ? cmRow("dmgfix", dmg.path, "cc", "Get full subtitles", "", vpnTag) : cmRow("dmgfix", dmg.path, "download", "Download again", "", vpnTag));
   if (local && (!S.settings?.phone || S.settings?.android)) end.push(cmRow("delep", verId || id, "trash", files.length > 1 ? `Delete ${files.length} files` : "Delete file", "", "", 'data-warn="1"'));
   if (fix) end.push(cmRow("srcfix", "", "search", local ? "Wrong online episodes?" : "Wrong episode?"));
   return [rows, mid, end].filter((g) => g.length).map((g) => g.join("")).join('<div class="sep"></div>');
@@ -9980,7 +9987,7 @@ function dlNums(lead) {
   const run = lead?.status === "running";
   if (run && lead.checking) return { w: 100, n: null, m: "Comparing with your file", ind: true };
   if (run && lead.indeterminate) {
-    return { w: 100, n: null, m: [lead.size, lead.time].filter(Boolean).join(" · ") || "Downloading", ind: true };
+    return { w: 100, n: null, m: [lead.size, lead.time].filter(Boolean).join(" · ") || (lead.fix?.subs ? "Looking for subtitles" : "Downloading"), ind: true };
   }
   const p = run ? Math.max(0, Math.min(100, lead.percent || 0)) : 0;
   return { w: p, n: Math.floor(p), m: run ? [lead.size, lead.eta ? lead.eta + " left" : null].filter(Boolean).join(" · ") || "Starting" : "Starting" };
@@ -10962,7 +10969,7 @@ function paintNav() {
   const nr = $("#nr"), dv = dlView(), dlN = dv.list.filter(dlLive).length, dn = dlNums(dv.lead);
   dlTrack(dv);
   /* The status line (Decision 38, amended 2026-12-30): downloads · VPN · background work · AniList sync · on the right: new version · keys. */
-  const html = `<div class="rel"><button class="st dlb${dlN ? " on" : ""}" aria-label="Downloads" aria-expanded="${S.menu === "dl"}" data-a="menu" data-v="dl"><span class="dli">${ico("download")}<i style="width:@DW@%"></i></span><span>${dlN ? `<b>${dlN}</b>${dv.lead?.status === "running" ? ` · <span class="dpc">@DN@</span>%` : ""}` : "downloads"}</span></button>${S.menu === "dl" ? dlPop() : ""}</div>
+  const html = `<div class="rel"><button class="st dlb${dlN ? " on" : ""}" aria-label="Downloads" aria-expanded="${S.menu === "dl"}" data-a="menu" data-v="dl"><span class="dli">${ico("download")}<i style="width:@DW@%"></i></span><span>${dlN ? `<b>${dlN}</b>${dv.lead?.status === "running" && dn.n != null ? ` · <span class="dpc">@DN@</span>%` : ""}` : "downloads"}</span></button>${S.menu === "dl" ? dlPop() : ""}</div>
     ${vpnChip()}${workChip()}
     ${S.outbox ? `<div class="rel"><button class="st sync warn${S.syncing ? " busy" : ""}" aria-expanded="${S.menu === "ob"}" data-a="obox">${ico("refresh")}<span>${S.outbox} change${S.outbox === 1 ? "" : "s"} ${S.syncing ? "syncing" : "waiting to sync"}</span></button>${S.menu === "ob" ? obPop() : ""}</div>` : S.ani?.connected && !S.lists?.loading ? `<span class="st done">${ico("check")}${isMal() ? "mal" : "anilist"} synced</span>` : ""}
     ${aniUpChip()}${upChip()}<div class="rel rgt"><button class="st" aria-expanded="${S.menu === "keys"}" data-a="menu" data-v="keys">keys <kbd class="kb">?</kbd></button></div>`;
@@ -14366,8 +14373,9 @@ function ppEasyRead(onlyTrack) {
   }
 }
 /* Sideways the subtitles sit at the bottom, where the timeline shows: while the
-   controls show they move up above it (YouTube does the same). Only lines the
-   file leaves where they fall move; placed ones (signs) stay. */
+   controls show they move up above it (YouTube does the same). Lines at the very
+   top (signs) move down below the title; lines placed elsewhere stay. */
+const ppAtTop = (c) => !c.snapToLines && c._l < 24; // in percent of the picture
 function ppLift(force) {
   const el = $("#pp"), v = ppVideo(); if (!el || !v) return;
   const up = el.classList.contains("ui") && !el.classList.contains("locked") && (!el.classList.contains("tall") || el.classList.contains("fill"));
@@ -14377,8 +14385,9 @@ function ppLift(force) {
     for (const c of t.cues || []) {
       if (c._l === undefined) c._l = c.line;
       if (c._l === "auto") c.line = up ? -5 : "auto";
+      else if (ppAtTop(c)) c.line = up ? 24 : c._l;
     }
-    for (const c of [...(t.activeCues || [])]) if (c._l === "auto") { t.removeCue(c); t.addCue(c); } // a line on screen only moves when put back
+    for (const c of [...(t.activeCues || [])]) if (c._l === "auto" || ppAtTop(c)) { t.removeCue(c); t.addCue(c); } // a line on screen only moves when put back
   }
 }
 function ppSleep(v) {
