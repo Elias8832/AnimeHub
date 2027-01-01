@@ -18,7 +18,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import database, system, util
+from . import database, subread, system, util
 from .config import config
 
 SUB_EXTS = (".srt", ".ass", ".ssa", ".vtt")
@@ -233,20 +233,84 @@ def _ass_time_to_vtt(ts):
     return f"{h:02d}:{mn:02d}:{s:02d}.{ms:03d}"
 
 
+_VTT_TIMES = re.compile(r"^(\d\S* --> \d\S*).*$", re.M)
+_SRT_TAG = re.compile(r"\{\\[^}]*\}")
+_TOP_TAG = re.compile(r"\{[^}]*\\an[789][^}]*\}")
+_ANY_AN = re.compile(r"\\an([1-9])")
+PLACED_DAYS = 30
+
+
+def placed_copy(raw, cues=None):
+    """The file mpv should read instead of this WebVTT (bytes), kept in
+    <data>/cache/subs by its content; None when it is fine as it is. mpv's
+    WebVTT reader drops where a line belongs, so speech moved up to keep off
+    writing in the picture landed right on it; SubRip looks the same in mpv
+    and keeps the place ({\\an8}). Lines too short to read get longer
+    (subread.easier). `cues`: these lines instead (another server's)."""
+    swapped = cues is not None
+    if not swapped:
+        try:
+            cues = subread.parse(decode_subtitle_bytes(raw))
+        except SubtitleError:
+            return None
+    better = subread.easier(cues)
+    if not better or not swapped and better == cues and not any(c.an for c in cues):
+        return None
+    data = subread.to_srt(better).encode("utf-8")
+    folder = config.CACHE / "subs"
+    dest = folder / (hashlib.sha256(data).hexdigest()[:24] + ".srt")
+    if dest.is_file():
+        dest.touch()
+        return dest
+    folder.mkdir(parents=True, exist_ok=True)
+    old = time.time() - PLACED_DAYS * 86400
+    for p in folder.iterdir():
+        try:
+            if p.stat().st_mtime < old:
+                p.unlink()
+        except OSError:
+            pass
+    tmp = folder / f".{secrets.token_hex(4)}.tmp"
+    tmp.write_bytes(data)
+    system.replace(tmp, dest)
+    return dest
+
+
+def for_mpv(path):
+    """A subtitle file as mpv should load it (see placed_copy)."""
+    if path.suffix.lower() != ".vtt":
+        return path
+    try:
+        return placed_copy(path.read_bytes()[:MAX_SUB_BYTES]) or path
+    except OSError:
+        return path
+
+
 def ass_to_vtt(text):
     """Convert SubStation Alpha (.ass / .ssa) dialogue lines into plain WebVTT
-    for HTML5 <track> on phones/Android. Keeps text & line breaks; drops ASS
-    override tags and vector drawings."""
+    for HTML5 <track> on phones/Android. Keeps text, line breaks and lines
+    that belong at the top; drops ASS override tags and vector drawings."""
     cues = []
-    in_events = False
+    in_events = in_styles = False
     cols = None
+    style_cols, top_styles = [], set()
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line:
             continue
         if line.startswith("[") and line.endswith("]"):
             in_events = line.lower() == "[events]"
+            in_styles = line.lower() == "[v4+ styles]"
             continue
+        if in_styles:
+            kind, _, rest = line.partition(":")
+            vals = [v.strip() for v in rest.split(",")]
+            if kind.lower() == "format":
+                style_cols = [v.lower() for v in vals]
+            elif kind.lower() == "style":
+                st = dict(zip(style_cols, vals))
+                if st.get("alignment") in ("7", "8", "9"):
+                    top_styles.add(st.get("name"))
         if not in_events:
             continue
         low = line.lower()
@@ -266,11 +330,13 @@ def ass_to_vtt(text):
             body = row.get("text", "")
             if not start or not end or _ASS_DRAW.search(body):
                 continue
+            an = _ANY_AN.search("".join(_ASS_TAG.findall(body)))
+            top = an.group(1) in "789" if an else row.get("style", "").strip() in top_styles
             body = _ASS_TAG.sub("", body)
             body = body.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ")
             body = "\n".join(x.strip() for x in body.splitlines() if x.strip())
             if body:
-                cues.append((start, end, body))
+                cues.append((start, end + (" line:0%" if top else ""), body))
     out = ["WEBVTT", ""]
     for start, end, body in cues:
         out.append(f"{start} --> {end}")
@@ -286,13 +352,20 @@ def to_vtt(text, ext=".srt"):
     if ext in (".ass", ".ssa") or ("[Events]" in text and "Dialogue:" in text):
         return ass_to_vtt(text)
     if text.lstrip().startswith("WEBVTT"):
-        return text
+        cues = subread.parse(text)
+        better = subread.easier(cues)
+        return text if better == cues else subread.to_vtt(better)
     # Plain SRT -> WebVTT: pad single-digit hours (0:01:02,000 -> 00:01:02.000)
     def fix_ts(m):
         hms, ms = m.group(1), m.group(2)
         h, mn, s = hms.split(":")
         return f"{int(h):02d}:{mn}:{s}.{ms}"
-    return "WEBVTT\n\n" + _SRT_TIME.sub(fix_ts, text)
+    blocks = []
+    for block in re.split(r"\n[ \t]*\n+", _SRT_TIME.sub(fix_ts, text)):
+        if _TOP_TAG.search(block):
+            block = _VTT_TIMES.sub(r"\1 line:0%", block, count=1)
+        blocks.append(_SRT_TAG.sub("", block))  # a browser prints {\an8} as text
+    return "WEBVTT\n\n" + "\n\n".join(blocks)
 
 
 def _row_dict(r):

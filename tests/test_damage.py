@@ -199,6 +199,52 @@ class Library(unittest.TestCase):
         self.assertEqual(damage._says(rel, {"langs": ["eng"]}, {}), ("dub", "English"))
         self.assertEqual(damage._says(rel, {"langs": []}, {"mode": "dub"}), ("dub", "English"))
 
+    def signs(self, ep):
+        """A whole episode whose subtitle file has only the writing in the picture."""
+        video = library.abs_path(ep["rel"])
+        video.with_suffix(".vtt").write_text("WEBVTT\n\n00:10.000 --> 00:12.000\nSUPER S\n\n01:10.000 --> 01:12.000\nSPECIAL SALE DAY\n", encoding="utf-8")
+        self.addCleanup(video.with_suffix(".vtt").unlink, True)
+        self.look()
+        return video
+
+    def subs_job(self, video, offers, text=""):
+        r, job = self.row(video), {}
+        with mock.patch.object(downloader, "enqueue_fixes", side_effect=lambda jobs: job.update(jobs[0], id=1, status="running") or 1), \
+                mock.patch.object(downloader, "not_ready", return_value=None):
+            self.assertTrue(damage.fix([r["path"]])["ok"])
+        with mock.patch.object(damage.streaming, "stream_autolink", return_value={"episodes": [str(r["n"])], "mode": "sub"}), \
+                mock.patch.object(downloader.phoneplay, "sub_offers", return_value=offers), \
+                mock.patch.object(downloader.phoneplay, "fetch_offer", return_value=text), \
+                mock.patch.object(downloader, "_dl_fetch") as video_again:
+            downloader._dl_run(job)
+        video_again.assert_not_called()
+        return job
+
+    FULL = "WEBVTT\n\n" + "\n\n".join(f"{i // 6:02}:{i % 6}0.000 --> {i // 6:02}:{i % 6}3.000\nThis is line {i}." for i in range(1, 90))
+
+    def test_only_signs_translated_is_found_and_gets_full_subtitles(self):
+        video = self.signs(self.eps[4])
+        before, r = video.stat(), self.row(video)
+        self.assertEqual((r["kind"], r["ask"], r["can"]), ("signs", False, True))
+        job = self.subs_job(video, ["x"], self.FULL)
+        self.assertEqual((job["status"], job["error"]), ("done", None))
+        self.assertIn("This is line 7.", video.with_suffix(".vtt").read_text(encoding="utf-8"))
+        self.assertEqual(video.stat(), before)
+        self.assertIsNone(self.row(video))
+
+    def test_no_better_subtitles_leave_the_file_and_say_so(self):
+        video = self.signs(self.eps[4])
+        was = video.with_suffix(".vtt").read_bytes()
+        for offers, why, note in (([], "silent", None), (["x"], "nosubs", "nosubs")):
+            job = self.subs_job(video, offers, was.decode())
+            self.assertEqual((job["status"], job["error"], self.row(video)["note"]), ("failed", damage.STAYS[why], note))
+        self.assertEqual(video.with_suffix(".vtt").read_bytes(), was)
+
+    def test_a_dub_needs_only_its_signs(self):
+        video = self.signs(self.eps[4])
+        damage.mark(video, mode="dub")
+        self.assertIsNone(self.row(video))
+
     def job(self, path, **kw):
         r = self.row(path)
         return {"id": 1, "media_id": 7, "token": str(r["n"]), "mode": "sub", "show": "x", "dest": str(path.parent / damage.FOLDER),
@@ -421,6 +467,14 @@ class Page(unittest.TestCase):
         self.assertEqual(self.page(why), "Only 16 of 23 min")
         self.assertEqual(self.page(why, kind="broken"), "Doesn't open")
         self.assertEqual(self.page(why, kind="both", secs=4.8, at=340), "5 seconds missing at 5:40")
+
+    def test_only_signs_gets_subtitles_not_a_download(self):
+        row = """const h = dmgList(); return [dmgWhy(dmgAll()[0]), h.includes(">Get subtitles<"), h.includes("Download again"), h.includes(">Try again<"), dmgTodo().length,
+            lookModel({}).buckets.map((b) => b.k), dmgAllSays([...dmgAll(), ...dmgAll()]).includes("Get all 2 subtitles"), dmgAllSays([...dmgAll(), { kind: "gap" }]).includes("Fix all 2")];"""
+        self.assertEqual(self.page(row, kind="signs"), ["Only signs translated", True, False, False, 1, ["signs"], True, True])
+        self.assertEqual(self.page(row, kind="signs", note="nosubs")[1:5], [False, False, True, 0])
+        self.assertEqual(self.page("S.dl = [{ id: 1, status: 'running', indeterminate: true, fix: { path: 'Show/E01.mp4', subs: true } }]; return dmgTile('e1').t;", kind="signs"),
+                         "Looking for subtitles")
 
     def test_the_row(self):
         row = "return [dmgList().includes('dmgfix'), dmgTodo().length, dmgTile('e1')?.t || null];"
