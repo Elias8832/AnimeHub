@@ -1235,6 +1235,11 @@ class PrematureCutoffTests(LifecycleBase):
 
         class H(http.server.BaseHTTPRequestHandler):
             def log_message(self, *a): pass
+            def busy(self):
+                state["429s"] += 1
+                self.send_response(429)
+                self.send_header("Retry-After", "30")  # longer than reconnect_delay_max: FFmpeg would give up
+                self.end_headers()
             def do_GET(self):
                 rel = self.path.lstrip("/")
                 if rel.endswith(".ts"):
@@ -1244,13 +1249,11 @@ class PrematureCutoffTests(LifecycleBase):
                         if state["mode"] == "429":
                             now = time.monotonic()
                             if now < state["ban_until"]:
-                                state["429s"] += 1
-                                self.send_response(429); self.end_headers(); return
+                                self.busy(); return
                             state["reqs"] += 1
                             if state["reqs"] == 4:
                                 state["ban_until"] = now + 2.5
-                                state["429s"] += 1
-                                self.send_response(429); self.end_headers(); return
+                                self.busy(); return
                         if rel.startswith("v/"):
                             state["ok_v"].add(rel)
                         elif rel.startswith("a/"):
