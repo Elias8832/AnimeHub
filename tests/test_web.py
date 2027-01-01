@@ -1655,6 +1655,54 @@ class ShowPageRedo(unittest.TestCase):
         self.assertIn('aria-pressed="false"', off)
         self.assertIn("favPill(false, 'id=\"dn-fav\" data-a=\"dnfav\"')", APP)  # the "you finished" dialog uses it too
 
+    def test_completion_dialog_continue_button(self):
+        """Completion popup shows Continue (updating to Save & continue once rated)
+        when a playable next season exists, and omits it when the sequel isn't playable."""
+        a = APP.index("function doneNext(")
+        b = APP.index("/* The overlay is built once per dialog", a)
+        snippet = APP[a:b]
+        js = (
+            'const esc = (s) => String(s ?? "");'
+            'const isPhone = () => false, isMal = () => false;'
+            'const ico = (n) => `<i data-ico="${n}"></i>`;'
+            'const kb = (k) => `<kbd>${k}</kbd>`;'
+            'const fmtName = (f) => f;'
+            'const acct = () => "AniList", here = () => "this PC";'
+            'const dlArt = () => null;'
+            'const dlHead = (t, s, a, c) => `<head>${c}${t}|${s}</head>`;'
+            'const dlBody = (x) => `<body>${x}</body>`;'
+            'const dlFoot = (l, r) => `<footer><left>${l}</left><right>${r}</right></footer>`;'
+            'const srow = (t, s, c) => `<row>${t}|${s}|${c}</row>`;'
+            'const favPill = () => "<fav/>";'
+            'const scoreSlider = () => "<slider/>";'
+            'const pkdo = (x) => x;'
+            'const dotTxt = (x) => `<dot>${x}</dot>`;'
+            'const frMemo = new Map();'
+            'const S = { ani: { connected: true }, data: { spine: { entries: [{ id: 100, episodes: 14, format: "TV" }] } }, modal: null };'
+            + snippet +
+            'S.modal = { t: "done", c: { media_id: 100, count: 1, title: "Show S1", next: { id: "ep-s2-1", source: "local", media_id: 200, title: "Show S2", label: "Season 2", format_label: "TV", number: 1 } } };'
+            'const withNext = Done();'
+            'S.modal.touched = true;'
+            'const touched = Done();'
+            'frMemo.set(100, { entries: [{ id: 100, group: "main", slots: [] }, { id: 200, group: "main", title: "Show S2", label: "Season 2", format_label: "TV", slots: [] }] });'
+            'S.modal = { t: "done", c: { media_id: 100, count: 1, title: "Show S1" } };'
+            'const unaired = Done();'
+            'console.log(JSON.stringify({ withNext, touched, unaired }));'
+        )
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        res = json.loads(out.stdout)
+        self.assertIn('data-a="dncont"', res["withNext"])
+        self.assertIn("<span>Continue with Season 2</span>", res["withNext"])
+        self.assertIn("TV · E1 · on disk", res["withNext"])
+        self.assertIn("<span>Save & continue with Season 2</span>", res["touched"])
+        self.assertNotIn('data-a="dncont"', res["unaired"])
+        self.assertIn("Show S2|TV|", res["unaired"])
+        self.assertIn("if (r.completed && PP.sleep !== \"end\")", APP)
+        done = APP[APP.index("async function maybeCompletion("):]
+        self.assertLess(done.index("if (PP.id) return;"), done.index("lastCompletionKey = key;"))  # a poll never opens it over the phone player
+        self.assertIn(".ssl .rt input{pointer-events:auto}", CSS)
+
     def test_tenths_score_slider(self):
         """Decimal 10-point: pills plus a slider in tenths, so 1.7 can be scored (Elias 2026-11-10)."""
         pre = ('const scoreTxt = (v) => v >= 10 ? "10" : v ? (Math.round(v * 10) / 10).toFixed(1) : "–";'

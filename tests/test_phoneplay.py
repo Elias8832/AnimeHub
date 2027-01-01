@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from tests import support
-from animehub import database, library, phoneplay, player, remote, server, settings, system
+from animehub import database, library, phoneplay, player, progress, remote, server, settings, system
 from animehub.config import config
 
 
@@ -159,6 +159,22 @@ class Serving(unittest.TestCase):
             phoneplay.report(ep, 1400.0, 1400.0, ended=True)
             phoneplay.report(ep, 1400.0, 1400.0, stop=True)
         self.assertEqual(fin.call_count, 1)
+
+    def test_season_end_stops_phone_autonext_and_returns_completion(self):
+        """Finishing a season on the phone skips the 5 s Up-next countdown
+        and returns the completion event so the rating + Continue sheet opens."""
+        ep = self.eps[0]["id"]
+        phoneplay.start(ep)
+        fake_next = {"id": "s2-e1", "source": "local", "next_season": True}
+        fake_comp = {"media_id": 16498, "count": 1, "title": "Attack on Titan",
+                     "next": {"id": "s2-e1", "source": "local", "media_id": 20958, "title": "Attack on Titan Season 2",
+                              "label": "Season 2", "format_label": "TV", "number": 1}}
+        with patch.object(player, "next_up", return_value=fake_next), \
+                patch.object(progress, "_pending_completion", side_effect=[None, {"media_id": 16498, "count": 1, "title": "Attack on Titan"}]), \
+                patch.object(progress, "completion_payload", return_value=fake_comp):
+            r = phoneplay.report(ep, 1400.0, 1400.0, ended=True)
+        self.assertNotIn("next", r)
+        self.assertEqual(r["completed"], fake_comp)
 
 
 class Chapters(unittest.TestCase):
