@@ -224,7 +224,7 @@ class ShowPagePhone(unittest.TestCase):
 
     def test_select_bar_sits_on_the_dock(self):
         # Elias, 2026-11-10: the select bar was drawn behind the dock on phones
-        self.assertIn('document.body.classList.toggle("sel-on", !!on)', APP)
+        self.assertIn('document.body.classList.toggle("sel-on", on)', APP)
         self.assertIn('<span class="fill"></span><i class="selbr"></i>', APP)
         self.assertIn("#selbar{left:12px;right:12px;width:auto;bottom:var(--bar-at)", CSS)
         self.assertIn("body.sel-on .pbar{visibility:hidden}", CSS)
@@ -957,7 +957,7 @@ class AndroidPlayerFullscreen(unittest.TestCase):
         # Android sets settings.phone = True too, so file deletion must allow android (only block phone remote)
         self.assertIn('if (local && (!S.settings?.phone || S.settings?.android)) end.push(cmRow("delep"', APP)
         self.assertIn('(!S.settings?.phone || S.settings?.android) && localN ? cmRow("delsea"', APP)
-        self.assertIn("const loc = (!S.settings?.phone || S.settings?.android) ? eps.filter", APP)
+        self.assertIn("disk = !S.settings?.phone || !!S.settings?.android", APP)
         # Delete sheet carries art hero, exact dry_run size, and crimson .btn.danger styling
         self.assertIn('dry_run: true', APP)
         self.assertIn('.overlay[data-t=delep] .dlh.art::after', CSS)

@@ -6486,7 +6486,7 @@ button.yir-mom:active{transform:scale(.985)}
   .sp2 .ep.selin .epa{animation:selframe .32s cubic-bezier(.32,.72,0,1) var(--tk,0ms) backwards}
   .sp2 .selbox:has(.fxo)>.ico{grid-area:1/1}
   .sp2 .ep.pick .tick:not(.fxo){opacity:0} /* the select circle sits in its place: an unpicked one must look empty */
-  #selbar{width:min(900px,calc(100vw - 32px))}#selbar :is(.btn,.link-btn){white-space:nowrap}#selbar [data-a=seldl]{min-width:136px}#selbar [data-a=seldel]{min-width:118px} /* room for the number: nothing moves when it comes */
+  #selbar{width:min(900px,calc(100vw - 32px))}#selbar :is(.btn,.link-btn){white-space:nowrap}
   #selbar.out{animation:none}#selbar .tcnt{position:relative;display:inline-block;overflow:visible}#selbar .tcnt i{display:inline-block;font-style:normal}#selbar .tcnt i.o{position:absolute;left:0;top:0}
   /* the tick of the note at the bottom draws itself too */
   #toast.on[data-k=ok] .ti path{stroke-dasharray:22;animation:tkdraw .32s ease-out .16s backwards}
@@ -6529,6 +6529,61 @@ button.yir-mom:active{transform:scale(.985)}
 @keyframes tkring{from{transform:scale(1);opacity:.7}to{transform:scale(2);opacity:0}}
 @keyframes tkland{from{transform:scale(.72)}}
 @keyframes selframe{from{outline-color:transparent;outline-offset:9px}}
+/* ───────── Selecting episodes on the PC (Decision 158) ─────────
+   The row unfolds into the whole season (app.js selGrid) and the page around it steps back. The season's line says
+   what is picked and what can be done with it, and stays under the top bar; narrow windows shorten its words first. */
+#canvas::after{content:"";position:absolute;inset:0;background:var(--bg);opacity:0;transition:opacity .4s cubic-bezier(.32,.72,0,1);pointer-events:none}
+body.sl-on #canvas::after{opacity:.86}
+body.sl-on .sp2:not(.frpage)>:not(.eps-head,.eps),body.sl-on .frpage>:not(.fold),body.sl-on .frpage>.fold>:not(.eps-head,.eps),body.sl-on .frpage .fold~*,body.sl-on .sp2 .eps-head:not(.frother)>:is(.srcl,.ctl),body.sl-on .sp2 .ep.held{display:none!important}
+body.sl-on .sp2{padding-top:0;padding-bottom:96px}
+body.sl-on .sp2 .fold{justify-content:flex-start;min-height:0}
+body.sl-on .sp2 .eps-head{position:sticky;top:68px;z-index:3;gap:8px 16px;margin:10px 0 0;padding:6px 0}
+body.sl-on .sp2 .eps-head::before{content:"";position:absolute;z-index:-1;inset:-68px -44px 0;background:rgba(13,14,17,.78);backdrop-filter:blur(22px) saturate(1.3);box-shadow:0 1px 0 rgba(255,255,255,.06),0 18px 40px -26px #000;opacity:0;transition:opacity .2s;pointer-events:none}
+body.sl-on.sc .sp2 .eps-head::before{opacity:1}
+body.sl-on.sc #nav{background:none;box-shadow:none;backdrop-filter:none} /* one band behind both */
+:root[data-p-glass=off]:not([data-bar=island]) body.sl-on.sc #nav{background:none;box-shadow:none}
+:root[data-p-glass=off] body.sl-on .sp2 .eps-head::before{background:#121318;box-shadow:0 1px 0 rgba(255,255,255,.08),0 6px 20px rgba(0,0,0,.35)}
+.selh{container:selh/inline-size;flex:1 1 640px;min-width:0;display:flex;align-items:center;gap:16px}
+.selh .fill{flex:1 0 0}
+.slsay{display:flex;align-items:baseline;gap:12px;min-width:0;white-space:nowrap}
+.slsay b{flex:none;font:650 16px var(--ui);font-variant-numeric:tabular-nums}
+.slsay small{min-width:0;overflow:hidden;text-overflow:ellipsis;font:500 14px var(--ui);color:var(--ink-2)}
+.slsay .tcnt{position:relative;display:inline-block;min-width:1ch;text-align:right}.slsay .tcnt i{display:inline-block;font-style:normal}.slsay .tcnt i.o{position:absolute;right:0;top:0}
+.slq{margin-left:-4px}.slq,.slacts{flex:none;display:flex;align-items:center;gap:4px;white-space:nowrap}.slacts{gap:10px}
+.slq button{height:32px;padding:0 13px;border-radius:999px;font:600 13.5px var(--ui);color:var(--ink-2)}
+.slq button:hover{background:rgba(255,255,255,.1);color:var(--ink)}.slq button.on{background:rgba(255,255,255,.16);color:var(--ink)}
+.sp2 .selh .btn{flex:none;height:44px;padding:0 20px 0 16px;gap:9px;font-size:14.5px;transition:background .24s,color .24s,box-shadow .24s,transform .32s cubic-bezier(.32,.72,0,1)}
+.selh .btn i{font-style:normal}
+.sp2 .selh .slm.hot{background:var(--ink);color:#111;box-shadow:none}.sp2 .selh .slm.hot:hover:not(:disabled){background:#fff}
+.sp2 .selh :is(.btn,.gb):disabled{opacity:1;color:rgba(243,243,241,.34);background-color:transparent}
+.sp2 .selh .grp{height:44px;padding:0 4px}.sp2 .selh .gb{height:36px}
+.selh .sldl{min-width:140px}.selh .sldel{min-width:116px} /* room for a number: nothing moves when it comes */
+.sp2 .selh .sldel:not(:disabled){color:#ff9d9d}.sp2 .selh .sldel:hover:not(:disabled){background:rgba(255,90,90,.16)}
+@container selh (width<940px){.selh .slsay small{display:none}}
+@container selh (width<940px){.sp2 .selh .grp .gb{min-width:38px;padding:0}.selh .grp .gb span{display:none}}
+@container selh (width<730px){.selh .slm i{display:none}.selh .slm span{text-transform:capitalize}.sp2 .selh .btn{padding:0 15px 0 12px}.slacts{gap:6px}.selh{gap:10px}}
+@container selh (width<690px){.sp2 .selh .sldone{width:44px;padding:0}.selh .sldone span{display:none}.slq button{padding:0 9px}}
+/* the grid */
+body.sl-on .sp2 .eps.strip{display:grid!important;grid-auto-flow:row;grid-auto-columns:auto;width:auto;grid-template-columns:repeat(var(--slc,6),minmax(0,1fr));gap:14px 16px;overflow:visible;margin:0;padding:14px 0 0;-webkit-mask:none!important;mask:none!important;user-select:none}
+body.sl-on .sp2 .ep{width:auto}body.sl-on .sp2 .ep:hover{transform:none}body.sl-on .sp2 .ep::before{display:none!important}
+body.sl-on .sp2 .ep .et{margin-top:8px}body.sl-on .sp2 .ep .et small{display:none}
+body.sl-on .sp2 .ep .et b{display:block;font-size:13.5px;white-space:nowrap;text-overflow:ellipsis}
+body.sl-drag,body.sl-drag *{cursor:grabbing!important}
+/* Picked lights up, the rest steps back; what you've seen is grey, so the two never look the same. */
+body.sl-on .sp2 .ep.pick .epa{transition:box-shadow .28s}
+body.sl-on .sp2 .ep.pick .epimg{transition:filter .24s,transform .45s var(--ease)}
+body.sl-on .sp2 .ep.pick:not(.sel,.spoil) .epimg{filter:brightness(.66)}
+body.sl-on .sp2 .ep.pick.watched:not(.sel,.spoil) .epimg{filter:saturate(.12) brightness(.42)}
+body.sl-on .sp2 .ep.pick.spoil:not(.sel) .epimg{filter:blur(14px) brightness(.5)}
+body.sl-on .sp2 .ep.sel:not(.spoil,.off) .epimg{filter:none}
+body.sl-on .sp2 .ep.sel .epa{outline:0;animation:none;box-shadow:0 0 0 2px var(--accent),0 10px 34px -4px color-mix(in srgb,var(--accent) 60%,transparent)}
+:root.lean body.sl-on .sp2 .ep.sel .epa{box-shadow:0 0 0 2px var(--accent)}
+body.sl-on .sp2 .ep.pick:is(:focus-visible,.focused) .epa{outline:2px solid #fff;outline-offset:4px}
+/* marked: the circles make room for the ticks */
+body.sl-done .sp2 .ep .selbox{opacity:0!important;transition:opacity .16s}
+body.sl-done .sp2 .ep.pick .tick:not(.fxo){opacity:1!important}
+.selh .slm.did .i-check path{stroke-dasharray:22;animation:tkdraw .32s ease-out backwards}
+
 /* ───────── Performance / low-end rendering (Settings -> Performance + html.lean) ─────────
    Four granular switches driven by applyPerf() so users can run Auto, Full,
    Balanced, or Fast — or toggle individual effects (glass, blur backdrop, card

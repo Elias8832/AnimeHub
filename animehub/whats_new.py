@@ -117,6 +117,11 @@ RELEASES = [
                 "refresh",
             ),
             _item(
+                42, "improved", "Select episodes at a glance",
+                "Selecting unfolds the whole season. Click or drag across the pictures, then mark, download, or delete them from the line above.",
+                "checkc", where="pc",
+            ),
+            _item(
                 40, "fixed", "Security, updater, and multi-version fixes",
                 "Added Content-Security-Policy headers, SHA-256 verification for ani-cli installs, safer multi-version episode deletion, and fixed MAL disconnect races.",
                 "shield",

@@ -16,9 +16,9 @@ function setup({ phone = false, still = false, zoom = 100, tiles = 20 } = {}) {
     scrollTo(o) { this.slides.push(o); if (o.behavior !== "smooth") this.scrollLeft = o.left; } };
   st.closest = (q) => (q.includes(".strip") ? st : null);
   const doc = { addEventListener: (t, f) => (on[t] = f) };
-  const f = new Function("document", "isPhone", "zoomGet", "reduceMotion", "getSelection", "performance", "requestAnimationFrame", "cancelAnimationFrame", "Date",
+  const f = new Function("document", "selUi", "isPhone", "zoomGet", "reduceMotion", "getSelection", "performance", "requestAnimationFrame", "cancelAnimationFrame", "Date",
     ROWS + "\nreturn { rowPage, rowStep, rowRest, rowTo, rowStop, rowAt, homePage };");
-  Object.assign(w, f(doc, () => phone, () => zoom, () => still, () => null, { now: () => w.now }, (g) => w.frames.push(g), () => { w.frames = []; }, { now: () => w.now }), { st });
+  Object.assign(w, f(doc, null, () => phone, () => zoom, () => still, () => null, { now: () => w.now }, (g) => w.frames.push(g), () => { w.frames = []; }, { now: () => w.now }), { st });
   w.run = (ms) => { for (const end = w.now + ms; w.now < end;) { w.now += 4; const q = w.frames; w.frames = []; q.forEach((g) => g(w.now)); } };
   w.wheel = (o) => { const e = { target: st, deltaX: 0, deltaY: 0, deltaMode: 0, stopped: false, preventDefault() { this.stopped = true; }, ...o }; on.wheel(e); return e.stopped; };
   w.notch = (d = 1) => w.wheel({ deltaX: 100 * d, wheelDeltaX: -120 * d });

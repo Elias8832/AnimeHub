@@ -4660,19 +4660,26 @@ function epTile(s, sea, ep, tgId, i = 0) {
     picking, picked, title: epName(s, sea, ep) || "Episode " + ep.number, meta, warn: dmg && !dmg.busy && !loading, menu: `Episode ${ep.number} menu` });
 }
 /* Multi-select (S.sel = { show, ids, anchor }): tiles toggle instead of
-   playing; shift extends a range within the season, the bar acts on all. */
+   playing; shift extends a range within the season. Phones get a bar that
+   acts on all; on the PC the whole season unfolds and the line above it
+   acts (selGrid, Decision 158). */
 const selKey = () => (S.view === "fr" ? frSelKey() : S.showId);
+const selOn = () => (S.view === "show" || S.view === "fr") && !!S.sel && S.sel.show === selKey();
+/* The open season's episodes that "All", a range and a drag reach. */
+function selRow() {
+  if (S.view === "fr") { const e = frEntry(); return e ? e.slots.filter((x) => playableSlot(e, x)) : []; }
+  const s = showById(S.showId);
+  return s ? (s.seasons[S.seasonIdx] || s.seasons[0])?.episodes || [] : [];
+}
 function selToggle(id, range) {
-  const s = S.view === "fr" ? null : showById(S.showId), fe = S.view === "fr" ? frEntry() : null;
-  if (!s && !fe) return;
-  if (S.sel?.show !== selKey()) S.sel = { show: selKey(), ids: new Set(), anchor: null };
-  const eps = fe ? fe.slots.filter((x) => playableSlot(fe, x)).map((x) => x.id) : (s.seasons[S.seasonIdx] || s.seasons[0]).episodes.map((e) => e.id);
-  const a = eps.indexOf(S.sel.anchor), b = eps.indexOf(id);
+  if (!(S.view === "fr" ? frEntry() : showById(S.showId))) return;
+  if (!selOn()) S.sel = { show: selKey(), ids: new Set(), anchor: null };
+  const eps = selRow().map((x) => x.id), a = eps.indexOf(S.sel.anchor), b = eps.indexOf(id);
   if (range && a >= 0 && b >= 0) for (const x of eps.slice(Math.min(a, b), Math.max(a, b) + 1)) S.sel.ids.add(x);
   else if (S.sel.ids.has(id)) S.sel.ids.delete(id);
   else S.sel.ids.add(id);
   S.sel.anchor = id;
-  pagePatch(); paintSel();
+  selPaint();
 }
 function selEnd() { if (!S.sel) return; S.sel = null; pagePatch(); paintSel(); }
 function selEps() {
@@ -4680,31 +4687,224 @@ function selEps() {
   const s = showById(S.showId);
   return s && S.sel?.show === s.id ? s.seasons.flatMap((x) => x.episodes).filter((e) => S.sel.ids.has(e.id)) : [];
 }
+/* What can be done with the picked ones, and whether the season ever offers it. */
+function selFacts() {
+  const fe = S.view === "fr" ? frEntry() : null, s = fe ? null : showById(S.showId), eps = selEps(), row = selRow(), pcDl = dlWhere() === "pc";
+  const ok = !!(fe && (pcDl ? (fe.aired > 0 || fe.slots.some((x) => x.online)) : (S.data.stream_ready && fe.online.available)));
+  const get = (x) => pcDl ? !dlJob(x.online?.id || `stream:${fe.id}:${x.number}`) : (x.online && !x.local && !dlJob(x.online.id));
+  const disk = !S.settings?.phone || !!S.settings?.android, onDisk = (x) => !fe || !!x.local;
+  const done = (x) => (fe ? slotDone(fe, x) : slotSeen(s, x)) && !resumable(x); // as its tile shows it
+  const un = row.filter((x) => !done(x));
+  return { ok, pcDl, eps, row, un, n: eps.length, todo: eps.filter((x) => !done(x)).length, seen: eps.filter((x) => done(x) || x.position > 0).length,
+    dl: ok ? eps.filter(get) : [], anyDl: ok && (pcDl || fe.slots.some((x) => x.online && !x.local)),
+    loc: disk ? eps.filter(onDisk) : [], anyLoc: disk && (fe ? fe.slots : row).some(onDisk) };
+}
 function paintSel() {
   if (S.stSel) { if (S.view === "library" && S.lib.tab === "STORAGE") return paintStSel(); S.stSel = null; } // the Library's Storage page picks shows
   let bar = $("#selbar:not(.out)");
-  const on = (S.view === "show" || S.view === "fr") && S.sel && S.sel.show === selKey();
-  document.body.classList.toggle("sel-on", !!on); // phones: the bar takes the Play row's place on the dock
+  const on = selOn();
+  document.body.classList.toggle("sel-on", on); // phones: the bar takes the Play row's place on the dock
+  if (on && !isPhone()) { bar?.remove(); return selGrid(); }
+  if (selUi) selClose();
   if (!on) {
     if (bar && fxOn()) { bar.classList.add("out"); bar.inert = true; fxOut(bar, [{ opacity: 1, transform: "translate(-50%,0)" }, { opacity: 0, transform: "translate(-50%,14px)" }], 170); } else bar?.remove();
     return;
   }
-  const eps = selEps(), n = eps.length, had = bar?._n;
-  const fe = S.view === "fr" ? frEntry() : null, pcDl = dlWhere() === "pc";
-  const ok = !!(fe && (pcDl ? (fe.aired > 0 || fe.slots.some((x) => x.online)) : (S.data.stream_ready && fe.online.available)));
-  const dl = ok ? eps.filter((x) => pcDl ? !dlJob(x.online?.id || `stream:${fe.id}:${x.number}`) : (x.online && !x.local && !dlJob(x.online.id))) : [];
-  const loc = (!S.settings?.phone || S.settings?.android) ? eps.filter((x) => (S.view === "fr" ? !!x.local : true)) : [];
+  const { n, ok, pcDl, dl, loc } = selFacts();
   if (!bar) { bar = document.createElement("div"); bar.id = "selbar"; bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", "Selected episodes"); document.body.append(bar); }
-  bar._n = n;
   bar.innerHTML = `<b><span class="tcnt">${n}</span> selected</b><button class="link-btn" data-a="selall">Select season</button><span class="fill"></span><i class="selbr"></i>
     <button class="btn" data-a="selmark" data-w="true" ${n ? "" : "disabled"}>${ico("check")}Mark watched</button>
     <button class="btn" data-a="selmark" data-w="false" ${n ? "" : "disabled"}>${ico("undo")}Mark unwatched</button>
     ${ok ? `<button class="btn" data-a="seldl" ${dl.length ? "" : "disabled"}>${ico("download")}${pcDl ? "Download on PC" : "Download"}${dl.length ? " " + dl.length : ""}</button>` : ""}
-    ${loc.length || (fe && !isPhone() && fe.slots.some((x) => x.local)) ? `<button class="btn danger" data-a="seldel" ${loc.length ? "" : "disabled"}>${ico("trash")}Delete${loc.length ? " " + loc.length : ""}</button>` : ""}
+    ${loc.length ? `<button class="btn danger" data-a="seldel">${ico("trash")}Delete ${loc.length}</button>` : ""}
     <button class="btn" data-a="selmode" aria-label="Stop selecting">${ico("close")}</button>`;
-  if (had != null && had !== n) cntRoll(bar.querySelector(".tcnt"), String(had));
 }
 /* @detail:end */
+/* ---------- selecting on the PC (Decision 158) ----------
+   The row unfolds into a grid of the whole season, each picture flying to its
+   new place, and the page around it steps back. The line with the season's
+   name says what is picked and what can be done with it; it stays in sight
+   while you scroll. Done, Esc or an action folds it all back where it was. */
+let selUi = null, selDrag = null; // { st, x, y, hold }: the open grid, where the row and the page stood before, and a mark on its way
+const selStrip = () => $("#app .sp2 .eps.strip"), selHead = () => $("#app .sp2 .eps-head");
+/* "Episode 3", "Episodes 3–6, 9" */
+function selRange(nums) {
+  const o = [];
+  for (const n of [...new Set(nums)].sort((a, b) => a - b)) { const l = o[o.length - 1]; if (l && n === l[1] + 1) l[1] = n; else o.push([n, n]); }
+  return !o.length ? "" : `Episode${o.length > 1 || o[0][0] !== o[0][1] ? "s" : ""} ${o.slice(0, 5).map(([a, b]) => (a === b ? a : `${a}–${b}`)).join(", ")}${o.length > 5 ? "…" : ""}`;
+}
+function selSay(f) {
+  if (!f.n) return "Click episodes, or drag across them";
+  const s = S.view === "show" && showById(S.showId), seas = s ? s.seasons.filter((x) => x.episodes.some((e) => S.sel.ids.has(e.id))).length : 1;
+  return seas > 1 ? `In ${seas} seasons` : selRange(f.eps.map((x) => x.number));
+}
+function selHeadHTML(f) {
+  const ids = S.sel.ids, all = f.row.length > 0 && f.row.every((x) => ids.has(x.id)), un = f.un.length > 0 && f.un.length < f.row.length, here = f.row.filter((x) => ids.has(x.id)).length;
+  const isUn = un && here === f.un.length && f.un.every((x) => ids.has(x.id)), back = f.seen > 0 && !f.todo; // all seen already: the other way round is what you came for
+  const num = (xs) => (xs.length && xs.length !== f.n ? " " + xs.length : ""); // only when it isn't all you picked
+  const mark = (w, hot, off, icon, t) => `<button class="btn slm${hot ? " hot" : ""}" data-a="selmark" data-w="${w}"${off ? " disabled" : ""}>${ico(icon)}<span><i>Mark </i>${t}</span></button>`;
+  return `<span class="slq">${f.row.length ? `<button data-a="selq" data-v="all" class="${all ? "on" : ""}" aria-pressed="${all}">All</button>` : ""}${un ? `<button data-a="selq" data-v="un" class="${isUn ? "on" : ""}" aria-pressed="${isUn}">Unwatched</button>` : ""}</span><span class="slsay" aria-live="polite"><b><span class="tcnt"></span> selected</b><small>${esc(selSay(f))}</small></span><span class="fill"></span>
+    <span class="slacts">${mark(true, f.n && !back, !f.todo, "check", "watched")}${mark(false, back, !f.seen, "undo", "unwatched")}${f.anyDl || f.anyLoc ? `<span class="grp">${f.anyDl ? `<button class="gb sldl" data-a="seldl"${f.dl.length ? "" : " disabled"} title="${f.pcDl ? "Download on PC" : "Download"}">${ico("download")}<span>${f.pcDl ? "Download on PC" : "Download"}${num(f.dl)}</span></button>` : ""}${f.anyLoc ? `<button class="gb sldel" data-a="seldel"${f.loc.length ? "" : " disabled"} title="Delete">${ico("trash")}<span>Delete${num(f.loc)}</span></button>` : ""}</span>` : ""}</span>
+    <button class="btn sldone" data-a="selmode" title="Done">${ico("close")}<span>Done</span></button>`;
+}
+function selHeadPaint(first) {
+  const head = selHead();
+  if (!head || selUi.hold) return; // while the ticks land it still says what you marked
+  const f = selFacts(); let n = head.querySelector(".selh"), born = !n;
+  if (born) { n = document.createElement("div"); n.className = "selh rpl"; n.setAttribute("role", "toolbar"); n.setAttribute("aria-label", "Selected episodes"); head.querySelector(".tabs2").after(n); }
+  morphHTML(n, selHeadHTML(f));
+  const c = n.querySelector(".tcnt"), was = c._n;
+  c._own = true; c._n = f.n; // the number rolls by itself, an update leaves it alone
+  if (was !== f.n) { c.textContent = f.n; if (was != null) cntRoll(c, String(was)); }
+  if (born && first && fxOn()) n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 90, fill: "backwards" });
+}
+/* Only the tiles that changed turn: a drag over a long season stays quick. */
+function selPaint() {
+  if (!selUi || !selStrip()) { pagePatch(); return paintSel(); }
+  if (selUi.hold) selRelease();
+  let k = 0;
+  for (const t of selStrip().querySelectorAll(".ep.pick")) {
+    const want = S.sel.ids.has(t.dataset.v), box = t.querySelector(".selbox:not(.fxo)");
+    if (!box || want === t.classList.contains("sel")) continue;
+    t.style.setProperty("--tk", (selDrag ? 0 : Math.min(k++, 12) * 22) + "ms");
+    t.classList.toggle("sel", want);
+    if (want || !fxOn()) box.innerHTML = want ? ico("check") : ""; else box.querySelector(".ico")?.classList.add("fxo"); // its tick undraws first
+    if (fxOn()) tileFx(t, want ? "selin" : "selout");
+  }
+  selHeadPaint();
+}
+/* As few columns as still show the whole season without scrolling; never bigger than in the row, never too small to tell apart. */
+function selFit(g) {
+  const z = zoomGet() / 100, n = [...g.children].filter((t) => t.matches(".pick")).length, key = [n, innerWidth, innerHeight, z, selHead().offsetHeight].join();
+  if (g._fit === key) return;
+  g._fit = key;
+  const W = g.clientWidth, gap = 16, cap = Math.min(360, Math.max(232, (innerWidth / z - 184) / 4.6));
+  const room = innerHeight / z - 68 - selHead().offsetHeight - 14 - 54; // the bars at the top and the bottom
+  let best = Math.max(1, Math.ceil((W + gap) / (cap + gap)));
+  for (let c = best; c < 14; c++) { const w = (W - (c - 1) * gap) / c; if (w < 150) break; best = c; if (Math.ceil(n / c) * (w * 9 / 16 + 42) - 10 <= room) break; }
+  g.style.setProperty("--slc", best);
+}
+const selRects = (g) => new Map([...g.children].map((t) => [t, t.querySelector(".epa")?.getBoundingClientRect()]));
+/* Each picture goes from where it was to where it is now; the ones that weren't in sight rise into place. */
+function selFly(g, was, opening) {
+  if (!fxOn()) return;
+  const z = zoomGet() / 100, sees = (b) => b && b.width && b.right > 0 && b.left < innerWidth && b.bottom > 0 && b.top < innerHeight; let i = 0;
+  const go = [...g.children].map((t) => { const p = t.querySelector(".epa"), b = p?.getBoundingClientRect(); return sees(b) && { t, p, a: was?.get(t), b }; }).filter(Boolean); // measured first, then moved
+  for (const { t, p, a, b } of go) {
+    const d = Math.min(i++, 30) * (opening ? 9 : 5);
+    if (sees(a)) p.animate([{ transform: `translate(${(a.left - b.left) / z}px,${(a.top - b.top) / z}px) scale(${a.width / b.width})`, transformOrigin: "0 0" }, { transform: "none", transformOrigin: "0 0" }], { duration: 460, easing: EZ });
+    else p.animate([{ opacity: 0, transform: "translateY(26px) scale(.94)" }, { opacity: 1, transform: "none" }], { duration: 340, delay: 60 + d, easing: EZ, fill: "backwards" });
+    t.querySelector(".et")?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, delay: 180, fill: "backwards" });
+  }
+}
+const selJump = (y) => scrollTo({ top: Math.max(0, y), behavior: "instant" });
+/* An episode further down a long season comes into view, below the line that stays. */
+function selShow(t) {
+  const b = t?.getBoundingClientRect(), top = selHead().getBoundingClientRect().bottom;
+  if (b && (b.top < top || b.bottom > innerHeight - 60)) selJump(scrollY + b.top - top - (innerHeight - top - b.height) / 2);
+}
+function selGrid() {
+  const g = selStrip(), head = selHead();
+  if (!g || !head) { S.sel = null; document.body.classList.remove("sel-on"); if (selUi) selClose(); return; } // nothing out yet: nothing to pick
+  const body = document.body;
+  if (selUi?.st !== g) { // opening, or another season while it is open
+    const first = !selUi, z = zoomGet() / 100, was = first ? selRects(g) : null, hy = head.getBoundingClientRect().top;
+    const at = first && ((S.sel.anchor && g.querySelector(`.ep[data-v="${CSS.escape(S.sel.anchor)}"]`)) || (g.scrollLeft > 4 && [...was].find(([, b]) => b && b.left >= 0)?.[0])); // what you looked at stays in sight
+    selUi = first ? { st: g, x: g.scrollLeft, y: scrollY } : { st: g, x: null, y: selUi.y };
+    rowStop(g); body.classList.remove("sl-done"); body.classList.add("sl-on");
+    selHeadPaint(first); selFit(g); selJump(0); if (at) selShow(at);
+    selFly(g, was, true);
+    if (first && fxOn()) head.animate([{ transform: `translateY(${(hy - head.getBoundingClientRect().top) / z}px)` }, { transform: "none" }], { duration: 460, easing: EZ });
+    return;
+  }
+  selHeadPaint(); selFit(g);
+}
+function selClose() {
+  const ui = selUi, g = selStrip(), head = selHead(), same = !!g && ui.st === g && !isPhone(), z = zoomGet() / 100;
+  const was = same ? selRects(g) : null, hy = same ? head.getBoundingClientRect().top : 0;
+  clearTimeout(ui.hold); selUi = selDrag = null;
+  document.body.classList.remove("sl-on", "sl-drag", "sl-done");
+  $("#app .selh")?.remove();
+  if (!g) return;
+  g.style.removeProperty("--slc"); g._fit = null;
+  if (S.view !== "fr" && S.view !== "show") return;
+  $$("#app [data-glide]").forEach(glide); frDescFit(); frScrim(); // measured while they were away
+  if (!same) return;
+  if (ui.x == null) epsAt(g); else g.scrollTo({ left: ui.x, behavior: "instant" });
+  selJump(ui.y); strips(); selFly(g, was, false);
+  if (!fxOn()) return;
+  head.animate([{ transform: `translateY(${(hy - head.getBoundingClientRect().top) / z}px)` }, { transform: "none" }], { duration: 420, easing: EZ });
+  for (const n of $$("#app .sp2 :is(.hero,.matchbox)")) n.animate([{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }], { duration: 360, delay: 120, easing: EZ, fill: "backwards" });
+  for (const n of head.querySelectorAll(".srcl,.ctl")) n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, delay: 160, fill: "backwards" });
+}
+/* Marked: the circles make room, the ticks land where you picked, then the season folds back. */
+function selMark(w, run) {
+  const ids = S.sel.ids, b = selHead().querySelector(`.selh [data-w="${w}"]`);
+  if (selUi.hold) return;
+  const hold = selUi.hold = -1, ui = selUi; // busy: until the hub has it
+  document.body.classList.add("sl-done"); S.sel.ids = new Set();
+  run().then((ok) => {
+    if (selUi !== ui || ui.hold !== hold || !selOn()) return;
+    if (!ok) { S.sel.ids = ids; selRelease(); pagePatch(); return selHeadPaint(); }
+    b?.classList.add("did");
+    ui.hold = setTimeout(() => { if (selUi === ui) selEnd(); }, fxOn() ? 1000 : 0);
+  });
+}
+function selRelease() {
+  clearTimeout(selUi.hold); selUi.hold = null; document.body.classList.remove("sl-done");
+  selHead()?.querySelector(".selh .did")?.classList.remove("did");
+}
+/* Dragged with the mouse: everything between the first episode and the pointer is picked. From a picked one the next
+   episode decides (Elias): not picked yet, and the drag picks; picked too, and it lets go. At the window's edge the page follows. */
+function selDragTo() {
+  const d = selDrag, top = selHead().getBoundingClientRect().bottom;
+  const t = document.elementFromPoint(d.x, Math.max(top + 4, Math.min(d.y, innerHeight - 46)))?.closest?.("#app .ep.pick"), id = t?.dataset.v;
+  if (!id || id === d.last) return;
+  const xs = selRow().map((x) => x.id), a = xs.indexOf(d.id), b = xs.indexOf(id);
+  if (a < 0 || b < 0) return;
+  if (a === b) d.add = null; // back at the start: open again
+  else d.add ??= !d.base.has(d.id) || !d.base.has(t.offsetTop === d.top ? xs[a + Math.sign(b - a)] : id); // in its row the neighbour, so a quick hand gets the same
+  d.went = true;
+  const ids = new Set(d.base);
+  for (const x of xs.slice(Math.min(a, b), Math.max(a, b) + 1)) d.add === false ? ids.delete(x) : ids.add(x);
+  d.last = id; S.sel.ids = ids; S.sel.anchor = d.id; selPaint();
+}
+function selDragRun() {
+  const d = selDrag;
+  if (!d?.on) return;
+  const top = selHead().getBoundingClientRect().bottom, by = d.y > innerHeight - 90 ? 16 : d.y < top + 30 ? -16 : 0;
+  if (by) scrollBy({ top: by, behavior: "instant" });
+  if (by || d.moved) { d.moved = false; selDragTo(); }
+  requestAnimationFrame(selDragRun);
+}
+document.addEventListener("pointerdown", (e) => {
+  if (!selUi || e.pointerType !== "mouse" || e.button || e.shiftKey || e.target.closest?.("button")) return;
+  const t = e.target.closest?.("#app .ep.pick"), id = t?.dataset.v;
+  if (id && selUi.hold !== -1) selDrag = { id, last: id, top: t.offsetTop, add: null, went: false, pid: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, base: new Set(S.sel.ids), on: false };
+});
+document.addEventListener("pointermove", (e) => {
+  const d = selDrag;
+  if (!d || e.pointerId !== d.pid) return;
+  if (!(e.buttons & 1)) return selDrop();
+  d.x = e.clientX; d.y = e.clientY; d.moved = true;
+  if (d.on || Math.hypot(d.x - d.x0, d.y - d.y0) < 6) return;
+  d.on = true; document.body.classList.add("sl-drag"); getSelection()?.removeAllRanges();
+  if (selUi.hold) { selRelease(); d.base = new Set(S.sel.ids); }
+  S.sel.ids = new Set(d.base).add(d.id); S.sel.anchor = d.id; selPaint(); // the first one answers at once
+  requestAnimationFrame(selDragRun);
+});
+function selDrop(up) {
+  const d = selDrag;
+  if (!d) return;
+  if (d.on) { if (d.moved) selDragTo(); rowDragged = Date.now(); document.body.classList.remove("sl-drag"); } // the click that ends it picks nothing more
+  if (up && d.on && !d.went && d.base.has(d.id)) selToggle(d.id); // never left its picture: a click with an unsteady hand
+  selDrag = null;
+}
+document.addEventListener("pointerup", (e) => { if (e.pointerId === selDrag?.pid) selDrop(true); });
+document.addEventListener("pointercancel", (e) => { if (e.pointerId === selDrag?.pid) selDrop(); });
+document.addEventListener("dragstart", (e) => { if (selDrag) e.preventDefault(); });
+document.addEventListener("mousedown", (e) => { if (selUi && e.target.closest?.("#app .ep.pick")) e.preventDefault(); }); // a picked tile takes no focus: Esc would leave a ring on it
+addEventListener("resize", () => { if (selUi && !isPhone() && selStrip()) selFit(selStrip()); });
 /* ---------- online episodes (ani-cli, v0.2) ----------
    ani-cli works out of sight: the hub matches every release to it by
    itself, and online episodes are just episodes. The only way a source
@@ -5418,7 +5618,7 @@ function descBox(t) {
 }
 function frDescFit() {
   const w = $("#app .descw"), p = w?.querySelector(".desc"), b = w?.querySelector(".dmore");
-  if (!p || w._own || w.classList.contains("open")) return;
+  if (!p || w._own || w.classList.contains("open") || !p.clientHeight) return; // not shown while selecting: measured when it's back
   const cut = p.scrollHeight > p.clientHeight + 4;
   w.classList.toggle("cut", cut); b.hidden = !cut; w._own = true;
 }
@@ -5690,7 +5890,7 @@ function frOrder(p, e) {
    next ones follow, later parts from the right. The art fades by itself. */
 function frLeave(mid) {
   const app = $("#app"), page = app.querySelector(".frpage");
-  if (!page || reduceMotion() || isPhone()) return () => {};
+  if (!page || reduceMotion() || isPhone() || selUi) return () => {};
   const ids = (S.fr.page.order?.length ? S.fr.page.order : S.fr.page.entries).map((x) => x.id);
   const dir = ids.indexOf(mid) > ids.indexOf(S.fr.eid) ? 1 : -1;
   const parts = () => [page.querySelector(".hl2"), page.querySelector(".eps.strip")];
@@ -10818,6 +11018,7 @@ const TABS = [["home", "Home"], ["library", "Library"], ["browse", "Browse"], ["
 const KEYS_ALL = [["Search or run a command", ["/"]], ["Home, Library, Browse, Journal, Calendar", ["1", "2", "3", "4", "5"]], ["Settings", [","]], ["Move around", ["←", "↑", "↓", "→"]], ["Open", ["↵"]], ["Back", ["Esc"]], ["Play from search", ["Ctrl", "↵"]], ["These keys", ["?"]]];
 const KEYS_MENU = [["Move", ["↑", "↓"]], ["Pick", ["↵"]], ["Close", ["Esc"]]];
 const KEYS_HOME = [["Resume", ["↵"]], ["Open the show", ["O"]]];
+const KEYS_SEL = [["Pick all", ["Ctrl", "A"]], ["Done", ["Esc"]]];
 const KEYS_SHOW = [["Play", ["↵"]], ["Edit your entry", ["E"]], ["Download", ["D"]], ["Mark all watched", ["⇧", "W"]], ["Pick episodes", ["Ctrl", "click"]], ["Pick a run of episodes", ["⇧", "click"]]];
 /* An mpv key ("Ctrl+s", "M", "SPACE") as the caps you press: letters as on
    the keyboard (M is ⇧ M), mods split off. */
@@ -10840,7 +11041,7 @@ function keysHere() {
   }
   if (S.view === "show" || S.view === "fr") {
     const p = on('.cta [data-a="play"]');
-    return [p && [p.querySelector("span")?.textContent || "Play", ["↵"]], on('[data-a="edit"]') && KEYS_SHOW[1], on('.cta [data-a="dlmany"]') && KEYS_SHOW[2], on('[data-a="frbulk"]') && KEYS_SHOW[3], ...($("#app .ep") ? KEYS_SHOW.slice(4) : [])].filter(Boolean);
+    return [p && [p.querySelector("span")?.textContent || "Play", ["↵"]], on('[data-a="edit"]') && KEYS_SHOW[1], on('.cta [data-a="dlmany"]') && KEYS_SHOW[2], on('[data-a="frbulk"]') && KEYS_SHOW[3], ...($("#app .ep") ? KEYS_SHOW.slice(4) : []), ...(selUi ? KEYS_SEL : [])].filter(Boolean);
   }
   if (S.view === "library" && S.lib.tab === "PLAYLISTS" && $("#wall [data-pl],#wall .plit")) return plCurrent() ? [["Move a show", ["Alt", "↑", "↓"]], ["Take it off the playlist", ["Del"]]] : [["Move a playlist", ["Alt", "↑", "↓"]], ["Delete a playlist", ["Del"]]];
   if (S.view === "settings" && $("#setq")) return [["Search settings", ["/"]]];
@@ -13032,7 +13233,7 @@ document.addEventListener("wheel", (e) => {
 /* Dragged with the mouse: the row follows the hand, and let go of it runs on to a tile. */
 let rowDrag = null, rowDragged = 0;
 document.addEventListener("pointerdown", (e) => {
-  if (e.pointerType !== "mouse" || e.button !== 0 || rowDrag || e.target.closest?.("input,select,textarea")) return;
+  if (e.pointerType !== "mouse" || e.button !== 0 || rowDrag || selUi || e.target.closest?.("input,select,textarea")) return; // selecting: a drag picks
   const st = rowOf(e);
   if (!st) return;
   const z = zoomGet() / 100, slides = st._to != null && Math.abs(st._to - st.scrollLeft) > 40, v = rowStop(st);
@@ -13077,6 +13278,11 @@ document.addEventListener("pointerup", (e) => { if (rowDrag && e.pointerId === r
 document.addEventListener("pointercancel", (e) => { if (rowDrag && e.pointerId === rowDrag.id) rowDrop(false); });
 document.addEventListener("dragstart", (e) => { if (rowDrag) e.preventDefault(); }); // a poster's own drag
 document.addEventListener("click", (e) => { if (rowDragged > Date.now() - 300) { rowDragged = 0; e.preventDefault(); e.stopPropagation(); } }, true); // the click that ends a drag opens nothing
+/* An episode row stands on the next episode, with the one before it in view. */
+function epsAt(st) {
+  const t = st && (st.querySelector(".ep.resume") || (!st.querySelector(".ep:not(.watched):not(.held)") && st.querySelector(".ep.held"))), b = t?.previousElementSibling; // all seen: the "More episodes are out" tile (TODO 323)
+  if (t) st.scrollLeft = b ? b.offsetLeft - st.firstElementChild.offsetLeft : 0;
+}
 /* Edge fades + arrow state for horizontally scrolling strips. */
 function strips(root = $("#app")) {
   /* Every strip is measured first, then every strip is marked. A mark
@@ -13606,14 +13812,14 @@ function render(inPlace = false) {
     if (r) { r.scrollIntoView({ block: r.offsetHeight > innerHeight * .6 ? "start" : "center" }); S.setAt = true; $$("#app .flash").forEach((x) => x.classList.toggle("flash", false)); void r.offsetWidth; r.classList.add("flash"); }
   }
   /* The strip opens on the next episode, with the one before it in view — whole tiles, never a cut one. */
-  if ((fresh || (S.frSwap && !isPhone())) && (S.view === "fr" || S.view === "show")) { const st = $("#app .eps.strip"), t = st && (st.querySelector(".ep.resume") || (!st.querySelector(".ep:not(.watched):not(.held)") && st.querySelector(".ep.held"))), b = t?.previousElementSibling; /* all seen: the "More episodes are out" tile (TODO 323) */ if (st && t) st.scrollLeft = b ? b.offsetLeft - st.firstElementChild.offsetLeft : 0; }
+  if ((fresh || (S.frSwap && !isPhone())) && (S.view === "fr" || S.view === "show")) epsAt($("#app .eps.strip"));
   const t = S.view === "show" ? showById(S.showId)?.title : S.view === "fr" ? S.fr?.page?.title || frEntry()?.title : VIEW_TITLE[S.view];
   document.title = t ? `${t} · Anime Hub` : "Anime Hub";
   paintPtitle(S.view === "home" ? dayWord(new Date().getHours()) : t);
   if (S.view === "show") { const id = showById(S.showId).meta?.anilist_id; if (id) loadEntry(id); }
   if (S.view === "fr" && frEntry()) loadEntry(frEntry().id);
   if (S.view === "fr" && frEntry()) loadAbout(frEntry().id);
-  if (S.sel && S.sel.show !== selKey()) S.sel = null;
+  if (S.sel && !selOn()) S.sel = null; // it ends with the page
   paintSel();
   if (S.view === "stats" || S.view === "history" || S.view === "year") { loadAlData(); loadYearReview(); }
   applyFocus();
@@ -13752,6 +13958,13 @@ async function reloadOnce() {
   if (reloadAgain) return reload();
 }
 function retryLoad(msg) { offlineNote(true, msg); setTimeout(() => { reloading = false; reload(); }, 4000); } // the retry fetches afresh: it covers any reload asked for meanwhile
+/* A tile's movement runs out before anything else may touch its class. */
+function tileFx(tile, cls) {
+  if (tile._fx) tile.classList.remove(...tile._fx.split(" "));
+  tile.classList.add(...cls.split(" "));
+  tile._fx = cls; clearTimeout(tile._fxt);
+  tile._fxt = setTimeout(() => { tile._fx = ""; tile.classList.remove(...cls.split(" ")); tile.querySelectorAll(".fxo").forEach((n) => n.remove()); }, 1100);
+}
 /* Watch-state changes (mark / bulk / reset) patch the show page in place
    instead of rebuilding #app: a rebuild recreates every image element — the
    episode tiles lose their background for a frame or two and the hero poster
@@ -13805,8 +14018,7 @@ function patchShow(build = Det) {
     if (art) tile.querySelector(".epimg")?.replaceWith(art);
     if (!fx.length) return;
     for (const g of gone) if (g) { g.classList.add("fxo"); (g.classList.contains("ico") ? tile.querySelector(".selbox") : tile.querySelector(".epa"))?.append(g); }
-    tile._fx = cls; clearTimeout(tile._fxt);
-    tile._fxt = setTimeout(() => { tile._fx = ""; tile.classList.remove(...cls.split(" ")); tile.querySelectorAll(".fxo").forEach((n) => n.remove()); }, 1100);
+    tileFx(tile, cls);
   });
   paintPortals();
   /* Keep keyboard focus on the control that acted (its node may be new). */
@@ -15786,29 +15998,37 @@ const A = {
   selep: (v) => selToggle(v),
   selmode: () => { if (S.sel?.show === selKey()) return selEnd(); S.sel = { show: selKey(), ids: new Set(), anchor: null }; pagePatch(); paintSel(); },
   selall: () => {
-    if (S.view === "fr") {
-      const e = frEntry(), ids = e ? e.slots.filter((x) => playableSlot(e, x)).map((x) => x.id) : [];
-      if (!ids.length || S.sel?.show !== frSelKey()) return;
-      const all = ids.every((id) => S.sel.ids.has(id));
-      for (const id of ids) all ? S.sel.ids.delete(id) : S.sel.ids.add(id);
-      pagePatch(); paintSel(); return;
-    }
-    const s = showById(S.showId), sea = s && (s.seasons[S.seasonIdx] || s.seasons[0]);
-    if (!sea || S.sel?.show !== s.id) return;
-    const all = sea.episodes.every((e) => S.sel.ids.has(e.id));
-    for (const e of sea.episodes) all ? S.sel.ids.delete(e.id) : S.sel.ids.add(e.id);
-    patchShow(); paintSel();
+    const ids = selRow().map((x) => x.id);
+    if (!ids.length || !selOn()) return;
+    const all = ids.every((id) => S.sel.ids.has(id));
+    for (const id of ids) all ? S.sel.ids.delete(id) : S.sel.ids.add(id);
+    selPaint();
+  },
+  /* All or Unwatched, of this season; a second click lets them go. */
+  selq: (v) => {
+    if (!selOn() || !selRow().length || selUi?.hold === -1) return;
+    const f = selFacts(), want = (v === "all" ? f.row : f.un).map((x) => x.id), here = f.row.filter((x) => S.sel.ids.has(x.id));
+    const same = here.length === want.length && want.every((id) => S.sel.ids.has(id));
+    for (const x of f.row) S.sel.ids.delete(x.id);
+    if (!same) for (const id of want) S.sel.ids.add(id);
+    S.sel.anchor = null; selPaint();
   },
   selmark: (v, t) => {
-    const w = t.dataset.w === "true", ids = selEps().map((e) => e.id);
+    const w = t.dataset.w === "true", eps = selEps(), ids = eps.map((e) => e.id), fe = S.view === "fr" ? frEntry() : null, sid = S.showId;
     if (!ids.length) return;
-    if (S.view === "fr") { const nums = selEps().map((x) => x.number); S.sel = null; paintSel(); return frMark(frEntry(), nums, w); }
-    api("/api/bulk-watched", { show_id: S.showId, watched: w, ids }).then((r) => {
-      if (r && r.error) return toast(r.error);
+    if (fe) {
+      const nums = eps.map((x) => x.number);
+      if (selUi) return selMark(w, () => frMark(fe, nums, w));
+      S.sel = null; paintSel(); return frMark(fe, nums, w);
+    }
+    const run = () => api("/api/bulk-watched", { show_id: sid, watched: w, ids }).then((r) => {
+      if (r && r.error) { toast(r.error); return false; }
       toast(w ? `Marked ${r.episodes} episode${r.episodes === 1 ? "" : "s"} watched${r.synced ? " — will sync" : ""}` : `Removed watched marks from ${r.episodes} episode${r.episodes === 1 ? "" : "s"}`);
-      S.sel = null; paintSel();
+      if (!selUi) { S.sel = null; paintSel(); }
       watchPatch(ids, w, false);
-    }).catch(() => toast("Could not save — is the hub running?"));
+      return true;
+    }).catch(() => { toast("Could not save — is the hub running?"); return false; });
+    selUi ? selMark(w, run) : run();
   },
   seldl: () => {
     const e = frEntry(), pcDl = dlWhere() === "pc";
@@ -16723,7 +16943,8 @@ const A = {
     const mid = +v;
     if (!S.fr || mid === S.fr.eid) return;
     const out = frLeave(mid);
-    S.fr.eid = mid; S.sel = null; paintSel();
+    S.fr.eid = mid;
+    if (selUi) S.sel = { show: selKey(), ids: new Set(), anchor: null }; else { S.sel = null; paintSel(); } // selecting goes on in the season you go to
     history.replaceState(navSnap(), "", navUrl());
     S.frSwap = true; render(); S.frSwap = false;
     out();
@@ -17889,6 +18110,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && document.activeElement?.id === "setq") { e.preventDefault(); e.stopImmediatePropagation(); if (S.setQ) A.setclear(); else document.activeElement.blur(); return; }
   if (e.key === "/" && !inInput && $("#setq")) { e.preventDefault(); $("#setq").focus(); return; }
   if (e.key === "/" && !inInput) { e.preventDefault(); openSearch(); return; }
+  if (selUi && !inInput && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "a") { e.preventDefault(); if (!e.repeat) A.selq("all"); return; }
   if (!inInput && !e.ctrlKey && !e.altKey && !e.metaKey) {
     const tab = TABS[+e.key - 1];
     if (tab && e.key !== "0") { e.preventDefault(); nav(tab[0]); return; }
@@ -17906,7 +18128,7 @@ document.addEventListener("keydown", (e) => {
       const sel = { p: '[data-a="airgo"][data-v="-1"]', n: '[data-a="airgo"][data-v="1"]', t: '[data-a="airtoday"]', m: '[data-a="airmode"][data-v="month"]', w: '[data-a="airmode"][data-v="week"]' }[e.key], b = sel && $(`#app ${sel}`);
       if (b) { e.preventDefault(); b.click(); return; }
     }
-    if (S.view === "fr" || S.view === "show") {
+    if ((S.view === "fr" || S.view === "show") && !selUi) { // selecting: the page's own buttons are away
       const hit = (sel) => { const b = $(`#app ${sel}`); if (!b || b.disabled) return false; e.preventDefault(); b.click(); return true; };
       if (e.key === "e" && hit('[data-a="edit"]')) return;
       if (e.key === "d" && hit('.cta [data-a="dlmany"]')) return;
