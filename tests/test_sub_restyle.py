@@ -15,6 +15,9 @@ from animehub.config import config
 ROOT = Path(__file__).resolve().parent.parent
 MPV = shutil.which("mpv")
 FFMPEG = shutil.which("ffmpeg")
+# The hub's presets use names mpv 0.37 (Ubuntu 24.04) doesn't know yet.
+OPTIONS = subprocess.run([MPV, "--list-options"], capture_output=True, text=True, timeout=30).stdout if MPV else ""
+NEW_ENOUGH = all(f" --{o} " in OPTIONS for o in ("sub-outline-size", "sub-ass-style-overrides"))
 STYLE = "Style: {},{},{},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,20,20,24,1\n"
 
 
@@ -41,7 +44,7 @@ class RestyleFlags(unittest.TestCase):
                     self.assertEqual(any("sub-restyle.lua" in f for f in flags), mode == "style")
 
 
-@unittest.skipUnless(MPV, "mpv not installed")
+@unittest.skipUnless(NEW_ENOUGH, "mpv not installed, or too old")
 class RestyleInMpv(unittest.TestCase):
     def run_mpv(self, source, *flags, steps="", name="s.ass"):
         """The overrides, override mode and current line mpv ends up with."""
