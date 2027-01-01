@@ -5116,7 +5116,7 @@ function frUnavailable(msg) {
 }
 /* Watch state and loading badges move without rebuilding the page's
    artwork (patchShow); a different set of tiles is a full paint. */
-const frSig = () => { const e = frEntry(), p = S.fr?.page; return p ? JSON.stringify([S.fr.eid, p.building, p.entries.map((x) => [x.id, x.slots.length, x.slots.filter((y) => y.thumb).length]), p.other_local.length, !!e?.online?.available]) : ""; };
+const frSig = () => { const e = frEntry(), p = S.fr?.page; return p ? JSON.stringify([S.fr.eid, p.building, p.entries.map((x) => [x.id, x.slots.length, x.slots.filter((y) => y.thumb).length]), p.other_local.length, !!e?.online?.available, e?.slots.filter((x) => !playableSlot(e, x)).length]) : ""; };
 let frLastSig = "";
 function frRepaint() {
   if (S.view !== "fr") return;
@@ -13981,6 +13981,9 @@ function patchShow(build = Det) {
     const as = cur.querySelectorAll(sel), bs = fresh.querySelectorAll(sel);
     as.forEach((a, k) => (bs[k] ? btnFx(a, () => morphNode(a, bs[k])) : a.remove()));
   }
+  /* Where the episodes are ("E04 on disk · …") follows a deleted or downloaded file. */
+  const la = cur.querySelector(".eps-head .srcl"), lb = fresh.querySelector(".eps-head .srcl");
+  if (la && lb && la.textContent !== lb.textContent) la.textContent = lb.textContent;
   cur.querySelectorAll(".rels,.eps-head .ctl .seg").forEach(glide); // the glide indicator follows the new active chip
   /* The now-playing badge (Loading → Playing) sits beside the art-free
      chips; only it moves — #airline keeps the text entryDraw put there. */

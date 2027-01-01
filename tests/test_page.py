@@ -110,6 +110,50 @@ class View(unittest.TestCase):
         self.assertEqual(a["entries"], b["entries"])
         self.assertEqual((a["selected"], b["selected"]), (161645, 200929))
 
+    def played(self, eid, *facts):
+        with database.db() as c:
+            c.execute("INSERT INTO episodes(id, watched, position, duration, last_played) VALUES(?,?,?,?,?)", (eid, *facts))
+
+    def test_deleting_a_file_keeps_what_the_page_says(self):
+        """TODO 366: E4 stopped online at 12:48, then finished from the file.
+        Deleting the file brought the old online stop point back, and the
+        finished season asked to resume E4."""
+        ids = [s["id"] for s in self.entry(pages.franchise_view(176301), 176301)["slots"][:4]]
+        self.played("stream:176301:4", 1, 768.1, 1434.2, "2026-12-26 19:04:32")
+        self.played(ids[3], 1, 1524.3, 1524.3, "2026-12-27 21:00:55")
+        self.played(ids[0], 1, 1400, 1400, "2026-12-20 20:00:00")  # never online
+        self.played(ids[1], 0, 300, 1400, "2026-12-21 20:00:00")  # half-watched
+        facts = lambda: [{k: s[k] for k in ("number", "watched", "position", "duration", "last_played")}
+                         for s in self.entry(pages.franchise_view(176301), 176301)["slots"][:4]]
+        stats = lambda: library.full_library()["stats"]
+        before = facts()
+        self.assertEqual(library.delete_episode_files(ids, dry_run=True)["episodes"], 4)
+        self.assertEqual(facts(), before)
+        was = stats()
+        self.assertEqual(library.delete_episode_files(ids)["deleted"], 4)
+        self.assertEqual(facts(), before)
+        slots = self.entry(pages.franchise_view(176301), 176301)["slots"][:4]
+        self.assertEqual([s["local"] for s in slots], [None] * 4)
+        now = stats()  # E4 had a row for each source: it counts once now, and no episode counts twice
+        self.assertEqual(was["episodes_watched"], 3)
+        self.assertEqual(now["episodes_watched"], 2)
+        self.assertLessEqual(now["minutes"], was["minutes"])
+        history = [h["id"] for h in library.full_library()["history"]]
+        self.assertEqual(len(history), len(set(history)))
+        with database.db() as c:  # a new download of the same file is still watched
+            self.assertEqual(c.execute("SELECT watched FROM episodes WHERE id=?", (ids[0],)).fetchone()[0], 1)
+            self.assertIsNone(c.execute("SELECT 1 FROM episodes WHERE id='stream:176301:3'").fetchone())  # never touched
+
+    def test_deleting_without_an_online_copy_keeps_the_files_row(self):
+        eid = self.entry(pages.franchise_view(176301), 176301)["slots"][0]["id"]
+        self.played(eid, 0, 300, 1400, "2026-12-21 20:00:00")
+        with mock.patch.object(anicli, "anicli_path", return_value=None):
+            self.assertEqual(library.delete_episode_files([eid])["deleted"], 1)
+        with database.db() as c:
+            self.assertEqual(c.execute("SELECT watched, position, last_played FROM episodes WHERE id=?", (eid,)).fetchone(),
+                             (0, 300, "2026-12-21 20:00:00"))
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM episodes WHERE id LIKE 'stream:%'").fetchone()[0], 0)
+
     def test_watched_from_either_source(self):
         disk = support.season(support.folder(self.scan, "The Apothecary Diaries"), "Season 2")["episodes"]
         with database.db() as c:

@@ -198,6 +198,7 @@ button[data-st],.btn[data-st]{cursor:default}.btn[data-st]{justify-content:flex-
 .btn[data-st=done]:not(.pri),.btn[data-st=done]:not(.pri)>.ico{color:var(--ok)!important}
 .btn[data-st=done]{animation:btnOk .52s var(--ease) .16s}
 :is(.dmgact,.lookctl,.looksec) .btn[data-st=done]{animation:none} /* the green tick is enough there */
+.dialog .btn[data-a=delepgo][data-st=done]{animation:none;outline:0} /* nor around Delete file (Elias, 2027-01-01) */
 @keyframes btnOk{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ok) 44%,transparent)}100%{box-shadow:0 0 0 7px transparent}}
 :is(.home2.wide .upn,.plup,.pltools,.sp2 .cta) .btn[data-st]{justify-content:center}
 .sp2 .gb[data-st=done]{color:var(--ok)}

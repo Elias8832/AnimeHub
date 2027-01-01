@@ -2813,6 +2813,7 @@ const api = (url, body) => new Promise((res) => pend.push(() => res({ v: body.v 
         # In-place tile patching updates data-v and phone bottom Play bar
         self.assertIn("tile.dataset.v = el.dataset.v;", APP)
         self.assertIn("paintPortals();", APP[APP.index("function patchShow"):APP.index("function watchPatch")])
+        self.assertIn('".eps-head .srcl"', APP[APP.index("function patchShow"):APP.index("function watchPatch")])  # TODO 366: "E04 on disk" stayed after a delete
         # Home respects per-entry source_prefs
         self.assertIn("function applySourcePref(s, sea, ep)", APP)
         # CSS spacing on desktop & phone wrap guard
