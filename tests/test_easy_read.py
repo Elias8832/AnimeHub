@@ -1,6 +1,7 @@
 """Tests for Easy-read subtitles (expandable settings, bundled fonts, profiles, mpv Lua, streaming parity, JS preview & phone VTT)."""
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -312,11 +313,13 @@ Dialogue: 0,0:00:00.00,0:00:03.00,Sign,,0,0,0,,{\\pos(640,120)}Tokyo Station
         self.assertIn("{\\pos(640,120)}Tokyo Station", full)
         self.assertIn("\\fnLexend", full)
         self.assertIn("\\fsp1.40", full)
-        self.assertIn("\\c&HD6F5FF&", full)  # warm off-white calm contrast
+        self.assertIn("\\1c&HD6F5FF&", full)  # warm off-white calm contrast
         self.assertIn("\\p1}", full)  # translucent rounded box backdrop
-        self.assertIn("\\1a&H38&", full)  # softened tail alpha
-        self.assertIn("{\\1a&H00&\\fs50}W{\\fs40\\1a&H38&}e'll", full)
-        self.assertIn("{\\1a&H00&\\fs50}B{\\fs40\\1a&H38&}rücke", full)
+        # Softer tails are a darker shade, never see-through.
+        self.assertIn("{\\1c&HD6F5FF&\\fs50}W{\\fs40\\1c&HB8D3DB&}e'll", full)
+        self.assertIn("{\\1c&HD6F5FF&\\fs50}B{\\fs40\\1c&HB8D3DB&}rücke", full)
+        dialogue = [ln for ln in full.splitlines() if "rücke" in ln][0]
+        self.assertEqual(set(re.findall(r"\\1a(&H\w\w&)", dialogue)), {"&H00&"})
 
         # Atkinson + wide tracking + bold + no dim + no calm contrast.
         bold = self._run_capture(ass, ".ass", {
@@ -338,7 +341,7 @@ Dialogue: 0,0:00:00.00,0:00:03.00,Sign,,0,0,0,,{\\pos(640,120)}Tokyo Station
         })
         self.assertIn("\\fnLexend", typo_only)
         self.assertIn("{\\i1}We'll{\\i0} see a Brücke", typo_only)
-        self.assertNotIn("\\1a&H38&", typo_only)
+        self.assertNotIn("&HB8D3DB&", typo_only)
 
     def test_line_spacing_and_hotkey_toggle(self):
         vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:03.000\n<i>First line here\nSecond line here</i>\n"
@@ -534,8 +537,24 @@ Dialogue: 0,0:00:00.00,0:00:03.00,TopLeft,,0,0,0,,{\\alpha&HFF&}Hidden{\\alpha&H
         self.assertNotIn("\\1a", hidden_part)
         # Text after {\alpha&H00&} still receives dimmed tails.
         visible_part = dialogue_line.split("{\\alpha&H00&}", 1)[1]
-        self.assertIn("\\1a&H00&", visible_part)
-        self.assertIn("\\1a&H38&", visible_part)
+        self.assertIn("\\1c&HFFFFFF&", visible_part)
+        self.assertIn("\\1c&HDBDBDB&", visible_part)
+
+    def test_inline_colours_keep_their_shade_end_and_reach_the_next_line(self):
+        """A coloured word gets softer tails in its own colour, the text after it
+        goes back to the line's colour, and a colour open at a line break holds."""
+        srt = ('1\n00:00:00,000 --> 00:00:03,000\n'
+               'Dear <font color="#ffff00">Yamamoto</font> there\n'
+               '<font color="#ff0000">red one\nred two</font>\n')
+        er = {"on": "yes", "anchors": "bigger", "font": "lexend", "tracking": "off", "contrast": "yes"}
+        out = self._run_capture(srt, ".srt", {**er, "dim": "yes"})
+        self.assertIn("{\\1c&HFFFF&\\fs50}Y{\\fs40\\1c&H00DBDB&}amamoto", out)
+        self.assertIn("{\\1c&HD6F5FF&\\fs50}t{\\fs40\\1c&HB8D3DB&}here", out)
+        self.assertIn("{\\1c&HFF&\\fs50}t{\\fs40\\1c&H0000DB&}wo", out)
+        self.assertNotRegex(out, r"\\1?c[\\}]")
+        plain = self._run_capture(srt, ".srt", {**er, "dim": "no", "anchors": "off"})
+        self.assertRegex(plain, r"Yamamoto\{\\1c&HD6F5FF&\} there")
+        self.assertRegex([ln for ln in plain.splitlines() if "red two" in ln][0], r"\\1?c&HFF&\}red two")
 
     ASS_HEAD = """[Script Info]
 ScriptType: v4.00+
@@ -739,7 +758,7 @@ class EasyReadFrontendTests(unittest.TestCase):
         self.assertIn("function ppEasyReadClasses(", APP)
         self.assertIn('font-family:"Lexend"', CSS)
         self.assertIn('font-family:"Atkinson Hyperlegible"', CSS)
-        self.assertIn(".subprev .sp-line .er-tail{opacity:.78}", CSS)
+        self.assertIn(".subprev .sp-line .er-tail{color:color-mix(in srgb,currentColor 86%,#000)}", CSS)
         self.assertIn(".er-sub{", CSS)
         self.assertIn(".er-fold{", CSS)
         self.assertIn(".er-fold.open{", CSS)

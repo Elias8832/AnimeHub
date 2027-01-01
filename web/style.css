@@ -2514,7 +2514,7 @@ body.srch #pal{display:grid}
 .subprev .sp-line .er-big{font-size:1.26em}
 .subprev .sp-line .er-bold{font-weight:700}
 .subprev .sp-line .er-both{font-size:1.26em;font-weight:700}
-.subprev .sp-line .er-tail{opacity:.78}
+.subprev .sp-line .er-tail{color:color-mix(in srgb,currentColor 86%,#000)}
 .er-tog{display:inline-flex;align-items:center;gap:6px;padding:3px 6px 3px 0;margin:-3px 0;border-radius:9px;font:inherit;color:inherit;text-align:left;cursor:pointer;transition:color .18s}
 .er-tog:active:not(:disabled){transform:none}
 .er-tog:focus-visible{outline:none;box-shadow:0 0 0 2px var(--accent-hi)}
@@ -2537,9 +2537,9 @@ body.srch #pal{display:grid}
 #pp video::cue(c.er-big){font-size:1.26em}
 #pp video::cue(c.er-bold){font-weight:700}
 #pp video::cue(c.er-both){font-size:1.26em;font-weight:700}
-#pp video::cue(c.er-tail){color:rgba(255,255,255,.76)}
+#pp video::cue(c.er-tail){color:#dbdbdb}
 #pp.er-contrast video::cue{color:#fff5d6;background:rgba(10,12,16,.62);text-shadow:0 1px 2px rgba(0,0,0,.85)}
-#pp.er-contrast video::cue(c.er-tail){color:rgba(255,245,214,.76)}
+#pp.er-contrast video::cue(c.er-tail){color:#dbd3b8}
 #pp.er-font-lexend video::cue{font-family:"Lexend",sans-serif}
 #pp.er-font-atkinson video::cue{font-family:"Atkinson Hyperlegible",sans-serif}
 #pp.er-track-subtle video::cue{letter-spacing:.04em}

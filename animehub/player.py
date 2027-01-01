@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 
 from . import anicli, database, fonts, gpu, library, mapping, pages, prepare, progress, settings, skips, streaming, subtitles, system, tracks, util
-from .config import config, PLAYER_FONTS, PLAYER_LOOKS, PLAYER_MOUSE_LUA, PLAYER_SHARP_LUA, PLAYER_THUMB_LUA, SKIP_CREDITS_LUA, SUB_EASYREAD_LUA
+from .config import config, PLAYER_FONTS, PLAYER_LOOKS, PLAYER_MOUSE_LUA, PLAYER_SHARP_LUA, PLAYER_THUMB_LUA, SKIP_CREDITS_LUA, SUB_EASYREAD_LUA, SUB_RESTYLE_LUA
 
 
 _active = {}
@@ -818,6 +818,15 @@ def easy_read_args(path=str):
         if fdir:
             out.append(f"--osd-fonts-dir={fdir}")
     return out
+
+
+def restyle_args(path=str):
+    """The script behind "Restyle, keep signs": mpv has no mode of its own that
+    gives styled dialogue the hub's look and leaves signs and songs alone."""
+    if settings.mpv_choice("mpv_sub_styled") != "style" or not SUB_RESTYLE_LUA.exists():
+        return []
+    script = path(SUB_RESTYLE_LUA)
+    return [f"--script={script}"] if script else []
 
 
 def sync_easy_read():
@@ -2180,6 +2189,7 @@ def start_play(ep_id, version=0, from_start=False, handoff=None, expected_gen=No
     if SKIP_CREDITS_LUA.exists():
         args.append(f"--script={SKIP_CREDITS_LUA}")
     args += easy_read_args()
+    args += restyle_args()
     args += sharp_args()
     args += design_args()
     args += mouse_args()
