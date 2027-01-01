@@ -365,6 +365,32 @@ elseif scenario == "close_button_before_1440p_scale" then
         visible_after = any_overlay_visible(),
         close_bound = bindings["hub-close"] ~= nil,
     })
+elseif scenario == "close_button_in_a_window" then
+    set_prop("fullscreen", false)
+    set_prop("osd-dimensions", { w = 1280, h = 720 })
+    set_prop("mouse-pos", { x = 640, y = 360, hover = true })
+    advance(1.0)
+    local middle = { visible = any_overlay_visible(), bound = bindings["hub-close"] ~= nil }
+    set_prop("mouse-pos", { x = 1270, y = 10, hover = true })
+    advance(1.0)
+    local corner = { visible = any_overlay_visible(), bound = bindings["hub-close"] ~= nil,
+        dragging = props["input-builtin-dragging"] }
+    set_prop("mouse-pos", { x = 1270, y = 10, hover = false })
+    advance(1.0)
+    local left = { visible = any_overlay_visible(), bound = bindings["hub-close"] ~= nil,
+        dragging = props["input-builtin-dragging"] }
+    -- A small window: 50 px from the corner is still on the X.
+    set_prop("osd-dimensions", { w = 640, h = 360 })
+    set_prop("mouse-pos", { x = 590, y = 50, hover = true })
+    advance(1.0)
+    local small = bindings["hub-close"] ~= nil
+    bindings["hub-close"]()
+    emit_result({
+        middle_visible = middle.visible, middle_bound = middle.bound,
+        corner_visible = corner.visible, corner_bound = corner.bound, corner_dragging = corner.dragging,
+        left_visible = left.visible, left_bound = left.bound, left_dragging = left.dragging,
+        small_bound = small, quits = quits,
+    })
 elseif scenario == "leave_and_reenter_bottom_bar" then
     -- Mouse starts inside window, moves away to another monitor, then returns
     -- directly onto the bottom bar: controls must reappear and stay open.
@@ -1603,6 +1629,15 @@ class PlayerAutoHideTests(unittest.TestCase):
         res = self.run_scenario("player-mouse.lua", "close_button_before_1440p_scale")
         self.assertFalse(res["visible_after"])
         self.assertFalse(res["close_bound"])
+
+    def test_close_button_in_a_window_too(self):
+        res = self.run_scenario("player-mouse.lua", "close_button_in_a_window")
+        self.assertEqual(res, {
+            "middle_visible": False, "middle_bound": False,
+            # A press on the X must not start moving the window.
+            "corner_visible": True, "corner_bound": True, "corner_dragging": False,
+            "left_visible": False, "left_bound": False, "left_dragging": True,
+            "small_bound": True, "quits": 1})
 
     def test_playhead_glow_not_cut_by_skip_pill(self):
         """The skip pill's taper cut the seek bar with a straight clip, and

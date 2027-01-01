@@ -1,5 +1,5 @@
 -- Anime Hub: what Settings → Player says about the mouse on the picture and
--- keys (Decisions 53, 74), and the fullscreen close button. Loaded beside
+-- keys (Decisions 53, 74), and the close button. Loaded beside
 -- every player look. Plain bindings, so the user's input.conf still wins,
 -- unless Who wins says "These settings"; "own" binds nothing.
 local utils = require "mp.utils"
@@ -235,14 +235,18 @@ mp.register_script_message("anime-hub-info", function(raw)
     end
 end)
 
--- The close button: fullscreen has no window corner to close from, so resting
--- the mouse in the top right corner brings one up.
+-- The close button: resting the mouse in the top right corner brings one up,
+-- fullscreen or in a window (many Linux desktops give mpv no title bar).
 local ZONE, HIT, INSET, FRAME = 110, 56, 22, 0.008
 local close = { v = 0, from = 0, to = 0, t0 = -10, dur = 0.26, hot = 0 }
 local layer = mp.create_osd_overlay("ass-events")
 layer.z = 30
 local screen = { w = 1280, scale = 1, x = 0, y = 0, hover = false, raw_x = nil, raw_y = nil }
 local timer
+
+-- All of it grows with the window, but never gets smaller than it is at 720p:
+-- a small window would leave an X too tiny to see or hit.
+local function unit() return math.max(1, 1 / screen.scale) end
 
 local function curve_x(t) return 3 * (1 - t) ^ 2 * t * 0.32 + t ^ 3 end
 local function curve_y(t) return 3 * (1 - t) ^ 2 * t * 0.72 + 3 * (1 - t) * t ^ 2 + t ^ 3 end
@@ -276,17 +280,19 @@ end
 
 local function draw(v)
     -- Only the X, tucked into the corner: a soft shadow keeps it readable.
-    local s = (0.8 + 0.2 * v) * (1 + 0.15 * close.hot)
+    local u = unit()
+    local s = u * (0.8 + 0.2 * v) * (1 + 0.15 * close.hot)
     local function see(a) return math.floor(255 - (255 - a) * v + 0.5) end
     layer.res_x, layer.res_y = screen.w, 720
     layer.data = string.format("{\\an7\\pos(0,0)\\bord1\\shad0\\blur2\\1c&HFFFFFF&\\3c&H000000&\\1a&H%02X&\\3a&H%02X&\\p1}%s{\\p0}",
-        see(0x40 * (1 - close.hot)), see(0x70), cross(screen.w - INSET, INSET, 10 * s, 2.4))
+        see(0x40 * (1 - close.hot)), see(0x70), cross(screen.w - INSET * u, INSET * u, 10 * s, 2.4 * u))
     layer:update()
 end
 
 local function over()
     -- The whole corner counts: throw the mouse at it and you are on the X.
-    return close.to == 1 and screen.x >= screen.w - HIT and screen.y <= HIT
+    local reach = HIT * unit()
+    return close.to == 1 and screen.x >= screen.w - reach and screen.y <= reach
 end
 
 local bound = false
@@ -307,8 +313,8 @@ local function tick()
 end
 
 local function update()
-    local want = mp.get_property_bool("fullscreen") and screen.hover
-        and screen.x >= screen.w - ZONE and screen.y <= ZONE and 1 or 0
+    local zone = ZONE * unit()
+    local want = screen.hover and screen.x >= screen.w - zone and screen.y <= zone and 1 or 0
     if want ~= close.to then
         close.from, close.to, close.t0, close.dur = (now_at()), want, mp.get_time(), want == 1 and 0.26 or 0.2
     end
@@ -319,6 +325,7 @@ local function update()
         else
             mp.remove_key_binding("hub-close")
         end
+        sync_dragging()
     end
     if not timer then tick() end
 end
@@ -327,9 +334,9 @@ end
 -- input-dragging-deadzone (default 3 px) to start window dragging — even in
 -- fullscreen (where dragging does nothing) and even when left click is bound
 -- to an action like Pause. Turn built-in dragging off in fullscreen and
--- whenever the active left-click setting is an action; keep it when windowed
--- with My config / Nothing (with a scaled deadzone), without overwriting
--- values the user set in mpv.conf.
+-- whenever the active left-click setting is an action or the mouse is on the
+-- close button; keep it when windowed with My config / Nothing (with a scaled
+-- deadzone), without overwriting values the user set in mpv.conf.
 local drag_user = mp.get_property_native("input-builtin-dragging")
 local drag_overridden = false
 local deadzone_user = mp.get_property_native("input-dragging-deadzone")
@@ -338,7 +345,7 @@ sync_dragging = function()
     if drag_user ~= nil then
         local fs = mp.get_property_bool("fullscreen")
         local action = fs and click_fs or click_win
-        local no_drag = fs or (action ~= "own" and action ~= "off")
+        local no_drag = fs or bound or (action ~= "own" and action ~= "off")
         if no_drag then
             if not drag_overridden then
                 drag_user = mp.get_property_bool("input-builtin-dragging")
