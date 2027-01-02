@@ -8,6 +8,7 @@ RealDisk needs nothing. RealMpv needs mpv and ffmpeg and takes a minute, so it
 runs only with ANIME_HUB_REAL_TOOLS=1. It plays with no window and no sound."""
 
 import http.client
+import http.server
 import json
 import os
 import shutil
@@ -720,6 +721,74 @@ class RealPlayerScripts(unittest.TestCase):
             player.mpv_ipc(sock, ["keypress", "LEFT"])
             time.sleep(1)
             self.assertAlmostEqual(get("audio-pts") or 0, get("time-pos"), delta=0.5)
+            player.mpv_ipc(sock, ["quit"])
+            _, err = proc.communicate(timeout=5)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=3)
+            if isinstance(sock, str) and not sock.startswith("\\\\") and os.path.exists(sock):
+                os.unlink(sock)
+        self.assertNotIn("Lua error", err or "")
+
+    def test_a_ring_turns_while_a_stream_has_run_dry(self):
+        """TODO 377: out of loaded video, mpv stands still without a word. The
+        ring comes then, not for a pause, and goes when the rest arrives."""
+        mpv, ffmpeg = system.find_program("mpv"), system.find_program("ffmpeg")
+        if not (os.environ.get("ANIME_HUB_REAL_TOOLS") and mpv and ffmpeg):
+            self.skipTest("needs ANIME_HUB_REAL_TOOLS, mpv and ffmpeg")
+        tmp = Path(tempfile.mkdtemp(dir=support.TMP))
+        subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=10:duration=30",
+                        "-c:v", "mpeg4", "-b:v", "1M", "-f", "mpegts", str(tmp / "v.ts")], check=True, timeout=60)
+        clip, rest = (tmp / "v.ts").read_bytes(), threading.Event()
+
+        class Dry(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp2t")
+                self.end_headers()
+                try:
+                    self.wfile.write(clip[:len(clip) // 6])
+                    rest.wait(40)
+                    self.wfile.write(clip[len(clip) // 6:])
+                except OSError:
+                    pass
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Dry)
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(rest.set)
+        sock = player.ipc_socket_path()
+        proc = subprocess.Popen(
+            [mpv, "--no-config", "--vo=null", "--ao=null", "--osc=no", f"--input-ipc-server={sock}",
+             f"--script={player.PLAYER_WAIT_LUA}", "--script-opts-append=animehub_wait-look=soft", f"http://127.0.0.1:{srv.server_address[1]}/v.ts"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+
+        def get(name):
+            try:
+                return (player.mpv_ipc(sock, ["get_property", name], timeout=0.5) or {}).get("data")
+            except OSError:
+                return None
+
+        def ring():
+            return get("user-data/anime-hub/waiting") is True
+
+        try:
+            self.assertTrue(wait_for(lambda: (get("time-pos") or 0) > 1))
+            self.assertFalse(ring())
+            self.assertTrue(wait_for(ring), f"no ring at {get('time-pos')}")
+            player.mpv_ipc(sock, ["set_property", "pause", True])
+            self.assertTrue(wait_for(lambda: not ring(), 3), "the ring turns in a pause")
+            player.mpv_ipc(sock, ["set_property", "pause", False])
+            self.assertTrue(wait_for(ring, 5))
+            at = get("time-pos")
+            rest.set()
+            self.assertTrue(wait_for(lambda: not ring() and get("time-pos") > at, 10), "the ring stayed")
             player.mpv_ipc(sock, ["quit"])
             _, err = proc.communicate(timeout=5)
         finally:

@@ -14422,7 +14422,7 @@ async function phonePlay(id, version = 0, fromStart = false, mode, skipOk, rewat
   if (!v) {
     el.innerHTML = `<video playsinline preload="auto" disablepictureinpicture disableremoteplayback crossorigin="anonymous"></video>
     <div class="pp-wait"><i class="pp-spin"></i><span></span></div>
-    <div class="pp-scrim"></div>
+    <div class="pp-scrim"></div><i class="pp-spin pp-dry" aria-hidden="true"></i>
     <div class="pp-tap" aria-hidden="true"><b class="l"></b><b class="c"></b><b class="r"></b></div>
     <div class="pp-top"><button class="pp-ic" data-a="ppclose" aria-label="Close the player">${ico("chevl")}</button><div class="pp-t"><b></b><span></span></div><button class="pp-ic pp-gear" data-a="ppmenu" aria-label="Settings" aria-expanded="false">${ico("gear")}</button></div>
     <div class="pp-mid"><button class="pp-ic pp-ten" data-a="ppjump" data-v="-10" aria-label="Back 10 seconds">${ico("rew")}</button><button class="pp-pb" data-a="pptoggle" aria-label="Play or pause">${ico("pause")}</button><button class="pp-ic pp-ten" data-a="ppjump" data-v="10" aria-label="Forward 10 seconds">${ico("fwd")}</button></div>
@@ -14489,6 +14489,7 @@ async function ppLoad(id, version, r) {
   on("play", () => { ppPaintPlay(); ppShowBar(); });
   on("playing", () => { ppPaintPlay(); ppShowBar(); }); // really started: the controls' 3 s count from here
   on("ended", () => { if (!PP.ended) ppReport({ ended: true }); });
+  for (const ev of ["waiting", "stalled", "seeking", "seeked", "canplay", "playing", "timeupdate", "play", "pause", "ended", "error", "emptied"]) on(ev, ppDry);
   on("error", () => {
     if (PP.tok !== tok || PP.id !== id || PP.closing || PP.hls) return; // hls.js owns errors while attached (S4-4)
     if (online && !PP.triedHls) return ppSource(v, r, true, tok); // not what its address said: try it as HLS
@@ -14838,6 +14839,14 @@ function ppPaintPlay() {
   const n = v.paused ? "play" : "pause";
   if (b.dataset.i !== n) { b.dataset.i = n; b.innerHTML = ico(n); } // a new icon pops in (CSS), so only when it changes
 }
+/* The picture stands still without being paused: the loaded part ran out, or a jump waits for its spot.
+   After a moment a ring turns in the middle, as mpv/player-wait.lua draws it on the PC (Decision 162). */
+function ppDry() {
+  const el = $("#pp"), v = ppVideo(); if (!el || !v) return;
+  const dry = !v.ended && !v.error && v.networkState > 0 && (v.seeking || (!v.paused && v.readyState < 3));
+  if (!dry) { clearTimeout(PP.dryT); PP.dryT = null; el.classList.remove("dry"); }
+  else if (!PP.dryT) PP.dryT = setTimeout(() => el.classList.add("dry"), 400);
+}
 function ppWireControls(el) {
   const r = el.querySelector(".pp-seek");
   r.addEventListener("input", () => { const v = ppVideo(); PP.seeking = true; PP.seekTo = (r.value / 1000) * (v?.duration || 0); ppPaintTime(); ppShowBar(); });
@@ -15065,7 +15074,7 @@ function ppClose(fromBack, quiet) {
   PP.tok = (PP.tok || 0) + 1;
   PP.ac?.abort(); ppSleep(null); PP.panel = null;
   clearInterval(PP.tick); clearInterval(PP.cd);
-  for (const k of ["hideT", "menuT", "pickT", "sheetT", "turnT", "unlT", "subSaveT"]) { clearTimeout(PP[k]); PP[k] = null; }
+  for (const k of ["hideT", "menuT", "pickT", "sheetT", "turnT", "unlT", "subSaveT", "dryT"]) { clearTimeout(PP[k]); PP[k] = null; }
   clearTimeout(PP.tap?.timer); PP.tap = {};
   clearTimeout(ppNote.t); ppNote.t = null;
   ppTeardown();
@@ -15073,7 +15082,7 @@ function ppClose(fromBack, quiet) {
   PP.id = null; PP.menu = null; PP.vland = undefined;
   ppTurn(false);
   if (ppHasAppTurn()) { try { window.AnimeHubApp.setOrientation("auto"); } catch {} }
-  el.classList.remove("on", "ui", "menuon", "sheet", "tall", "turned", "turning"); el.innerHTML = "";
+  el.classList.remove("on", "ui", "menuon", "sheet", "tall", "turned", "turning", "dry"); el.innerHTML = "";
   document.body.classList.remove("pp-open");
   if (ppHasAppFull()) { PP.full = false; try { window.AnimeHubApp.setFullscreen(false); } catch {} }
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});

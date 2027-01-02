@@ -4055,6 +4055,10 @@ body.pp-open{overflow:hidden}
 #pp.wait .pp-wait{display:flex}
 #pp .pp-spin{display:block;flex:none;width:30px;height:30px;border-radius:50%;border:3px solid rgba(255,255,255,.16);border-top-color:var(--accent);animation:spin .8s linear infinite}
 #pp.wait video{visibility:hidden}
+/* Nothing loaded to play right now: the ring alone, or around Play while the controls show. */
+#pp .pp-dry{position:absolute;z-index:2;left:50%;top:50%;width:84px;height:84px;margin:-42px 0 0 -42px;box-sizing:border-box;border-width:4px;box-shadow:0 0 10px rgba(0,0,0,.35),inset 0 0 10px rgba(0,0,0,.35);pointer-events:none;opacity:0;scale:.67;transition:opacity .2s,scale .25s var(--ease);animation-play-state:paused}
+#pp.dry:not(.wait) .pp-dry{opacity:1;animation-play-state:running}
+#pp.ui:not(.locked) .pp-dry{scale:1}
 /* A question asked while the player is open (the VPN one before an online episode) shows above it. */
 body.pp-open #modal{z-index:70}
 /* TODO 302: Elias picked B "on the picture" (like YouTube and Crunchyroll): no deck. Back, the title and ⚙

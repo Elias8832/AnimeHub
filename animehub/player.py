@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 
 from . import anicli, database, fonts, gpu, library, mapping, pages, prepare, progress, settings, skips, streaming, subtitles, system, tracks, util
-from .config import config, PLAYER_FONTS, PLAYER_LOOKS, PLAYER_MOUSE_LUA, PLAYER_SHARP_LUA, PLAYER_THUMB_LUA, SKIP_CREDITS_LUA, SUB_EASYREAD_LUA, SUB_RESTYLE_LUA
+from .config import config, PLAYER_FONTS, PLAYER_LOOKS, PLAYER_MOUSE_LUA, PLAYER_SHARP_LUA, PLAYER_THUMB_LUA, PLAYER_WAIT_LUA, SKIP_CREDITS_LUA, SUB_EASYREAD_LUA, SUB_RESTYLE_LUA
 
 
 _active = {}
@@ -789,6 +789,18 @@ def mouse_args(path=str):
             return []
     script = path(PLAYER_MOUSE_LUA)
     return [f"--script={script}"] if script else []
+
+
+def wait_args(path=str):
+    """The ring that turns while the picture stands still and nobody paused it
+    (Decision 162). mpv's plain controls show nothing then either; a skin of
+    the user's own (My config) has its own way."""
+    design = settings.mpv_mode("mpv_design")
+    script = path(PLAYER_WAIT_LUA) if design != "own" and PLAYER_WAIT_LUA.exists() else None
+    if not script:
+        return []
+    look = [f"--script-opts-append=animehub_wait-look={settings.player_look()}"] if design == "on" else []
+    return [f"--script={script}", *look]
 
 
 def easy_read_args(path=str):
@@ -2193,6 +2205,7 @@ def start_play(ep_id, version=0, from_start=False, handoff=None, expected_gen=No
     args += sharp_args()
     args += design_args()
     args += mouse_args()
+    args += wait_args()
     args += gpu.args(plain_file=gpu.plain(looking))
     # One serialized transition (TODO 24): supersede → spawn → register.
     # Without the lock, concurrent play requests spawn two live mpv
