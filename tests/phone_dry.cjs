@@ -7,7 +7,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-const source = fs.readFileSync(path.join(__dirname, "../web/app.js"), "utf8");
+const source = fs.readFileSync(path.join(__dirname, "../web/app.js"), "utf8").replace(/\r\n/g, "\n"); // a Windows checkout has CRLF
 const from = source.indexOf("function ppDry()"), code = source.slice(from, source.indexOf("\n}\n", from) + 3);
 
 function player(state) {
