@@ -131,6 +131,11 @@ RELEASES = [
                 "Added Content-Security-Policy headers, SHA-256 verification for ani-cli installs, safer multi-version episode deletion, and fixed MAL disconnect races.",
                 "shield",
             ),
+            _item(
+                41, "fixed", "Subtitles you can read in time",
+                "Lines that flashed by stay longer. Translated signs are at the top, speech at the bottom. Episodes that only showed translated signs get the full subtitles when another server has them; for downloads, see Library → Needs a look.",
+                "cc",
+            ),
         ],
     },
     {

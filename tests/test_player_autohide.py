@@ -365,6 +365,32 @@ elseif scenario == "close_button_before_1440p_scale" then
         visible_after = any_overlay_visible(),
         close_bound = bindings["hub-close"] ~= nil,
     })
+elseif scenario == "close_button_in_a_window" then
+    set_prop("fullscreen", false)
+    set_prop("osd-dimensions", { w = 1280, h = 720 })
+    set_prop("mouse-pos", { x = 640, y = 360, hover = true })
+    advance(1.0)
+    local middle = { visible = any_overlay_visible(), bound = bindings["hub-close"] ~= nil }
+    set_prop("mouse-pos", { x = 1270, y = 10, hover = true })
+    advance(1.0)
+    local corner = { visible = any_overlay_visible(), bound = bindings["hub-close"] ~= nil,
+        dragging = props["input-builtin-dragging"] }
+    set_prop("mouse-pos", { x = 1270, y = 10, hover = false })
+    advance(1.0)
+    local left = { visible = any_overlay_visible(), bound = bindings["hub-close"] ~= nil,
+        dragging = props["input-builtin-dragging"] }
+    -- A small window: 50 px from the corner is still on the X.
+    set_prop("osd-dimensions", { w = 640, h = 360 })
+    set_prop("mouse-pos", { x = 590, y = 50, hover = true })
+    advance(1.0)
+    local small = bindings["hub-close"] ~= nil
+    bindings["hub-close"]()
+    emit_result({
+        middle_visible = middle.visible, middle_bound = middle.bound,
+        corner_visible = corner.visible, corner_bound = corner.bound, corner_dragging = corner.dragging,
+        left_visible = left.visible, left_bound = left.bound, left_dragging = left.dragging,
+        small_bound = small, quits = quits,
+    })
 elseif scenario == "leave_and_reenter_bottom_bar" then
     -- Mouse starts inside window, moves away to another monitor, then returns
     -- directly onto the bottom bar: controls must reappear and stay open.
@@ -941,6 +967,27 @@ elseif scenario == "hud_mpv_only_actions" then
         r1 = r1:find("Aspect", 1, true) ~= nil and r1:find("21:9", 1, true) ~= nil,
         r0 = r0:find("Auto", 1, true) ~= nil,
     })
+elseif scenario == "top_subs_step_below_the_title" then
+    -- Plain text: a wider margin moves top and bottom lines. Styled (ASS): only sub-pos.
+    local function shot()
+        return string.format("%g %g %g", props["sub-pos"], props["sub-margin-y"], props["user-data/anime-hub/sub-drop"] or 0)
+    end
+    set_prop("current-tracks/sub/codec", "subrip")
+    props["sub-margin-y"] = 34
+    emit_event("start-file")
+    emit_event("file-loaded")
+    set_prop("osd-dimensions", { w = 1920, h = 1080 })
+    set_prop("mouse-pos", { x = 960, y = 1040, hover = true })
+    set_prop("mouse-pos", { x = 964, y = 1040, hover = true })
+    advance(0.5)
+    local text = shot()
+    set_prop("current-tracks/sub/codec", "ass")
+    local styled = shot()
+    set_prop("current-tracks/sub/codec", "webvtt")
+    local again = shot()
+    set_prop("mouse-pos", { x = 960, y = 300, hover = true })
+    advance(5.0)
+    emit_result({ text = text, styled = styled, again = again, home = shot() })
 elseif scenario == "sub_pos_moved_while_lifted" then
     -- Controls up lift the subs; r/R pressed meanwhile must survive the hide.
     emit_event("start-file")
@@ -1583,6 +1630,15 @@ class PlayerAutoHideTests(unittest.TestCase):
         self.assertFalse(res["visible_after"])
         self.assertFalse(res["close_bound"])
 
+    def test_close_button_in_a_window_too(self):
+        res = self.run_scenario("player-mouse.lua", "close_button_in_a_window")
+        self.assertEqual(res, {
+            "middle_visible": False, "middle_bound": False,
+            # A press on the X must not start moving the window.
+            "corner_visible": True, "corner_bound": True, "corner_dragging": False,
+            "left_visible": False, "left_bound": False, "left_dragging": True,
+            "small_bound": True, "quits": 1})
+
     def test_playhead_glow_not_cut_by_skip_pill(self):
         """The skip pill's taper cut the seek bar with a straight clip, and
         the playhead's glow with it: a hard vertical seam beside Finish episode."""
@@ -1670,6 +1726,15 @@ class PlayerAutoHideTests(unittest.TestCase):
                 self.assertFalse(res["doubled"])
                 # \shadow is not an ASS tag (libass reads \shad + "ow1" = 0).
                 self.assertFalse(res["shadow_tag"])
+
+    def test_top_subtitles_step_below_the_title_while_controls_show(self):
+        for script, lift in (("player-deck.lua", 8), ("player-soft.lua", 15)):
+            with self.subTest(script=script):
+                res = self.run_scenario(script, "top_subs_step_below_the_title")
+                self.assertEqual(res["text"], f"100 {34 + int(lift * 7.2 + .5)} {lift}")
+                self.assertEqual(res["styled"], f"{100 - lift} 34 0")
+                self.assertEqual(res["again"], res["text"])
+                self.assertEqual(res["home"], "100 34 0")
 
     def test_sub_pos_moved_while_controls_up_survives_hide(self):
         for script in ("player-soft.lua", "player-deck.lua"):

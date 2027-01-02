@@ -26,7 +26,7 @@ from array import array
 from pathlib import Path
 from statistics import median
 
-from . import database, library, mapping, streaming, system, util
+from . import database, library, mapping, streaming, subread, subtitles, system, util
 from .config import config
 
 SHORT, SHORT_BY = 0.8, 180    # under 80 % of its season's length and 3 minutes less: it stops early
@@ -350,6 +350,7 @@ def check(rels):
             st = os.stat(path)
         except (OSError, TypeError):
             continue
+        texts_changed(path)
         hit = _known.get(str(path))
         if hit and hit[:2] == (st.st_size, st.st_mtime_ns):
             continue
@@ -367,6 +368,27 @@ def check(rels):
         _keep(path, st.st_size, st.st_mtime_ns, info)
     _told[0] += _gen[0] != before
     return waiting
+
+
+def texts_changed(path):
+    """Look at the subtitle file a download has beside it, if it is new: whether
+    it holds speech or only the signs (Decision 161). Kept like a video's check."""
+    sub = path.with_suffix(".vtt")
+    try:
+        st = sub.stat()
+        hit = _known.get(str(sub))
+        if path.suffix.lower() in MP4 and not (hit and hit[:2] == (st.st_size, st.st_mtime_ns)):
+            _keep(sub, st.st_size, st.st_mtime_ns, {"state": subread.kind(subread.parse(subtitles.decode_subtitle_bytes(sub.read_bytes())))})
+    except OSError:
+        pass  # most files have none
+
+
+def _only_signs(rel, info, mode):
+    """Its subtitle file translates only the writing in the picture, and it
+    isn't a dub, where that is all there should be."""
+    sub = _known.get(str(library.abs_path(rel).with_suffix(".vtt")))
+    return bool(sub and sub[2]["state"] == "signs" and info["state"] == "ok" and not info.get("texts")
+                and (mode or guess(rel, info)) not in ("dub", "other") and library.abs_path(rel).with_suffix(".vtt").is_file())
 
 
 def stamp():
@@ -501,12 +523,17 @@ def found(scan=None):
             lens = [k[2]["secs"] for *_, k in files if k and k[2]["state"] == "ok"]
             says = ([median(lens)] if len(lens) >= 3 else []) + ([minutes[mid] * 60] if mid in minutes else [])
             for sea, ep, i, rel, k in files:
-                p = problem(k[2], min(says) if says else None) if k else None
-                if not p:
+                if not k:
                     continue
                 m = _marks.get(k[:2]) or {}
+                p = problem(k[2], min(says) if says else None) or (
+                    {"kind": "signs"} if _only_signs(rel, k[2], m.get("mode")) else None)
+                if not p:
+                    continue
                 to, n = entry.get(ep["id"], (None, None))
                 near = _near(ep, files)
+                if p["kind"] == "signs" and not m.get("mode") and max(near["dub"], near["other"]) > near["sub"]:
+                    continue
                 hint, text = _says(rel, k[2], {})
                 if not hint:  # the season's other episodes are the next best guess
                     hint = max(("sub", "dub", "other"), key=near.get)
@@ -516,10 +543,10 @@ def found(scan=None):
                              "number": ep["number"], "media_id": to, "n": n, **p, "dur": k[2].get("secs"),
                              "can": bool(to and n and streaming.disk_ep(ep)), "mode": m.get("mode"), "guess": hint,
                              "text": text, "near": near,
-                             "ask": m.get("note") in ("version", "unsure") or (not known and (hint == "other" or not _provable(k[2]))),
+                             "ask": p["kind"] != "signs" and (m.get("note") in ("version", "unsure") or (not known and (hint == "other" or not _provable(k[2])))),
                              "note": m.get("note"), "hidden": bool(m.get("hidden"))})
-    order = {"broken": 0, "cut": 1, "short": 2}
-    rows.sort(key=lambda r: (order.get(r["kind"], 3), r["secs"] / r["of"] if r["kind"] == "short" else -r.get("secs", 0)))
+    order = {"broken": 0, "cut": 1, "short": 2, "signs": 3}
+    rows.sort(key=lambda r: (order.get(r["kind"], 4), r["secs"] / r["of"] if r["kind"] == "short" else -r.get("secs", 0)))
     _memo.update(key=key, rows=rows)
     return rows
 
@@ -655,6 +682,8 @@ STAYS = {
     "unsure": "Couldn't tell if it's the same version, so your file stays.",
     "damaged": "The new copy is damaged too, so your file stays.",
     "small": "Only a smaller picture was found, so your file stays.",
+    "nosubs": "No server has full subtitles for it yet.",
+    "silent": "No server answered. Try again later.",
     "locked": "Your file is in use. Close the player, then try again.",
 }
 
@@ -682,6 +711,7 @@ def fix(paths, mode=None):
     queued = downloader.enqueue_fixes([{
         "media_id": r["media_id"], "token": str(r["n"]), "mode": r["mode"], "show": _title(r, show), "show_id": r["show_id"],
         "dest": str(library.abs_path(r["path"]).parent / FOLDER), "fix": {"path": r["path"], "ep": r["ep"], "n": r["n"]},
+        **({"mode": "sub", "fix": {"path": r["path"], "ep": r["ep"], "n": r["n"], "subs": True}} if r["kind"] == "signs" else {}),
     } for r, show in jobs])
     if not queued and not ask:
         return {"error": "Nothing to download again here."}

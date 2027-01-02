@@ -24,7 +24,7 @@ from http.client import HTTPException
 from urllib.parse import quote, urljoin, urlparse
 from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Request, build_opener, urlopen
 
-from . import anicli, database, library, lengths, player, prepare, progress, settings, skips, streaming, subtitles, system, util
+from . import anicli, database, library, lengths, player, prepare, progress, settings, skips, streaming, subread, subtitles, system, util
 from .config import config
 
 # A phone player still counts as playing this long after its last report
@@ -480,17 +480,67 @@ def _pick_candidate(cands):
 
 
 def _run_capture(link, token, mode):
-    """Run ani-cli for one episode with the capture script as its player.
-    (args dict, None) or (None, ani-cli's error text)."""
+    """What ani-cli hands the player for one episode: (args dict, None) or
+    (None, ani-cli's error text). "others": the subtitles of its other servers."""
+    cands, msg = _captures(link, token, mode)
+    got = _pick_candidate(cands)
+    if not got:
+        return None, msg
+    others = _offers(cands, got["subs"])
+    return ({**got, "others": others} if others else got), None
+
+
+def _offers(cands, but=()):
+    """[(subtitle address, referrer, origin)] of ani-cli's servers, each once."""
+    out = {}
+    for c in cands:
+        for u in c["subs"][:1]:
+            if u not in but and relay_may_fetch(c["url"], u):
+                out.setdefault(u, (u, c["referrer"], c.get("origin") or ""))
+    return list(out.values())
+
+
+def sub_offers(ep_id, mode, but=()):
+    """Another server's subtitles for an episode the PC plays or has
+    downloaded: ani-cli is asked once more, and nothing plays."""
+    mid = streaming.stream_media_id(ep_id)
+    link = streaming.stream_link_get(mid) if mid else None
+    if not link:
+        return []
+    cands, _ = _captures(link, ep_id.split(":", 2)[2], mode, **anicli.kept_env())
+    return _offers(cands, but)
+
+
+def fetch_sub(url, referrer="", origin="", base=None):
+    """A subtitle file ani-cli handed over, as bytes."""
+    base = base or url
+    if not relay_may_fetch(base, url):
+        raise RelayRefused(url)
+    headers = {"User-Agent": UA}
+    if referrer:
+        headers["Referer"] = referrer
+    if origin:
+        headers["Origin"] = origin
+    with _relay_open_url(base, Request(url, headers=headers), timeout=20) as r:
+        return r.read(PLAYLIST_MAX)
+
+
+def fetch_offer(offer):
+    return _sub_text(fetch_sub(*offer))
+
+
+def _captures(link, token, mode, **more):
+    """Run ani-cli for one episode with the capture script as its player:
+    ([args dict per server], None) or ([], ani-cli's error text)."""
     script = prepare.player_script("anicli-mpv-phone.sh", CAPTURE_SH)
     if not script:
-        return None, "ani-cli can't be given the hub's player here (a space in the data folder's path)."
+        return [], "ani-cli can't be given the hub's player here (a space in the data folder's path)."
     _sweep_once()
     folder = config.DATA / "phone" / uuid.uuid4().hex
     folder.mkdir(parents=True)
     out = folder / "args"
     collect = anicli.can_fallback()
-    extra = {}
+    extra = dict(more)
     if collect:
         extra.update(HUB_ANICLI_COLLECT=str(anicli.STREAM_FALLBACK_MAX),
                      HUB_ANICLI_TRIED=system.shell_path(folder / "tried"))
@@ -503,7 +553,7 @@ def _run_capture(link, token, mode):
             with open(err, "ab") as f:
                 proc = anicli.anicli_spawn([run_flag, "-e", token, link["query"]], env, subprocess.DEVNULL, f)
         except anicli.AniCliError as e:
-            return None, e
+            return [], e
         deadline = time.time() + anicli.STREAM_STARTUP_TIMEOUT
         while time.time() < deadline and (collect or not out.exists()) and proc.poll() is None:
             time.sleep(0.2)
@@ -518,14 +568,13 @@ def _run_capture(link, token, mode):
             cands = parse_captured(out.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             cands = []
-        got = _pick_candidate(cands)
-        if got:
-            return got, None
+        if cands:
+            return cands, None
         try:
             text = err.read_text(encoding="utf-8", errors="replace")
         except OSError:
             text = ""
-        return None, anicli.anicli_message(text) or "ani-cli found nothing to play"
+        return [], anicli.anicli_message(text) or "ani-cli found nothing to play"
     finally:
         _remove_dir(folder)
 
@@ -644,6 +693,7 @@ def start_online(ep_id, mode=None, from_start=False, at=None, switch=False, rema
             _links.pop(k, None)
         _links[tok] = {"ep_id": ep_id, "url": got["url"], "referrer": got["referrer"],
                        "origin": got.get("origin") or "", "audio": audio, "subs": safe_subs,
+                       "mode": play_mode, "others": got.get("others") or [],
                        "allowed": allowed, "playlists": playlists, "ts": now}
     if not _begin(ep_id, 0, s["title"], label, expected_gen=expected_gen):
         with _lock:
@@ -1008,20 +1058,21 @@ _SRT_TIME = re.compile(r"(\d\d:\d\d:\d\d),(\d\d\d)")
 
 
 def subtitle(tok, n):
-    """A subtitle file ani-cli handed over, as WebVTT (what <track> reads)."""
+    """A subtitle file ani-cli handed over, as WebVTT (what <track> reads).
+    Only signs, or the dub's script: another server's, if it has better ones."""
     L = _link(tok)
     if not L or not 0 <= n < len(L["subs"]):
         raise RelayRefused(n)
-    sub_url = L["subs"][n]
-    if not relay_may_fetch(L["url"], sub_url):
-        raise RelayRefused(sub_url)
-    headers = {"User-Agent": UA}
-    if L["referrer"]:
-        headers["Referer"] = L["referrer"]
-    if L.get("origin"):
-        headers["Origin"] = L["origin"]
-    with _relay_open_url(L["url"], Request(sub_url, headers=headers), timeout=20) as r:
-        text = _sub_text(r.read(PLAYLIST_MAX))
+    text = _sub_text(fetch_sub(L["subs"][n], L["referrer"], L.get("origin"), base=L["url"]))
+    if text.lstrip().startswith("WEBVTT"):
+        try:
+            full = subread.for_episode(L["ep_id"], L.get("mode"), subread.parse(text),
+                                       lambda: (L.get("others") or [], fetch_offer))
+        except Exception as exc:
+            util.log("phone subtitles: %s" % exc)
+            full = None
+        if full:
+            return subread.to_vtt(subread.easier(full))
     return to_vtt(text)
 
 

@@ -6736,7 +6736,7 @@ body.sel-on .stwall{padding-bottom:76px}
 }
 /* ---------- Library, Needs a look (Decision 137): Storage's twin, line for line ---------- */
 .ep .et small.dmgt{color:var(--warn)}
-.lib2{--lk-brk:var(--bad);--lk-sh:var(--warn);--lk-gap:color-mix(in srgb,var(--warn) 46%,#85858c);--lk-un:color-mix(in srgb,var(--ink) 62%,transparent);--lk-unc:color-mix(in srgb,var(--ink) 34%,transparent)}
+.lib2{--lk-brk:var(--bad);--lk-sh:var(--warn);--lk-sig:#7ea6c4;--lk-gap:color-mix(in srgb,var(--warn) 46%,#85858c);--lk-un:color-mix(in srgb,var(--ink) 62%,transparent);--lk-unc:color-mix(in srgb,var(--ink) 34%,transparent)}
 .lsolo.look .lhw{display:flex;align-items:center}
 .lookctl{display:flex;align-items:center;height:36px;margin:-2px 0} /* the title stands still when a filter has no button */
 :is(.lookctl,.looksec) .btn{font-size:13px;gap:8px}
@@ -6748,7 +6748,7 @@ body.sel-on .stwall{padding-bottom:76px}
 .lookseg .lseg::after{content:"";position:absolute;inset:-6px -1px} /* easy to hit */
 .lookseg .lseg:first-child{border-radius:7px 2px 2px 7px}.lookseg .lseg:last-child{border-radius:2px 7px 7px 2px}
 .lookseg .lseg.dim{opacity:.24}.lookseg .lseg.dim:hover{opacity:.6}
-.lseg.brk,.stdot.brk{background:var(--lk-brk)}.lseg.sh,.stdot.sh{background:var(--lk-sh)}.lseg.gap,.stdot.gap{background:var(--lk-gap)}.lseg.un,.stdot.un{background:var(--lk-un)}.lseg.unc,.stdot.unc{background:var(--lk-unc)}
+.lseg.brk,.stdot.brk{background:var(--lk-brk)}.lseg.sh,.stdot.sh{background:var(--lk-sh)}.lseg.sig,.stdot.sig{background:var(--lk-sig)}.lseg.gap,.stdot.gap{background:var(--lk-gap)}.lseg.un,.stdot.un{background:var(--lk-un)}.lseg.unc,.stdot.unc{background:var(--lk-unc)}
 .lookf .stdot{box-shadow:none}
 .lookbar{margin:14px 0 0}
 .lib2 .lookf{margin-left:-6px}.lib2 .lookf button{height:36px;padding:0 14px}.lib2 .lookf .n{font-variant-numeric:tabular-nums}
