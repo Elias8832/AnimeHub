@@ -988,6 +988,7 @@ def player_flags(ep_id, sock, from_start=False, handoff=None, start=None):
             + player.sharp_args(system.space_free_path)
             + player.design_args(system.space_free_path)
             + player.mouse_args(system.space_free_path)
+            + player.wait_args(system.space_free_path)
             + gpu.args(system.space_free_path)
             + keep_args())
 

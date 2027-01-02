@@ -30,6 +30,7 @@ STREAM_GUARD_LUA = MPV / "stream-guard.lua"
 PLAYER_LOOKS = {"soft": MPV / "player-soft.lua", "deck": MPV / "player-deck.lua"}
 PLAYER_MOUSE_LUA = MPV / "player-mouse.lua"
 PLAYER_THUMB_LUA = MPV / "player-thumb.lua"
+PLAYER_WAIT_LUA = MPV / "player-wait.lua"
 PLAYER_FONTS = MPV / "fonts"
 DEFAULT_PORT = 8787
 

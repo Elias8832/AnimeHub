@@ -702,6 +702,23 @@ class SettingsRouteTests(unittest.TestCase):
         self.addCleanup(self.post, {"mpv_design": "on"})
         self.assertEqual(player.design_args(), [])
 
+    def test_the_waiting_ring_follows_the_setting(self):
+        """Decision 162: beside the hub's controls and mpv's plain ones, files
+        and streams; a skin of the user's own keeps its own way."""
+        from animehub import player, streaming
+        self.addCleanup(self.post, {"mpv_design": "on"})
+        for design, there in (("on", True), ("off", True), ("own", False)):
+            self.assertEqual(self.post({"mpv_design": design})[0], 200)
+            self.assertEqual([Path(a).name for a in player.wait_args() if a.startswith("--script=")], ["player-wait.lua"] * there, design)
+            self.assertEqual(any("player-wait.lua" in f for f in streaming.player_flags("stream:1:1", "/tmp/s")), there, design)
+        self.assertEqual(player.wait_args(lambda path: None), [])
+        self.post({"mpv_design": "on"})
+        self.addCleanup(self.post, {"mpv_look": "soft"})
+        for look in player.PLAYER_LOOKS:  # each look draws its own
+            self.post({"mpv_look": look})
+            self.assertIn(f"--script-opts-append=animehub_wait-look={look}", player.wait_args())
+            self.assertIn(f"function looks.{look}(", player.PLAYER_WAIT_LUA.read_text("utf-8"))
+
     def test_first_play_tip_is_remembered(self):
         self.assertEqual(self.post({"play_tip_done": True})[1]["play_tip_done"], True)
         self.assertEqual(self.post({"play_tip_done": False})[1]["play_tip_done"], False)

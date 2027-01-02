@@ -122,6 +122,11 @@ RELEASES = [
                 "checkc", where="pc",
             ),
             _item(
+                43, "improved", "See when an episode is loading",
+                "A ring turns in the middle of the player while the picture waits for more video, so a stall no longer looks like a still scene.",
+                "play",
+            ),
+            _item(
                 40, "fixed", "Security, updater, and multi-version fixes",
                 "Added Content-Security-Policy headers, SHA-256 verification for ani-cli installs, safer multi-version episode deletion, and fixed MAL disconnect races.",
                 "shield",
